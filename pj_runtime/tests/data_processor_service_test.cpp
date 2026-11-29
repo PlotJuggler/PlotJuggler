@@ -1230,5 +1230,38 @@ TEST(DataProcessorServiceTest, LiveNonExemptOutputNamesIncludeCascadedDependents
   EXPECT_TRUE(removed_names({head->output_topic_id, tail->output_topic_id}).empty());
 }
 
+// A join = "hold" transform on a live dataset writes a row only once its other input has a sample at or after it; the
+// end of the stream writes the rows still waiting, and returns their output for the caller to announce.
+TEST(DataProcessorServiceTest, HoldJoinWaitsWhileTheDatasetIsLiveAndReleasesAtTheEnd) {
+  constexpr const char* kHoldSumSrc = R"LUAU(-- pj-script: luau
+return { id="sum", name="Sum", join="hold",
+  create = function(p) return { calculate = function(t, a, b) return a + b end } end }
+)LUAU";
+  constexpr Timestamp kSec = 1'000'000'000LL;
+  DataEngine engine;
+  DataProcessorService service(engine);
+  const DatasetId ds = *engine.createDataset(DatasetDescriptor{.source_name = "t", .time_domain_id = 0});
+  DataWriter writer = engine.createWriter();
+  const auto fast = *writer.registerScalarSeries(ds, "fast", NumericType::kFloat64);
+  const auto slow = *writer.registerScalarSeries(ds, "slow", NumericType::kFloat64);
+  for (int i = 0; i < 5; ++i) {
+    writer.appendScalar(fast, i * kSec, static_cast<double>(i));
+  }
+  writer.appendScalar(slow, kSec / 2, 100.0);
+  writer.appendScalar(slow, 5 * kSec / 2, 200.0);
+  engine.commitChunks(writer.flushAll());
+  EXPECT_TRUE(service.setDatasetLive(ds, true).empty());
+
+  const auto rec = service.upsertTransform("pluginA", "sum", {"fast", "slow"}, {"held"}, kHoldSumSrc, "{}");
+  ASSERT_TRUE(rec.has_value()) << rec.error();
+  const TopicId out = rec->output_topic_ids[0];
+  EXPECT_EQ(readValues(engine, out), (std::vector<double>{101.0, 102.0})) << "3 s and 4 s wait for `slow`";
+
+  const std::vector<TopicId> released = service.setDatasetLive(ds, false);
+  EXPECT_EQ(released, (std::vector<TopicId>{out}));
+  EXPECT_EQ(readValues(engine, out), (std::vector<double>{101.0, 102.0, 203.0, 204.0}));
+  EXPECT_TRUE(service.setDatasetLive(ds, false).empty()) << "nothing waits any more";
+}
+
 }  // namespace
 }  // namespace PJ

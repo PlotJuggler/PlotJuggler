@@ -70,6 +70,14 @@ Derived series hold numbers unless asked for text: `create_derived_series` takes
 Transitions panel. A formula, script series or filter takes one as an input: the script receives each value as a
 string, and the join check reads only its timestamps.
 
+Several inputs join on equal timestamps unless the class declares `join = "hold"` (`create_derived_series` and
+`evaluate` take `join: "hold"`; an `add_script_series` script declares it). The three tools then skip the "share no
+timestamps" refusal, and refuse only a join that yields no row: a first input that ends before another begins.
+`evaluate` refuses `join: "hold"` with an object input, `at_s` or `window`: that path computes one result at a time and has
+no join. On a live stream a hold join waits for every other input to reach a row's time, so an input that is quiet
+(latched, or published only on change) stops the joined series until it publishes again or the stream ends; a loaded
+file has no wait.
+
 A call that passes an argument its tool's `inputSchema.properties` does not declare, as `tools/list` publishes it for
 the caller's set, is refused with a tool error naming the arguments the tool takes (`mcp::undeclaredArgument`):
 dropped silently, a misspelt or invented one would leave the agent believing the call did what it asked. In the

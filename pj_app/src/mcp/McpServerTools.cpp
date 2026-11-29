@@ -1172,21 +1172,12 @@ void McpServer::addScriptSeries(const json& args, const Caller& caller, Reply re
     reply(fail(columns.error()));
     return;
   }
-  // Inputs are joined on equal timestamps: refuse a join that would compute nothing.
   std::vector<int64_t> shared = columns->front().stamps;
   for (const Column& column : *columns) {
     std::vector<int64_t> next;
     std::set_intersection(
         shared.begin(), shared.end(), column.stamps.begin(), column.stamps.end(), std::back_inserter(next));
     shared = std::move(next);
-  }
-  if (shared.empty()) {
-    std::string why = "these inputs share no timestamps, so the series would have 0 points:";
-    for (const Column& column : *columns) {
-      why += " " + column.path + " (" + std::to_string(column.stamps.size()) + " samples)";
-    }
-    reply(fail(why + ". Use inputs from one message, or resample one of them first."));
-    return;
   }
   std::vector<std::string> input_names;
   for (const Column& column : *columns) {
@@ -1214,9 +1205,37 @@ void McpServer::addScriptSeries(const json& args, const Caller& caller, Reply re
              transform_id + "\"\nreturn agent_class\n";
   }
   SessionManager& manager = window_.appSession().sessionManager();
+  const std::string params = args.value("params", json::object()).dump();
+  // Refuse a join that would compute nothing. Inputs are joined on equal timestamps unless the class declares
+  // join = "hold": then every sample of the first input from the other inputs' first samples on yields a row, so
+  // only inputs that share no timestamp can come out empty. A script that does not load is left to upsertTransform,
+  // which reports why.
+  const auto joins_on_hold = shared.empty()
+                                 ? manager.dataProcessorService().transformJoinsOnHold(script, transform_id, params)
+                                 : Expected<bool>(false);
+  if (shared.empty() && joins_on_hold.has_value()) {
+    const bool hold = *joins_on_hold;
+    const std::vector<int64_t>& first = columns->front().stamps;
+    const bool some_row = hold && !first.empty() && std::all_of(columns->begin(), columns->end(), [&](const Column& c) {
+                            return !c.stamps.empty() && c.stamps.front() <= first.back();
+                          });
+    if (!some_row) {
+      std::string why =
+          hold ? "the first input ends before another input has a sample" : "these inputs share no timestamps";
+      why += ", so the series would have 0 points:";
+      for (const Column& column : *columns) {
+        why += " " + column.path + " (" + std::to_string(column.stamps.size()) + " samples)";
+      }
+      reply(fail(
+          why + (hold ? ". join = \"hold\" reads every other input at its newest sample at or before the first "
+                        "input's time."
+                      : ". Use inputs from one message, or declare join = \"hold\" on the class: every other input "
+                        "is then read at its newest sample at or before the first input's time.")));
+      return;
+    }
+  }
   auto created = manager.dataProcessorService().upsertTransform(
-      caller.owner.toStdString(), transform_id, input_names, outputs, script,
-      args.value("params", json::object()).dump(),
+      caller.owner.toStdString(), transform_id, input_names, outputs, script, params,
       /*ephemeral=*/false, /*input_column_index=*/0, /*history_exempt=*/true);
   if (!created.has_value()) {
     reply(fail(created.error()));

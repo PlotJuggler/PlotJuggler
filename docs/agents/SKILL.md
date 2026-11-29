@@ -63,9 +63,12 @@ instead of working around it.
 
 - `create_derived_series`: a live Luau transform over one or more inputs. Several inputs join on equal timestamps,
   so inputs that share none (different messages at different rates) are refused; fields of one message always share
-  timestamps. `output_type: "string"` makes a text series (each sample returns a label such as "walking", nil skips
-  it): shown as coloured states in a State Transitions panel, not plotted, and refused by
-  `read_series`/`export_series`. Never feed a text series into a formula: it reads as 0.
+  timestamps. For inputs at different rates pass `join: "hold"`: one sample per sample of the first input, each other
+  input at its newest sample at or before that time (`evaluate` takes it too). On a live stream the joined series
+  stops while another input is quiet (a latched or on-change topic), until that input publishes or the stream ends.
+  `output_type: "string"` makes a text series (each sample returns a label such as "walking", nil skips it): shown
+  as coloured states in a State Transitions panel, not plotted, and refused by `read_series`/`export_series`. Never
+  feed a text series into a formula: it reads as 0.
 - `add_script_series`: the same in Luau **or Python**; a class with `output = "string"` returns text.
 - `add_filter`: one of the built-in filters (derivative, integral, moving average, ...).
 - `create_markers`: threshold or rule markers on the timeline.

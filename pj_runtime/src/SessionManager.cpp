@@ -957,7 +957,14 @@ void SessionManager::notifyIngest(QVector<TopicId> ids, bool live, std::optional
 }
 
 void SessionManager::notifyStreamEnded(DatasetId dataset_id) {
+  // The hold-join transforms emit the rows they held back for the stream's other inputs: before the dataset's
+  // on-demand series take their last pass, so they read those rows too.
+  const std::vector<TopicId> outputs = processor_service_->setDatasetLive(dataset_id, /*live=*/false);
   on_demand_->series().endLive(dataset_id);
+  if (!outputs.empty()) {
+    recomputeMarkersForChanged(outputs, /*scope=*/0);  // an output may belong to another dataset
+    notifyIngest(QVector<TopicId>(outputs.begin(), outputs.end()), /*live=*/false);
+  }
 }
 
 SessionManager::ActiveIngestEntry* SessionManager::liveEntry(IngestToken token) {

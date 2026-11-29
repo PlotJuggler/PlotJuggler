@@ -570,3 +570,35 @@ class T:
   EXPECT_TRUE(xf.failed());
   EXPECT_NE(xf.error().find("str"), std::string::npos) << xf.error();
 }
+
+// A class attribute `join = "hold"` is the node's join policy; any other text but "exact" is refused.
+TEST(PythonEngine, JoinAttributeSetsTheJoinPolicy) {
+  const std::string source = R"PY(# pj-script: python
+class T:
+    id = "sum"
+    join = "hold"
+    @staticmethod
+    def create(params):
+        return T()
+    def calculate(self, time, a, b):
+        return a + b
+)PY";
+  auto engine = makePythonEngine();
+  EXPECT_EQ(LuaMimoTransform(engine, pythonClass(engine, source.c_str()), "{}", 1).joinPolicy(), PJ::JoinPolicy::kHold);
+
+  std::string exact = source;
+  exact.erase(exact.find("    join = \"hold\"\n"), 18);
+  EXPECT_EQ(LuaMimoTransform(engine, pythonClass(engine, exact.c_str()), "{}", 1).joinPolicy(), PJ::JoinPolicy::kExact);
+
+  // Only a str is the setting: a class that already has a method under the name still loads.
+  std::string method = source;
+  method.replace(method.find("    join = \"hold\"\n"), 18, "    def join(self, other):\n        return other\n");
+  EXPECT_EQ(
+      LuaMimoTransform(engine, pythonClass(engine, method.c_str()), "{}", 1).joinPolicy(), PJ::JoinPolicy::kExact);
+
+  std::string misspelt = source;
+  misspelt.replace(misspelt.find("hold"), 4, "nearest");
+  auto refused = engine->inspectModule(misspelt, "test");
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_NE(refused.error().find("'join' must be"), std::string::npos) << refused.error();
+}

@@ -1176,6 +1176,56 @@ TEST_F(McpServerTest, InputsThatShareNoTimestampsAreRefused) {
   })) << text;
 }
 
+// A class declaring join = "hold" needs no shared timestamp: it is refused only when its first input ends before
+// another begins, and a class that does not load is reported as that, not as a join problem.
+TEST_F(McpServerTest, AHoldJoinClassTakesInputsThatShareNoTimestamps) {
+  ASSERT_NE(loadMock(), 0);  // samples at 100..300 ns; the stream's start at 1 s
+  const auto [started, start_error] =
+      result(call("start_stream", {{"source", "Mock Layout Stream"}, {"config", {{"topic", "live"}}}}));
+  ASSERT_FALSE(start_error) << started;
+  const auto add = [&](const char* name, const std::vector<std::string>& inputs, const std::string& join) {
+    return result(call(
+        "add_script_series", {{"name", name},
+                              {"inputs", inputs},
+                              {"script", "return { join = \"" + join +
+                                             "\", create = function() return { calculate = function(t, a, b) "
+                                             "return a + b end } end }"}}));
+  };
+  // Until the stream's first samples land the input is unknown; then the file, which ends before them, has no row.
+  std::string text;
+  EXPECT_TRUE(pumpUntil([&] {
+    const auto [answer, error] = add("early", {"mock/file_data/value", "live/value"}, "hold");
+    EXPECT_TRUE(error) << answer;
+    text = answer;
+    return answer.find("ends before another input has a sample") != std::string::npos;
+  })) << text;
+
+  // A second series of the file's own dataset, 50 ns behind it: no timestamp in common with the file's.
+  const auto [shifted, shifted_error] = result(call(
+      "add_script_series", {{"name", "shifted"},
+                            {"inputs", {"mock/file_data/value"}},
+                            {"script",
+                             "return { create = function() return { calculate = function(t, v) return t + 5e-8, v "
+                             "end } end }"}}));
+  ASSERT_FALSE(shifted_error) << shifted;
+  const json topics = json::parse(shifted, nullptr, false).value("topics", json::object());
+  ASSERT_FALSE(topics.empty() || topics.begin()->empty()) << shifted;
+  const std::vector<std::string> inputs{
+      "mock/file_data/value", topics.begin().key() + "/" + topics.begin()->front().get<std::string>()};
+
+  const auto [exact, exact_error] = add("exact", inputs, "exact");
+  EXPECT_TRUE(exact_error);
+  EXPECT_NE(exact.find("share no timestamps"), std::string::npos) << exact;
+
+  const auto [misspelt, misspelt_error] = add("misspelt", inputs, "Hold");
+  EXPECT_TRUE(misspelt_error);
+  EXPECT_NE(misspelt.find("`join` must be"), std::string::npos) << misspelt;
+  EXPECT_EQ(misspelt.find("share no timestamps"), std::string::npos) << misspelt;
+
+  const auto [held, held_error] = add("held", inputs, "hold");
+  EXPECT_FALSE(held_error) << held;
+}
+
 // A script declaring output = "string" makes a text series: listed with its field like any series, and refused by
 // the tools that read numbers, with the reason.
 TEST_F(McpServerTest, ATextSeriesIsListedAndRefusedByTheNumberReaders) {

@@ -224,6 +224,32 @@ TEST(LuaSisoTransform, ArithmeticOnTextFailsNamingTheString) {
   EXPECT_NE(xf.error().find("string"), std::string::npos) << xf.error();
 }
 
+// A class's `join` field is the node's join policy: exact unless it says "hold", and a misspelt value is a class error
+// instead of a silent exact join.
+TEST(LuaMimoTransform, JoinFieldSetsTheJoinPolicy) {
+  const auto sum = [](const std::string& join_field) {
+    return "return { id=\"sum\", name=\"Sum\", " + join_field +
+           " create = function(p) return { calculate = function(t, a, b) return a + b end } end }";
+  };
+  auto engine = makeLuauEngine();
+  const auto policy = [&](const std::string& join_field) {
+    auto classes = engine->inspectModule(sum(join_field), "test");
+    EXPECT_TRUE(classes.has_value()) << (classes.has_value() ? "" : classes.error());
+    return LuaMimoTransform(engine, classes->front(), "{}", 1).joinPolicy();
+  };
+  EXPECT_EQ(policy(""), PJ::JoinPolicy::kExact);
+  EXPECT_EQ(policy("join = \"exact\","), PJ::JoinPolicy::kExact);
+  EXPECT_EQ(policy("join = \"hold\","), PJ::JoinPolicy::kHold);
+  // Only text is the setting: a class that already keeps something else under the name still loads.
+  EXPECT_EQ(policy("join = 2,"), PJ::JoinPolicy::kExact);
+  EXPECT_EQ(policy("join = function(a, b) return a .. b end,"), PJ::JoinPolicy::kExact);
+
+  auto misspelt = engine->inspectModule(sum("join = \"nearest\","), "test");
+  ASSERT_FALSE(misspelt.has_value());
+  EXPECT_NE(misspelt.error().find("`join` must be \"exact\" or \"hold\""), std::string::npos) << misspelt.error();
+  EXPECT_NE(misspelt.error().find("nearest"), std::string::npos) << misspelt.error();
+}
+
 // A MIMO formula sees each input with its own kind: an integer widens to a number, text stays a string.
 TEST(LuaMimoTransform, MixedNumberAndTextInputsKeepTheirKinds) {
   constexpr const char* kGate = R"LUAU(

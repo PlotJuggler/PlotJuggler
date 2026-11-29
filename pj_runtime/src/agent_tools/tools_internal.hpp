@@ -24,22 +24,25 @@ namespace PJ::agent_tools::detail {
 
 using nlohmann::json;
 
-// How a multi-input transform would fare BEFORE anything is installed. PJ4 joins the inputs of a multi-input transform
-// on EXACT timestamp equality (pj_datastore run_mimo_incremental), so inputs sharing no timestamps produce a
-// zero-point series: created "successfully", drawn as nothing, with no error. Not a rare corner: two recordings of the
-// same robot are exactly that. This measures the real intersection rather than guessing from sample rates (two 100 Hz
-// series offset by half a sample share nothing, which a rate comparison would call compatible).
+// How a multi-input transform would fare BEFORE anything is installed. Unless its class declares join = "hold", PJ4
+// joins the inputs of a multi-input transform on EXACT timestamp equality (pj_datastore runMimoIncremental), so inputs
+// sharing no timestamps produce a zero-point series: created "successfully", drawn as nothing, with no error. Not a
+// rare corner: two recordings of the same robot are exactly that. This measures the real intersection rather than
+// guessing from sample rates (two 100 Hz series offset by half a sample share nothing, which a rate comparison would
+// call compatible).
 struct JoinForecast {
   bool checked = false;            // false when an input could not be read; draw no conclusion
-  std::size_t shared = 0;          // timestamps common to every input
-  std::size_t smallest = 0;        // rows in the shortest input, the ceiling for `shared`
+  std::size_t shared = 0;          // rows the join yields: timestamps common to every input (see forecastJoin for hold)
+  std::size_t smallest = 0;        // the ceiling for `shared`: rows in the shortest input (first input under hold)
   std::vector<std::string> rates;  // "path (100.0 Hz, 200 samples)" per input, for the message
 };
 
 // Reads every input and counts the timestamps they all share. checked=false
-// when any input fails to resolve or read.
+// when any input fails to resolve or read. With `hold` it counts what a join = "hold" class yields instead: the samples
+// of the first input from the moment every other input has one.
 JoinForecast forecastJoin(
-    const ToolContext& ctx, const PJ::sdk::CatalogSnapshot& catalog, const std::vector<std::string>& inputs);
+    const ToolContext& ctx, const PJ::sdk::CatalogSnapshot& catalog, const std::vector<std::string>& inputs,
+    bool hold = false);
 
 // Canonicalized paths from `args[key]`, a bare string or an array of strings (non-strings are skipped).
 std::vector<std::string> requestedPaths(const json& args, const char* key);

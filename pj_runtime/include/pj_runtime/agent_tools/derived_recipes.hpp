@@ -35,9 +35,10 @@ namespace PJ::agent_tools {
 
 // The per-sample Luau transform chunk (a filter class T); `id` and `name` are escaped for the
 // string literals they land in. `text_output` declares output = "string": the body returns text.
+// `hold_join` declares join = "hold": every other input is read at its newest sample at or before the first input's.
 [[nodiscard]] std::string buildTransformScript(
     const std::string& id, const std::string& name, const std::string& global_code, const std::string& body,
-    std::size_t num_extra, bool text_output = false);
+    std::size_t num_extra, bool text_output = false, bool hold_join = false);
 
 // Cap on how many near misses an error names (the text is fed back to a model and re-sent on
 // every later round trip, so an unbounded list would be paid for repeatedly).

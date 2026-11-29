@@ -51,6 +51,14 @@ TEST(DerivedRecipes, LuauTransformKeepsTheValueAndExtraInputParameters) {
   EXPECT_NE(script.find("id = \"id\""), std::string::npos);
 }
 
+// The class declares the hold join only when told to: a default script stays as it was.
+TEST(DerivedRecipes, LuauTransformDeclaresTheHoldJoinOnRequest) {
+  const std::string hold = buildTransformScript("id", "name", "", "return value + v1", 1, false, true);
+  EXPECT_NE(hold.find("output = \"double\", join = \"hold\" }"), std::string::npos) << hold;
+  const std::string exact = buildTransformScript("id", "name", "", "return value + v1", 1);
+  EXPECT_EQ(exact.find("join ="), std::string::npos) << exact;
+}
+
 TEST(DerivedRecipes, ToRawNsIsEmptyWithoutAPlaybackView) {
   PJ::sdk::PlaybackHostView unbound;
   EXPECT_FALSE(toRawNs(unbound, PJ::sdk::DataSourceHandle{}, 1.0).has_value());

@@ -751,9 +751,11 @@ ToolResult finishReadEnvelope(
 }  // namespace
 
 JoinForecast forecastJoin(
-    const ToolContext& ctx, const PJ::sdk::CatalogSnapshot& catalog, const std::vector<std::string>& inputs) {
+    const ToolContext& ctx, const PJ::sdk::CatalogSnapshot& catalog, const std::vector<std::string>& inputs,
+    bool hold) {
   JoinForecast out;
   std::vector<std::int64_t> common;
+  std::int64_t latest_first = std::numeric_limits<std::int64_t>::min();  // hold: when the last other input starts
   for (std::size_t i = 0; i < inputs.size(); ++i) {
     auto lookup = resolveSeriesPath(catalog, inputs[i]);
     if (!lookup.resolved) {
@@ -775,10 +777,11 @@ JoinForecast forecastJoin(
     rate << inputs[i] << " (" << std::fixed << std::setprecision(1) << rate_hz << " Hz, " << ts.size() << " samples)";
     out.rates.push_back(rate.str());
     out.smallest = (i == 0) ? ts.size() : std::min(out.smallest, ts.size());
-
     std::sort(ts.begin(), ts.end());
     ts.erase(std::unique(ts.begin(), ts.end()), ts.end());
-    if (i == 0) {
+    if (hold && i > 0) {
+      latest_first = std::max(latest_first, ts.front());
+    } else if (i == 0) {
       common = std::move(ts);
     } else {
       std::vector<std::int64_t> next;
@@ -787,6 +790,11 @@ JoinForecast forecastJoin(
     }
   }
   out.checked = true;
+  if (hold) {
+    out.smallest = common.size();
+    out.shared = static_cast<std::size_t>(common.end() - std::lower_bound(common.begin(), common.end(), latest_first));
+    return out;
+  }
   out.shared = common.size();
   return out;
 }

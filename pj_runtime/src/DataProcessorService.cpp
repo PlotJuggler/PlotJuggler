@@ -354,6 +354,17 @@ std::vector<TopicId> DataProcessorService::advanceOnCommit(const std::vector<Top
   derived_->onSourceCommitted(changed_inputs);
   // Best-effort: a processor/script failure must not abort ingest. A failing
   // transform is reported below; we still notify whatever advanced.
+  return runDirtyNodes();
+}
+
+std::vector<TopicId> DataProcessorService::setDatasetLive(DatasetId dataset_id, bool live) {
+  if (!derived_->setDatasetLive(dataset_id, live)) {
+    return {};
+  }
+  return runDirtyNodes();
+}
+
+std::vector<TopicId> DataProcessorService::runDirtyNodes() {
   (void)derived_->scheduleAll();
   reportTransformFailures();
 
@@ -923,6 +934,23 @@ Status DataProcessorService::validateScript(
   // as nil and falsely report "no output". Runtime/empty-output is instead caught by
   // the live preview, which runs the real node with the real inputs.
   return PJ::okStatus();
+}
+
+Expected<bool> DataProcessorService::transformJoinsOnHold(
+    const std::string& script, const std::string& class_id, const std::string& params_json) const {
+  const auto backend = inferTransformBackend(script);
+  if (!backend.has_value()) {
+    return PJ::unexpected(backend.error());
+  }
+  const auto compiled = *backend == "python" ? scripting::FilterCatalogue(scripting::makePythonEngine())
+                                                   .makeMimoFromSource(script, class_id, params_json, 1)
+                        : filter_catalogue_  ? filter_catalogue_->makeMimoFromSource(script, class_id, params_json, 1)
+                                             : scripting::FilterCatalogue(scripting::makeLuauEngine())
+                                                   .makeMimoFromSource(script, class_id, params_json, 1);
+  if (!compiled.has_value()) {
+    return PJ::unexpected(compiled.error());
+  }
+  return (*compiled)->joinPolicy() == JoinPolicy::kHold;
 }
 
 namespace {

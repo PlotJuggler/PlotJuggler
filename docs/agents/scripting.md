@@ -90,7 +90,12 @@ return Lowpass
   `create`.
 - **Several inputs:** `calculate(self, t, v, v1, v2, ...)`, the inputs already joined on equal timestamps (inputs that
   share no timestamp produce nothing, and `add_script_series` refuses them). Fields of one message always share
-  timestamps; fields of different messages usually do not.
+  timestamps; fields of different messages usually do not. For those, declare `join = "hold"` on the class (a Luau
+  table field or a Python class attribute): `calculate` then runs once per sample of the first input, with every
+  other input at its newest sample at or before that time, and not before every other input has had a sample. Only
+  text counts as the setting. On a live stream a row waits until every other input has a sample at or after its
+  time: an input that is quiet (latched, or published only on change) stops the joined series until it publishes
+  again or the stream ends. A loaded file has no wait.
 - **Several outputs:** return M numbers (`return a, b, c`); they map by position to the declared outputs
   (`add_script_series` `outputs`, which become `<name>/<output>`).
 - **Errors are sticky:** a runtime error, a non-number result or an exhausted budget fails the node for good.
@@ -114,8 +119,8 @@ The host wraps `global` and `body` into a filter class, so an agent writes only 
 
 - `global` runs once per instance; its locals persist across samples.
 - `body` runs per sample with `time` (seconds since the node's first sample), `value` (first input) and `v1`, `v2`,
-  ... (further inputs, joined on equal timestamps). It ends in `return`; returning nothing drops the sample; returning
-  M values feeds M `outputs`.
+  ... (further inputs, joined on equal timestamps, or by `join: "hold"` at their newest sample at or before the first
+  input's time). It ends in `return`; returning nothing drops the sample; returning M values feeds M `outputs`.
 - `expression` is shorthand for a `body` of `return <expression>`.
 
 ```text

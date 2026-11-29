@@ -184,6 +184,11 @@ class DataProcessorService {
   /// sample before it is evicted. Never throws. GUI thread.
   [[nodiscard]] std::vector<TopicId> advanceOnCommit(const std::vector<TopicId>& changed_inputs);
 
+  /// Tells the hold-join transforms that a stream writes `dataset_id` (`live`), before the tick's `advanceOnCommit`,
+  /// or that it ended: `IncrementalEngine::setDatasetLive`. At the end the transforms emit the rows they held back,
+  /// and the outputs to re-notify are returned. GUI thread.
+  std::vector<TopicId> setDatasetLive(DatasetId dataset_id, bool live);
+
   /// Reload path: re-resolves inputs by their semantic fields in place, keeping node and output ids, then replays the
   /// affected graph once.
   [[nodiscard]] Expected<std::vector<TopicId>> rebindAndRecomputeForReplacedSources(
@@ -211,8 +216,9 @@ class DataProcessorService {
   /// Creates or replaces (by `"<plugin_id>/<id>"`) a plugin transform. GUI thread. The first resolution refuses
   /// ambiguous names and captures a dataset/source/topic/field binding per input; restores resolve it through
   /// SessionManager's identity policy. Outputs live in the first input's dataset. 1->1 installs a SISO node, anything
-  /// else a MIMO node joining inputs on exact timestamps. A compatible replacement swaps the operator in place and
-  /// rolls back root and dependents if the replay fails; a shape change is rejected before mutating.
+  /// else a MIMO node joining inputs as its class declares (exact timestamps, or `join = "hold"`). A compatible
+  /// replacement swaps the operator in place and rolls back root and dependents if the replay fails; a shape change is
+  /// rejected before mutating.
   ///
   /// `ephemeral`: a preview, never persisted; the caller keeps it out of the catalog and removes it. A persistent
   /// transform reading a preview's output is refused (the preview's removal would cascade into it).
@@ -263,6 +269,11 @@ class DataProcessorService {
   /// Compiles for `language` and runs one synthetic point to catch syntax and trivial runtime errors (a nil or
   /// non-numeric return), installing nothing. GUI thread.
   Status validateScript(std::string_view script, std::string_view language, std::string_view params_json);
+
+  /// True when the class `class_id` of a transform `script` declares `join = "hold"`, so its inputs need not share a
+  /// timestamp. The load error for a script that does not load. GUI thread.
+  [[nodiscard]] Expected<bool> transformJoinsOnHold(
+      const std::string& script, const std::string& class_id, const std::string& params_json) const;
 
   /// Transforms transitively consuming the removed TopicIds; filters are traversed so mixed chains count.
   [[nodiscard]] std::vector<TransformRecipe> transformsDependingOn(const std::vector<TopicId>& removed_topics) const;
@@ -377,6 +388,8 @@ class DataProcessorService {
   [[nodiscard]] bool readsAPreview(const std::vector<TopicId>& inputs) const;
   /// Reports transforms newly failed and forgets recovered or removed ones; called around every scheduling pass.
   void reportTransformFailures();
+  /// Runs the dirty nodes and returns every filter and transform output, for the caller to re-notify.
+  [[nodiscard]] std::vector<TopicId> runDirtyNodes();
   void installCompleteReadBarrier();
   [[nodiscard]] Status removeFilterOnly(NodeId node_id);
   [[nodiscard]] Status removeTransformOnly(std::string_view namespaced_key);

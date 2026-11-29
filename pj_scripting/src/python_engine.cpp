@@ -115,6 +115,16 @@ std::string attrString(const py::object& obj, const char* name, const std::strin
   return py::str(v).cast<std::string>();
 }
 
+// The class's `join` setting: only a str counts, so a class that has a method or a number under that name is read
+// as having none.
+std::string joinAttr(const py::object& cls) {
+  if (!py::hasattr(cls, "join")) {
+    return "exact";
+  }
+  py::object v = cls.attr("join");
+  return py::isinstance<py::str>(v) ? v.cast<std::string>() : "exact";
+}
+
 // One live Python filter: owns the module namespace (keepalive) and the instance
 // object. All py-object touches happen under the GIL.
 class PythonFilterInstance final : public FilterInstance {
@@ -388,6 +398,9 @@ class PythonEngine final : public ScriptEngine {
       fc.description = attrString(cls, "description", "");
       fc.version = attrString(cls, "version", "");
       fc.output_kind = attrString(cls, "output", "double");
+      if (const std::string join = joinAttr(cls); !parseJoinField(join, fc.hold_join)) {
+        return PJ::unexpected("Python filter class 'T': 'join' must be \"exact\" or \"hold\", got '" + join + "'");
+      }
       fc.source = source;
       fc.origin = origin;
       return std::vector<FilterClass>{std::move(fc)};
