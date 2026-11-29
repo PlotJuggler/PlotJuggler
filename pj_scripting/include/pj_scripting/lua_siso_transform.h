@@ -19,8 +19,8 @@ namespace PJ::scripting {
 /// Time: by default the script sees `t` in seconds since the first sample the node processed, not absolute time. The
 /// origin is subtracted on the int64 spine before the double cast: an epoch-magnitude double quantizes to about 256 ns
 /// and every dt-based filter would see noise. Output timestamps are rebuilt on the absolute spine. A class whose
-/// `time` field is "absolute" gets the sample's own timestamp in seconds instead, at that resolution; an explicit
-/// output time it returns is applied as its distance from `t`, on the input's own timestamp.
+/// `time` field is "absolute" gets the sample's own timestamp in seconds instead, at that resolution, and returns an
+/// explicit output time on the same base; one equal to `t` keeps the input's own timestamp.
 ///
 /// `reset()` rebuilds the instance (a fresh VM is the only guaranteed-clean reset) and the time origin is captured
 /// again from the next sample. A script runtime error fails the node for good (`failed()`); it never corrupts a

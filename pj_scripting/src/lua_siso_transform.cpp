@@ -149,24 +149,22 @@ std::optional<proc::Sample> LuaSisoTransform::calculateNextPoint(const proc::Sam
   }
 
   // Rebuild the absolute int64 timestamp. The script's out_time is untrusted: NaN, infinity and an out-of-range or
-  // overflowing value suppress the row instead of producing a corrupt timestamp. An absolute class's out_time is
-  // applied as its distance from `t`, on the input's own timestamp: an unchanged `t` then lands exactly on the input
-  // instead of on the nearest epoch-sized double.
+  // overflowing value suppress the row instead of producing a corrupt timestamp. An absolute class that returns its
+  // `t` unchanged keeps the input's timestamp, which the epoch-sized double it travelled as cannot hold.
   PJ::Timestamp out_ns = in.raw_ts_ns;
-  if (r.out_time.has_value()) {
+  if (r.out_time.has_value() && !(klass_.absolute_time && *r.out_time == t_sec)) {
     const double ot_sec = *r.out_time;
-    const PJ::Timestamp base_ns = klass_.absolute_time ? in.raw_ts_ns : session_start_ns_;
-    const double rel_ns = (klass_.absolute_time ? ot_sec - t_sec : ot_sec) * 1e9;
+    const double rel_ns = ot_sec * 1e9;
     if (!std::isfinite(ot_sec) || rel_ns > 9.0e18 || rel_ns < -9.0e18) {
       return std::nullopt;  // malformed / out-of-int64-range script timestamp → suppress
     }
     const std::int64_t rel = std::llround(rel_ns);
     constexpr std::int64_t kMax = std::numeric_limits<std::int64_t>::max();
     constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min();
-    if ((rel > 0 && base_ns > kMax - rel) || (rel < 0 && base_ns < kMin - rel)) {
-      return std::nullopt;  // the base plus `rel` would overflow int64
+    if ((rel > 0 && session_start_ns_ > kMax - rel) || (rel < 0 && session_start_ns_ < kMin - rel)) {
+      return std::nullopt;  // the origin plus `rel` would overflow int64
     }
-    out_ns = base_ns + rel;
+    out_ns = session_start_ns_ + rel;
   }
   if (out_mode_ == OutputMode::kString) {
     return proc::Sample::scalar(out_ns, PJ::VarValue{std::move(r.text)});

@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <initializer_list>
 #include <string>
 #include <variant>
 #include <vector>
@@ -113,13 +114,26 @@ TEST(LuaTimePrecision, AbsoluteTimeClassSeesTheSampleTimestamp) {
   }
 }
 
-// An explicit output time of an absolute class is on the same base as its `t`, at the resolution of an epoch double.
+// An explicit output time of an absolute class is on the same base as its `t`: a computed one lands on the nanosecond
+// nearest the number returned, an unchanged `t` on the input's own timestamp.
 TEST(LuaTimePrecision, AbsoluteTimeClassReturnsOutputTimeOnTheSameBase) {
   auto engine = makeLuauEngine();
   LuaSisoTransform xf(engine, classOf(engine, timeEcho("time = \"absolute\",", /*shift=*/true)), "{}");
   auto out = xf.calculateNextPoint(Sample::scalar(kEpochNs, PJ::VarValue{0.0}));
   ASSERT_TRUE(out.has_value()) << xf.error();
-  EXPECT_EQ(out->raw_ts_ns, kEpochNs + 1'000'000'000LL);
+  EXPECT_LE(std::llabs(out->raw_ts_ns - (kEpochNs + 1'000'000'000LL)), 256);
+
+  // A time the script computes itself is used as returned: every sample of one second lands on that second.
+  constexpr const char* kWholeSecond = R"LUAU(
+    return { id = "whole_second", name = "Whole second", time = "absolute",
+      create = function(params) return { calculate = function(t, v) return math.floor(t), v end } end }
+  )LUAU";
+  LuaSisoTransform floored(engine, classOf(engine, kWholeSecond), "{}");
+  for (const long long offset_ns : {0LL, 123'457LL, 370'371LL}) {
+    auto snapped = floored.calculateNextPoint(Sample::scalar(kEpochNs + offset_ns, PJ::VarValue{0.0}));
+    ASSERT_TRUE(snapped.has_value()) << floored.error();
+    EXPECT_EQ(snapped->raw_ts_ns, kEpochNs);
+  }
 
   // An unchanged `t` keeps the input's timestamp to the nanosecond, though the double it travelled as cannot hold it.
   constexpr const char* kSameTime = R"LUAU(

@@ -170,7 +170,7 @@ globals are the VM's own and persist for the instance.
   epoch time of a recorded log), and returns an explicit `t_out` on the same base. Every such filter shares one time
   base, so its output can be compared with a timestamp field or used as the X of an XY curve next to one. The price
   is the quantization above: `t` steps by about 256 ns, so compute a `dt` in a relative class. A returned `t_out`
-  is applied as its distance from `t`: returning `t` unchanged keeps the input's timestamp exactly.
+  equal to `t` keeps the input's timestamp exactly; any other value lands on the nanosecond nearest that number.
 - Text inputs: a text column (`kString`) reaches the filter as a Luau string or a Python `str`, so `v == "walking"`
   works. In Luau, text that is not a number fails arithmetic (Luau reads number-like text such as `"1"` as a number),
   and an ordered comparison of text with a number fails too: the runtime error fails the filter instead of reading the
