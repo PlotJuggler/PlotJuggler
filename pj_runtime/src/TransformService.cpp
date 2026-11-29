@@ -301,7 +301,7 @@ void TransformService::ingestFrameTransformsForDataset(PJ::DatasetId dataset_id)
   // Bulk path: every cursor starts at the invalid (begin-of-history) UID, so
   // this ingests the whole history in one pass (file load); ingestNewerThanCursor
   // creates the buffer. datasetTransformsReady tells 3D docks the tree is ready.
-  ingestNewerThanCursor(dataset_id);
+  ingestNewerThanCursor(dataset_id, /*skip_parser_backed=*/false);
   emit datasetTransformsReady(dataset_id);
 }
 
@@ -313,10 +313,9 @@ void TransformService::publishTransforms(PJ::DatasetId dataset_id) {
 
 bool TransformService::ingestNewTransforms(PJ::DatasetId dataset_id) {
   Q_ASSERT(QThread::currentThread() == thread());
-  if (tap_active_) {
-    return false;
-  }
-  return ingestNewerThanCursor(dataset_id);
+  // With the tap active, parser-backed topics reach the buffer through it. A topic with no parser binding (objects a
+  // toolbox pushed straight into the store) never passes the tap, so it is still drained by cursor.
+  return ingestNewerThanCursor(dataset_id, /*skip_parser_backed=*/tap_active_);
 }
 
 std::shared_ptr<const pj::tf::TransformSnapshot> TransformService::snapshot(PJ::DatasetId dataset_id) {
@@ -349,7 +348,7 @@ void TransformService::ingestTappedObject(
   warnDroppedEdges("ingest tap", dataset_id, stats);
 }
 
-bool TransformService::ingestNewerThanCursor(PJ::DatasetId dataset_id) {
+bool TransformService::ingestNewerThanCursor(PJ::DatasetId dataset_id, bool skip_parser_backed) {
   Q_ASSERT(QThread::currentThread() == thread());
   PJ::ObjectStore& object_store = session_.objectStore();
   auto tf_buffer = transformBuffer(dataset_id);
@@ -365,6 +364,9 @@ bool TransformService::ingestNewerThanCursor(PJ::DatasetId dataset_id) {
       continue;  // nothing to classify/ingest yet; retry on a later tick
     }
     const auto parser_binding = session_.parserBindingForObjectTopic(topic_id);
+    if (skip_parser_backed && parser_binding) {
+      continue;  // delivered by the ingest tap
+    }
 
     auto cursor_it = tf_cursors_.find(key);
     if (cursor_it == tf_cursors_.end()) {

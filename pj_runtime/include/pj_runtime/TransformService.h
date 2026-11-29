@@ -96,8 +96,9 @@ class TransformService : public QObject {
   /// An inactive-tap service rebuilds from the restored ObjectStore history.
   void abortReplacingLoad(PJ::DatasetId dataset_id);
 
-  // Incremental, UID-keyed ObjectStore ingest for a service with no active tap; with the tap active it returns false
-  // immediately (the pushing worker already updated the buffer). GUI-thread only.
+  // Incremental, UID-keyed ObjectStore ingest. With the tap active the pushing worker already updated the buffer for
+  // every parser-backed topic, so only topics without a parser binding (objects written straight into the store, e.g. by
+  // a toolbox) are drained. GUI-thread only.
   //
   // The bool reports whether THIS call applied any transforms, NOT a reliable "something changed" signal for repaint
   // gating: the per-topic cursor is shared across sibling docks, so a sibling tick may have advanced it already and
@@ -122,8 +123,9 @@ class TransformService : public QObject {
 
  private:
   // For every TF topic, drain entries since the per-topic UID cursor and ingest
-  // them. GUI-thread only. Returns true if any transform was applied.
-  bool ingestNewerThanCursor(PJ::DatasetId dataset_id);
+  // them. `skip_parser_backed` leaves the topics the ingest tap already delivers. GUI-thread only. Returns true if any
+  // transform was applied.
+  bool ingestNewerThanCursor(PJ::DatasetId dataset_id, bool skip_parser_backed);
 
   // Worker-thread callback registered by activateIngestTap. Parser bindings are
   // resolved per call, and no payload bytes survive its return.
