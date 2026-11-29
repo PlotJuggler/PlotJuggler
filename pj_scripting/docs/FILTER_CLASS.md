@@ -41,7 +41,7 @@ A class table:
 | `description` | no | catalogue / tooltip |
 | `version` | no | semver string |
 | `output` | no (⇒ `"double"`) | `"double"` \| `"int64"` \| `"same"` (`"mirror"` is an alias) \| `"string"`: the stored column kind; `"same"` keeps the input column's kind (a text input gives `"double"`); `"string"` stores text ("Text outputs") |
-| `time` | no (⇒ `"relative"`) | `"relative"` \| `"absolute"`: what `t` counts from ("Time / value contract"); any other value is a class error |
+| `time` | no (⇒ `"relative"`) | `"relative"` \| `"absolute"`: what `t` counts from ("Time / value contract"); any other text is a class error, and a `time` that is not text is not this setting |
 | `parameters` | no (⇒ none) | the schema array below |
 | `create` | yes | `function(params) -> instance` factory |
 
@@ -153,10 +153,11 @@ globals are the VM's own and persist for the instance.
 
 ## Time / value contract
 
-- `t` = **seconds since the first sample the filter processes** (a double), and
+- `t` = **seconds since the first sample the filter processes** (a double), unless the class declares
+  `time = "absolute"` (below), and
   `v` = the sample value: a number (an integer input widens to a double), or a string for a text input. The origin
   is captured again after a reset.
-  Do not assume `t` is wall-clock or epoch time, or that two filters on the same
+  Without that field, do not assume `t` is wall-clock or epoch time, or that two filters on the same
   series started at the same instant.
 - The host rebases time on the **int64 nanosecond spine** (`raw_ns − first_sample_ns`)
   **before** the double cast, and reconstructs the absolute spine on output. This
@@ -168,8 +169,8 @@ globals are the VM's own and persist for the instance.
 - **Absolute time** is opt-in: a class with `time = "absolute"` gets `t` as the sample's own timestamp in seconds (the
   epoch time of a recorded log), and returns an explicit `t_out` on the same base. Every such filter shares one time
   base, so its output can be compared with a timestamp field or used as the X of an XY curve next to one. The price
-  is the quantization above: `t` steps by about 256 ns, so compute a `dt` in a relative class, and a returned `t_out`
-  lands within that step.
+  is the quantization above: `t` steps by about 256 ns, so compute a `dt` in a relative class. A returned `t_out`
+  is applied as its distance from `t`: returning `t` unchanged keeps the input's timestamp exactly.
 - Text inputs: a text column (`kString`) reaches the filter as a Luau string or a Python `str`, so `v == "walking"`
   works. In Luau, text that is not a number fails arithmetic (Luau reads number-like text such as `"1"` as a number),
   and an ordered comparison of text with a number fails too: the runtime error fails the filter instead of reading the

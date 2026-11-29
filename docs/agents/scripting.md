@@ -97,11 +97,12 @@ return Lowpass
 - **Errors are sticky:** a runtime error, a non-number result or an exhausted budget fails the node for good.
 - **No `os`, `coroutine`, `debug`, `setfenv`, `getfenv`;** the standard library is read-only. A text input arrives
   as a string (`if v == "walking" then ...`); arithmetic on it fails the node ("Text inputs" below).
-- **`t` is relative:** seconds since the first sample this node processed, not epoch time. Two filters on the same
-  series may start at different instants.
+- **`t` is relative by default:** seconds since the first sample this node processed, not epoch time. Two filters on
+  the same series may start at different instants.
 - **`time = "absolute"`** on the class makes `t` the sample's own timestamp in seconds (epoch time for a recorded
   log), the same base for every filter: use it to plot against a timestamp field, such as the X of an XY curve. It
-  steps by about 256 ns, so keep `dt` arithmetic in a relative filter. A returned `t_out` is on the same base as `t`.
+  steps by about 256 ns, so keep `dt` arithmetic in a relative filter. A returned `t_out` is on the same base as `t`;
+  returning `t` itself keeps the input's timestamp exactly.
 
 A plain table with `calculate`/`reset` function fields and no metatable also works; its functions are called without
 `self`. `add_script_series` accepts that shorter form:

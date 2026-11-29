@@ -119,7 +119,18 @@ TEST(LuaTimePrecision, AbsoluteTimeClassReturnsOutputTimeOnTheSameBase) {
   LuaSisoTransform xf(engine, classOf(engine, timeEcho("time = \"absolute\",", /*shift=*/true)), "{}");
   auto out = xf.calculateNextPoint(Sample::scalar(kEpochNs, PJ::VarValue{0.0}));
   ASSERT_TRUE(out.has_value()) << xf.error();
-  EXPECT_LE(std::llabs(out->raw_ts_ns - (kEpochNs + 1'000'000'000LL)), 256);
+  EXPECT_EQ(out->raw_ts_ns, kEpochNs + 1'000'000'000LL);
+
+  // An unchanged `t` keeps the input's timestamp to the nanosecond, though the double it travelled as cannot hold it.
+  constexpr const char* kSameTime = R"LUAU(
+    return { id = "same_time", name = "Same time", time = "absolute",
+      create = function(params) return { calculate = function(t, v) return t, v end } end }
+  )LUAU";
+  LuaSisoTransform same(engine, classOf(engine, kSameTime), "{}");
+  constexpr long long kOddNs = kEpochNs + 123;
+  auto kept = same.calculateNextPoint(Sample::scalar(kOddNs, PJ::VarValue{0.0}));
+  ASSERT_TRUE(kept.has_value()) << same.error();
+  EXPECT_EQ(kept->raw_ts_ns, kOddNs);
 }
 
 TEST(LuaTimePrecision, AbsoluteTimeReachesAMultiInputClass) {
@@ -145,4 +156,13 @@ TEST(LuaTimePrecision, UnknownTimeFieldIsRefused) {
   ASSERT_FALSE(classes.has_value());
   EXPECT_NE(classes.error().find("`time` must be \"relative\" or \"absolute\""), std::string::npos) << classes.error();
   EXPECT_NE(classes.error().find("epoch"), std::string::npos) << classes.error();
+}
+
+// Only text is the setting: a class that keeps something else under `time` loads as it always did.
+TEST(LuaTimePrecision, TimeFieldThatIsNotTextIsNotTheSetting) {
+  auto engine = makeLuauEngine();
+  auto classes = engine->inspectModule(timeEcho("time = 0,"), "test");
+  ASSERT_TRUE(classes.has_value()) << classes.error();
+  ASSERT_EQ(classes->size(), 1u);
+  EXPECT_FALSE(classes->front().absolute_time);
 }

@@ -43,7 +43,7 @@ recomputes from the start.
 - **Time.** The script sees `t` in seconds since the first sample the node processed. The node subtracts that origin
   on the absolute int64 spine before the double cast (an epoch-magnitude double quantizes to about 256 ns, which
   wrecks every dt-based filter) and rebuilds output timestamps on the absolute spine. The origin is captured again
-  after `reset()`. A class that declares `time = "absolute"` (`FilterClass::absolute_time`) opts out: its origin is 0,
+  after `reset()`. A class that declares `time = "absolute"` opts out: its origin is 0,
   so `t` is the sample's own timestamp in seconds at that coarser resolution, the same for every node.
 - **Failure is sticky.** A script runtime error fails the node (`failed()`) and suppresses its output; it never
   corrupts a stateful accumulator. `reset()` rebuilds the instance (a fresh VM is the only guaranteed-clean reset).

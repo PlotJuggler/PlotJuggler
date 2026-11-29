@@ -598,4 +598,9 @@ class T:
   auto refused = engine->inspectModule(misspelt, "test");
   ASSERT_FALSE(refused.has_value());
   EXPECT_NE(refused.error().find("'time' must be"), std::string::npos) << refused.error();
+
+  // Only a str is the setting: a class that keeps something else under `time` loads as it always did.
+  std::string number = source;
+  number.replace(number.find("\"absolute\""), 10, "0.0");
+  EXPECT_FALSE(pythonClass(engine, number.c_str()).absolute_time);
 }

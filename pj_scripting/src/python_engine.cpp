@@ -115,6 +115,16 @@ std::string attrString(const py::object& obj, const char* name, const std::strin
   return py::str(v).cast<std::string>();
 }
 
+// The class's `time` setting: only a str counts, so a class that has a method or a number under that name is read
+// as having none.
+std::string timeAttr(const py::object& cls) {
+  if (!py::hasattr(cls, "time")) {
+    return "relative";
+  }
+  py::object v = cls.attr("time");
+  return py::isinstance<py::str>(v) ? v.cast<std::string>() : "relative";
+}
+
 // One live Python filter: owns the module namespace (keepalive) and the instance
 // object. All py-object touches happen under the GIL.
 class PythonFilterInstance final : public FilterInstance {
@@ -388,7 +398,7 @@ class PythonEngine final : public ScriptEngine {
       fc.description = attrString(cls, "description", "");
       fc.version = attrString(cls, "version", "");
       fc.output_kind = attrString(cls, "output", "double");
-      if (const std::string time = attrString(cls, "time", "relative"); !parseTimeField(time, fc.absolute_time)) {
+      if (const std::string time = timeAttr(cls); !parseTimeField(time, fc.absolute_time)) {
         return PJ::unexpected(
             "Python filter class 'T': 'time' must be \"relative\" or \"absolute\", got '" + time + "'");
       }
