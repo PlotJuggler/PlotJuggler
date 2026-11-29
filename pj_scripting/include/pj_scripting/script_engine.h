@@ -38,7 +38,8 @@ class FilterInstance {
   virtual ~FilterInstance() = default;
 
   /// Per-sample step. `t` is seconds since the first sample this instance's node processed (the host subtracts that
-  /// origin on the int64 spine before the double cast), `v` the sample value. Throws nothing: a script error, such as
+  /// origin on the int64 spine before the double cast), or the sample's own timestamp in seconds for a class whose
+  /// `time` is "absolute"; `v` the sample value. Throws nothing: a script error, such as
   /// arithmetic on text, is reported through `failed()` / `error()`.
   [[nodiscard]] virtual Result calculate(double t, const InputValue& v) = 0;
 

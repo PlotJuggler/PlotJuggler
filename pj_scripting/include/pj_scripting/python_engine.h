@@ -20,6 +20,7 @@ namespace PJ::scripting {
 ///         id = "my_filter"
 ///         name = "My Filter"
 ///         output = "double"            # "double" | "int64" | "same" | "string"
+///         time = "relative"            # "relative" | "absolute": what calculate()'s `time` counts from
 ///         @staticmethod
 ///         def create(params):          # params: dict from params_json
 ///             return T()

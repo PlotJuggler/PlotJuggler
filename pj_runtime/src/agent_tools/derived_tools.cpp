@@ -592,6 +592,11 @@ ToolResult createDerivedSeries(const json& args, ToolContext& ctx) {
     return ToolResult::failure("'output_type' must be \"number\" (default) or \"string\", got '" + output_type + "'");
   }
   const bool text_output = output_type == "string";
+  const std::string time_base = args.value("time", std::string("relative"));
+  if (time_base != "relative" && time_base != "absolute") {
+    return ToolResult::failure("'time' must be \"relative\" (default) or \"absolute\", got '" + time_base + "'");
+  }
+  const bool absolute_time = time_base == "absolute";
   const std::string name = args["name"].get<std::string>();
   // One node can produce SEVERAL series: the host accepts a span of outputs and our wrapper forwards every value the
   // body returns (MULTRET), so roll/pitch/yaw out of one quaternion is one node rather than three recomputing the same
@@ -680,11 +685,11 @@ ToolResult createDerivedSeries(const json& args, ToolContext& ctx) {
   // "__validate__" (DataProcessorService::validateScript), so the validation
   // script MUST use that id — while the install script keeps the real name.
   const std::string validate_script =
-      buildTransformScript("__validate__", "__validate__", global, body, num_extra, text_output);
+      buildTransformScript("__validate__", "__validate__", global, body, num_extra, text_output, absolute_time);
   if (auto v = ctx.dp.validateScript("transform", kScriptLanguage, validate_script); !v) {
     return ToolResult::failure("invalid expression: " + v.error());
   }
-  const std::string script = buildTransformScript(name, name, global, body, num_extra, text_output);
+  const std::string script = buildTransformScript(name, name, global, body, num_extra, text_output, absolute_time);
 
   std::vector<std::string_view> in_views(inputs.begin(), inputs.end());
   std::vector<std::string_view> out_views(outputs.begin(), outputs.end());

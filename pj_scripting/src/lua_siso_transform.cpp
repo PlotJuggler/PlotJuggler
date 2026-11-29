@@ -132,9 +132,10 @@ std::optional<proc::Sample> LuaSisoTransform::calculateNextPoint(const proc::Sam
     return std::nullopt;
   }
 
-  // The time origin is the first sample; subtract it on the int64 spine before the double cast (see the header).
+  // The time origin is the first sample, or 0 for a class that asked for absolute time; subtract it on the int64 spine
+  // before the double cast (see the header).
   if (!has_session_start_) {
-    session_start_ns_ = in.raw_ts_ns;
+    session_start_ns_ = klass_.absolute_time ? 0 : in.raw_ts_ns;
     has_session_start_ = true;
   }
   const double t_sec = static_cast<double>(in.raw_ts_ns - session_start_ns_) * 1e-9;

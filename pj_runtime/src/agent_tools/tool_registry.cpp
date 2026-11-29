@@ -195,7 +195,11 @@ ToolRegistry::ToolRegistry() {
           {"expression", {{"type", "string"}, {"description", "stateless Luau expression over value/v1../time"}}},
           {"body", {{"type", "string"}, {"description", "Luau statements ending in return (overrides expression)"}}},
           {"global", {{"type", "string"}, {"description", "Luau run once; its locals persist across samples"}}},
-          {"output_type", {{"type", "string"}, {"description", "'string': text labels (State Transitions)"}}}}},
+          {"output_type", {{"type", "string"}, {"description", "'string': text labels (State Transitions)"}}},
+          {"time",
+           {{"type", "string"},
+            {"description",
+             "'absolute': 'time' is the sample's own timestamp in seconds, not seconds since the first sample"}}}}},
         {"required", json::array({"name", "inputs"})}},
        &createDerivedSeries});
 

@@ -79,7 +79,8 @@ return Lowpass
 ```
 
 - **Class fields:** `id` (required), `name`, `description`, `version`, `output` (`"double"` default, `"int64"`, or
-  `"same"` to keep the input's column kind, double for text), `parameters`, `create` (required).
+  `"same"` to keep the input's column kind, double for text), `time` (`"relative"` default, or `"absolute"`),
+  `parameters`, `create` (required).
 - **Parameters:** an array of `{name, type, default, label, tooltip, min, max, step, decimals, unit, values,
   visible_when}`. Types: `number`, `integer`, `boolean`, `enum` (`values = { {value=, label=}, ... }`), `string`,
   `text`. The Transform Editor and the Apply Filter... panel generate a form from it. `visible_when = { param = "x",
@@ -98,6 +99,9 @@ return Lowpass
   as a string (`if v == "walking" then ...`); arithmetic on it fails the node ("Text inputs" below).
 - **`t` is relative:** seconds since the first sample this node processed, not epoch time. Two filters on the same
   series may start at different instants.
+- **`time = "absolute"`** on the class makes `t` the sample's own timestamp in seconds (epoch time for a recorded
+  log), the same base for every filter: use it to plot against a timestamp field, such as the X of an XY curve. It
+  steps by about 256 ns, so keep `dt` arithmetic in a relative filter. A returned `t_out` is on the same base as `t`.
 
 A plain table with `calculate`/`reset` function fields and no metatable also works; its functions are called without
 `self`. `add_script_series` accepts that shorter form:
@@ -116,6 +120,7 @@ The host wraps `global` and `body` into a filter class, so an agent writes only 
 - `body` runs per sample with `time` (seconds since the node's first sample), `value` (first input) and `v1`, `v2`,
   ... (further inputs, joined on equal timestamps). It ends in `return`; returning nothing drops the sample; returning
   M values feeds M `outputs`.
+- `time: "absolute"` makes `time` the sample's own timestamp in seconds (the class's `time = "absolute"`).
 - `expression` is shorthand for a `body` of `return <expression>`.
 
 ```text
@@ -174,7 +179,7 @@ class T:
 ```
 
 - Same time, return, join and sticky-error rules as Luau. Optional `name`, `description`, `version`, `output`,
-  `reset`.
+  `time`, `reset`.
 - No parameter schema: a Python filter gets no generated form; `create` reads the dict.
 - Imports: `math`, `cmath`, `statistics` only. No `open`, `os`, `subprocess`.
 - Each `calculate` runs on the GUI thread under a wall-clock watchdog: keep it cheap.

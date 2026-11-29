@@ -34,10 +34,11 @@ namespace PJ::agent_tools {
 [[nodiscard]] std::string buildOnDemandChunk(const std::string& body);
 
 // The per-sample Luau transform chunk (a filter class T); `id` and `name` are escaped for the
-// string literals they land in. `text_output` declares output = "string": the body returns text.
+// string literals they land in. `text_output` declares output = "string": the body returns text. `absolute_time`
+// declares time = "absolute": the body's `time` is the sample's own timestamp in seconds.
 [[nodiscard]] std::string buildTransformScript(
     const std::string& id, const std::string& name, const std::string& global_code, const std::string& body,
-    std::size_t num_extra, bool text_output = false);
+    std::size_t num_extra, bool text_output = false, bool absolute_time = false);
 
 // Cap on how many near misses an error names (the text is fed back to a model and re-sent on
 // every later round trip, so an unbounded list would be paid for repeatedly).

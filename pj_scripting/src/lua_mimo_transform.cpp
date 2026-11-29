@@ -146,9 +146,10 @@ bool LuaMimoTransform::calculate(
     return false;
   }
 
-  // The time origin is the first sample; subtract it on the int64 spine before the double cast (see the header).
+  // The time origin is the first sample, or 0 for a class that asked for absolute time; subtract it on the int64 spine
+  // before the double cast (see the header).
   if (!has_session_start_) {
-    session_start_ns_ = time;
+    session_start_ns_ = klass_.absolute_time ? 0 : time;
     has_session_start_ = true;
   }
   const double t_sec = static_cast<double>(time - session_start_ns_) * 1e-9;

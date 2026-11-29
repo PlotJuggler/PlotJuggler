@@ -570,3 +570,32 @@ class T:
   EXPECT_TRUE(xf.failed());
   EXPECT_NE(xf.error().find("str"), std::string::npos) << xf.error();
 }
+
+// A class attribute `time = "absolute"` hands calculate() the sample's own timestamp in seconds; any other text but
+// "relative" is refused.
+TEST(PythonEngine, AbsoluteTimeClassSeesTheSampleTimestamp) {
+  const std::string source = R"PY(# pj-script: python
+class T:
+    id = "stamp"
+    time = "absolute"
+    @staticmethod
+    def create(params):
+        return T()
+    def calculate(self, time, value, *args):
+        return time
+)PY";
+  constexpr long long kEpochNs = 1'780'000'000'000'000'000LL;
+  auto engine = makePythonEngine();
+  const PJ::scripting::FilterClass klass = pythonClass(engine, source.c_str());
+  EXPECT_TRUE(klass.absolute_time);
+  LuaSisoTransform xf(engine, klass, "{}");
+  auto out = xf.calculateNextPoint(PJ::proc::Sample::scalar(kEpochNs, PJ::VarValue{0.0}));
+  ASSERT_TRUE(out.has_value()) << xf.error();
+  EXPECT_NEAR(std::get<double>(out->value()), static_cast<double>(kEpochNs) * 1e-9, 1e-6);
+
+  std::string misspelt = source;
+  misspelt.replace(misspelt.find("absolute"), 8, "epoch");
+  auto refused = engine->inspectModule(misspelt, "test");
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_NE(refused.error().find("'time' must be"), std::string::npos) << refused.error();
+}

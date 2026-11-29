@@ -65,8 +65,10 @@ instead of working around it.
   so inputs that share none (different messages at different rates) are refused; fields of one message always share
   timestamps. `output_type: "string"` makes a text series (each sample returns a label such as "walking", nil skips
   it): shown as coloured states in a State Transitions panel, not plotted, and refused by
-  `read_series`/`export_series`. Never feed a text series into a formula: it reads as 0.
-- `add_script_series`: the same in Luau **or Python**; a class with `output = "string"` returns text.
+  `read_series`/`export_series`. Never feed a text series into a formula: it reads as 0. `time: "absolute"` makes the
+  formula's `time` the sample's own timestamp in seconds instead of seconds since the series' first sample.
+- `add_script_series`: the same in Luau **or Python**; a class with `output = "string"` returns text, one with
+  `time = "absolute"` gets absolute time.
 - `add_filter`: one of the built-in filters (derivative, integral, moving average, ...).
 - `create_markers`: threshold or rule markers on the timeline.
 - `create_derived_object`: live object (recomputes with the playhead), or `pin_at_s` to freeze one instant as a

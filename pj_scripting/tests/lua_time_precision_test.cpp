@@ -2,13 +2,18 @@
 // SPDX-License-Identifier: MPL-2.0
 //
 // The host-side int64 time rebasing of LuaSisoTransform, against the failure it avoids: an absolute-epoch timestamp
-// cast straight to double quantizes to ~256 ns and collapses a sub-microsecond dt.
+// cast straight to double quantizes to ~256 ns and collapses a sub-microsecond dt. And the opt-out: a class whose
+// `time` is "absolute" gets the sample's own timestamp.
 
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdlib>
+#include <string>
 #include <variant>
+#include <vector>
 
+#include "pj_scripting/lua_mimo_transform.h"
 #include "pj_scripting/lua_siso_transform.h"
 #include "pj_scripting/script_engine.h"
 
@@ -35,6 +40,19 @@ return {
 // A representative absolute-epoch instant (~2026), chosen as an exact multiple of
 // 256 so the quantization is unambiguous.
 constexpr long long kEpochNs = 1'780'000'000'000'000'000LL;
+
+// Returns its `t`, or `(t + 1, t)` when `shift` is set; `time_field` is the class's `time` entry ("" for none).
+std::string timeEcho(const std::string& time_field, bool shift = false) {
+  return "return { id = \"echo\", name = \"Echo\", " + time_field +
+         "\n  create = function(params)\n    return { calculate = function(t, v) " +
+         (shift ? "return t + 1.0, t" : "return t") + " end }\n  end,\n}\n";
+}
+
+FilterClass classOf(const std::shared_ptr<ScriptEngine>& engine, const std::string& source) {
+  auto classes = engine->inspectModule(source, "test");
+  EXPECT_TRUE(classes.has_value()) << (classes.has_value() ? "" : classes.error());
+  return classes.has_value() ? classes->front() : FilterClass{};
+}
 }  // namespace
 
 TEST(LuaTimePrecision, RebasedDerivativeIsExactAtNanosecondScale) {
@@ -58,4 +76,73 @@ TEST(LuaTimePrecision, NaiveAbsoluteEpochInDoubleCollapses100nsDt) {
   const double dt_naive_s = (t1 - t0) * 1e-9;
   // 100 ns < the ~256 ns ULP at this magnitude, so the delta vanishes entirely.
   EXPECT_DOUBLE_EQ(dt_naive_s, 0.0);
+}
+
+// `time = "absolute"`: `t` is the sample's own timestamp in seconds, so nodes that start at different samples share
+// one time base; without the field (or with "relative") each node counts from its own first sample.
+TEST(LuaTimePrecision, AbsoluteTimeClassSeesTheSampleTimestamp) {
+  auto engine = makeLuauEngine();
+  const FilterClass absolute = classOf(engine, timeEcho("time = \"absolute\","));
+  EXPECT_TRUE(absolute.absolute_time);
+  constexpr long long kLater = kEpochNs + 3'000'000;  // 3 ms after the first node's first sample
+  constexpr double kEpochSec = static_cast<double>(kEpochNs) * 1e-9;
+
+  LuaSisoTransform first(engine, absolute, "{}");
+  LuaSisoTransform second(engine, absolute, "{}");
+  auto a = first.calculateNextPoint(Sample::scalar(kEpochNs, PJ::VarValue{0.0}));
+  auto b = second.calculateNextPoint(Sample::scalar(kLater, PJ::VarValue{0.0}));
+  ASSERT_TRUE(a.has_value()) << first.error();
+  ASSERT_TRUE(b.has_value()) << second.error();
+  EXPECT_NEAR(std::get<double>(a->value()), kEpochSec, 1e-6);
+  EXPECT_NEAR(std::get<double>(b->value()), kEpochSec + 0.003, 1e-6);
+  EXPECT_EQ(b->raw_ts_ns, kLater);
+
+  // A recompute rebuilds the instance: an absolute class has no origin to capture again.
+  first.reset();
+  auto again = first.calculateNextPoint(Sample::scalar(kLater, PJ::VarValue{0.0}));
+  ASSERT_TRUE(again.has_value()) << first.error();
+  EXPECT_NEAR(std::get<double>(again->value()), kEpochSec + 0.003, 1e-6);
+
+  for (const char* field : {"", "time = \"relative\","}) {
+    const FilterClass relative = classOf(engine, timeEcho(field));
+    EXPECT_FALSE(relative.absolute_time) << field;
+    LuaSisoTransform node(engine, relative, "{}");
+    auto zero = node.calculateNextPoint(Sample::scalar(kLater, PJ::VarValue{0.0}));
+    ASSERT_TRUE(zero.has_value()) << node.error();
+    EXPECT_DOUBLE_EQ(std::get<double>(zero->value()), 0.0) << field;
+  }
+}
+
+// An explicit output time of an absolute class is on the same base as its `t`, at the resolution of an epoch double.
+TEST(LuaTimePrecision, AbsoluteTimeClassReturnsOutputTimeOnTheSameBase) {
+  auto engine = makeLuauEngine();
+  LuaSisoTransform xf(engine, classOf(engine, timeEcho("time = \"absolute\",", /*shift=*/true)), "{}");
+  auto out = xf.calculateNextPoint(Sample::scalar(kEpochNs, PJ::VarValue{0.0}));
+  ASSERT_TRUE(out.has_value()) << xf.error();
+  EXPECT_LE(std::llabs(out->raw_ts_ns - (kEpochNs + 1'000'000'000LL)), 256);
+}
+
+TEST(LuaTimePrecision, AbsoluteTimeReachesAMultiInputClass) {
+  constexpr const char* kStamp = R"LUAU(
+    return { id = "stamp", name = "Stamp", time = "absolute",
+      create = function(params) return { calculate = function(t, a, b) return t, a + b end } end }
+  )LUAU";
+  auto engine = makeLuauEngine();
+  LuaMimoTransform xf(engine, classOf(engine, kStamp), "{}", 2);
+  std::vector<PJ::VarValue> output(2);
+  PJ::Timestamp out_time = 0;
+  const std::vector<PJ::VarValue> inputs{PJ::VarValue{1.0}, PJ::VarValue{2.0}};
+  ASSERT_TRUE(xf.calculate(kEpochNs, PJ::Span<const PJ::VarValue>(inputs), out_time, output)) << xf.error();
+  EXPECT_NEAR(std::get<double>(output[0]), static_cast<double>(kEpochNs) * 1e-9, 1e-6);
+  EXPECT_DOUBLE_EQ(std::get<double>(output[1]), 3.0);
+  EXPECT_EQ(out_time, kEpochNs);
+}
+
+// A misspelt `time` is a class error, not a silent relative time.
+TEST(LuaTimePrecision, UnknownTimeFieldIsRefused) {
+  auto engine = makeLuauEngine();
+  auto classes = engine->inspectModule(timeEcho("time = \"epoch\","), "test");
+  ASSERT_FALSE(classes.has_value());
+  EXPECT_NE(classes.error().find("`time` must be \"relative\" or \"absolute\""), std::string::npos) << classes.error();
+  EXPECT_NE(classes.error().find("epoch"), std::string::npos) << classes.error();
 }

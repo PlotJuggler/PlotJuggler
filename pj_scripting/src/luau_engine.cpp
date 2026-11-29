@@ -271,6 +271,9 @@ std::string readClassMetadata(lua_State* L, FilterClass& fc) {
   fc.description = stringField(L, idx, "description");
   fc.version = stringField(L, idx, "version");
   fc.output_kind = stringField(L, idx, "output", "double");
+  if (const std::string time = stringField(L, idx, "time", "relative"); !parseTimeField(time, fc.absolute_time)) {
+    return "filter class '" + fc.id + "': `time` must be \"relative\" or \"absolute\", got '" + time + "'";
+  }
   return readParameters(L, idx, fc.parameters);
 }
 

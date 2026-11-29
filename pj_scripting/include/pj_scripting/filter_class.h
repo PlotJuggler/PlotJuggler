@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace PJ::scripting {
@@ -53,6 +54,9 @@ struct FilterClass {
   std::string description;
   std::string version;
   std::string output_kind = "double";  ///< "double" | "int64" | "same" | "string"
+  /// The class's `time` field is "absolute": `calculate` gets the sample's own timestamp in seconds, not the seconds
+  /// since the node's first sample.
+  bool absolute_time = false;
   std::vector<ParamSpec> parameters;
   std::string source;  ///< full module text the class was parsed from
   std::string origin;  ///< provenance label (e.g. "bundled")
@@ -62,5 +66,12 @@ struct FilterClass {
     return output_kind == "string";
   }
 };
+
+/// Reads a class's `time` field into `absolute`: "relative" (the default) or "absolute". False for any other text, so
+/// a misspelt value is an error instead of a silent relative time.
+[[nodiscard]] inline bool parseTimeField(std::string_view text, bool& absolute) {
+  absolute = text == "absolute";
+  return absolute || text == "relative";
+}
 
 }  // namespace PJ::scripting

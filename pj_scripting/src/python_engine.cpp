@@ -388,6 +388,10 @@ class PythonEngine final : public ScriptEngine {
       fc.description = attrString(cls, "description", "");
       fc.version = attrString(cls, "version", "");
       fc.output_kind = attrString(cls, "output", "double");
+      if (const std::string time = attrString(cls, "time", "relative"); !parseTimeField(time, fc.absolute_time)) {
+        return PJ::unexpected(
+            "Python filter class 'T': 'time' must be \"relative\" or \"absolute\", got '" + time + "'");
+      }
       fc.source = source;
       fc.origin = origin;
       return std::vector<FilterClass>{std::move(fc)};

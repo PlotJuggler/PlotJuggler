@@ -24,7 +24,8 @@ runtimes, and it never touches Qt. How it works: [docs/ARCHITECTURE.md](./docs/A
   `prestartPythonHelper()` at startup.
 - CPython stays linked shared (`cpython/*:shared=True`); static breaks every stdlib C-extension import.
 - The script's `t` is seconds since the filter node's first sample, rebased on the int64 spine before the double cast;
-  an absolute epoch in a double quantizes to ~256 ns and breaks every dt-based filter.
+  an absolute epoch in a double quantizes to ~256 ns and breaks every dt-based filter. Only a class that declares
+  `time = "absolute"` gets the epoch value.
 - A native operation reserves its budget before allocating, polls the run's cancel check and keeps the input's stamp.
 - Luau needs `LC_NUMERIC` "C": any executable that runs scripts beside a Qt application resets it (`pj_app`'s `main()`
   does), or every literal like `0.5` fails to compile.

@@ -51,6 +51,14 @@ TEST(DerivedRecipes, LuauTransformKeepsTheValueAndExtraInputParameters) {
   EXPECT_NE(script.find("id = \"id\""), std::string::npos);
 }
 
+// The class asks for absolute time only when told to: a default script stays as it was.
+TEST(DerivedRecipes, LuauTransformDeclaresAbsoluteTimeOnRequest) {
+  const std::string absolute = buildTransformScript("id", "name", "", "return time", 0, false, true);
+  EXPECT_NE(absolute.find("output = \"double\", time = \"absolute\" }"), std::string::npos) << absolute;
+  const std::string relative = buildTransformScript("id", "name", "", "return time", 0);
+  EXPECT_EQ(relative.find("time ="), std::string::npos) << relative;
+}
+
 TEST(DerivedRecipes, ToRawNsIsEmptyWithoutAPlaybackView) {
   PJ::sdk::PlaybackHostView unbound;
   EXPECT_FALSE(toRawNs(unbound, PJ::sdk::DataSourceHandle{}, 1.0).has_value());

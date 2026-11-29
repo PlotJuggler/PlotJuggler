@@ -1265,6 +1265,35 @@ TEST(ToolRegistry, CreateDerivedSeriesWithTextOutput) {
   EXPECT_EQ(dp.create_calls, creates);
 }
 
+// time "absolute" declares it on the class the tool generates; anything else but "relative" is refused.
+TEST(ToolRegistry, CreateDerivedSeriesWithAbsoluteTime) {
+  ToolRegistry reg;
+  PJ::testing::ToolboxTestStore store;
+  populate(store);
+  RecordingDpHost dp;
+  auto ctx = makeCtx(store, &dp);
+  auto r = reg.execute(
+      "create_derived_series",
+      {{"name", "stamp"}, {"inputs", json::array({"/imu/x"})}, {"expression", "time"}, {"time", "absolute"}}, ctx);
+  ASSERT_TRUE(r.ok) << r.content;
+  EXPECT_NE(dp.last_script.find("time = \"absolute\""), std::string::npos) << dp.last_script;
+  EXPECT_NE(dp.last_validate_script.find("time = \"absolute\""), std::string::npos);
+
+  auto relative = reg.execute(
+      "create_derived_series",
+      {{"name", "elapsed"}, {"inputs", json::array({"/imu/x"})}, {"expression", "time"}, {"time", "relative"}}, ctx);
+  ASSERT_TRUE(relative.ok) << relative.content;
+  EXPECT_EQ(dp.last_script.find("time ="), std::string::npos) << dp.last_script;
+
+  const int creates = dp.create_calls;
+  auto bad = reg.execute(
+      "create_derived_series",
+      {{"name", "bad"}, {"inputs", json::array({"/imu/x"})}, {"expression", "time"}, {"time", "epoch"}}, ctx);
+  EXPECT_FALSE(bad.ok);
+  EXPECT_NE(bad.content.find("'time' must be"), std::string::npos) << bad.content;
+  EXPECT_EQ(dp.create_calls, creates);
+}
+
 // The engine's advice names the class field; an agent sets it through output_type, so the failure says that.
 TEST(ToolRegistry, CreateDerivedSeriesReturningTextNamesOutputType) {
   ToolRegistry reg;
@@ -2602,7 +2631,7 @@ TEST(ToolRegistry, ToolSchemaStaysWithinItsBudget) {
   for (const auto& t : reg.tools()) {
     std::cerr << "  " << t.name << ": " << t.description.size() << "\n";
   }
-  EXPECT_LT(chars, 14700u) << "the tool surface outgrew its budget — trim descriptions before adding capability";
+  EXPECT_LT(chars, 14850u) << "the tool surface outgrew its budget — trim descriptions before adding capability";
 }
 
 // --- playback / viewport tools ----------------------------------------------

@@ -41,10 +41,11 @@ A class table:
 | `description` | no | catalogue / tooltip |
 | `version` | no | semver string |
 | `output` | no (⇒ `"double"`) | `"double"` \| `"int64"` \| `"same"` (`"mirror"` is an alias) \| `"string"`: the stored column kind; `"same"` keeps the input column's kind (a text input gives `"double"`); `"string"` stores text ("Text outputs") |
+| `time` | no (⇒ `"relative"`) | `"relative"` \| `"absolute"`: what `t` counts from ("Time / value contract"); any other value is a class error |
 | `parameters` | no (⇒ none) | the schema array below |
 | `create` | yes | `function(params) -> instance` factory |
 
-The host reads `id/name/description/version/output/parameters` **without** calling
+The host reads `id/name/description/version/output/time/parameters` **without** calling
 `create` (so a class whose `create` errors still appears in the catalogue).
 
 ---
@@ -164,6 +165,11 @@ globals are the VM's own and persist for the instance.
   catastrophic cancellation. A first-sample-relative double steps by about 0.5 ps
   after an hour and stays within 1 ns up to about 97 days.
 - Consequence for authors: `t` differences (`dt`) are accurate to that resolution.
+- **Absolute time** is opt-in: a class with `time = "absolute"` gets `t` as the sample's own timestamp in seconds (the
+  epoch time of a recorded log), and returns an explicit `t_out` on the same base. Every such filter shares one time
+  base, so its output can be compared with a timestamp field or used as the X of an XY curve next to one. The price
+  is the quantization above: `t` steps by about 256 ns, so compute a `dt` in a relative class, and a returned `t_out`
+  lands within that step.
 - Text inputs: a text column (`kString`) reaches the filter as a Luau string or a Python `str`, so `v == "walking"`
   works. In Luau, text that is not a number fails arithmetic (Luau reads number-like text such as `"1"` as a number),
   and an ordered comparison of text with a number fails too: the runtime error fails the filter instead of reading the
@@ -176,7 +182,8 @@ globals are the VM's own and persist for the instance.
 
 PJ3 custom Lua functions are not source-compatible. In PJ4:
 
-- the time argument is the rebased `t` above, not an absolute timestamp;
+- the time argument is the rebased `t` above, not an absolute timestamp, unless the class declares
+  `time = "absolute"`;
 - `reset()` rebuilds the instance, so state always clears;
 - a script error fails the node instead of aborting the commit;
 - a filter returns a value, `(t, v)`, or `nil` per input sample: there is no
@@ -292,6 +299,7 @@ class T:
     description = ""        # optional
     version = ""            # optional
     output = "double"       # optional: "double" (default) | "int64" | "same" | "string"
+    time = "relative"       # optional: "relative" (default) | "absolute"
 
     @staticmethod
     def create(params):     # params: a dict decoded from the params JSON ({} when empty)
@@ -305,15 +313,16 @@ class T:
 ```
 
 - **Same contracts as Luau.** The instance contract and the time/value contract
-  hold unchanged: `time` is seconds since the first sample, a number is emitted at the
+  hold unchanged: `time` is seconds since the first sample (the sample's own timestamp with
+  `time = "absolute"` on the class), a number is emitted at the
   input time, a two-element `(out_time, value)` at an explicit time, `None` suppresses, a
   runtime error fails the node (sticky).
 - **MIMO.** The secondary inputs arrive in `*args`, and `calculate` returns a tuple or list
   of M numbers (a bare number is one output; `None` suppresses).
 - **Text.** A text input arrives as a `str`. With `output = "string"`, every returned value is a `str` instead
   ("Text outputs").
-- **No parameter schema.** The engine reads only `id`, `name`, `description`, `version` and
-  `output` from the class, so a Python filter gets no generated `ParameterForm`; `create`
+- **No parameter schema.** The engine reads only `id`, `name`, `description`, `version`,
+  `output` and `time` from the class, so a Python filter gets no generated `ParameterForm`; `create`
   receives the params JSON as a dict.
 - **Imports.** Only `math`, `cmath` and `statistics`; any other import is refused with an
   error naming the allowed set.

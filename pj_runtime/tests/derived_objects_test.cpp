@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,6 +24,8 @@
 #include "event_pump_test_utils.h"
 #include "marker_test_utils.h"
 #include "pj_base/builtin/plot_markers.hpp"
+#include "pj_datastore/query.hpp"
+#include "pj_datastore/topic_storage.hpp"
 #include "pj_datastore/writer.hpp"
 #include "pj_runtime/AppSession.h"
 #include "pj_runtime/CatalogModel.h"
@@ -262,6 +265,48 @@ TEST(DerivedObjectsTest, RoundTripKeepsTheLayoutFormat) {
   EXPECT_TRUE(report.diagnostics.empty());
 
   EXPECT_EQ(savedBlock(target.derived()), first_save);
+}
+
+// A transform that asks for absolute time keeps it across a layout: the class's `time` field travels in its source.
+TEST(DerivedObjectsTest, AbsoluteTimeTransformSurvivesTheLayout) {
+  constexpr const char* kStamp =
+      "-- pj-script: luau\nreturn { id=\"stamp\", name=\"stamp\", time=\"absolute\",\n"
+      "  create = function(p) return { calculate = function(t, v) return t end } end }\n";
+  const auto stamps = [](Session& fixture) {
+    std::vector<double> out;
+    const std::vector<DataProcessorService::TransformRecipe> recipes =
+        fixture.session().dataProcessorService().transformRecipes();
+    if (recipes.size() != 1 || recipes.front().output_topic_ids.size() != 1) {
+      ADD_FAILURE() << "expected the one transform with one output";
+      return out;
+    }
+    DataEngine& engine = fixture.session().dataEngine();
+    const auto lock = engine.lockEngine();
+    const TopicStorage* storage = engine.getTopicStorage(recipes.front().output_topic_ids.front());
+    if (storage == nullptr) {
+      ADD_FAILURE() << "the transform output has no storage";
+      return out;
+    }
+    auto cursor = rangeQuery(storage->sealedChunks(), 0, std::numeric_limits<Timestamp>::max());
+    cursor.forEach([&](const SampleRow& row) { out.push_back(row.chunk->readNumericAsDouble(0, row.row_index)); });
+    return out;
+  };
+  // /imu's samples sit at 1..5 s; a relative `t` would read 0..4.
+  const std::vector<double> expected{1.0, 2.0, 3.0, 4.0, 5.0};
+
+  QByteArray saved;
+  {
+    Session source;
+    ASSERT_TRUE(source.session()
+                    .dataProcessorService()
+                    .upsertTransform("tool", "stamp", {"/imu"}, {"stamp"}, kStamp, "{}")
+                    .has_value());
+    EXPECT_EQ(stamps(source), expected);
+    saved = savedBlock(source.derived());
+  }
+  Session target;
+  restoreCleanly(target.derived(), parseXml(QString::fromUtf8(saved)), RestoreIntent::kReplace);
+  EXPECT_EQ(stamps(target), expected);
 }
 
 // One marker per /imu sample, from the rule `tool/rule` on the fixture's dataset.
