@@ -369,6 +369,14 @@ is not saved: the next load would refuse it. Only layout files carry kept entrie
 rollback target would fail on the same missing input. The next layout load replaces them; removing every dataset, or
 trashing the last catalog row, drops them.
 
+**A kept entry is restored when its input arrives.** A stream's first message or a file loaded later adds catalog
+items; while any entry is kept, that schedules one retry per event-loop turn (`retryKeptDerived`). The retry restores
+the live recipes plus the kept entries through `DerivedObjects::restore` under `kReplace`, so the live ones, unchanged,
+stay as they are, and binds the entries' `pj-stream://` qualifiers to the running streams first, as the load did. What
+installs leaves the kept set, gets one "Layout" info diagnostic and becomes part of the current undo state (an
+earlier undo state lacks it, as it lacks data that arrived later); what still cannot be restored stays kept without a
+second warning. A curve that plots its output then binds as a pending curve does. Not mid-restore.
+
 **Restore order.** `applyWorkspace` parses once and restores: preflight (read-only, before anything mutates) ->
 per-source display offsets -> processors -> rebind every curve to a catalog key. Offsets come before processors so a
 generator that reads the display frame sees the settled offset. A layout restore replaces the persisted toolboxes
@@ -821,9 +829,6 @@ Suites with their own executable and ctest entry, and why:
   or scene views embedded in a toolbox panel as displayed.
 - Removing curves rebuilds the whole curve tree (`CurveListPanel::onCatalogItemsRemoved`); expansion and scroll are
   restored, the selection is not.
-- A derived object skipped at a `kRetainAndDiagnose` load (`--layout`, a cloud import) is not recreated when its
-  input arrives later (a late import, a stream), while a curve plotting its output stays a pending intent waiting for
-  it. The kept entries (`kept_derived_`) hold what a retry would need; nothing retries them yet.
 - In-band embedded assets are not routed to Scene3D docks on load.
 - The Source Timeline's "Align starts", "Align ends" and "Reset" keep every plot's view, as a drag does, so a plot
   showing only a dataset they move is left on its old window, empty, until zoomed out (from the code, not

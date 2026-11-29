@@ -1194,6 +1194,18 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   // A recipe created after a load replaces the kept entry of its identity for good, even if deleted before a save.
   connect(&session_->catalogModel(), &CatalogModel::itemsAdded, this, &MainWindow::retireReplacedKeptDerived);
   connect(&session_->sessionManager(), &SessionManager::markersChanged, this, &MainWindow::retireReplacedKeptDerived);
+  // A kept entry waits for its input as a pending curve does: catalog additions (a stream's first message, a file
+  // loaded later) retry it, once per event-loop turn.
+  connect(&session_->catalogModel(), &CatalogModel::itemsAdded, this, [this]() {
+    if (kept_derived_retry_scheduled_ || kept_derived_.documentElement().firstChildElement().isNull()) {
+      return;
+    }
+    kept_derived_retry_scheduled_ = true;
+    QTimer::singleShot(0, this, [this]() {
+      kept_derived_retry_scheduled_ = false;
+      retryKeptDerived();
+    });
+  });
   // A node's state changes on every request, a finding's pin moves on the display axis
   // with the offsets: both only repaint, once per event-loop turn.
   connect(
@@ -7869,6 +7881,66 @@ void MainWindow::retireReplacedKeptDerived() {
     }
     entry = next;
   }
+}
+
+void MainWindow::retryKeptDerived() {
+  retireReplacedKeptDerived();
+  const QDomElement kept = kept_derived_.documentElement();
+  if (kept.firstChildElement().isNull() || applying_state_ || progressive_layout_in_flight_) {
+    return;
+  }
+  // The restore makes the live set what the snapshot wants, so the snapshot holds the live recipes too: unchanged,
+  // they stay as they are. Each kept entry is paired with its copy there, read back in the report.
+  QDomDocument doc;
+  QDomElement root = doc.createElement(u"root"_s);
+  doc.appendChild(root);
+  QDomElement block = derivedObjects().save(doc, SnapshotScope::kFull);
+  root.appendChild(block);
+  std::vector<std::pair<QDomElement, QDomElement>> retried;
+  for (QDomElement entry = kept.firstChildElement(); !entry.isNull(); entry = entry.nextSiblingElement()) {
+    retried.emplace_back(entry, block.appendChild(doc.importNode(entry, true)).toElement());
+  }
+  // As the load did: a kept entry names a stream by its pj-stream:// identity (keepSessionFreeQualifiers).
+  QHash<std::uint32_t, QString> identity_for_dataset;
+  static_cast<void>(liveStreamRecords(identity_for_dataset));
+  QHash<QString, std::uint32_t> dataset_for_identity;
+  for (auto it = identity_for_dataset.cbegin(); it != identity_for_dataset.cend(); ++it) {
+    dataset_for_identity.insert(it.value(), it.key());
+  }
+  layout_xml::bindStreamQualifiers(doc, dataset_for_identity);
+
+  DerivedSnapshot snapshot = derivedObjects().parse(root, RestoreIntent::kReplace);
+  if (derivedObjects().refusal(snapshot).has_value()) {
+    return;
+  }
+  DerivedRestoreReport report;
+  {
+    // The restore rebuilds the catalog: its itemsAdded must not retire kept entries or record undo steps meanwhile.
+    QScopedValueRollback guard(applying_state_, true);
+    report = derivedObjects().restore(std::move(snapshot));
+  }
+  // The load reported each entry once; one still waiting stays kept, in its session-free form.
+  QDomDocument still_kept;
+  QDomElement still_block = still_kept.createElement(u"data_processors"_s);
+  still_kept.appendChild(still_block);
+  int restored = 0;
+  for (const auto& [entry, copy] : retried) {
+    if (std::find(report.skipped.begin(), report.skipped.end(), copy) != report.skipped.end()) {
+      still_block.appendChild(still_kept.importNode(entry, true));
+    } else {
+      ++restored;
+    }
+  }
+  kept_derived_ = std::move(still_kept);
+  syncCustomTopicsPanel();
+  if (restored == 0) {
+    return;
+  }
+  emitDiagnostic(
+      DiagnosticLevel::kInfo, "Layout", "derived-restored",
+      tr("%n derived series saved in the layout restored once their input arrived.", nullptr, restored));
+  // As data that arrived after the load: part of the current state, not an undo step of its own.
+  hydrateCurrentUndoState(/*refresh_data_universe=*/false);
 }
 
 void MainWindow::appendKeptDerived(QDomDocument& doc) {

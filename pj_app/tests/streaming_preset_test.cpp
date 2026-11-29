@@ -44,6 +44,7 @@
 #include "pj_plotting/PlotWidget.h"
 #include "pj_runtime/AppSession.h"
 #include "pj_runtime/CatalogModel.h"
+#include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/PlaybackEngine.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/Time.h"
@@ -1049,6 +1050,36 @@ TEST_F(DesktopStreamLayoutTest, StreamCurveBindsWhenItsTopicArrivesAfterTheFiles
   gate_file.close();
   ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::curveKeys(*window_).size() == 2; }));
   EXPECT_EQ(plotDatasets(u"plot1"_s), std::vector<PJ::DatasetId>{streamSessions().value(u"robot"_s)});
+}
+
+// A transform saved with a stream-bound layout reads a topic the stream has not sent when the layout opens: the load
+// skips it, and it is created once the topic arrives, bound to that stream.
+TEST_F(DesktopStreamLayoutTest, StreamTransformIsRestoredWhenItsInputArrives) {
+  const QString gate = probe_dir_.filePath(u"gate"_s);
+  QByteArray layout = streamLayout(
+      {{u"plot1"_s, streamCurve(u"robot/data"_s, u"robot"_s)}},
+      {{u"robot"_s, uR"({"topic":"robot/data","gate_file":"%1"})"_s.arg(gate)}});
+  layout.replace(
+      "</root>", R"(<data_processors><transform api_version="1" backend="luau" id="doubled" owner_plugin="owner">)"
+                 R"(<input name="robot/data/value" topic="robot/data" field="value" dataset_path="pj-stream://robot"/>)"
+                 R"(<output name="robot/doubled"/><params><![CDATA[{}]]></params><script><![CDATA[-- pj-script: luau
+return { id="doubled", name="doubled", output="same",
+  create = function(p) return { calculate = function(t, v) return v * 2 end } end }
+]]></script></transform></data_processors></root>)");
+  ASSERT_TRUE(openLayoutFile(layout));
+  PJ::DataProcessorService& service = PresetTestPeer::session(*window_).sessionManager().dataProcessorService();
+  ASSERT_FALSE(service.isTransformLive("owner/doubled"));
+
+  QFile gate_file(gate);
+  ASSERT_TRUE(gate_file.open(QIODevice::WriteOnly));
+  gate_file.close();
+  ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::curveKeys(*window_).size() == 1; }));
+  EXPECT_TRUE(pumpUntil([&service] { return service.isTransformLive("owner/doubled"); }));
+  const auto recipes = service.transformRecipes();
+  const auto doubled =
+      std::find_if(recipes.begin(), recipes.end(), [](const auto& recipe) { return recipe.key == "owner/doubled"; });
+  ASSERT_NE(doubled, recipes.end());
+  EXPECT_EQ(doubled->dataset_id, streamSessions().value(u"robot"_s));
 }
 
 // The report of a stream that could not start is a modal box in the app; the file the

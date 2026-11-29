@@ -1380,6 +1380,9 @@ class MainWindow : public QMainWindow {
   // Appends the kept entries to `doc`'s <data_processors>, except one whose output a live transform or on-demand
   // recipe now writes.
   void appendKeptDerived(QDomDocument& doc);
+  // Restores the kept entries whose inputs have arrived since the load, with the live recipes so those stay as they
+  // are; the rest stay kept, not reported again. Not mid-restore.
+  void retryKeptDerived();
 
   // An empty, wired object dock of `kind` ("scene3d", "scene2d", "state_transitions", "log", "CustomWidget"); null for
   // an unknown kind.
@@ -1497,6 +1500,7 @@ class MainWindow : public QMainWindow {
   QDomDocument kept_derived_;
   // What applyDataProcessors skipped in the restore under way, for commitRestoredLayout; a rollback never commits it.
   QDomDocument staged_kept_derived_;
+  bool kept_derived_retry_scheduled_ = false;
   std::unique_ptr<Theme> theme_;
   TitleBar* title_bar_ = nullptr;
   // Fixed for the window's lifetime: the native window is created frameless or not.
