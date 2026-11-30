@@ -359,7 +359,9 @@ point (`commitRestoredLayout`) makes them `kept_derived_`; `layoutFileBytes` wri
 kept and saved. Identity is never guessed from the file: one filter or rule bound to two runs, one of them not loaded,
 keeps the other binding. Each copy loses its session dataset ids; a qualifier only an id named (a stream bound at load)
 gets back its `pj-stream://` identity. Under `kPrompt` the prompt asked instead: its Continue drops them, and its title
-and button name the layout's data, not curves, once a derived object is listed.
+and button name the layout's data, not curves, once a derived object is listed. An entry that reads a running stream is
+the exception: its topics arrive after the layout applied, so it is not missing data. `kPrompt` leaves it out of the
+prompt and stages it as kept, as `bindStreamQualifiers` makes a stream's curve a pending intent.
 
 A kept entry is retired for good when a live recipe stands for it: same kind and name (a filter by its output, the
 other kinds by owner and id) and, for a filter or a generator, the same dataset (path, else source name). That check
@@ -373,9 +375,14 @@ trashing the last catalog row, drops them.
 items; while any entry is kept, that schedules one retry per event-loop turn (`retryKeptDerived`). The retry restores
 the live recipes plus the kept entries through `DerivedObjects::restore` under `kReplace`, so the live ones, unchanged,
 stay as they are, and binds the entries' `pj-stream://` qualifiers to the running streams first, as the load did. What
-installs leaves the kept set, gets one "Layout" info diagnostic and becomes part of the current undo state (an
-earlier undo state lacks it, as it lacks data that arrived later); what still cannot be restored stays kept without a
-second warning. A curve that plots its output then binds as a pending curve does. Not mid-restore.
+installs leaves the kept set and gets one "Layout" info diagnostic; what still cannot be restored stays kept without a
+second warning. A curve that plots its output then binds as a pending curve does. Not mid-restore: an addition that
+lands while a layout load applies (its prompt open, its files still loading) retries nothing, so every end of a load
+(`layoutRestoreSettled`) schedules the retry too.
+
+A restored entry is not an edit: like the data that arrived with it, no undo removes it. The retry appends it to every
+undo and redo state (`addToHistoryStates`) and folds it into the current one, so undoing an edit made before the input
+arrived keeps it. A history-exempt entry is in no history state and is left out.
 
 **Restore order.** `applyWorkspace` parses once and restores: preflight (read-only, before anything mutates) ->
 per-source display offsets -> processors -> rebind every curve to a catalog key. Offsets come before processors so a

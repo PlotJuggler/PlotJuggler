@@ -1186,7 +1186,8 @@ class MainWindow : public QMainWindow {
   // A derived object that cannot be restored (an input the loaded data lacks, a malformed entry) fails the restore
   // only under kExact, as an unresolved curve does; under any other policy it is skipped, so the rest of the layout
   // applies and curves plotting its output go through the missing-curve handling. kPrompt appends the skip messages
-  // to `skipped` for the caller's missing-data prompt; kRetainAndDiagnose shows one toast; kSilentDrop nothing.
+  // to `skipped` for the caller's missing-data prompt, except of an entry that reads a running stream, which it
+  // stages as kept; kRetainAndDiagnose stages every skipped entry and shows one toast; kSilentDrop nothing.
   [[nodiscard]] bool applyDataProcessors(
       DerivedSnapshot snapshot, MissingCurvePolicy policy = MissingCurvePolicy::kExact, QStringList* skipped = nullptr);
 
@@ -1236,6 +1237,9 @@ class MainWindow : public QMainWindow {
 
   // Replaces the history tip after data growth or navigation, without adding an undo step.
   void hydrateCurrentUndoState(bool refresh_data_universe = true);
+  // Appends `entries` (<data_processors> children) to every undo and redo state: recipes that are not an edit of any
+  // of them, as the kept entries a retry restored.
+  void addToHistoryStates(const std::vector<QDomElement>& entries);
   // The baseline of a removal the host records as one forced step. A pending debounced step is recorded first: the
   // refresh alone would fold it into the previous step, leaving it impossible to undo on its own.
   void refreshUndoBaselineForRemoval();
@@ -1383,6 +1387,8 @@ class MainWindow : public QMainWindow {
   // Restores the kept entries whose inputs have arrived since the load, with the live recipes so those stay as they
   // are; the rest stay kept, not reported again. Not mid-restore.
   void retryKeptDerived();
+  // One retryKeptDerived on the next event-loop turn, while anything is kept.
+  void scheduleKeptDerivedRetry();
 
   // An empty, wired object dock of `kind` ("scene3d", "scene2d", "state_transitions", "log", "CustomWidget"); null for
   // an unknown kind.
@@ -1495,8 +1501,9 @@ class MainWindow : public QMainWindow {
   QStringList* layout_issue_capture_ = nullptr;
   // The <data_processors> entries the last unattended layout load (kRetainAndDiagnose) skipped, saved back by
   // layoutFileBytes so a save never loses what the load skipped (as pending curves are kept); an interactive load
-  // asked instead, and its Continue drops them. Layout files only: an undo snapshot or a kExact rollback target
-  // carrying them would fail on the same missing input. Replaced by the next layout load, emptied with the catalog.
+  // asked instead, and its Continue drops them, except the entries that read a running stream, which it keeps
+  // unasked. Layout files only: an undo snapshot or a kExact rollback target carrying them would fail on the same
+  // missing input. Replaced by the next layout load, emptied with the catalog.
   QDomDocument kept_derived_;
   // What applyDataProcessors skipped in the restore under way, for commitRestoredLayout; a rollback never commits it.
   QDomDocument staged_kept_derived_;

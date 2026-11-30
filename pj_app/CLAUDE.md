@@ -40,7 +40,8 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   `DerivedRestoreReport::skipped` names) are written back only by `layoutFileBytes`; in `xmlSaveState` they would
   reach undo snapshots and `kExact` rollback targets, which then fail on the same missing input. `retryKeptDerived`
   restores them together with the live recipes, never alone: `DerivedObjects::restore` makes the live set what the
-  snapshot wants, so a snapshot of only the kept entries would remove every live recipe.
+  snapshot wants, so a snapshot of only the kept entries would remove every live recipe. What it restores goes into
+  every undo and redo state (`addToHistoryStates`): only then is its input there, and an undo must not remove it.
 - Layout import (`LayoutImportBatch`, `HeadlessDescriptorProviderSession`, `SourcePromotionHost`, the
   rewrite-then-classify load path, the growing-import binder) implements host-side invariants defined in
   `docs/layout-import-architecture.md` of the `pj-mcap-server` repository; read it before changing them.

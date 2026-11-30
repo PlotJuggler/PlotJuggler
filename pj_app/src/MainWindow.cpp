@@ -315,7 +315,8 @@ QSet<QString> outputNames(const QDomElement& block, const QString& tag) {
 // A dataset id names a dataset of one session only: kept past its load, it would make the save stamp the path of
 // whatever dataset holds that id now. A qualifier the saved path or source still identifies just loses its id; one
 // that only the id names was bound to a stream at load (bindStreamQualifiers), and gets back its pj-stream:// identity.
-void keepSessionFreeQualifiers(QDomElement element, const QHash<std::uint32_t, QString>& stream_identity_for_dataset) {
+// Returns whether any was: the entry reads a running stream.
+bool keepSessionFreeQualifiers(QDomElement element, const QHash<std::uint32_t, QString>& stream_identity_for_dataset) {
   const QDomNamedNodeMap attributes = element.attributes();
   QStringList ids;
   for (int index = 0; index < attributes.count(); ++index) {
@@ -324,19 +325,22 @@ void keepSessionFreeQualifiers(QDomElement element, const QHash<std::uint32_t, Q
       ids.push_back(name);
     }
   }
+  bool reads_stream = false;
   for (const QString& name : ids) {
     const QString prefix = name.chopped(2);  // "<prefix>dataset_"
     if (!element.hasAttribute(prefix + u"path"_s) && !element.hasAttribute(prefix + u"source"_s)) {
       if (const auto stream = stream_identity_for_dataset.constFind(element.attribute(name).toUInt());
           stream != stream_identity_for_dataset.cend()) {
         element.setAttribute(prefix + u"path"_s, stream.value());
+        reads_stream = true;
       }
     }
     element.removeAttribute(name);
   }
   for (QDomElement child = element.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
-    keepSessionFreeQualifiers(child, stream_identity_for_dataset);
+    reads_stream = keepSessionFreeQualifiers(child, stream_identity_for_dataset) || reads_stream;
   }
+  return reads_stream;
 }
 
 #ifndef PJ_TARGET_WASM
@@ -1195,17 +1199,10 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   connect(&session_->catalogModel(), &CatalogModel::itemsAdded, this, &MainWindow::retireReplacedKeptDerived);
   connect(&session_->sessionManager(), &SessionManager::markersChanged, this, &MainWindow::retireReplacedKeptDerived);
   // A kept entry waits for its input as a pending curve does: catalog additions (a stream's first message, a file
-  // loaded later) retry it, once per event-loop turn.
-  connect(&session_->catalogModel(), &CatalogModel::itemsAdded, this, [this]() {
-    if (kept_derived_retry_scheduled_ || kept_derived_.documentElement().firstChildElement().isNull()) {
-      return;
-    }
-    kept_derived_retry_scheduled_ = true;
-    QTimer::singleShot(0, this, [this]() {
-      kept_derived_retry_scheduled_ = false;
-      retryKeptDerived();
-    });
-  });
+  // loaded later) retry it. So does the end of a layout load: an addition that came while it applied, a prompt open
+  // or its files still loading, found nothing kept yet or could not retry.
+  connect(&session_->catalogModel(), &CatalogModel::itemsAdded, this, &MainWindow::scheduleKeptDerivedRetry);
+  connect(this, &MainWindow::layoutRestoreSettled, this, &MainWindow::scheduleKeptDerivedRetry);
   // A node's state changes on every request, a finding's pin moves on the display axis
   // with the offsets: both only repaint, once per event-loop turn.
   connect(
@@ -7883,6 +7880,17 @@ void MainWindow::retireReplacedKeptDerived() {
   }
 }
 
+void MainWindow::scheduleKeptDerivedRetry() {
+  if (kept_derived_retry_scheduled_ || kept_derived_.documentElement().firstChildElement().isNull()) {
+    return;
+  }
+  kept_derived_retry_scheduled_ = true;
+  QTimer::singleShot(0, this, [this]() {
+    kept_derived_retry_scheduled_ = false;
+    retryKeptDerived();
+  });
+}
+
 void MainWindow::retryKeptDerived() {
   retireReplacedKeptDerived();
   const QDomElement kept = kept_derived_.documentElement();
@@ -7923,23 +7931,25 @@ void MainWindow::retryKeptDerived() {
   QDomDocument still_kept;
   QDomElement still_block = still_kept.createElement(u"data_processors"_s);
   still_kept.appendChild(still_block);
-  int restored = 0;
+  std::vector<QDomElement> restored;
   for (const auto& [entry, copy] : retried) {
     if (std::find(report.skipped.begin(), report.skipped.end(), copy) != report.skipped.end()) {
       still_block.appendChild(still_kept.importNode(entry, true));
     } else {
-      ++restored;
+      restored.push_back(copy);
     }
   }
   kept_derived_ = std::move(still_kept);
   syncCustomTopicsPanel();
-  if (restored == 0) {
+  if (restored.empty()) {
     return;
   }
   emitDiagnostic(
       DiagnosticLevel::kInfo, "Layout", "derived-restored",
-      tr("%n derived series saved in the layout restored once their input arrived.", nullptr, restored));
-  // As data that arrived after the load: part of the current state, not an undo step of its own.
+      tr("%n derived series saved in the layout restored once their input arrived.", nullptr,
+         static_cast<int>(restored.size())));
+  // As data that arrived after the load: in every history state, not an undo step of its own.
+  addToHistoryStates(restored);
   hydrateCurrentUndoState(/*refresh_data_universe=*/false);
 }
 
@@ -8111,17 +8121,26 @@ bool MainWindow::checkDataProcessorDependencies(const DerivedSnapshot& snapshot,
 bool MainWindow::applyDataProcessors(DerivedSnapshot snapshot, MissingCurvePolicy policy, QStringList* skipped) {
   const DerivedRestoreReport report = derivedObjects().restore(std::move(snapshot));
   reportDerived(report.diagnostics);
-  // An unattended load keeps what it skipped, exactly those entries, for the next layout save (commitRestoredLayout).
+  // An unattended load keeps what it skipped, exactly those entries, for the retry and the next layout save
+  // (commitRestoredLayout). A load that prompts keeps only the entries that read a running stream: its topics arrive
+  // after the layout applied, so they wait as a stream's curves do instead of being offered for removal.
   staged_kept_derived_ = QDomDocument();
-  if (policy == MissingCurvePolicy::kRetainAndDiagnose && !report.skipped.empty()) {
+  std::vector<QDomElement> waiting_for_stream;
+  const bool keeps_all = policy == MissingCurvePolicy::kRetainAndDiagnose;
+  if ((keeps_all || policy == MissingCurvePolicy::kPrompt) && !report.skipped.empty()) {
     QHash<std::uint32_t, QString> stream_identity_for_dataset;
     static_cast<void>(liveStreamRecords(stream_identity_for_dataset));
     QDomElement block = staged_kept_derived_.createElement(u"data_processors"_s);
     staged_kept_derived_.appendChild(block);
     for (const QDomElement& entry : report.skipped) {
       QDomElement copy = staged_kept_derived_.importNode(entry, true).toElement();
-      keepSessionFreeQualifiers(copy, stream_identity_for_dataset);
-      block.appendChild(copy);
+      const bool reads_stream = keepSessionFreeQualifiers(copy, stream_identity_for_dataset);
+      if (keeps_all || reads_stream) {
+        block.appendChild(copy);
+      }
+      if (reads_stream) {
+        waiting_for_stream.push_back(entry);
+      }
     }
   }
   // An empty snapshot (a progressive restore's teardown pass) empties the panel.
@@ -8135,7 +8154,10 @@ bool MainWindow::applyDataProcessors(DerivedSnapshot snapshot, MissingCurvePolic
     case MissingCurvePolicy::kPrompt:
       if (skipped != nullptr) {
         for (const DerivedDiagnostic& diagnostic : report.diagnostics) {
-          skipped->push_back(diagnostic.message);
+          if (std::find(waiting_for_stream.begin(), waiting_for_stream.end(), diagnostic.entry) ==
+              waiting_for_stream.end()) {
+            skipped->push_back(diagnostic.message);
+          }
         }
       }
       break;
@@ -9670,6 +9692,29 @@ void MainWindow::hydrateCurrentUndoState(bool refresh_data_universe) {
   }
   undo_timer_.invalidate();
   updateUndoRedoActions();
+}
+
+void MainWindow::addToHistoryStates(const std::vector<QDomElement>& entries) {
+  const auto add = [&entries](CapturedWorkspace& state) {
+    QDomDocument doc;
+    if (!doc.setContent(state.xml)) {
+      return;
+    }
+    QDomElement block = doc.documentElement().firstChildElement(u"data_processors"_s);
+    if (block.isNull()) {
+      block = doc.createElement(u"data_processors"_s);
+      doc.documentElement().appendChild(block);
+    }
+    for (const QDomElement& entry : entries) {
+      // History has no authority over an exempt recipe: no history state lists one (SnapshotScope::kHistory).
+      if (entry.attribute(u"history_exempt"_s) != "1"_L1) {
+        block.appendChild(doc.importNode(entry, true));
+      }
+    }
+    state.xml = doc.toByteArray(2);
+  };
+  std::for_each(undo_states_.begin(), undo_states_.end(), add);
+  std::for_each(redo_states_.begin(), redo_states_.end(), add);
 }
 
 void MainWindow::refreshUndoBaselineForRemoval() {

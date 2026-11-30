@@ -61,7 +61,8 @@ cursor), "Preserve Topic Name" and "Remove all Datasets", which asks nothing and
   object script shows "This layout shows one dataset at a time: ... cannot be copied for a second dataset." and
   allows one check.
 - **Missing data:** curves the loaded data lacks prompt "Missing curves" / "Missing layout data" with "Remove from
-  plots", "Continue without them" or "Cancel".
+  plots", "Continue without them" or "Cancel". The second also lists the derived series whose input is missing. A
+  curve or derived series of a stream the layout starts is not listed: it appears when its topic arrives.
 - **MCP:** `load_layout` with `xml` (the text), `path` (desktop) or `url` (http/https, the layout alone). It loads as
   `--layout` does: the layout's data files and streams load without the reload question, missing curves are kept,
   several fitting datasets give the first one, and the call returns these warnings instead of dialogs. Text and a
