@@ -1186,8 +1186,9 @@ class MainWindow : public QMainWindow {
   // A derived object that cannot be restored (an input the loaded data lacks, a malformed entry) fails the restore
   // only under kExact, as an unresolved curve does; under any other policy it is skipped, so the rest of the layout
   // applies and curves plotting its output go through the missing-curve handling. kPrompt appends the skip messages
-  // to `skipped` for the caller's missing-data prompt, except of an entry that reads a running stream, which it
-  // stages as kept; kRetainAndDiagnose stages every skipped entry and shows one toast; kSilentDrop nothing.
+  // to `skipped` for the caller's missing-data prompt, except of an entry that reads a topic a running stream has
+  // not sent yet, which it stages as kept; kRetainAndDiagnose stages every skipped entry and shows one toast;
+  // kSilentDrop nothing.
   [[nodiscard]] bool applyDataProcessors(
       DerivedSnapshot snapshot, MissingCurvePolicy policy = MissingCurvePolicy::kExact, QStringList* skipped = nullptr);
 
@@ -1389,6 +1390,8 @@ class MainWindow : public QMainWindow {
   void retryKeptDerived();
   // One retryKeptDerived on the next event-loop turn, while anything is kept.
   void scheduleKeptDerivedRetry();
+  // Makes kept_derived_demand_ the stream topics kept_derived_ reads now. Called wherever kept_derived_ changes.
+  void syncKeptDerivedDemand();
 
   // An empty, wired object dock of `kind` ("scene3d", "scene2d", "state_transitions", "log", "CustomWidget"); null for
   // an unknown kind.
@@ -1501,13 +1504,16 @@ class MainWindow : public QMainWindow {
   QStringList* layout_issue_capture_ = nullptr;
   // The <data_processors> entries the last unattended layout load (kRetainAndDiagnose) skipped, saved back by
   // layoutFileBytes so a save never loses what the load skipped (as pending curves are kept); an interactive load
-  // asked instead, and its Continue drops them, except the entries that read a running stream, which it keeps
-  // unasked. Layout files only: an undo snapshot or a kExact rollback target carrying them would fail on the same
-  // missing input. Replaced by the next layout load, emptied with the catalog.
+  // asked instead, and its Continue drops them, except the entries still waiting for a running stream's topic, which
+  // it keeps unasked. Layout files only: an undo snapshot or a kExact rollback target carrying them would fail on the
+  // same missing input. Replaced by the next layout load, emptied with the catalog.
   QDomDocument kept_derived_;
   // What applyDataProcessors skipped in the restore under way, for commitRestoredLayout; a rollback never commits it.
   QDomDocument staged_kept_derived_;
   bool kept_derived_retry_scheduled_ = false;
+  // The stream topics the kept entries read, held as TopicDemandTracker references (sorted): a stream that
+  // subscribes per topic sends only what something demands, and a kept entry is restored by its input arriving.
+  std::vector<std::pair<DatasetId, QString>> kept_derived_demand_;
   std::unique_ptr<Theme> theme_;
   TitleBar* title_bar_ = nullptr;
   // Fixed for the window's lifetime: the native window is created frameless or not.

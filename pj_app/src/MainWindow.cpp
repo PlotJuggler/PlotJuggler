@@ -315,8 +315,7 @@ QSet<QString> outputNames(const QDomElement& block, const QString& tag) {
 // A dataset id names a dataset of one session only: kept past its load, it would make the save stamp the path of
 // whatever dataset holds that id now. A qualifier the saved path or source still identifies just loses its id; one
 // that only the id names was bound to a stream at load (bindStreamQualifiers), and gets back its pj-stream:// identity.
-// Returns whether any was: the entry reads a running stream.
-bool keepSessionFreeQualifiers(QDomElement element, const QHash<std::uint32_t, QString>& stream_identity_for_dataset) {
+void keepSessionFreeQualifiers(QDomElement element, const QHash<std::uint32_t, QString>& stream_identity_for_dataset) {
   const QDomNamedNodeMap attributes = element.attributes();
   QStringList ids;
   for (int index = 0; index < attributes.count(); ++index) {
@@ -325,22 +324,81 @@ bool keepSessionFreeQualifiers(QDomElement element, const QHash<std::uint32_t, Q
       ids.push_back(name);
     }
   }
-  bool reads_stream = false;
   for (const QString& name : ids) {
     const QString prefix = name.chopped(2);  // "<prefix>dataset_"
     if (!element.hasAttribute(prefix + u"path"_s) && !element.hasAttribute(prefix + u"source"_s)) {
       if (const auto stream = stream_identity_for_dataset.constFind(element.attribute(name).toUInt());
           stream != stream_identity_for_dataset.cend()) {
         element.setAttribute(prefix + u"path"_s, stream.value());
-        reads_stream = true;
       }
     }
     element.removeAttribute(name);
   }
   for (QDomElement child = element.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
-    reads_stream = keepSessionFreeQualifiers(child, stream_identity_for_dataset) || reads_stream;
+    keepSessionFreeQualifiers(child, stream_identity_for_dataset);
   }
-  return reads_stream;
+}
+
+// Whether a <data_processors> entry reads a topic a running stream has not sent yet: a qualifier bound to a stream at
+// load (only its id names the dataset, as keepSessionFreeQualifiers reads it) whose topic is not in `arrived`. A bound
+// qualifier that names no topic counts, since nothing tells its series from one still to come.
+bool waitsForStreamTopic(
+    const QDomElement& element, const QHash<std::uint32_t, QString>& stream_identity_for_dataset,
+    const QSet<std::pair<std::uint32_t, QString>>& arrived) {
+  const QDomNamedNodeMap attributes = element.attributes();
+  for (int index = 0; index < attributes.count(); ++index) {
+    const QString name = attributes.item(index).nodeName();
+    if (name != "dataset_id"_L1 && !name.endsWith("_dataset_id"_L1)) {
+      continue;
+    }
+    const QString dataset_prefix = name.chopped(2);  // "<prefix>dataset_"
+    const std::uint32_t dataset = element.attribute(name).toUInt();
+    if (element.hasAttribute(dataset_prefix + u"path"_s) || element.hasAttribute(dataset_prefix + u"source"_s) ||
+        !stream_identity_for_dataset.contains(dataset)) {
+      continue;
+    }
+    const QString topic = element.attribute(name.chopped(10) + u"topic"_s);  // "<prefix>topic"
+    if (topic.isEmpty() || !arrived.contains({dataset, topic})) {
+      return true;
+    }
+  }
+  for (QDomElement child = element.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
+    if (waitsForStreamTopic(child, stream_identity_for_dataset, arrived)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The stream topics a kept <data_processors> entry reads, appended to `out`: each qualifier that names a live stream
+// by its pj-stream:// identity (keepSessionFreeQualifiers), with that stream's dataset.
+void collectStreamInputTopics(
+    const QDomElement& element, const QHash<QString, std::uint32_t>& dataset_for_identity,
+    std::vector<std::pair<DatasetId, QString>>& out) {
+  const QDomNamedNodeMap attributes = element.attributes();
+  for (int index = 0; index < attributes.count(); ++index) {
+    const QString name = attributes.item(index).nodeName();
+    if (name != "dataset_path"_L1 && !name.endsWith("_dataset_path"_L1)) {
+      continue;
+    }
+    const auto dataset = dataset_for_identity.constFind(element.attribute(name));
+    const QString topic = element.attribute(name.chopped(12) + u"topic"_s);  // "<prefix>topic"
+    if (dataset != dataset_for_identity.cend() && !topic.isEmpty()) {
+      out.emplace_back(DatasetId{dataset.value()}, topic);
+    }
+  }
+  for (QDomElement child = element.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
+    collectStreamInputTopics(child, dataset_for_identity, out);
+  }
+}
+
+// `identity_for_dataset` (liveStreamRecords) the other way round, as layout_xml::bindStreamQualifiers reads it.
+QHash<QString, std::uint32_t> datasetsByIdentity(const QHash<std::uint32_t, QString>& identity_for_dataset) {
+  QHash<QString, std::uint32_t> dataset_for_identity;
+  for (auto it = identity_for_dataset.cbegin(); it != identity_for_dataset.cend(); ++it) {
+    dataset_for_identity.insert(it.value(), it.key());
+  }
+  return dataset_for_identity;
 }
 
 #ifndef PJ_TARGET_WASM
@@ -1224,6 +1282,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
     // clearAll(), which speculative callers use. lastLoadedSource is kept for quick reload. An all_datasets generator
     // is bound to the session, not a dataset: removeDataset() would leave it publishing onto whatever loads next.
     kept_derived_ = QDomDocument();
+    syncKeptDerivedDemand();
     session_->sessionManager().batchEngine().clearAllGenerators();
     session_->sessionManager().clearAllObjects();
 #ifdef PJ_WITH_SCENE3D
@@ -3296,6 +3355,7 @@ void MainWindow::onCatalogTrashRequested(QStringList keys, bool covers_all) {
     clearPendingSceneRestores();
     // Same order as the "Remove all Datasets" wipe in the constructor.
     kept_derived_ = QDomDocument();
+    syncKeptDerivedDemand();
     session_->sessionManager().batchEngine().clearAllGenerators();
     session_->sessionManager().clearAllObjects();
 #ifdef PJ_WITH_SCENE3D
@@ -3341,6 +3401,7 @@ void MainWindow::onCatalogTrashRequested(QStringList keys, bool covers_all) {
     model.removeItems(std::vector<QString>(keys.begin(), keys.end()));
     if (model.items().empty()) {
       kept_derived_ = QDomDocument();  // nothing left for a kept entry to come back to, as after Remove all
+      syncKeptDerivedDemand();
     }
     if (pending_binder_ != nullptr) {
       static_cast<void>(pending_binder_->flush({}));
@@ -7616,6 +7677,7 @@ void MainWindow::commitRestoredLayout(const QDomDocument& doc, MissingCurvePolic
   // A relaunched pinned toolbox becomes the shown tab, and Qt moves focus into its first field.
   const RestoreFocusGuard focus_guard(this);
   kept_derived_ = std::exchange(staged_kept_derived_, QDomDocument());
+  syncKeptDerivedDemand();
   // A kept busy panel leaves the live pinned toolboxes in place; the baseline resets either way.
   static_cast<void>(restorePinnedToolboxes(doc.documentElement(), policy));
   restoreLeftPanelState(doc);
@@ -7880,6 +7942,29 @@ void MainWindow::retireReplacedKeptDerived() {
   }
 }
 
+void MainWindow::syncKeptDerivedDemand() {
+  std::vector<std::pair<DatasetId, QString>> wanted;
+  if (const QDomElement kept = kept_derived_.documentElement(); !kept.firstChildElement().isNull()) {
+    QHash<std::uint32_t, QString> identity_for_dataset;
+    static_cast<void>(liveStreamRecords(identity_for_dataset));
+    collectStreamInputTopics(kept, datasetsByIdentity(identity_for_dataset), wanted);
+    std::sort(wanted.begin(), wanted.end());
+    wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
+  }
+  if (wanted == kept_derived_demand_) {
+    return;
+  }
+  // The new references first, so a topic both sets hold never drops out of the active set in between.
+  TopicDemandTracker& tracker = session_->topicDemandTracker();
+  for (const auto& [dataset, topic] : wanted) {
+    tracker.addReference(dataset, topic);
+  }
+  for (const auto& [dataset, topic] : kept_derived_demand_) {
+    tracker.removeReference(dataset, topic);
+  }
+  kept_derived_demand_ = std::move(wanted);
+}
+
 void MainWindow::scheduleKeptDerivedRetry() {
   if (kept_derived_retry_scheduled_ || kept_derived_.documentElement().firstChildElement().isNull()) {
     return;
@@ -7893,6 +7978,7 @@ void MainWindow::scheduleKeptDerivedRetry() {
 
 void MainWindow::retryKeptDerived() {
   retireReplacedKeptDerived();
+  syncKeptDerivedDemand();  // also for a stream that started after the entries were kept
   const QDomElement kept = kept_derived_.documentElement();
   if (kept.firstChildElement().isNull() || applying_state_ || progressive_layout_in_flight_) {
     return;
@@ -7911,11 +7997,7 @@ void MainWindow::retryKeptDerived() {
   // As the load did: a kept entry names a stream by its pj-stream:// identity (keepSessionFreeQualifiers).
   QHash<std::uint32_t, QString> identity_for_dataset;
   static_cast<void>(liveStreamRecords(identity_for_dataset));
-  QHash<QString, std::uint32_t> dataset_for_identity;
-  for (auto it = identity_for_dataset.cbegin(); it != identity_for_dataset.cend(); ++it) {
-    dataset_for_identity.insert(it.value(), it.key());
-  }
-  layout_xml::bindStreamQualifiers(doc, dataset_for_identity);
+  layout_xml::bindStreamQualifiers(doc, datasetsByIdentity(identity_for_dataset));
 
   DerivedSnapshot snapshot = derivedObjects().parse(root, RestoreIntent::kReplace);
   if (derivedObjects().refusal(snapshot).has_value()) {
@@ -7940,6 +8022,7 @@ void MainWindow::retryKeptDerived() {
     }
   }
   kept_derived_ = std::move(still_kept);
+  syncKeptDerivedDemand();
   syncCustomTopicsPanel();
   if (restored.empty()) {
     return;
@@ -7948,13 +8031,16 @@ void MainWindow::retryKeptDerived() {
       DiagnosticLevel::kInfo, "Layout", "derived-restored",
       tr("%n derived series saved in the layout restored once their input arrived.", nullptr,
          static_cast<int>(restored.size())));
-  // As data that arrived after the load: in every history state, not an undo step of its own.
+  // As data that arrived after the load: in every history state, not an undo step of its own. An edit still waiting
+  // for its debounce is recorded first, or folding the entry into the current state would merge it into the step
+  // before.
   addToHistoryStates(restored);
-  hydrateCurrentUndoState(/*refresh_data_universe=*/false);
+  refreshUndoBaselineForRemoval();
 }
 
 void MainWindow::appendKeptDerived(QDomDocument& doc) {
   retireReplacedKeptDerived();
+  syncKeptDerivedDemand();
   const QDomElement kept = kept_derived_.documentElement();
   if (kept.firstChildElement().isNull()) {
     return;
@@ -8122,24 +8208,33 @@ bool MainWindow::applyDataProcessors(DerivedSnapshot snapshot, MissingCurvePolic
   const DerivedRestoreReport report = derivedObjects().restore(std::move(snapshot));
   reportDerived(report.diagnostics);
   // An unattended load keeps what it skipped, exactly those entries, for the retry and the next layout save
-  // (commitRestoredLayout). A load that prompts keeps only the entries that read a running stream: its topics arrive
-  // after the layout applied, so they wait as a stream's curves do instead of being offered for removal.
+  // (commitRestoredLayout). A load that prompts keeps only the entries that read a topic a running stream has not
+  // sent yet: they wait for it as a stream's curves do instead of being offered for removal.
   staged_kept_derived_ = QDomDocument();
   std::vector<QDomElement> waiting_for_stream;
   const bool keeps_all = policy == MissingCurvePolicy::kRetainAndDiagnose;
   if ((keeps_all || policy == MissingCurvePolicy::kPrompt) && !report.skipped.empty()) {
     QHash<std::uint32_t, QString> stream_identity_for_dataset;
     static_cast<void>(liveStreamRecords(stream_identity_for_dataset));
+    QSet<std::pair<std::uint32_t, QString>> arrived;
+    if (!keeps_all && !stream_identity_for_dataset.isEmpty()) {
+      for (const CatalogItem& item : session_->catalogModel().items()) {
+        if (!isAdvertisedTopic(item)) {  // a topic the stream only advertises has sent nothing yet
+          arrived.insert({item.dataset_id, item.topic_name});
+        }
+      }
+    }
     QDomElement block = staged_kept_derived_.createElement(u"data_processors"_s);
     staged_kept_derived_.appendChild(block);
     for (const QDomElement& entry : report.skipped) {
-      QDomElement copy = staged_kept_derived_.importNode(entry, true).toElement();
-      const bool reads_stream = keepSessionFreeQualifiers(copy, stream_identity_for_dataset);
-      if (keeps_all || reads_stream) {
-        block.appendChild(copy);
-      }
-      if (reads_stream) {
+      const bool waits = !keeps_all && waitsForStreamTopic(entry, stream_identity_for_dataset, arrived);
+      if (waits) {
         waiting_for_stream.push_back(entry);
+      }
+      if (keeps_all || waits) {
+        QDomElement copy = staged_kept_derived_.importNode(entry, true).toElement();
+        keepSessionFreeQualifiers(copy, stream_identity_for_dataset);
+        block.appendChild(copy);
       }
     }
   }

@@ -48,6 +48,7 @@
 #include "pj_runtime/PlaybackEngine.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/Time.h"
+#include "pj_runtime/TopicDemandTracker.h"
 #include "pj_widgets/IntScrubber.h"
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
@@ -812,13 +813,17 @@ return { id="%1", name="%1", output="same",
   // The robot layout with the transform "owner/doubled" of the stream's "robot/data", then `more_transforms`. The
   // stream sends nothing until openGate().
   [[nodiscard]] QByteArray gatedTransformLayout(const QString& more_transforms = {}) const {
-    const QString stream_input =
-        uR"(<input name="robot/data/value" topic="robot/data" field="value" dataset_path="pj-stream://robot"/>)"_s;
     return robotLayout(uR"({"topic":"robot/data","gate_file":"%1"})"_s.arg(gatePath()))
         .replace(
             "</root>", uR"(<data_processors>%1%2</data_processors></root>)"_s
-                           .arg(doublingTransform(u"doubled"_s, stream_input), more_transforms)
+                           .arg(doublingTransform(u"doubled"_s, streamInput(u"value"_s)), more_transforms)
                            .toUtf8());
+  }
+
+  // The <input> naming `field` of the stream's "robot/data".
+  static QString streamInput(const QString& field) {
+    return uR"(<input name="robot/data/%1" topic="robot/data" field="%1" dataset_path="pj-stream://robot"/>)"_s.arg(
+        field);
   }
 
   [[nodiscard]] QString gatePath() const {
@@ -1102,6 +1107,19 @@ TEST_F(DesktopStreamLayoutTest, StreamTransformIsRestoredWhenItsInputArrives) {
   EXPECT_EQ(doubled->dataset_id, streamSessions().value(u"robot"_s));
 }
 
+// A stream that subscribes per topic sends only the topics something demands, so the waiting transform demands its
+// input until it is restored; afterwards the curve it feeds is what keeps the topic.
+TEST_F(DesktopStreamLayoutTest, AWaitingStreamTransformDemandsItsInputTopic) {
+  ASSERT_TRUE(openLayoutFile(gatedTransformLayout()));
+  ASSERT_FALSE(doubledIsLive());
+  const PJ::TopicDemandTracker& tracker = PresetTestPeer::session(*window_).topicDemandTracker();
+  const PJ::DatasetId stream = streamSessions().value(u"robot"_s);
+  EXPECT_EQ(tracker.activeTopics(stream), std::vector<QString>{u"robot/data"_s});
+
+  openGate();
+  EXPECT_TRUE(pumpUntil([this] { return doubledIsLive(); }));
+}
+
 // Opened from the app, the same layout does not ask about that transform: its input is a stream the layout starts,
 // not missing data, so it waits for the topic as it does under --layout.
 TEST_F(DesktopStreamLayoutTest, AppLoadKeepsAStreamTransformForItsInput) {
@@ -1139,6 +1157,24 @@ TEST_F(DesktopStreamLayoutTest, AppLoadAsksOnlyAboutTheDerivedObjectsWhoseDataIs
 
   openGate();
   EXPECT_TRUE(pumpUntil([this] { return doubledIsLive(); }));
+}
+
+// Once the stream has sent the topic, a transform of it that still cannot be restored is not waiting for anything: it
+// is listed, here for a field the topic does not have.
+TEST_F(DesktopStreamLayoutTest, AppLoadListsAStreamTransformWhoseTopicHasArrived) {
+  ASSERT_TRUE(openLayoutFile(robotLayout()));
+  ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::curveKeys(*window_).size() == 1; }));
+
+  QString asked;
+  answerNextQuestion(u"Continue without them"_s, &asked);
+  ASSERT_TRUE(openLayoutFile(
+      robotLayout().replace(
+          "</root>", uR"(<data_processors>%1</data_processors></root>)"_s
+                         .arg(doublingTransform(u"doubled"_s, streamInput(u"nope"_s)))
+                         .toUtf8()),
+      /*interactive=*/true));
+  EXPECT_TRUE(asked.contains(u"owner/doubled"_s)) << asked.toStdString();
+  EXPECT_FALSE(doubledIsLive());
 }
 
 // The topic may arrive while the missing-data prompt is still open, when nothing is kept yet: the transform is
