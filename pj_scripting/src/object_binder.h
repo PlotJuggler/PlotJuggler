@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
-#include <cstdint>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -21,8 +20,8 @@
 // methods over native/point_cloud_ops.h, the image methods (decode, decoded pixels, depth unprojection) over
 // native/image_ops.h and native/depth_ops.h, the scene, annotation, cloud and voxel builders over
 // native/scene_entities_ops.h, native/image_annotations_ops.h, native/point_cloud_builder.h and
-// native/voxel_grid_ops.h, and the small values field access needs (`pj.int64`, the `pj.unavailable` marker). Scripts
-// cannot reach the binder's metatables.
+// native/voxel_grid_ops.h, and the small values field access needs (`pj.int64`, from luau_int64.h, and the
+// `pj.unavailable` marker). Scripts cannot reach the binder's metatables.
 
 namespace PJ::scripting {
 class ScriptMedia;
@@ -59,10 +58,6 @@ void pushObject(
 /// Pushes a read-only view of the struct at `owner`, described by `table`; `keep` keeps `owner` alive
 /// as long as the view or any view read through it (an empty `keep` when the caller does).
 void pushStructView(lua_State* L, const sdk::FieldTableView& table, const void* owner, sdk::BuiltinObject keep);
-
-void pushInt64(lua_State* L, int64_t value);
-/// The `pj.int64` at `idx`, or nullopt when that value is not one.
-[[nodiscard]] std::optional<int64_t> toInt64(lua_State* L, int idx);
 
 /// Pushes a `pj.unavailable` marker; its reason, cut to 1 KiB, lives in the VM under its memory cap.
 void pushUnavailable(lua_State* L, std::string_view reason);

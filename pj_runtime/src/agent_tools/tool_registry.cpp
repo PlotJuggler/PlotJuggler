@@ -175,7 +175,7 @@ ToolRegistry::ToolRegistry() {
   add(
       {"create_derived_series",
        "Create a derived timeseries computed live from its inputs. Each sample sees "
-       "'value' (first input), 'v1'..'vN' (further inputs, in order), and 'time' (seconds). Use "
+       "'value' (first input), 'v1'..'vN' (further inputs, in order), and 'time' (s from pj.time_origin). Use "
        "'expression' for a stateless formula ('value * 2'); for stateful transforms like a "
        "derivative, use 'global' (runs once, persistent locals) + 'body' (statements ending in "
        "return; no value suppresses the sample). For Python or a script class: add_script_series; a "

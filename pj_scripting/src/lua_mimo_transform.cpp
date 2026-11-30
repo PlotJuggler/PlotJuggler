@@ -155,6 +155,7 @@ bool LuaMimoTransform::calculate(
   if (!has_session_start_) {
     session_start_ns_ = time;
     has_session_start_ = true;
+    instance_->setTimeOrigin(session_start_ns_);
   }
   const double t_sec = static_cast<double>(time - session_start_ns_) * 1e-9;
 
