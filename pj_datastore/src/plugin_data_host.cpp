@@ -1606,26 +1606,17 @@ struct DatastoreToolboxHostState {
   // The datasets create_data_source made: the only ones whose topics the toolbox may describe.
   std::unordered_set<DatasetId> created;
 
-  // The plugin pushes on its own threads while the GUI thread drains `object_written`, so both are guarded by
-  // `object_written_mu`.
+  // The plugin pushes on its own threads while the GUI thread drains it.
   std::mutex object_written_mu;
-  std::unordered_map<uint32_t, DatasetId> object_topic_dataset;
-  std::unordered_set<DatasetId> object_written;
+  std::unordered_set<uint32_t> object_written_topics;
 
   void setObjectError(std::string msg) {
     object_last_error = std::move(msg);
   }
 
-  void rememberObjectTopic(uint32_t topic_id, DatasetId dataset_id) {
-    const std::lock_guard lock(object_written_mu);
-    object_topic_dataset[topic_id] = dataset_id;
-  }
-
   void markObjectWritten(uint32_t topic_id) {
     const std::lock_guard lock(object_written_mu);
-    if (const auto it = object_topic_dataset.find(topic_id); it != object_topic_dataset.end()) {
-      object_written.insert(it->second);
-    }
+    object_written_topics.insert(topic_id);
   }
 };
 
@@ -2098,7 +2089,6 @@ bool toolboxRegisterObjectTopic(
       return false;
     }
     out_handle->id = result->id;
-    impl->rememberObjectTopic(result->id, source.id);
     impl->object_last_error.clear();
     return true;
   } catch (const std::exception& e) {
@@ -2136,7 +2126,6 @@ bool toolboxRegisterObjectTopicOnDataset(
     // Idempotent: a producer that republishes its marker set gets the same topic handle back.
     if (const auto existing = impl->object_store.findTopic(dataset_id, name)) {
       out_handle->id = existing->id;
-      impl->rememberObjectTopic(existing->id, dataset_id);
       impl->object_last_error.clear();
       return true;
     }
@@ -2151,7 +2140,6 @@ bool toolboxRegisterObjectTopicOnDataset(
       return false;
     }
     out_handle->id = result->id;
-    impl->rememberObjectTopic(result->id, dataset_id);
     impl->object_last_error.clear();
     return true;
   } catch (const std::exception& e) {
@@ -2821,13 +2809,18 @@ void DatastoreToolboxHost::flushPending() {
   state_->core.write.flushPending();
 }
 
-std::vector<DatasetId> DatastoreToolboxHost::takeObjectWrittenDatasets() {
-  std::unordered_set<DatasetId> written;
+std::vector<ObjectTopicId> DatastoreToolboxHost::takeObjectWrittenTopics() {
+  std::unordered_set<uint32_t> written;
   {
     const std::lock_guard lock(state_->object_written_mu);
-    written.swap(state_->object_written);
+    written.swap(state_->object_written_topics);
   }
-  return {written.begin(), written.end()};
+  std::vector<ObjectTopicId> topics;
+  topics.reserve(written.size());
+  for (const uint32_t id : written) {
+    topics.push_back(ObjectTopicId{id});
+  }
+  return topics;
 }
 
 DatastoreSourceObjectWriteHost::DatastoreSourceObjectWriteHost(ObjectStore& store, DatasetId dataset_id)

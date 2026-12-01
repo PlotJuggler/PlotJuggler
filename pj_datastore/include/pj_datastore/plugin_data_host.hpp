@@ -22,6 +22,7 @@ namespace PJ {
 
 class DataEngine;
 class ObjectStore;
+struct ObjectTopicId;
 struct DatastoreSourceWriteHostState;
 struct DatastoreSourceObjectWriteHostState;
 struct DatastoreParserWriteHostState;
@@ -180,9 +181,10 @@ class DatastoreToolboxHost {
 
   [[nodiscard]] PJ_toolbox_host_t raw() noexcept;
   void flushPending();
-  /// The datasets that gained an object entry through push_owned_object since the previous call, then forgets them.
-  /// Thread-safe against the plugin's pushes.
-  [[nodiscard]] std::vector<DatasetId> takeObjectWrittenDatasets();
+  /// The object topics that gained an entry through push_owned_object since the previous call, then forgets them. The
+  /// ObjectStore owns each topic's dataset and type (`ObjectStore::descriptor`). Thread-safe against the plugin's
+  /// pushes.
+  [[nodiscard]] std::vector<ObjectTopicId> takeObjectWrittenTopics();
 
  private:
   std::unique_ptr<DatastoreToolboxHostState> state_;

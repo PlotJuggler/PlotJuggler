@@ -10511,7 +10511,7 @@ std::shared_ptr<ToolboxPanelSession> MainWindow::buildToolboxPanelSession(
   };
 #ifdef PJ_WITH_SCENE3D
   // TF a toolbox pushed straight into the store, after on_data_changed exposed its topics in the catalog.
-  callbacks.on_objects_written = [this](std::vector<DatasetId> datasets) {
+  callbacks.on_transforms_written = [this](std::vector<DatasetId> datasets) {
     if (transform_service_ == nullptr) {
       return;
     }

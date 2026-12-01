@@ -883,7 +883,7 @@ retention (`MainWindow` calls `setLiveCacheWindow`).
 - A topic with no parser binding (canonical `FrameTransforms` a toolbox pushes through its write API) never passes
   the tap. `TransformService` drains such topics from the ObjectStore by a per-topic UID cursor; with the tap active,
   that drain skips the parser-backed topics. A toolbox's `notify_data_changed` triggers it: `ToolboxRuntimeHost`
-  reports the datasets that gained objects (`on_objects_written`) and `MainWindow` calls `publishTransforms` on
+  reports the datasets that gained TF entries (`on_transforms_written`) and the shell calls `publishTransforms` on
   each.
 - Progressive file loads emit `datasetTransformsReady`; docks re-read frame hierarchies at the playhead.
 - Streaming: `Scene3DDockWidget::setSessionManager` connects `SessionManager::samplesIngested` (UI thread, after
