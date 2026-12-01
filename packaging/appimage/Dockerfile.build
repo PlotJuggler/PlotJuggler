@@ -106,7 +106,7 @@ COPY scripts/configure_conan_remote.sh /opt/configure_conan_remote.sh
 #    rejected in profiles and by -c, so -cc is the only way to pass one.
 RUN conan profile detect --force \
  && bash /opt/configure_conan_remote.sh \
- && conan install /opt/conan-ctx -r plotjuggler-conan -r conancenter \
+ && conan install /opt/conan-ctx -r conancenter -r plotjuggler-conan \
         --lockfile=/opt/conan-ctx/conan.lock --lockfile-partial \
         --output-folder=/tmp/conan-warm --build=missing \
         -cc core.sources:download_urls='["origin", "https://c3i.jfrog.io/artifactory/conan-center-backup-sources/"]' \

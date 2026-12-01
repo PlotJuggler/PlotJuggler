@@ -82,11 +82,11 @@ modules there too.
 
 ## Conan packages in CI
 
-The Windows CI and release workflows install with `-r=plotjuggler-conan -r=conancenter`
-(`scripts/configure_conan_remote.sh` registers the first; anonymous read is enough), keep
-`~/.conan2` in the Actions cache keyed on `conanfile.txt` and `conan.lock` (the "Compute Conan
-cache key" step of `windows-ci.yml`), and build from source what neither remote has. No
-workflow uploads Conan packages, so no JFrog credential is configured.
+The Windows CI and release workflows install with `-r=conancenter -r=plotjuggler-conan`
+(`scripts/configure_conan_remote.sh` registers the second, which serves what ConanCenter lacks;
+anonymous read is enough), keep `~/.conan2` in the Actions cache keyed on `conanfile.txt` and
+`conan.lock` (the "Compute Conan cache key" step of `windows-ci.yml`), and build from source what
+neither remote has. No workflow uploads Conan packages, so no JFrog credential is configured.
 
 ## Usage
 

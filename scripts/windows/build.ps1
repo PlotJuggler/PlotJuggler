@@ -194,9 +194,9 @@ $Toolchain = Join-Path $PjBuildDir 'conan_toolchain.cmake'
 # default picks Visual Studio and adds CMAKE_GENERATOR_PLATFORM=x64, which the
 # Ninja configure below rejects.
 # ---------------------------------------------------------------------------
-$conanArgs = @('install', $PjRepoRoot, "--output-folder=$PjBuildDir", '--build=missing', '-r', $PjConanRemoteName, '-r', 'conancenter')
+$conanArgs = @('install', $PjRepoRoot, "--output-folder=$PjBuildDir", '--build=missing', '-r', 'conancenter', '-r', $PjConanRemoteName)
 # Committed lockfile pins every recipe revision so local and CI builds resolve
-# the exact graph JFrog holds binaries for; --lockfile-partial keeps
+# the same graph whichever remote serves it; --lockfile-partial keeps
 # platform-only additions resolvable.
 $lockfile = Join-Path $PjRepoRoot 'conan.lock'
 if (Test-Path -LiteralPath $lockfile) { $conanArgs += "--lockfile=$lockfile", '--lockfile-partial' }
@@ -289,9 +289,11 @@ Repair-PjPythonPath
 Assert-PjBuildTools
 
 # ---------------------------------------------------------------------------
-# Conan. plotjuggler_sdk is served only by PlotJuggler's Artifactory remote
-# (anonymous read); ConanCenter supplies everything else. The remote list is
-# explicit so unrelated developer remotes can never shadow the stock recipes.
+# Conan. ConanCenter first: PlotJuggler's Artifactory remote (anonymous read)
+# bills every downloaded byte, so it serves only what ConanCenter lacks
+# (plotjuggler_sdk, and binaries ConanCenter has none of for this profile). The
+# remote list is explicit so unrelated developer remotes can never shadow the
+# stock recipes.
 # ---------------------------------------------------------------------------
 Register-PjConanRemote
 
