@@ -380,11 +380,11 @@ they are, and binds the entries' `pj-stream://` qualifiers to the running stream
 leaves the kept set, and the retry reports it in one "Layout" info diagnostic that counts the entries; what still cannot
 be restored stays kept without a second warning. The exception is an entry a `kPrompt` load left out of its prompt
 (`kept_derived_unasked_`): the load's warning named only a topic that had not arrived, and the prompt never listed it.
-Once every stream topic it reads has arrived (`waitsForStreamTopic` against the catalog now), the retry reports its
-restore warnings and drops it, as the prompt's Continue would have, which also releases its topic demand. A curve that
-plots a restored entry's output then binds as a pending curve does. Not mid-restore: an addition that lands while a
-layout load applies (its prompt open, its files still loading) retries nothing, so every end of a load
-(`layoutRestoreSettled`) schedules the retry too.
+Once it waits for no running stream's topic (`waitsForStreamTopic` against the catalog now: each topic arrived, or its
+stream stopped before sending it), the retry reports its restore warnings and drops it, as the prompt's Continue would
+have, which also releases its topic demand. A curve that plots a restored entry's output then binds as a pending curve
+does. Not mid-restore: an addition that lands while a layout load applies (its prompt open, its files still loading)
+retries nothing, so every end of a load (`layoutRestoreSettled`) schedules the retry too.
 
 A stream that subscribes per topic sends only what something demands, and the curve of a kept entry's output names the
 output, not the input. So while an entry is kept, the stream topics it reads are `TopicDemandTracker` references

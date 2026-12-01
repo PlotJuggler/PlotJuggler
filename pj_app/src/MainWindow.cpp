@@ -8024,8 +8024,8 @@ void MainWindow::retryKeptDerived() {
     report = derivedObjects().restore(std::move(snapshot));
   }
   // An entry still waiting stays kept, in its session-free form, and is not reported again: the load reported it. One
-  // a load that prompts kept for its stream's topics, which have all arrived now, was never listed in that prompt: it
-  // is reported now and dropped, as the prompt's Continue would have.
+  // a load that prompts kept for a stream's topics was never listed in that prompt: once it waits for none (each
+  // arrived, or its stream no longer runs), it is reported and dropped, as the prompt's Continue would have.
   const QSet<std::pair<std::uint32_t, QString>> arrived =
       kept_derived_unasked_ ? arrivedTopics(session_->catalogModel()) : QSet<std::pair<std::uint32_t, QString>>{};
   QDomDocument still_kept;

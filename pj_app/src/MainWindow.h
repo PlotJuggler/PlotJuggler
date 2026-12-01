@@ -1386,8 +1386,8 @@ class MainWindow : public QMainWindow {
   // recipe now writes.
   void appendKeptDerived(QDomDocument& doc);
   // Restores the kept entries whose inputs have arrived since the load, with the live recipes so those stay as they
-  // are; the rest stay kept, not reported again, except an unasked one (kept_derived_unasked_) whose stream topics
-  // have all arrived: reported once and dropped. Not mid-restore.
+  // are; the rest stay kept, not reported again, except an unasked one (kept_derived_unasked_) that no longer waits
+  // for a running stream's topic (each arrived, or its stream stopped): reported once and dropped. Not mid-restore.
   void retryKeptDerived();
   // Whether the live <data_processors> entry `live_entry` is the recipe the kept entry `kept_entry` stands for: same
   // kind and name and, for a filter or generator, the same dataset.
