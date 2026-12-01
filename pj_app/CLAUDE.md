@@ -47,7 +47,7 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   Every change of `kept_derived_` is followed by `syncKeptDerivedDemand`: a kept entry holds its stream input topics
   in `TopicDemandTracker`, or a stream that subscribes per topic never sends them and the entry waits forever.
   The walkers over a kept entry's qualifiers (`keepSessionFreeQualifiers`, `waitsForStreamTopic`,
-  `collectStreamInputTopics`) go through `layout_xml::forEachQualifier`: a second parser of the qualifier attributes
+  `namesStoppedStream`, `collectStreamInputTopics`) go through `layout_xml::forEachQualifier`: a second parser of the qualifier attributes
   drifts from `LayoutXml`'s shapes, as the hand-written ones did by not reading the `*_topic_name` spelling.
 - Layout import (`LayoutImportBatch`, `HeadlessDescriptorProviderSession`, `SourcePromotionHost`, the
   rewrite-then-classify load path, the growing-import binder) implements host-side invariants defined in

@@ -357,6 +357,25 @@ bool waitsForStreamTopic(
   return false;
 }
 
+// Whether a kept <data_processors> entry, bound to the running streams as the retry binds it, still names a stream by
+// its pj-stream:// identity (keepSessionFreeQualifiers): that stream does not run now. A stream that stopped before
+// sending a topic shows nothing missing, since the same stream started again may still send it.
+bool namesStoppedStream(const QDomElement& element) {
+  bool names = false;
+  layout_xml::forEachQualifier(element, [&](const layout_xml::ElementQualifier& qualifier) {
+    names = names || (!qualifier.dataset_id.has_value() && isStreamIdentity(qualifier.path));
+  });
+  if (names) {
+    return true;
+  }
+  for (QDomElement child = element.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
+    if (namesStoppedStream(child)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // The topics a source has sent data for, as waitsForStreamTopic reads them: one a stream only advertises has sent
 // nothing.
 QSet<std::pair<std::uint32_t, QString>> arrivedTopics(const CatalogModel& catalog) {
@@ -8005,8 +8024,9 @@ void MainWindow::retryKeptDerived() {
     report = derivedObjects().restore(std::move(snapshot));
   }
   // An entry still waiting stays kept, in its session-free form, and is not reported again: the load reported it. One
-  // a load that prompts kept for a stream's topics was never listed in that prompt: once it waits for none (each
-  // arrived, or its stream no longer runs), it is reported and dropped, as the prompt's Continue would have.
+  // a load that prompts kept for a stream's topics was never listed in that prompt: once each of those topics has
+  // arrived, it is reported and dropped, as the prompt's Continue would have. While one of its streams is stopped it
+  // stays kept: the stop shows nothing missing, and the same stream started again may still send the topic.
   const QSet<std::pair<std::uint32_t, QString>> arrived =
       kept_derived_unasked_ ? arrivedTopics(session_->catalogModel()) : QSet<std::pair<std::uint32_t, QString>>{};
   QDomDocument still_kept;
@@ -8017,7 +8037,9 @@ void MainWindow::retryKeptDerived() {
   for (const auto& [entry, copy] : retried) {
     if (std::find(report.skipped.begin(), report.skipped.end(), copy) == report.skipped.end()) {
       restored.push_back(entry);
-    } else if (kept_derived_unasked_ && !waitsForStreamTopic(copy, identity_for_dataset, arrived)) {
+    } else if (
+        kept_derived_unasked_ && !namesStoppedStream(copy) &&
+        !waitsForStreamTopic(copy, identity_for_dataset, arrived)) {
       dropped.push_back(copy);
     } else {
       still_block.appendChild(still_kept.importNode(entry, true));
