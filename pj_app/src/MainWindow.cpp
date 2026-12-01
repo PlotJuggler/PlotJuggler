@@ -10509,17 +10509,7 @@ std::shared_ptr<ToolboxPanelSession> MainWindow::buildToolboxPanelSession(
     Q_UNUSED(plugin_id_std);
 #endif
   };
-#ifdef PJ_WITH_SCENE3D
-  // TF a toolbox pushed straight into the store, after on_data_changed exposed its topics in the catalog.
-  callbacks.on_transforms_written = [this](std::vector<DatasetId> datasets) {
-    if (transform_service_ == nullptr) {
-      return;
-    }
-    for (const DatasetId id : datasets) {
-      transform_service_->publishTransforms(id);
-    }
-  };
-#endif
+  wireToolboxTransformsWritten(callbacks, session_->sessionManager());
   callbacks.on_message = [this, source](PJ_toolbox_message_level_t level, std::string message) {
     if (diagnostic_history_ == nullptr) {
       return;

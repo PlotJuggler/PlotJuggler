@@ -335,7 +335,7 @@ does not link it.
   with no parser, so no ingest tap sees it. `DatastoreToolboxHost` records the topics that
   gained an entry; each notify resolves them through `ObjectStore::descriptor` and reports
   the datasets of the `kFrameTransforms` ones through `on_transforms_written`, right after
-  `on_data_changed`. `MainWindow` drains those datasets from the store
+  `on_data_changed`. Both toolbox owners in `pj_app` drain those datasets from the store
   (`TransformService::publishTransforms`). They stay out of `on_data_changed`'s list, which
   drives playback focus.
 - **Source capture.** With `ParserIngestDeps::capture_service` and `capture_provider_id`,
