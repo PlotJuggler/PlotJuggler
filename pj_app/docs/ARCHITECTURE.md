@@ -382,9 +382,11 @@ be restored stays kept without a second warning. The exception is an entry a `kP
 (`kept_derived_unasked_`): the load's warning named only a topic that had not arrived, and the prompt never listed it.
 Once each stream topic it reads has arrived (`waitsForStreamTopic` against the catalog now), the retry reports its
 restore warnings and drops it, as the prompt's Continue would have, which also releases its topic demand. While one of
-its streams is stopped it stays kept, unreported (`namesStoppedStream`): the stop shows nothing missing, the same stream
-started again may still send the topic, and an unattended load keeps the entry the same way. A curve that plots a
-restored entry's output then binds as a pending curve does. Not mid-restore: an addition that lands while a layout
+its streams does not run (stopped, or never started) it stays kept, unreported (`namesStoppedStream`): a stop shows
+nothing missing, the stream started again under the same id (reopening the layout) may still send the topic, and an
+unattended load keeps the entry the same way. A stream started under another id, such as from the toolbar, does not
+bind it, so the entry waits until the layout is opened again. A curve that plots a restored entry's output then binds
+as a pending curve does. Not mid-restore: an addition that lands while a layout
 load applies (its prompt open, its files still loading) retries nothing, so every end of a load (`layoutRestoreSettled`)
 schedules the retry too.
 

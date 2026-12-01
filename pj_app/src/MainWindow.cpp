@@ -358,8 +358,9 @@ bool waitsForStreamTopic(
 }
 
 // Whether a kept <data_processors> entry, bound to the running streams as the retry binds it, still names a stream by
-// its pj-stream:// identity (keepSessionFreeQualifiers): that stream does not run now. A stream that stopped before
-// sending a topic shows nothing missing, since the same stream started again may still send it.
+// its pj-stream:// identity (keepSessionFreeQualifiers): that stream does not run now, stopped or never started. A
+// stream that stopped before sending a topic shows nothing missing: started again under the same id (reopening the
+// layout), it may still send it. One started under another id, such as from the toolbar, leaves the entry waiting.
 bool namesStoppedStream(const QDomElement& element) {
   bool names = false;
   layout_xml::forEachQualifier(element, [&](const layout_xml::ElementQualifier& qualifier) {
@@ -8025,8 +8026,8 @@ void MainWindow::retryKeptDerived() {
   }
   // An entry still waiting stays kept, in its session-free form, and is not reported again: the load reported it. One
   // a load that prompts kept for a stream's topics was never listed in that prompt: once each of those topics has
-  // arrived, it is reported and dropped, as the prompt's Continue would have. While one of its streams is stopped it
-  // stays kept: the stop shows nothing missing, and the same stream started again may still send the topic.
+  // arrived, it is reported and dropped, as the prompt's Continue would have. While one of its streams does not run it
+  // stays kept: a stop shows nothing missing, and the stream started again under the same id may still send the topic.
   const QSet<std::pair<std::uint32_t, QString>> arrived =
       kept_derived_unasked_ ? arrivedTopics(session_->catalogModel()) : QSet<std::pair<std::uint32_t, QString>>{};
   QDomDocument still_kept;
