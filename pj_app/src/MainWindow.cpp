@@ -370,6 +370,18 @@ bool waitsForStreamTopic(
   return false;
 }
 
+// The topics a source has sent data for, as waitsForStreamTopic reads them: one a stream only advertises has sent
+// nothing.
+QSet<std::pair<std::uint32_t, QString>> arrivedTopics(const CatalogModel& catalog) {
+  QSet<std::pair<std::uint32_t, QString>> arrived;
+  for (const CatalogItem& item : catalog.items()) {
+    if (!isAdvertisedTopic(item)) {
+      arrived.insert({item.dataset_id, item.topic_name});
+    }
+  }
+  return arrived;
+}
+
 // The stream topics a kept <data_processors> entry reads, appended to `out`: each qualifier that names a live stream
 // by its pj-stream:// identity (keepSessionFreeQualifiers), with that stream's dataset.
 void collectStreamInputTopics(
@@ -7677,6 +7689,7 @@ void MainWindow::commitRestoredLayout(const QDomDocument& doc, MissingCurvePolic
   // A relaunched pinned toolbox becomes the shown tab, and Qt moves focus into its first field.
   const RestoreFocusGuard focus_guard(this);
   kept_derived_ = std::exchange(staged_kept_derived_, QDomDocument());
+  kept_derived_unasked_ = staged_kept_derived_unasked_;
   syncKeptDerivedDemand();
   // A kept busy panel leaves the live pinned toolboxes in place; the baseline resets either way.
   static_cast<void>(restorePinnedToolboxes(doc.documentElement(), policy));
@@ -7897,16 +7910,17 @@ std::unique_ptr<LayoutImportBatch> MainWindow::makeLayoutImportBatch(bool intera
       capture_service, interactive, kLayoutImportMaxTransferBytes, std::move(hooks));
 }
 
-void MainWindow::retireReplacedKeptDerived() {
-  QDomElement kept = kept_derived_.documentElement();
-  if (kept.firstChildElement().isNull() || applying_state_ || progressive_layout_in_flight_) {
-    return;  // mid-restore, the live recipes may be rolled back
+bool MainWindow::standsForKept(const QDomElement& live_entry, const QDomElement& kept_entry) const {
+  if (!sameRecipeName(live_entry, kept_entry)) {
+    return false;
   }
-  QDomDocument live_doc;
-  const QDomElement live = derivedObjects().save(live_doc, SnapshotScope::kFull);
+  const QString prefix = boundDatasetPrefix(kept_entry);
+  if (prefix.isEmpty()) {
+    return true;
+  }
   // A filter or generator binding is the same recipe only on the same dataset: by path when both sides know it (a
   // live entry may carry only its session id), else by source name when the kept entry names one.
-  const auto bound_dataset = [this](const QDomElement& entry, const QString& prefix) {
+  const auto bound_dataset = [this, &prefix](const QDomElement& entry) {
     QString path = entry.attribute(prefix + u"path"_s);
     bool ok = false;
     if (const std::uint32_t id = entry.attribute(prefix + u"id"_s).toUInt(&ok); path.isEmpty() && ok) {
@@ -7914,26 +7928,26 @@ void MainWindow::retireReplacedKeptDerived() {
     }
     return std::make_pair(path.isEmpty() ? path : QDir::cleanPath(path), entry.attribute(prefix + u"source"_s));
   };
-  const auto replaces = [&](const QDomElement& live_entry, const QDomElement& kept_entry) {
-    if (!sameRecipeName(live_entry, kept_entry)) {
-      return false;
-    }
-    const QString prefix = boundDatasetPrefix(kept_entry);
-    if (prefix.isEmpty()) {
-      return true;
-    }
-    const auto [kept_path, kept_source] = bound_dataset(kept_entry, prefix);
-    const auto [live_path, live_source] = bound_dataset(live_entry, prefix);
-    if (!kept_path.isEmpty() && !live_path.isEmpty()) {
-      return kept_path == live_path;
-    }
-    return kept_source.isEmpty() || kept_source == live_source;
-  };
+  const auto [kept_path, kept_source] = bound_dataset(kept_entry);
+  const auto [live_path, live_source] = bound_dataset(live_entry);
+  if (!kept_path.isEmpty() && !live_path.isEmpty()) {
+    return kept_path == live_path;
+  }
+  return kept_source.isEmpty() || kept_source == live_source;
+}
+
+void MainWindow::retireReplacedKeptDerived() {
+  QDomElement kept = kept_derived_.documentElement();
+  if (kept.firstChildElement().isNull() || applying_state_ || progressive_layout_in_flight_) {
+    return;  // mid-restore, the live recipes may be rolled back
+  }
+  QDomDocument live_doc;
+  const QDomElement live = derivedObjects().save(live_doc, SnapshotScope::kFull);
   for (QDomElement entry = kept.firstChildElement(); !entry.isNull();) {
     const QDomElement next = entry.nextSiblingElement();
     for (QDomElement live_entry = live.firstChildElement(); !live_entry.isNull();
          live_entry = live_entry.nextSiblingElement()) {
-      if (replaces(live_entry, entry)) {
+      if (standsForKept(live_entry, entry)) {
         kept.removeChild(entry);
         break;
       }
@@ -8009,21 +8023,51 @@ void MainWindow::retryKeptDerived() {
     QScopedValueRollback guard(applying_state_, true);
     report = derivedObjects().restore(std::move(snapshot));
   }
-  // The load reported each entry once; one still waiting stays kept, in its session-free form.
+  // An entry still waiting stays kept, in its session-free form, and is not reported again: the load reported it. One
+  // a load that prompts kept for its stream's topics, which have all arrived now, was never listed in that prompt: it
+  // is reported now and dropped, as the prompt's Continue would have.
+  const QSet<std::pair<std::uint32_t, QString>> arrived =
+      kept_derived_unasked_ ? arrivedTopics(session_->catalogModel()) : QSet<std::pair<std::uint32_t, QString>>{};
   QDomDocument still_kept;
   QDomElement still_block = still_kept.createElement(u"data_processors"_s);
   still_kept.appendChild(still_block);
   std::vector<QDomElement> restored;
+  std::vector<QDomElement> dropped;
   for (const auto& [entry, copy] : retried) {
-    if (std::find(report.skipped.begin(), report.skipped.end(), copy) != report.skipped.end()) {
-      still_block.appendChild(still_kept.importNode(entry, true));
+    if (std::find(report.skipped.begin(), report.skipped.end(), copy) == report.skipped.end()) {
+      restored.push_back(entry);
+    } else if (kept_derived_unasked_ && !waitsForStreamTopic(copy, identity_for_dataset, arrived)) {
+      dropped.push_back(copy);
     } else {
-      restored.push_back(copy);
+      still_block.appendChild(still_kept.importNode(entry, true));
+    }
+  }
+  // As a capture writes them, so every history state is one a capture could have produced: an undo into one then sees
+  // the live recipes unchanged and leaves them as they are.
+  QDomDocument history_doc;
+  const QDomElement history = derivedObjects().save(history_doc, SnapshotScope::kHistory);
+  std::vector<QDomElement> restored_history;
+  for (QDomElement live = history.firstChildElement(); !live.isNull(); live = live.nextSiblingElement()) {
+    if (std::any_of(
+            restored.begin(), restored.end(), [&](const QDomElement& entry) { return standsForKept(live, entry); })) {
+      restored_history.push_back(live);
     }
   }
   kept_derived_ = std::move(still_kept);
   syncKeptDerivedDemand();
   syncCustomTopicsPanel();
+  if (!dropped.empty()) {
+    std::vector<DerivedDiagnostic> reasons;
+    std::copy_if(
+        report.diagnostics.begin(), report.diagnostics.end(), std::back_inserter(reasons),
+        [&dropped](const DerivedDiagnostic& diagnostic) {
+          return std::find(dropped.begin(), dropped.end(), diagnostic.entry) != dropped.end();
+        });
+    reportDerived(reasons);
+    showToast(
+        tr("A derived series saved in the layout could not be restored and was skipped.") + u"<br>"_s +
+        tr("Details are in the notifications."));
+  }
   if (restored.empty()) {
     return;
   }
@@ -8034,7 +8078,7 @@ void MainWindow::retryKeptDerived() {
   // As data that arrived after the load: in every history state, not an undo step of its own. An edit still waiting
   // for its debounce is recorded first, or folding the entry into the current state would merge it into the step
   // before.
-  addToHistoryStates(restored);
+  addToHistoryStates(restored_history);
   refreshUndoBaselineForRemoval();
 }
 
@@ -8213,16 +8257,13 @@ bool MainWindow::applyDataProcessors(DerivedSnapshot snapshot, MissingCurvePolic
   staged_kept_derived_ = QDomDocument();
   std::vector<QDomElement> waiting_for_stream;
   const bool keeps_all = policy == MissingCurvePolicy::kRetainAndDiagnose;
+  staged_kept_derived_unasked_ = !keeps_all;
   if ((keeps_all || policy == MissingCurvePolicy::kPrompt) && !report.skipped.empty()) {
     QHash<std::uint32_t, QString> stream_identity_for_dataset;
     static_cast<void>(liveStreamRecords(stream_identity_for_dataset));
     QSet<std::pair<std::uint32_t, QString>> arrived;
     if (!keeps_all && !stream_identity_for_dataset.isEmpty()) {
-      for (const CatalogItem& item : session_->catalogModel().items()) {
-        if (!isAdvertisedTopic(item)) {  // a topic the stream only advertises has sent nothing yet
-          arrived.insert({item.dataset_id, item.topic_name});
-        }
-      }
+      arrived = arrivedTopics(session_->catalogModel());
     }
     QDomElement block = staged_kept_derived_.createElement(u"data_processors"_s);
     staged_kept_derived_.appendChild(block);
@@ -9801,10 +9842,7 @@ void MainWindow::addToHistoryStates(const std::vector<QDomElement>& entries) {
       doc.documentElement().appendChild(block);
     }
     for (const QDomElement& entry : entries) {
-      // History has no authority over an exempt recipe: no history state lists one (SnapshotScope::kHistory).
-      if (entry.attribute(u"history_exempt"_s) != "1"_L1) {
-        block.appendChild(doc.importNode(entry, true));
-      }
+      block.appendChild(doc.importNode(entry, true));
     }
     state.xml = doc.toByteArray(2);
   };

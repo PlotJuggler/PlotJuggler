@@ -810,13 +810,15 @@ return { id="%1", name="%1", output="same",
 ]]></script></transform>)"_s.arg(id, input);
   }
 
-  // The robot layout with the transform "owner/doubled" of the stream's "robot/data", then `more_transforms`. The
-  // stream sends nothing until openGate().
-  [[nodiscard]] QByteArray gatedTransformLayout(const QString& more_transforms = {}) const {
+  // The robot layout with the transform "owner/doubled" of the stream's "robot/data" (of `inputs`, raw <input>
+  // elements, when given), then `more_transforms`. The stream sends nothing until openGate().
+  [[nodiscard]] QByteArray gatedTransformLayout(const QString& more_transforms = {}, const QString& inputs = {}) const {
     return robotLayout(uR"({"topic":"robot/data","gate_file":"%1"})"_s.arg(gatePath()))
         .replace(
             "</root>", uR"(<data_processors>%1%2</data_processors></root>)"_s
-                           .arg(doublingTransform(u"doubled"_s, streamInput(u"value"_s)), more_transforms)
+                           .arg(
+                               doublingTransform(u"doubled"_s, inputs.isEmpty() ? streamInput(u"value"_s) : inputs),
+                               more_transforms)
                            .toUtf8());
   }
 
@@ -837,6 +839,52 @@ return { id="%1", name="%1", output="same",
 
   [[nodiscard]] bool doubledIsLive() const {
     return PresetTestPeer::session(*window_).sessionManager().dataProcessorService().isTransformLive("owner/doubled");
+  }
+
+  // The node of the live transform "owner/doubled"; 0 when there is none.
+  [[nodiscard]] PJ::NodeId doubledNode() const {
+    const auto recipes = PresetTestPeer::session(*window_).sessionManager().dataProcessorService().transformRecipes();
+    const auto doubled =
+        std::find_if(recipes.begin(), recipes.end(), [](const auto& recipe) { return recipe.key == "owner/doubled"; });
+    return doubled == recipes.end() ? PJ::NodeId{0} : doubled->node_id;
+  }
+
+  // Opens `layout` from the app, where "owner/doubled" waits for the stream's topic and so is not asked about, then
+  // opens the gate: once the topic is there and the transform still cannot be restored, it is reported in one
+  // warning that gives the `reason`, and dropped, as "Continue without them" would have.
+  void expectReportedOnceItsTopicArrives(const QByteArray& layout, const QString& reason) {
+    QString asked;
+    answerNextQuestion(u"Start streaming"_s);
+    answerNextQuestion(u"Continue without them"_s, &asked);
+    ASSERT_TRUE(openLayoutFile(layout, /*interactive=*/true));
+    EXPECT_TRUE(asked.isEmpty()) << asked.toStdString();
+    QStringList failures;
+    QObject scope;
+    QObject::connect(
+        window_->diagnosticBridge(), &PJ::QtDiagnosticBridge::diagnosticReported, &scope,
+        [&failures](int level, const QString&, const QString& id, const QString& message) {
+          if (id.endsWith(u"-restore-failed"_s)) {
+            failures.push_back(QString::number(level) + u" "_s + message);
+          }
+        });
+
+    openGate();
+    ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::curveKeys(*window_).size() == 1; }));
+    EXPECT_TRUE(pumpUntil([&failures] { return !failures.isEmpty(); }));
+    pj_app_test::flushQueuedEvents();
+    ASSERT_EQ(failures.size(), 1) << failures.join(u"\n"_s).toStdString();
+    EXPECT_TRUE(failures.front().startsWith(QString::number(static_cast<int>(PJ::DiagnosticLevel::kWarning))))
+        << failures.front().toStdString();
+    EXPECT_TRUE(failures.front().contains(u"owner/doubled"_s)) << failures.front().toStdString();
+    EXPECT_TRUE(failures.front().contains(reason)) << failures.front().toStdString();
+    EXPECT_FALSE(doubledIsLive());
+
+    const QString saved_path = probe_dir_.filePath(u"saved.pj4.xml"_s);
+    PresetTestPeer::saveLayoutFile(*window_, saved_path, /*include_data_source=*/true);
+    QFile saved_file(saved_path);
+    ASSERT_TRUE(saved_file.open(QIODevice::ReadOnly));
+    const QByteArray saved = saved_file.readAll();
+    EXPECT_FALSE(saved.contains(R"(id="doubled")")) << saved.toStdString();
   }
 
   // Declared in the derived fixture, so destroyed before the base's window_.
@@ -1177,6 +1225,28 @@ TEST_F(DesktopStreamLayoutTest, AppLoadListsAStreamTransformWhoseTopicHasArrived
   EXPECT_FALSE(doubledIsLive());
 }
 
+// A transform that waited for its stream's topic and still cannot be restored once it came, here for a field the
+// topic does not have, is reported then: the prompt left it out only because the topic had not arrived.
+TEST_F(DesktopStreamLayoutTest, AppLoadReportsAStreamTransformThatFailsOnceItsTopicArrives) {
+  expectReportedOnceItsTopicArrives(gatedTransformLayout({}, streamInput(u"nope"_s)), u"nope"_s);
+}
+
+// The same for a transform that also reads an input no source of the layout provides.
+TEST_F(DesktopStreamLayoutTest, AppLoadReportsAStreamTransformMissingAnotherInputOnceItsTopicArrives) {
+  expectReportedOnceItsTopicArrives(
+      gatedTransformLayout(
+          {}, streamInput(u"value"_s) + uR"(<input name="lost/data/value" topic="lost/data" field="value"/>)"_s),
+      u"lost/data/value"_s);
+}
+
+// The same for a transform whose script does not run.
+TEST_F(DesktopStreamLayoutTest, AppLoadReportsABrokenStreamTransformOnceItsTopicArrives) {
+  QByteArray layout = gatedTransformLayout();
+  layout.replace("return v * 2", "return v *");
+  ASSERT_TRUE(layout.contains("return v * end")) << layout.toStdString();
+  expectReportedOnceItsTopicArrives(layout, u"Expected identifier"_s);
+}
+
 // The topic may arrive while the missing-data prompt is still open, when nothing is kept yet: the transform is
 // restored once the load ends, without waiting for another topic.
 TEST_F(DesktopStreamLayoutTest, StreamTransformIsRestoredWhenItsInputArrivedUnderThePrompt) {
@@ -1209,13 +1279,15 @@ TEST_F(DesktopStreamLayoutTest, UndoKeepsAStreamTransformRestoredAfterTheEdit) {
 
   openGate();
   ASSERT_TRUE(pumpUntil([this] { return doubledIsLive(); }));
+  const PJ::NodeId node = doubledNode();
 
+  // Every history state holds the transform as a capture writes it, so neither step rebuilds it.
   PresetTestPeer::undo(*window_);
   ASSERT_NE(PresetTestPeer::plot(*window_, u"plot1"_s), nullptr) << "the edit is undone";
-  EXPECT_TRUE(doubledIsLive());
+  EXPECT_EQ(doubledNode(), node);
   PresetTestPeer::redo(*window_);
   ASSERT_NE(PresetTestPeer::plot(*window_, u"edited"_s), nullptr) << "the edit is redone";
-  EXPECT_TRUE(doubledIsLive());
+  EXPECT_EQ(doubledNode(), node);
 }
 
 // The report of a stream that could not start is a modal box in the app; the file the

@@ -43,6 +43,7 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   restores them together with the live recipes, never alone: `DerivedObjects::restore` makes the live set what the
   snapshot wants, so a snapshot of only the kept entries would remove every live recipe. What it restores goes into
   every undo and redo state (`addToHistoryStates`): only then is its input there, and an undo must not remove it.
+  It appends the entries as a `kHistory` capture writes them, never the kept form, or an undo rebuilds them.
   Every change of `kept_derived_` is followed by `syncKeptDerivedDemand`: a kept entry holds its stream input topics
   in `TopicDemandTracker`, or a stream that subscribes per topic never sends them and the entry waits forever.
 - Layout import (`LayoutImportBatch`, `HeadlessDescriptorProviderSession`, `SourcePromotionHost`, the

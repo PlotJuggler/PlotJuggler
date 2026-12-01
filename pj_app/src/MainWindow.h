@@ -1238,8 +1238,8 @@ class MainWindow : public QMainWindow {
 
   // Replaces the history tip after data growth or navigation, without adding an undo step.
   void hydrateCurrentUndoState(bool refresh_data_universe = true);
-  // Appends `entries` (<data_processors> children) to every undo and redo state: recipes that are not an edit of any
-  // of them, as the kept entries a retry restored.
+  // Appends `entries` (<data_processors> children as a SnapshotScope::kHistory capture writes them, so no exempt one)
+  // to every undo and redo state: recipes that are not an edit of any of them, as the kept entries a retry restored.
   void addToHistoryStates(const std::vector<QDomElement>& entries);
   // The baseline of a removal the host records as one forced step. A pending debounced step is recorded first: the
   // refresh alone would fold it into the previous step, leaving it impossible to undo on its own.
@@ -1386,8 +1386,12 @@ class MainWindow : public QMainWindow {
   // recipe now writes.
   void appendKeptDerived(QDomDocument& doc);
   // Restores the kept entries whose inputs have arrived since the load, with the live recipes so those stay as they
-  // are; the rest stay kept, not reported again. Not mid-restore.
+  // are; the rest stay kept, not reported again, except an unasked one (kept_derived_unasked_) whose stream topics
+  // have all arrived: reported once and dropped. Not mid-restore.
   void retryKeptDerived();
+  // Whether the live <data_processors> entry `live_entry` is the recipe the kept entry `kept_entry` stands for: same
+  // kind and name and, for a filter or generator, the same dataset.
+  [[nodiscard]] bool standsForKept(const QDomElement& live_entry, const QDomElement& kept_entry) const;
   // One retryKeptDerived on the next event-loop turn, while anything is kept.
   void scheduleKeptDerivedRetry();
   // Makes kept_derived_demand_ the stream topics kept_derived_ reads now. Called wherever kept_derived_ changes.
@@ -1510,6 +1514,10 @@ class MainWindow : public QMainWindow {
   QDomDocument kept_derived_;
   // What applyDataProcessors skipped in the restore under way, for commitRestoredLayout; a rollback never commits it.
   QDomDocument staged_kept_derived_;
+  // Whether kept_derived_ comes from a load that prompts: it holds only entries left out of that prompt while their
+  // stream topics had not arrived, so the retry reports and drops one that still fails once they have.
+  bool kept_derived_unasked_ = false;
+  bool staged_kept_derived_unasked_ = false;
   bool kept_derived_retry_scheduled_ = false;
   // The stream topics the kept entries read, held as TopicDemandTracker references (sorted): a stream that
   // subscribes per topic sends only what something demands, and a kept entry is restored by its input arriving.

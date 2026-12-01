@@ -362,7 +362,8 @@ gets back its `pj-stream://` identity. Under `kPrompt` the prompt asked instead:
 and button name the layout's data, not curves, once a derived object is listed. An entry that reads a topic a running
 stream has not sent yet is the exception: a stream's topics arrive after the layout applied, so that is not missing
 data. `kPrompt` leaves it out of the prompt and stages it as kept, as `bindStreamQualifiers` makes a stream's curve a
-pending intent. Once the stream has sent the topic, an entry that still cannot be restored is listed like any other.
+pending intent. Once the stream has sent the topic, the retry reports an entry that still cannot be restored (below);
+a later load lists it like any other.
 
 A kept entry is retired for good when a live recipe stands for it: same kind and name (a filter by its output, the
 other kinds by owner and id) and, for a filter or a generator, the same dataset (path, else source name). That check
@@ -377,9 +378,13 @@ while any entry is kept, that schedules one retry per event-loop turn (`retryKep
 recipes plus the kept entries through `DerivedObjects::restore` under `kReplace`, so the live ones, unchanged, stay as
 they are, and binds the entries' `pj-stream://` qualifiers to the running streams first, as the load did. What installs
 leaves the kept set, and the retry reports it in one "Layout" info diagnostic that counts the entries; what still cannot
-be restored stays kept without a second warning. A curve that plots its output then binds as a pending curve does. Not
-mid-restore: an addition that lands while a layout load applies (its prompt open, its files still loading) retries
-nothing, so every end of a load (`layoutRestoreSettled`) schedules the retry too.
+be restored stays kept without a second warning. The exception is an entry a `kPrompt` load left out of its prompt
+(`kept_derived_unasked_`): the load's warning named only a topic that had not arrived, and the prompt never listed it.
+Once every stream topic it reads has arrived (`waitsForStreamTopic` against the catalog now), the retry reports its
+restore warnings and drops it, as the prompt's Continue would have, which also releases its topic demand. A curve that
+plots a restored entry's output then binds as a pending curve does. Not mid-restore: an addition that lands while a
+layout load applies (its prompt open, its files still loading) retries nothing, so every end of a load
+(`layoutRestoreSettled`) schedules the retry too.
 
 A stream that subscribes per topic sends only what something demands, and the curve of a kept entry's output names the
 output, not the input. So while an entry is kept, the stream topics it reads are `TopicDemandTracker` references
@@ -387,7 +392,10 @@ output, not the input. So while an entry is kept, the stream topics it reads are
 
 A restored entry is not an edit: like the data that arrived with it, no undo removes it. The retry appends it to every
 undo and redo state (`addToHistoryStates`) and folds it into the current one, so undoing an edit made before the input
-arrived keeps it. A history-exempt entry is in no history state and is left out.
+arrived keeps it. What it appends is the live recipe as a `SnapshotScope::kHistory` capture writes it, not the kept
+entry: every history state is then one a capture could have produced, and an undo into one finds the transform
+unchanged (`unchangedTransformKeys` compares its bound dataset and column) instead of rebuilding it. A history-exempt
+entry is in no history state and is left out.
 
 **Restore order.** `applyWorkspace` parses once and restores: preflight (read-only, before anything mutates) ->
 per-source display offsets -> processors -> rebind every curve to a catalog key. Offsets come before processors so a
