@@ -174,6 +174,9 @@ class TransformService : public QObject {
   // streaming tick.
   std::unordered_map<uint32_t, TfCursor> tf_cursors_;
   std::unordered_set<uint32_t> non_tf_topics_;
+  // Topics found with a parser binding while the tap is active: the tap feeds them, so the incremental drain skips them
+  // without taking the store and binding locks again. Cleared with non_tf_topics_, since a reload rebinds parsers.
+  std::unordered_set<uint32_t> tap_topics_;
   std::optional<PJ::ObjectIngestTapRegistry::TapLease> tap_lease_;
   bool tap_active_ = false;
   // snapshot()'s last answer per dataset, reused while its revision is current (a

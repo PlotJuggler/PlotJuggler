@@ -162,13 +162,16 @@ void TransformService::resetDrainState(PJ::DatasetId dataset_id) {
   for (const auto& topic_id : object_store.listTopics(dataset_id)) {
     tf_cursors_.erase(topic_id.id);
     non_tf_topics_.erase(topic_id.id);
+    tap_topics_.erase(topic_id.id);
   }
   std::erase_if(tf_cursors_, [&object_store](const auto& entry) {
     return object_store.descriptor(PJ::ObjectTopicId{entry.first}).topic_name.empty();
   });
-  std::erase_if(non_tf_topics_, [&object_store](uint32_t key) {
+  const auto removed = [&object_store](uint32_t key) {
     return object_store.descriptor(PJ::ObjectTopicId{key}).topic_name.empty();
-  });
+  };
+  std::erase_if(non_tf_topics_, removed);
+  std::erase_if(tap_topics_, removed);
 }
 
 void TransformService::rebuildFromStore(PJ::DatasetId dataset_id) {
@@ -216,6 +219,7 @@ void TransformService::invalidateAll() {
   Q_ASSERT(QThread::currentThread() == thread());
   tf_cursors_.clear();
   non_tf_topics_.clear();
+  tap_topics_.clear();
   std::vector<std::shared_ptr<TransformBuffer>> buffers;
   {
     std::lock_guard lock(tap_mutex_);
@@ -359,13 +363,17 @@ bool TransformService::ingestNewerThanCursor(PJ::DatasetId dataset_id, bool skip
     if (non_tf_topics_.contains(key)) {
       continue;  // already classified as not-a-TF topic; never re-probe it
     }
+    if (skip_parser_backed && tap_topics_.contains(key)) {
+      continue;  // delivered by the ingest tap
+    }
     const auto count = object_store.entryCount(topic_id);
     if (count == 0) {
       continue;  // nothing to classify/ingest yet; retry on a later tick
     }
     const auto parser_binding = session_.parserBindingForObjectTopic(topic_id);
     if (skip_parser_backed && parser_binding) {
-      continue;  // delivered by the ingest tap
+      tap_topics_.insert(key);
+      continue;
     }
 
     auto cursor_it = tf_cursors_.find(key);
