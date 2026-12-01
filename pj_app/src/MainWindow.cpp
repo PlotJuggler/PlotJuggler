@@ -316,24 +316,18 @@ QSet<QString> outputNames(const QDomElement& block, const QString& tag) {
 // whatever dataset holds that id now. A qualifier the saved path or source still identifies just loses its id; one
 // that only the id names was bound to a stream at load (bindStreamQualifiers), and gets back its pj-stream:// identity.
 void keepSessionFreeQualifiers(QDomElement element, const QHash<std::uint32_t, QString>& stream_identity_for_dataset) {
-  const QDomNamedNodeMap attributes = element.attributes();
-  QStringList ids;
-  for (int index = 0; index < attributes.count(); ++index) {
-    const QString name = attributes.item(index).nodeName();
-    if (name == "dataset_id"_L1 || name.endsWith("_dataset_id"_L1)) {
-      ids.push_back(name);
+  layout_xml::forEachQualifier(element, [&](const layout_xml::ElementQualifier& qualifier) {
+    if (!qualifier.dataset_id.has_value()) {
+      return;
     }
-  }
-  for (const QString& name : ids) {
-    const QString prefix = name.chopped(2);  // "<prefix>dataset_"
-    if (!element.hasAttribute(prefix + u"path"_s) && !element.hasAttribute(prefix + u"source"_s)) {
-      if (const auto stream = stream_identity_for_dataset.constFind(element.attribute(name).toUInt());
+    if (!qualifier.names_dataset) {
+      if (const auto stream = stream_identity_for_dataset.constFind(*qualifier.dataset_id);
           stream != stream_identity_for_dataset.cend()) {
-        element.setAttribute(prefix + u"path"_s, stream.value());
+        element.setAttribute(qualifier.names.path, stream.value());
       }
     }
-    element.removeAttribute(name);
-  }
+    element.removeAttribute(qualifier.names.id);
+  });
   for (QDomElement child = element.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
     keepSessionFreeQualifiers(child, stream_identity_for_dataset);
   }
@@ -345,22 +339,15 @@ void keepSessionFreeQualifiers(QDomElement element, const QHash<std::uint32_t, Q
 bool waitsForStreamTopic(
     const QDomElement& element, const QHash<std::uint32_t, QString>& stream_identity_for_dataset,
     const QSet<std::pair<std::uint32_t, QString>>& arrived) {
-  const QDomNamedNodeMap attributes = element.attributes();
-  for (int index = 0; index < attributes.count(); ++index) {
-    const QString name = attributes.item(index).nodeName();
-    if (name != "dataset_id"_L1 && !name.endsWith("_dataset_id"_L1)) {
-      continue;
+  bool waits = false;
+  layout_xml::forEachQualifier(element, [&](const layout_xml::ElementQualifier& qualifier) {
+    if (qualifier.dataset_id.has_value() && !qualifier.names_dataset &&
+        stream_identity_for_dataset.contains(*qualifier.dataset_id)) {
+      waits = waits || qualifier.topic.isEmpty() || !arrived.contains({*qualifier.dataset_id, qualifier.topic});
     }
-    const QString dataset_prefix = name.chopped(2);  // "<prefix>dataset_"
-    const std::uint32_t dataset = element.attribute(name).toUInt();
-    if (element.hasAttribute(dataset_prefix + u"path"_s) || element.hasAttribute(dataset_prefix + u"source"_s) ||
-        !stream_identity_for_dataset.contains(dataset)) {
-      continue;
-    }
-    const QString topic = element.attribute(name.chopped(10) + u"topic"_s);  // "<prefix>topic"
-    if (topic.isEmpty() || !arrived.contains({dataset, topic})) {
-      return true;
-    }
+  });
+  if (waits) {
+    return true;
   }
   for (QDomElement child = element.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
     if (waitsForStreamTopic(child, stream_identity_for_dataset, arrived)) {
@@ -387,18 +374,12 @@ QSet<std::pair<std::uint32_t, QString>> arrivedTopics(const CatalogModel& catalo
 void collectStreamInputTopics(
     const QDomElement& element, const QHash<QString, std::uint32_t>& dataset_for_identity,
     std::vector<std::pair<DatasetId, QString>>& out) {
-  const QDomNamedNodeMap attributes = element.attributes();
-  for (int index = 0; index < attributes.count(); ++index) {
-    const QString name = attributes.item(index).nodeName();
-    if (name != "dataset_path"_L1 && !name.endsWith("_dataset_path"_L1)) {
-      continue;
+  layout_xml::forEachQualifier(element, [&](const layout_xml::ElementQualifier& qualifier) {
+    if (const auto dataset = dataset_for_identity.constFind(qualifier.path);
+        dataset != dataset_for_identity.cend() && !qualifier.topic.isEmpty()) {
+      out.emplace_back(DatasetId{dataset.value()}, qualifier.topic);
     }
-    const auto dataset = dataset_for_identity.constFind(element.attribute(name));
-    const QString topic = element.attribute(name.chopped(12) + u"topic"_s);  // "<prefix>topic"
-    if (dataset != dataset_for_identity.cend() && !topic.isEmpty()) {
-      out.emplace_back(DatasetId{dataset.value()}, topic);
-    }
-  }
+  });
   for (QDomElement child = element.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
     collectStreamInputTopics(child, dataset_for_identity, out);
   }

@@ -1247,6 +1247,40 @@ TEST_F(DesktopStreamLayoutTest, AppLoadReportsABrokenStreamTransformOnceItsTopic
   expectReportedOnceItsTopicArrives(layout, u"Expected identifier"_s);
 }
 
+// A stream input that names no topic waits for as long as its stream runs: nothing tells its series from one still to
+// come. The load does not ask about it, and the arrival of the stream's topics neither restores nor reports it.
+TEST_F(DesktopStreamLayoutTest, AppLoadKeepsAStreamTransformWhoseInputNamesNoTopic) {
+  QString asked;
+  answerNextQuestion(u"Start streaming"_s);
+  answerNextQuestion(u"Continue without them"_s, &asked);
+  ASSERT_TRUE(openLayoutFile(
+      gatedTransformLayout({}, uR"(<input name="robot/data/value" field="value" dataset_path="pj-stream://robot"/>)"_s),
+      /*interactive=*/true));
+  EXPECT_TRUE(asked.isEmpty()) << asked.toStdString();
+  QStringList failures;
+  QObject scope;
+  QObject::connect(
+      window_->diagnosticBridge(), &PJ::QtDiagnosticBridge::diagnosticReported, &scope,
+      [&failures](int, const QString&, const QString& id, const QString& message) {
+        if (id.endsWith(u"-restore-failed"_s)) {
+          failures.push_back(message);
+        }
+      });
+
+  openGate();
+  ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::curveKeys(*window_).size() == 1; }));
+  pj_app_test::flushQueuedEvents();
+  EXPECT_TRUE(failures.isEmpty()) << failures.join(u"\n"_s).toStdString();
+  EXPECT_FALSE(doubledIsLive());
+  const QString saved_path = probe_dir_.filePath(u"saved.pj4.xml"_s);
+  PresetTestPeer::saveLayoutFile(*window_, saved_path, /*include_data_source=*/true);
+  QFile saved_file(saved_path);
+  ASSERT_TRUE(saved_file.open(QIODevice::ReadOnly));
+  const QByteArray saved = saved_file.readAll();
+  EXPECT_TRUE(saved.contains(R"(id="doubled")")) << saved.toStdString();
+  EXPECT_TRUE(saved.contains(R"(dataset_path="pj-stream://robot")")) << saved.toStdString();
+}
+
 // The topic may arrive while the missing-data prompt is still open, when nothing is kept yet: the transform is
 // restored once the load ends, without waiting for another topic.
 TEST_F(DesktopStreamLayoutTest, StreamTransformIsRestoredWhenItsInputArrivedUnderThePrompt) {
