@@ -46,7 +46,9 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   It appends the entries as a `kHistory` capture writes them, never the kept form, or an undo rebuilds them.
   Every change of `kept_derived_` is followed by `syncKeptDerivedDemand`: a kept entry holds its stream input topics
   in `TopicDemandTracker`, or a stream that subscribes per topic never sends them and the entry waits forever.
-  Read their qualifiers with `layout_xml::forEachQualifier`, which owns the qualifier shapes, never by attribute suffix.
+  The walkers over a kept entry's qualifiers (`keepSessionFreeQualifiers`, `waitsForStreamTopic`,
+  `collectStreamInputTopics`) go through `layout_xml::forEachQualifier`: a second parser of the qualifier attributes
+  drifts from `LayoutXml`'s shapes, as the hand-written ones did by not reading the `*_topic_name` spelling.
 - Layout import (`LayoutImportBatch`, `HeadlessDescriptorProviderSession`, `SourcePromotionHost`, the
   rewrite-then-classify load path, the growing-import binder) implements host-side invariants defined in
   `docs/layout-import-architecture.md` of the `pj-mcap-server` repository; read it before changing them.
