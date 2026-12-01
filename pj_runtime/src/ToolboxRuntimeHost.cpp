@@ -280,8 +280,13 @@ void ToolboxRuntimeHost::onNotifyDataChanged(void* ctx) noexcept {
                 }
               }
             }
+            // Drained after the flush, so every reported object entry is already in the store.
+            std::vector<DatasetId> objects_written = self->write_host_.takeObjectWrittenDatasets();
             if (self->callbacks_.on_data_changed) {
               self->callbacks_.on_data_changed(std::move(ingested));
+            }
+            if (self->callbacks_.on_objects_written && !objects_written.empty()) {
+              self->callbacks_.on_objects_written(std::move(objects_written));
             }
           } catch (...) {}
         },

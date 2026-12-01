@@ -331,6 +331,12 @@ does not link it.
   released since the last notify plus every context mid-import, so a growing import keeps
   playback focus. `requestStopActiveIngests()` is a flag-only cooperative stop with
   keep-partial semantics (the toolbox ABI has no host-side rollback).
+- **Objects from the write surface.** `push_owned_object` writes straight into the
+  ObjectStore with no parser, so no ingest tap sees it. `DatastoreToolboxHost` records the
+  datasets that gained an entry, and each notify reports them through
+  `on_objects_written`, right after `on_data_changed`. The shell drains their TF from the
+  store (`TransformService::publishTransforms`). They stay out of `on_data_changed`'s list,
+  which drives playback focus.
 - **Source capture.** With `ParserIngestDeps::capture_service` and `capture_provider_id`,
   every fresh context is armed at creation. Release commits (the
   `SourceCaptureService::finalize` gate on the release caller's thread, then the store's

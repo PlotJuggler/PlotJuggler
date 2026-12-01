@@ -298,6 +298,44 @@ TEST_F(ToolboxRuntimeHostTest, NotifyDataChangedFlushesBufferedWritesBeforeCatal
   EXPECT_EQ(totalRowCount(source.id), 1U);
 }
 
+// Objects pushed through the write API pass no parser, so no ingest tap sees them: notify reports their dataset once,
+// after on_data_changed, and only when an object was pushed since the previous notify. Scalar rows do not count.
+TEST_F(ToolboxRuntimeHostTest, NotifyDataChangedReportsDatasetsThatGainedObjects) {
+  std::vector<std::string> order;
+  std::vector<std::vector<PJ::DatasetId>> reported;
+  PJ::ToolboxRuntimeHost::Callbacks callbacks;
+  callbacks.on_data_changed = [&](std::vector<PJ::DatasetId>) { order.emplace_back("data_changed"); };
+  callbacks.on_objects_written = [&](std::vector<PJ::DatasetId> datasets) {
+    order.emplace_back("objects_written");
+    reported.push_back(std::move(datasets));
+  };
+  host_ = std::make_unique<PJ::ToolboxRuntimeHost>(engine_, object_store_, settings_, std::move(callbacks));
+  auto services = registered();
+  auto toolbox = services.require<PJ::sdk::ToolboxHostService>();
+  ASSERT_TRUE(toolbox.has_value()) << toolbox.error();
+  auto runtime = services.get<PJ::sdk::ToolboxRuntimeHostService>();
+  ASSERT_TRUE(runtime.has_value());
+
+  const auto scalars = *toolbox->createDataSource("scalars");
+  const auto scalar_topic = *toolbox->ensureTopic(scalars, "imu");
+  const std::vector<PJ::sdk::NamedFieldValue> row = {{.name = "ax", .value = 1.5}};
+  ASSERT_TRUE(toolbox->appendRecord(scalar_topic, 1, row).has_value());
+  const auto objects = *toolbox->createDataSource("objects");
+  const auto tf = *toolbox->registerObjectTopic(objects, "tf", PJ::sdk::BuiltinObjectType::kFrameTransforms);
+  const std::vector<uint8_t> payload = {1, 2, 3};
+  ASSERT_TRUE(toolbox->pushOwnedObject(tf, 10, {payload.data(), payload.size()}).has_value());
+  ASSERT_TRUE(toolbox->pushOwnedObject(tf, 20, {payload.data(), payload.size()}).has_value());
+
+  runtime->notifyDataChanged();
+
+  ASSERT_EQ(reported.size(), 1U);
+  EXPECT_EQ(reported[0], std::vector<PJ::DatasetId>{static_cast<PJ::DatasetId>(objects.id)});
+  EXPECT_EQ(order, (std::vector<std::string>{"data_changed", "objects_written"}));
+
+  runtime->notifyDataChanged();
+  EXPECT_EQ(reported.size(), 1U) << "nothing pushed since the previous notify";
+}
+
 TEST_F(ToolboxRuntimeHostTest, ParserIngestDelegatesToCatalogParserAndRegistersObjectParser) {
   QFileInfo plugin_file{QString::fromUtf8(PJ_RUNTIME_HOST_OBJECT_PARSER_PATH)};
   PJ::test::HermeticCatalog catalog_box(plugin_file.absolutePath());
