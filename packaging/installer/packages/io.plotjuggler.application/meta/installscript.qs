@@ -3,12 +3,10 @@
 // PlotJuggler 4 IFW install script.
 //
 // Behavior:
-// - Per-user install by default (no gainAdminRights). Runs from
-//   %LOCALAPPDATA%\PlotJuggler4 unless the user picks another dir. Corporate
-//   locked-down machines that block UAC prompts still install cleanly.
 // - Creates Start Menu + Desktop shortcuts on Windows.
-// - Prompts before running maintenancetool purge on a previous installation in the
-//   same directory.
+// - Refuses a directory that already holds an installation; the user uninstalls it
+//   first. A purge started from this unelevated installer aborts under Program Files
+//   yet exits 0 (IFW 4.7); see README.md, "Install-time behaviour".
 
 var targetDirectoryPage = null;
 
@@ -46,10 +44,9 @@ Component.prototype.createOperations = function()
 // Custom target-directory page — https://stackoverflow.com/a/46614107
 Component.prototype.installerLoaded = function()
 {
-    // Only a fresh GUI install picks a directory or replaces a previous one.
-    // The maintenance tool runs this script too, and during an update its
-    // TargetDir IS the existing installation: the replace prompt below would
-    // purge the very install being updated. A command-line run has no gui.
+    // The maintenance tool runs this script too, and during an update its TargetDir is
+    // the existing installation, which targetDirectoryChanged would refuse. A
+    // command-line run has no gui.
     if (!installer.isInstaller() || installer.isCommandLineInstance())
         return;
 
@@ -62,8 +59,6 @@ Component.prototype.installerLoaded = function()
     targetDirectoryPage.targetDirectory.textChanged.connect(this, this.targetDirectoryChanged);
     targetDirectoryPage.targetDirectory.setText(installer.value("TargetDir"));
     targetDirectoryPage.targetChooser.released.connect(this, this.targetChooserClicked);
-
-    gui.pageById(QInstaller.ComponentSelection).entered.connect(this, this.componentSelectionPageEntered);
 }
 
 Component.prototype.targetChooserClicked = function()
@@ -75,31 +70,21 @@ Component.prototype.targetChooserClicked = function()
 Component.prototype.targetDirectoryChanged = function()
 {
     var dir = targetDirectoryPage.targetDirectory.text;
-    if (installer.fileExists(dir) && installer.fileExists(dir + "/maintenancetool.exe")) {
-        targetDirectoryPage.warning.setText("<p style=\"color: red\">Existing installation detected — it will be replaced on the next page.</p>");
+    var exists = installer.fileExists(dir);
+    var installed = exists && installer.fileExists(dir + "/maintenancetool.exe");
+    // "complete" drives this dynamic page's Next button; gui.rejectPage() from the next
+    // page's entered signal does not go back (IFW 4.7).
+    targetDirectoryPage.complete = !installed;
+    if (installed) {
+        targetDirectoryPage.warning.setText("<p style=\"color: red\">PlotJuggler 4 is already installed here. " +
+            "Uninstall it first (Settings &gt; Apps &gt; Installed apps, or maintenancetool.exe in this directory, " +
+            "\"Remove all components\"), then run this setup again; or choose another directory.</p>");
     }
-    else if (installer.fileExists(dir)) {
+    else if (exists) {
         targetDirectoryPage.warning.setText("<p style=\"color: red\">Installing into an existing directory. Its contents will be wiped on uninstall.</p>");
     }
     else {
         targetDirectoryPage.warning.setText("");
     }
     installer.setValue("TargetDir", dir);
-}
-
-Component.prototype.componentSelectionPageEntered = function()
-{
-    var dir = installer.value("TargetDir");
-    if (installer.fileExists(dir) && installer.fileExists(dir + "/maintenancetool.exe")) {
-        var answer = QMessageBox["question"]("existing.install",
-            "Replace existing installation?",
-            "PlotJuggler 4 is already installed at:\n\n" + dir + "\n\n" +
-            "Continuing will uninstall it before the new version is installed. Continue?",
-            QMessageBox.Yes | QMessageBox.No);
-        if (answer !== QMessageBox.Yes) {
-            gui.rejectPage(QInstaller.ComponentSelection);
-            return;
-        }
-        installer.execute(dir + "/maintenancetool.exe", ["purge", "-c"]);
-    }
 }
