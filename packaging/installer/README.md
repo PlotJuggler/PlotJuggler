@@ -82,11 +82,11 @@ modules there too.
 
 ## Conan packages in CI
 
-The Windows CI and release workflows install with `-r=plotjuggler-conan -r=conancenter`
-(`scripts/configure_conan_remote.sh` registers the first; anonymous read is enough), keep
-`~/.conan2` in the Actions cache keyed on `conanfile.txt` and `conan.lock` (the "Compute Conan
-cache key" step of `windows-ci.yml`), and build from source what neither remote has. No
-workflow uploads Conan packages, so no JFrog credential is configured.
+The Windows CI and release workflows install with `-r=conancenter -r=plotjuggler-conan`
+(`scripts/configure_conan_remote.sh` registers the second, which serves what ConanCenter lacks;
+anonymous read is enough), keep `~/.conan2` in the Actions cache keyed on `conanfile.txt` and
+`conan.lock` (the "Compute Conan cache key" step of `windows-ci.yml`), and build from source what
+neither remote has. No workflow uploads Conan packages, so no JFrog credential is configured.
 
 ## Usage
 
@@ -169,12 +169,15 @@ artifacts; version-tag builds attach both to the GitHub Release.
 
 ## Install-time behaviour
 
-- **Per-user install by default** — the wizard offers `%LOCALAPPDATA%\PlotJuggler4`
-  and does not call `gainAdminRights()`. Corporate machines that block UAC
-  prompts install without an escalation dialog. Admin-write locations still
-  work; the user just picks one.
-- **Replace-existing** — if the target directory already contains a PJ4
-  install, the wizard **asks before** running `maintenancetool purge`.
+- **Install directory** — the wizard offers `Program Files\PlotJuggler4`
+  (`@ApplicationsDirX64@` in `config.xml`), which needs elevation; the installer
+  asks for it when it writes there. The user can pick another directory.
+- **Existing install** — if the target directory already contains a PJ4 install,
+  the wizard refuses it and tells the user to uninstall first (Settings > Apps,
+  or `maintenancetool.exe`, "Remove all components"). It does not run
+  `maintenancetool purge` itself: started from the unelevated installer, the purge
+  aborts under Program Files yet exits 0, and installing over the old tree left its
+  files and a second Add/Remove Programs entry (IFW 4.7, Windows 11 with UAC).
 - **Shortcuts** — Start Menu and Desktop link to `PlotJuggler4.exe`.
 
 ## Remote updates (maintenance tool)

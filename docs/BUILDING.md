@@ -94,7 +94,7 @@ configure CMake directly while network access is available:
 conan install . --output-folder=build --build=missing \
   --lockfile=conan.lock --lockfile-partial \
   -s build_type=Release -s compiler.cppstd=20 \
-  -r plotjuggler-conan -r conancenter
+  -r conancenter -r plotjuggler-conan
 source versions.env
 cmake -S . -B build -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE=build/conan_toolchain.cmake \
@@ -226,7 +226,8 @@ runtime, which packaging pulls in; CI installs the `-dev` packages in
 [`linux-ci.yml`](../.github/workflows/linux-ci.yml).
 
 **The SDK.** `plotjuggler_sdk` recipes and prebuilt binaries live on PlotJuggler's JFrog
-Conan remote (anonymous read). Build paths without Conan (WebAssembly, pixi) fetch the
+Conan remote (anonymous read). Every `conan install` lists ConanCenter before it: the remote
+bills downloaded bytes, so it serves only what ConanCenter lacks. Build paths without Conan (WebAssembly, pixi) fetch the
 pinned release tag from GitHub and build the SDK in-tree (see the root
 `CMakeLists.txt`). `pj_datastore` is added right after the SDK is resolved, so the
 `plotjuggler_sdk::base` and `pj_internal_fmt` targets it links already exist; its Conan

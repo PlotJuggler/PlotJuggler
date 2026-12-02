@@ -308,7 +308,7 @@ jobs:
           # so the embedded interpreter must link shared. Ninja Multi-Config so
           # sccache's compiler launcher is honoured (VS/MSBuild ignores it).
           conan_log="${RUNNER_TEMP}/pj4-conan-install.log"
-          conan install . --output-folder=build --build=missing -r=plotjuggler-conan -r=conancenter \
+          conan install . --output-folder=build --build=missing -r=conancenter -r=plotjuggler-conan \
             --lockfile=conan.lock --lockfile-partial \
             -s build_type=Release -s compiler.cppstd=20 \
             -o "cpython/*:shared=True" \

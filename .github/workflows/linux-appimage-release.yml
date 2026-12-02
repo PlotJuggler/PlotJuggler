@@ -218,7 +218,7 @@ jobs:
           scripts/configure_conan_remote.sh
           # luau: ConanCenter's Release binary is not PIC (no fPIC option); -fPIC in
           # its package_id makes Conan build it instead. Same flags as build.sh.
-          conan install . --output-folder=build --build=missing -r=plotjuggler-conan -r=conancenter \
+          conan install . --output-folder=build --build=missing -r=conancenter -r=plotjuggler-conan \
             --lockfile=conan.lock --lockfile-partial \
             -s build_type=Release -s compiler.cppstd=20 \
             -c "luau/*:tools.build:cxxflags=['-fPIC']" \

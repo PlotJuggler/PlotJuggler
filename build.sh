@@ -357,14 +357,16 @@ if [[ ! -d "$QT_DIR" ]]; then
   exit 1
 fi
 
-# plotjuggler_sdk is served only by PlotJuggler's Artifactory remote (anonymous
-# read); ConanCenter supplies everything else. Keep the remotes explicit so
-# unrelated developer remotes can never shadow the stock recipes.
+# ConanCenter first: PlotJuggler's Artifactory remote (anonymous read) bills
+# every downloaded byte, so it serves only what ConanCenter lacks
+# (plotjuggler_sdk, and binaries ConanCenter has none of for this profile). Keep
+# the remotes explicit so unrelated developer remotes can never shadow the stock
+# recipes.
 "${SCRIPT_DIR}/scripts/configure_conan_remote.sh"
-CONAN_REMOTE_ARGS=(-r plotjuggler-conan -r conancenter)
+CONAN_REMOTE_ARGS=(-r conancenter -r plotjuggler-conan)
 
 # Committed lockfile pins every recipe revision so local and CI builds resolve
-# the exact graph JFrog holds binaries for (rebuilds happen only when the lock
+# the same graph whichever remote serves it (rebuilds happen only when the lock
 # moves). --lockfile-partial keeps platform-only additions resolvable.
 CONAN_LOCKFILE_ARGS=()
 if [[ -f "${SCRIPT_DIR}/conan.lock" ]]; then

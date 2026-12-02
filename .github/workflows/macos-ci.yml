@@ -257,7 +257,7 @@ jobs:
           conan profile detect --force
           scripts/configure_conan_remote.sh
           conan_log="${RUNNER_TEMP}/pj4-conan-install.log"
-          conan install . --output-folder=build --build=missing -r=plotjuggler-conan -r=conancenter \
+          conan install . --output-folder=build --build=missing -r=conancenter -r=plotjuggler-conan \
             --lockfile=conan.lock --lockfile-partial \
             -s build_type=Release -s compiler.cppstd=20 \
             -c tools.cmake.cmaketoolchain:generator=Ninja \
