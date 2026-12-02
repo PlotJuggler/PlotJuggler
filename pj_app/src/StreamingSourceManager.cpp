@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "BrowserFileStore.h"
 #include "DialogPresenter.h"
 #include "pj_base/data_source_protocol.h"
 #include "pj_base/dataset.hpp"
@@ -80,6 +81,8 @@ struct StreamingSourceManager::StreamingSession {
   /// once the source runs, so every later gate (per-topic pause, recordability) reads this copy.
   uint64_t capabilities = 0;
   std::unique_ptr<QThread> worker;
+  /// Browser builds: the staged copies of files picked in its dialog, kept while the plugin may read them.
+  std::vector<std::shared_ptr<void>> dialog_files;
 
   explicit StreamingSession(DataSourceHandle&& h) : handle(std::move(h)) {}
 };
@@ -98,6 +101,7 @@ StreamingSourceManager::StreamingSourceManager(
       catalog_(catalog),
       topic_demand_tracker_(topic_demand_tracker),
       dialog_parent_(dialog_parent),
+      browser_file_store_(std::make_shared<BrowserFileStore>()),
       secondary_object_store_(std::make_unique<ObjectStore>()),
       secondary_data_engine_(std::make_unique<DataEngine>()) {
   retention_seconds_ = QSettings().value(kStreamingBufferKey, retention_seconds_).toInt();
@@ -550,6 +554,12 @@ void StreamingSourceManager::configureAndLaunch(
         }
       }
       if (configured) {
+        // A dialog accepted without a new pick keeps the earlier one: the remembered configuration still names it.
+        std::vector<std::shared_ptr<void>>& files = dialog_files_[config_key.toStdString()];
+        if (dlg.payload.has_value() && !dlg.payload->selected_files.empty()) {
+          files = dlg.payload->selected_files;
+        }
+        pending->session->dialog_files = files;
         QSettings().setValue(config_key, QString::fromStdString(chosen));
         pending->session->config_template = QString::fromStdString(chosen);
         launched = launchSession(std::move(pending->session), error);
@@ -575,6 +585,7 @@ void StreamingSourceManager::configureAndLaunch(
           .catalog = extensions_,
           .parent = dialog_parent_,
           .initial_parser_config = initial_parser_config,
+          .browser_file_store = browser_file_store_,
           .section_band_metrics =
               chrome_metrics_provider_ ? std::optional<ChromeMetrics>(chrome_metrics_provider_()) : std::nullopt,
           .title_prefix = dialog_title_prefix,

@@ -232,6 +232,11 @@ so every start that does not launch (cancel, a plugin contract violation, a refu
 count in the catalog's duplicate-label ordinals and suffix the next start's name. `streamError` is emitted only after
 the dataset is gone (a cancel reports nothing), so its consumer cannot rely on that dataset existing.
 
+**Files picked in the dialog.** In the browser a stream's dialog stages its picks (a CAN dictionary, say) in the
+manager's own `BrowserFileStore`, as `FileLoader` does for file sources. A staged file lives while a lease on it does:
+the session holds its files, and the manager holds the source's last accepted picks by settings key, because the
+remembered configuration names them for the next start. A dialog accepted without a new pick keeps the earlier one.
+
 **Source and buffer selection.** The manager keeps no copy of the selected source: Start carries the combo's text
 (`LeftPanel::streamingStartRequested`), so whatever set the combo (a user, a repopulation, a layout), Start starts
 what it shows. Only a user's pick (`QComboBox::textActivated`) becomes the remembered default. The retention window
@@ -817,6 +822,8 @@ Suites with their own executable and ctest entry, and why:
 - A stream started after Record is pressed is not recorded (taps attach at capture start).
 - Streaming sources do not report through the load diagnostic sink.
 - A stream's layout record stores the plugin's configuration verbatim, credentials included.
+- In the browser, "Save Layout with Sources" refuses while a stream runs with a file picked in its dialog: the record
+  would name the staged path, and stream picks are not saved as side files (from the code, not run).
 - The curve list does not mark pending items (an advertised placeholder before its first sample, an unresolved wire)
   or scene views embedded in a toolbox panel as displayed.
 - Removing curves rebuilds the whole curve tree (`CurveListPanel::onCatalogItemsRemoved`); expansion and scroll are

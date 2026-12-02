@@ -27,6 +27,7 @@ QT_END_NAMESPACE
 namespace PJ {
 
 struct AdvertisedTopic;
+class BrowserFileStore;
 class CatalogModel;
 class DataEngine;
 class DataSourceRuntimeHost;
@@ -285,6 +286,11 @@ class StreamingSourceManager : public QObject {
   TopicDemandTracker& topic_demand_tracker_;
   QWidget* dialog_parent_;
   ChromeMetricsProvider chrome_metrics_provider_;
+  // Browser builds: stages the files picked in a stream's dialog (a CAN dictionary, say), as FileLoader's does.
+  std::shared_ptr<BrowserFileStore> browser_file_store_;
+  // The staged files of each plugin's last accepted dialog, by settings key: the remembered configuration names
+  // them, so a later start without a new pick still finds them. A staged file is removed with its last lease.
+  std::unordered_map<std::string, std::vector<std::shared_ptr<void>>> dialog_files_;
 
   int retention_seconds_ = 5;
   // GUI thread only (the worker reads it only inside its queued ingest tick), so not atomic.
