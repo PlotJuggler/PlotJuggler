@@ -62,8 +62,8 @@ class TransformService : public QObject {
   // for the whole TF history.
   void ingestFrameTransformsForDataset(PJ::DatasetId dataset_id);
 
-  /// Drains any store entries the tap did not feed (no-op with the tap active),
-  /// then signals docks.
+  /// Drains the store entries the tap does not feed (every topic without the tap; with it, the topics no parser
+  /// binds), then signals docks.
   void publishTransforms(PJ::DatasetId dataset_id);
 
   // Bounds the dataset's TransformBuffer to a rolling cache window so a live-streaming session does not retain every TF
@@ -96,8 +96,9 @@ class TransformService : public QObject {
   /// An inactive-tap service rebuilds from the restored ObjectStore history.
   void abortReplacingLoad(PJ::DatasetId dataset_id);
 
-  // Incremental, UID-keyed ObjectStore ingest for a service with no active tap; with the tap active it returns false
-  // immediately (the pushing worker already updated the buffer). GUI-thread only.
+  // Incremental, UID-keyed ObjectStore ingest. With the tap active the pushing worker already updated the buffer for
+  // every parser-backed topic, so only topics without a parser binding (objects written straight into the store, e.g.
+  // by a toolbox) are drained. GUI-thread only.
   //
   // The bool reports whether THIS call applied any transforms, NOT a reliable "something changed" signal for repaint
   // gating: the per-topic cursor is shared across sibling docks, so a sibling tick may have advanced it already and
@@ -122,8 +123,9 @@ class TransformService : public QObject {
 
  private:
   // For every TF topic, drain entries since the per-topic UID cursor and ingest
-  // them. GUI-thread only. Returns true if any transform was applied.
-  bool ingestNewerThanCursor(PJ::DatasetId dataset_id);
+  // them. `skip_parser_backed` leaves the topics the ingest tap already delivers. GUI-thread only. Returns true if any
+  // transform was applied.
+  bool ingestNewerThanCursor(PJ::DatasetId dataset_id, bool skip_parser_backed);
 
   // Worker-thread callback registered by activateIngestTap. Parser bindings are
   // resolved per call, and no payload bytes survive its return.
@@ -172,6 +174,9 @@ class TransformService : public QObject {
   // streaming tick.
   std::unordered_map<uint32_t, TfCursor> tf_cursors_;
   std::unordered_set<uint32_t> non_tf_topics_;
+  // Topics found with a parser binding while the tap is active: the tap feeds them, so the incremental drain skips them
+  // without taking the store and binding locks again. Cleared with non_tf_topics_, since a reload rebinds parsers.
+  std::unordered_set<uint32_t> tap_topics_;
   std::optional<PJ::ObjectIngestTapRegistry::TapLease> tap_lease_;
   bool tap_active_ = false;
   // snapshot()'s last answer per dataset, reused while its revision is current (a

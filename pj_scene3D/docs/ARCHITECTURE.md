@@ -880,6 +880,11 @@ the file and streaming TF path. `TransformService` cannot use this module's `res
 parser-or-canonical split. File buffers keep the full history; a live dataset gets a window tied to its ObjectStore
 retention (`MainWindow` calls `setLiveCacheWindow`).
 
+- A topic with no parser binding (canonical `FrameTransforms` a toolbox pushes through its write API) never passes
+  the tap. `TransformService` drains such topics from the ObjectStore by a per-topic UID cursor; with the tap active,
+  that drain skips the parser-backed topics. A toolbox's `notify_data_changed` triggers it: `ToolboxRuntimeHost`
+  reports the datasets that gained TF entries (`on_transforms_written`) and the shell calls `publishTransforms` on
+  each.
 - Progressive file loads emit `datasetTransformsReady`; docks re-read frame hierarchies at the playhead.
 - Streaming: `Scene3DDockWidget::setSessionManager` connects `SessionManager::samplesIngested` (UI thread, after
   each retention trim; `live` only while following a live stream). Each live tick refreshes orphan states from the
