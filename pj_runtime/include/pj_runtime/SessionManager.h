@@ -198,6 +198,8 @@ class SessionManager : public QObject {
   /// Where on-demand runs read TF from. The shell owns the service and may destroy it first (held as a QPointer).
   /// Without one, runs see no TF. GUI thread.
   void setTransformService(TransformService* service);
+  /// The service setTransformService gave, or null (none given, or already destroyed). GUI thread.
+  [[nodiscard]] TransformService* transformService() const;
   /// Replaces the clock the TF snapshot brake reads; for tests.
   void setTfClock(std::function<std::chrono::steady_clock::time_point()> clock);
   /// The image decoder on-demand scripts use (pj_app's `SceneImageDecoder`, so the runtime links no codec). A run

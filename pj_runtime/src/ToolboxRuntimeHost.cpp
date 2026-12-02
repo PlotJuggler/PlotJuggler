@@ -18,6 +18,7 @@
 #include "pj_datastore/object_store.hpp"
 #include "pj_plugins/host/message_parser_handle.hpp"
 #include "pj_plugins/host/service_registry_builder.hpp"
+#include "pj_runtime/CatalogModel.h"  // objectTypeFromMetadata
 #include "pj_runtime/DataSourceRuntimeHost.h"
 #include "pj_runtime/ExtensionCatalogService.h"
 #include "pj_runtime/ServiceRegistration.h"
@@ -26,6 +27,27 @@
 #endif
 
 namespace PJ {
+
+namespace {
+
+// The datasets of the `topics` whose builtin object type is kFrameTransforms, each once. A topic removed since its
+// push has an empty descriptor and is skipped.
+std::vector<DatasetId> datasetsWithTransforms(const ObjectStore& store, const std::vector<ObjectTopicId>& topics) {
+  std::vector<DatasetId> datasets;
+  for (const ObjectTopicId topic : topics) {
+    const ObjectTopicDescriptor descriptor = store.descriptor(topic);
+    if (descriptor.topic_name.empty() ||
+        objectTypeFromMetadata(descriptor.metadata_json) != sdk::BuiltinObjectType::kFrameTransforms) {
+      continue;
+    }
+    if (std::find(datasets.begin(), datasets.end(), descriptor.dataset_id) == datasets.end()) {
+      datasets.push_back(descriptor.dataset_id);
+    }
+  }
+  return datasets;
+}
+
+}  // namespace
 
 // Holds the armed capture of one parser-ingest context. Empty on wasm, where
 // SourceCaptureService does not exist and captures_ simply stays empty.
@@ -280,8 +302,14 @@ void ToolboxRuntimeHost::onNotifyDataChanged(void* ctx) noexcept {
                 }
               }
             }
+            // Drained after the flush, so every reported entry is already in the store.
+            std::vector<DatasetId> transforms_written =
+                datasetsWithTransforms(self->object_store_, self->write_host_.takeObjectWrittenTopics());
             if (self->callbacks_.on_data_changed) {
               self->callbacks_.on_data_changed(std::move(ingested));
+            }
+            if (self->callbacks_.on_transforms_written && !transforms_written.empty()) {
+              self->callbacks_.on_transforms_written(std::move(transforms_written));
             }
           } catch (...) {}
         },

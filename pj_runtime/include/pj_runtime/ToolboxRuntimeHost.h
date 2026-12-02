@@ -48,6 +48,10 @@ class ToolboxRuntimeHost {
     // for plain write-API toolboxes. A plugin that posts its terminal notify from a third thread, not after
     // progress_finish on its ingest thread, may see the import reported active for one more round.
     std::function<void(std::vector<DatasetId> ingested_datasets)> on_data_changed;
+    // Right after on_data_changed, when the toolbox pushed FrameTransforms entries through its write surface since the
+    // previous notify: the datasets they went to. These entries pass no parser, so no ingest tap sees them; the shell
+    // drains them from the store. Kept apart from `ingested_datasets`, which drives playback focus.
+    std::function<void(std::vector<DatasetId> datasets)> on_transforms_written;
     std::function<void(PJ_toolbox_message_level_t, std::string)> on_message;
     // Progress of a delegated bulk import (progress_start / _update / _finish on the runtime host create_parser_ingest
     // returned). `total` 0 = indeterminate. on_ingest_progress fires only on ticks that flushed (throttled), so each

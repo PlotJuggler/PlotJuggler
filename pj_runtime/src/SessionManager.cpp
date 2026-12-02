@@ -309,6 +309,10 @@ void SessionManager::setTransformService(TransformService* service) {
   held_tf_.clear();
 }
 
+TransformService* SessionManager::transformService() const {
+  return transform_service_.data();
+}
+
 void SessionManager::setTfClock(std::function<std::chrono::steady_clock::time_point()> clock) {
   tf_clock_ = std::move(clock);
 }
