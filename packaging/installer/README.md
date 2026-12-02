@@ -169,12 +169,15 @@ artifacts; version-tag builds attach both to the GitHub Release.
 
 ## Install-time behaviour
 
-- **Per-user install by default** — the wizard offers `%LOCALAPPDATA%\PlotJuggler4`
-  and does not call `gainAdminRights()`. Corporate machines that block UAC
-  prompts install without an escalation dialog. Admin-write locations still
-  work; the user just picks one.
-- **Replace-existing** — if the target directory already contains a PJ4
-  install, the wizard **asks before** running `maintenancetool purge`.
+- **Install directory** — the wizard offers `Program Files\PlotJuggler4`
+  (`@ApplicationsDirX64@` in `config.xml`), which needs elevation; the installer
+  asks for it when it writes there. The user can pick another directory.
+- **Existing install** — if the target directory already contains a PJ4 install,
+  the wizard refuses it and tells the user to uninstall first (Settings > Apps,
+  or `maintenancetool.exe`, "Remove all components"). It does not run
+  `maintenancetool purge` itself: started from the unelevated installer, the purge
+  aborts under Program Files yet exits 0, and installing over the old tree left its
+  files and a second Add/Remove Programs entry (IFW 4.7, Windows 11 with UAC).
 - **Shortcuts** — Start Menu and Desktop link to `PlotJuggler4.exe`.
 
 ## Remote updates (maintenance tool)
