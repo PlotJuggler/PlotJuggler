@@ -8,40 +8,55 @@ This file hands a study and its plan to whoever continues the work. Nothing in i
 - **Base.** PlotJuggler `7187feb5`, `plotjuggler_sdk` 1.2.0 (`7f827f4`), `pj-official-plugins` `11ff266`. Line numbers,
   counts and "today" refer to those commits.
 - **What was done.** Reading only: the fix history, the test and CI inventory, the code at the seams, and a partial
-  adversarial check. No product code was changed, built or run.
-- **Where to start.** [Suggested order of work](#suggested-order-of-work). Stage 1 turns the five defects under [Rated
-  reachable](#rated-reachable) into failing tests. It is the first step that needs a build, and it confirms or strikes
-  each defect.
+  adversarial check. Then an independent review: one agent tried to refute this plan, three agents proposed alternatives
+  without seeing it, and a judge compared both against the code. Their accepted corrections are folded in. No product
+  code was changed, built or run.
+- **Where to start.** [Suggested order of work](#suggested-order-of-work). Stage 1 ships one fix PR per defect under
+  [Confirmed by trace](#confirmed-by-trace), each with a test shown to fail on the base commit. It is the first step
+  that needs a build, and it confirms or strikes each defect.
 - **What to distrust.** Every claim carries a label, explained under [How to read this](#how-to-read-this). Only three
   of thirteen seams were challenged by a skeptic. Re-check a **Reported** claim against the code before acting on it.
-- **What needs a decision.** [Open questions](#open-questions) lists them. Stages 1 to 4 need none.
+- **What needs a decision.** [Open questions](#open-questions) lists them. Stage 1 needs one: what "Remove all" clears.
+  The plan proposes a default.
+- **Open PRs in the same seams.** #1770 adds a "dataset is live" step to the stream tick, the resume and the stream end;
+  #1766 adds a third pending-reference mechanism to `MainWindow`. Land or rebase onto them before Stage 2, so the new
+  oracles cover them.
 - **Keeping this file honest.** When an item lands, move what became true into the owning module's `CLAUDE.md` or
   `docs/` and delete it here. When a defect is struck or fixed, remove its entry.
 
 ## Summary
 
-PJ4's module layering is sound; what is fragile is a set of protocols that no module owns. What must happen when rows
-land, when a dataset goes away, when a stream pauses or when a layout is restored is re-enacted by hand, by each
-producer and each entry point, mostly in `pj_app`. The typical escaped bug is one copy of a sequence missing a step its
-sibling has.
+PJ4's module layering is sound. Changes break other parts in two ways, and both come from links nobody is required to
+write.
 
-Tests and reviews share that blind spot. Most tests feed data through a function no real producer calls, and no
-automated run has assertions enabled. More of the same layers will add little.
+- **Hand-copied protocols.** What must happen when rows land, when a dataset goes away or when a stream pauses is
+  re-enacted by hand by each producer and each entry point, mostly in `pj_app`. The bug is one copy missing a step its
+  sibling has.
+- **Features that miss a cross-cutting concern.** This is the larger class. A new feature or edit path forgets undo,
+  layout save and restore, reload, merge, remove, the browser build or the theme. Layout and restore alone account for
+  about 40 fix commits, undo for 11.
+
+Tests and reviews share the blind spot. Most tests feed data through a function no real producer calls, every build runs
+with assertions off, and nothing asks a new feature which concerns it must handle. More of the same layers will add
+little.
 
 Recommended moves, in priority order:
 
-1. Turn the defects traced in this review into failing tests. Reading three seams side by side found 18 suspected
-   defects, five of them rated reachable.
-2. Run the existing suite with assertions enabled in one CI lane, as the place where runtime auditors live. Alone it
-   would have caught none of the 21 back-tested fixes.
-3. Add oracles that need no expected value: no residue after removal, pause then resume equals never paused, the same
-   data through every producer gives the same result.
-4. Make each owner keep its own invariant. The pause buffer should reconcile against the primary store instead of
-   trusting every remover to clean it.
-5. Make data freshness level-triggered: a per-topic write revision that consumers compare on their own tick, so a
-   forgotten notification costs latency and not correctness.
-6. Fold each duplicated sequence into one owner, behind those oracles, and move it from `MainWindow` to `AppSession`.
-7. Keep the reviewer checklist to three questions and move everything else into machine checks.
+1. Fix the defects this study traced, one PR per defect, each with a test that fails on the base commit. Five are
+   confirmed by two independent traces.
+2. Build one seeded operation driver over an offscreen app, with oracles that need no expected value: undo then redo
+   restores the workspace, save-load-save is a fixpoint, the catalog equals a full rebuild, removal leaves no residue,
+   the same operation through two entry points gives the same state. Pair it with runtime auditors behind a flag that is
+   on in every test run and QA session.
+3. Put the process where agents finish their work: the `ship-check` skill asks the sibling-path question, requires a
+   test that fails without the change, and asks which cross-cutting concerns the diff touches, each answered by a named
+   test or a reason.
+4. Add conformance suites at the seams (producers, widget families, removal entry points, restore legs), and make each
+   owner keep its own invariant: the pause buffer reconciles against the primary store instead of trusting every
+   remover.
+5. Make GUI projections such as plot trackers reconcile against current state on their own tick. Extend pull-based
+   freshness to data only for producers that never trim: for a live stream, a missed advance loses rows.
+6. Move protocols out of `MainWindow`, in the order the driver's failures point to, behind its oracles.
 
 Nothing was built or run for this study, and part of the verification was not completed. Every claim below carries a
 label that says how far to trust it.
@@ -55,7 +70,8 @@ Each finding carries one of three labels, and none of them means "executed".
 - **Checked**: read directly in the code, at commit `7187feb5` of PlotJuggler and SDK 1.2.0, after the agents reported.
 - **Reported**: a reading agent reported it and nobody challenged it. Treat it as a lead.
 
-Suspected defects also carry the skeptic's reachability word: yes, probably, unlikely or unknown.
+Suspected defects are grouped by how far they were traced: confirmed by two independent traces, plausible, probable,
+or unlikely and unknown.
 
 The work had six parts, and three of them were cut short:
 
@@ -67,6 +83,7 @@ The work had six parts, and three of them were cut short:
 | Skeptic verification | One skeptic per seam, told to refute and to assess the proposed change | 3 of 13: publication, removal, pause mirror and ids |
 | Back-test | Judged 42 sampled fixes strictly against the proposals in this file | 21 of 42 |
 | Reviewer experiment | Replayed a reviewer on 9 known bug-introducing commits, with and without review cards | 2 of 9, no blind judge |
+| Plan review | One agent tried to refute the plan, three proposed alternatives without reading it, a judge checked both against the code | All |
 
 Nothing was built or run: the environment the study ran in could not reach `download.qt.io` or `center2.conan.io`. The
 classifications in the history section are an agent's judgement, so read their numbers as approximate.
@@ -77,10 +94,18 @@ One commit in three is a fix, and unit tests are not what is missing.
 
 - 386 of about 1,080 commits are fixes, and 338 of those repair a product defect.
 - Test code is as large as product code: 233k against 238k lines of C++ (**Checked**).
-- `MainWindow.cpp` takes 73 of its 255 commits as fixes, `FileLoader` 28 of 92, `StreamingSourceManager` 15 of 42. The
-  controllers already extracted from the shell take almost none.
-- 44 fixes repair a regression from an identifiable earlier commit. 18 of those cross a module or repository boundary.
-  The leading mechanisms are an implicit contract (17) and a duplicated path (9).
+- The fix rate is about the same in every core module, so it does not single out the shell (**Checked**): `pj_app` 162
+  of 478 commits, `pj_runtime` 88 of 295, `pj_datastore` 38 of 116, `pj_plotting` 58 of 179. `pj_marketplace` is the
+  highest, 55 of 108.
+- Concentration is a different matter: 119 fixes touch two or more modules in product code, and 81 of those include
+  `pj_app` (**Reported** by the plan review).
+- Fix subjects cluster by concern (**Checked**, by `git log` subject at `7187feb5`): layout or restore 40, reload 12,
+  undo or redo 11, pause or resume 5.
+- Only 44 fixes repair a regression from an identifiable earlier commit, so most fixes are first-order defects in a new
+  feature. 18 of the 44 cross a module or repository boundary. The leading mechanisms are an implicit contract (17) and
+  a duplicated path (9).
+- Fixes arrive in QA bursts: 155 of 312 November commits (**Reported**). Several are a fix of a fix whose first test
+  pinned only the reported case: #1647 then #1651, #1728 then #1752.
 - Of 34 user-reported defects since June, none is a plain logic bug. 13 concern packaging or environment and 7 need real
   data.
 
@@ -119,13 +144,34 @@ without knowing the bug in advance.
 - Of the 21 fixes, 12 shipped a test that fails without the fix, 5 a test that reaches the bug through a path production
   does not use, and 4 no test.
 
+Treat these numbers as hypotheses. Several sampled fixes date from June, when the code was very different, and the
+judges knew the proposals they scored. Replaying a reviewer on the 44 regression pairs is the better ranking, and it is
+cheap with agents.
+
 One judge's note is worth quoting: in six of seven cases "the unsafe assumption was written in a comment at the site
 when it was introduced. The knowledge existed; nothing made it executable."
 
 ## Where the architecture is fragile
 
-The fragile parts are protocols that exist as several hand-kept copies; counting the copies gives a map of where the
+Two kinds of fragility show up: concerns that every feature must handle but nothing makes it declare, and protocols that
+exist as several hand-kept copies. Counting the copies, and the concerns a feature skipped, gives a map of where the
 next bug will be.
+
+### Features that miss a cross-cutting concern
+
+**Reported** by the plan review, with the counts **Checked**. A new widget kind, edit path or data path must handle a
+list of concerns that no table records, so each one is remembered by hand.
+
+- The concerns: undo steps, layout save and restore, reload, merge, remove one and remove all, the browser build, the
+  theme, clock time, the MCP surface.
+- The Log panel shows the pattern: #1657 added it, and two QA passes then fixed merge, reload, seek-back, same-name
+  topics and dark rows (#1683, #1756).
+- Undo fixes add one path at a time (#1723, #1637, #1591, #1572), and layout fixes one attribute at a time (#1620,
+  #1639, #1724, #1640).
+- Playhead and time-origin policy was re-decided by about 12 fixes (#1647, #1651, #1691 and others). An oracle cannot
+  settle policy; a table the maintainer owns can.
+- A test that checks one feature at a time cannot see this. An obligations table can: for each concern the diff touches,
+  a named test or a stated reason.
 
 ### Publication of committed data
 
@@ -140,6 +186,8 @@ sequences are the same.
 - `commitChunks` has one production caller, the `--test-data` generator (**Checked**). Its own comments in
   `StreamingSourceManager` and `FileLoader` say the write host bypasses it.
 - Four fixes in one month were each one missing step: #828, #1520, #1722, #1775.
+- Open PR #1770 adds one more step, marking a dataset live, at the tick, the resume and the stream end. The stream end
+  now runs its own markers-then-announce sequence.
 
 What each producer runs today:
 
@@ -232,7 +280,12 @@ and that holds for only some of the legs.
 - Which leg is live is about ten members reset by hand, and about 17 `emit layoutRestoreSettled` sites must each fire
   exactly once per load.
 - Three blocking prompts run inside the sequence, so a second load can start while the first is half applied.
-- About 22 of the roughly 74 fix commits on `MainWindow.cpp` concern layout save and restore. No test compares two legs.
+- About 22 of the roughly 74 fix commits on `MainWindow.cpp` concern layout save and restore, and about 40 fix subjects
+  across the tree. It is the largest cluster. No test compares two legs.
+- "Wait until the data shows up" is implemented separately for curves, scene restores and, with open PR #1766, derived
+  series, each with its own trigger.
+- The oracles are within reach: `CapturedWorkspace` has a defaulted `operator==` (**Checked**), so "undo then redo
+  restores the capture" and "save, load, save is a fixpoint" need no new state model.
 
 ### Undo and redo
 
@@ -316,27 +369,56 @@ gates do not watch must match between binaries built apart.
 
 ### What is sound
 
-**Reported**, from fix rates. The stores, `pj_tf`, `CatalogModel`, the C-ABI plumbing, the marketplace core and the
-scene base take few fixes for their size. The stores also have a documented lock discipline and ThreadSanitizer entry
-points. None of them needs restructuring.
+**Reported.** The stores, `pj_tf`, `CatalogModel`, the C-ABI plumbing and the scene base need no restructuring. The
+stores have a documented lock discipline and ThreadSanitizer entry points.
+
+The marketplace is not on this list. It has the highest fix rate of any module (**Checked**): `ExtensionManager.cpp`
+takes 16 of its 32 commits as fixes and `marketplace_window.cpp` 31 of 50, many of them queue and state bugs. Open issue
+#1782 is a use-after-free in that window.
 
 ## Defects found while reading
 
-Comparing the copies of three seams turned up 18 suspected defects; five are rated reachable. All come from traced code,
-and none was executed, so the first step for each is the failing test.
+Comparing the copies of three seams turned up 18 suspected defects. All come from traced code and none was executed, so
+the first step for each is a test that fails. The numbers are identifiers; they do not rank the defects.
 
-### Rated reachable
+### Confirmed by trace
 
-1. **Paused rows survive "Remove all" and block every later resume.** Two skeptics traced it and a direct re-read
+Two independent traces, the study's and the plan review's, followed each of these end to end.
+
+- **1. Paused rows survive "Remove all" and block every later resume.** Two skeptics traced it and a direct re-read
    confirmed it.
    - Steps: start a stream that can end by itself (PJ Bridge), press Pause, let rows arrive, the stream ends, choose
-     "Remove all Datasets" or trash with everything selected, start a stream, pause, resume.
-   - Effect: every resume merges nothing for the rest of the session, for every stream. Only a log warning says so.
+     "Remove all Datasets" or trash with everything selected, start a stream, resume. Nothing resets the pause button,
+     so the app stays paused through the end and the wipe.
+   - Effect: the first resume after the wipe already fails, and every later resume merges nothing for the rest of the
+     session, for every stream. Only a log warning says so.
    - Cause: `onWorkerFinished` and both wipe copies never call `removeSecondaryDataset`, and `DataEngine::flushTo` fails
      as a whole when one paused topic has no destination.
    - Test: copy `StreamingPresetTest.RemovingADatasetDropsThePausedRowsOfItsEndedStream` and remove through
      `clearAllCurvesRequested`, then through `onCatalogTrashRequested({}, true)`.
-2. **Filters and transforms are not advanced by producers other than a running stream.**
+- **3. A stream that ends while paused is merged at resume with no filter, marker or announcement step.**
+   - Steps: start a stream, plot a topic, add a filter, press Pause, the stream ends by itself, press Resume.
+   - Effect: the rows received between Pause and the end are stored, but plots keep the old curve until a zoom, and
+     filters and markers never see them.
+   - Test: extend `streaming_preset_test` with its `end_file` mock and expect a `samplesIngested` naming the ended
+     dataset's topics.
+- **5. Log panels keep a wiped dataset's topics pending after "Remove all".** Single removal discards them. This is a
+   product decision nobody recorded, not a crash.
+- **13. The menu "Remove all" keeps pending curve drops and scene restores.** The trash-all copy clears them. Its
+  comment claims the "same order" as the trash-all branch.
+- **16. `parser_bindings_` is iterated on the GUI thread while the stream thread inserts, with no lock.** The plan
+  review promoted it from "unlikely".
+   - The GUI thread walks the map on every ingest tick, through `setObjectRetentionBudget`, and on every pause toggle.
+     The worker emplaces into it when a plugin binds a parser mid-stream. A rehash during the walk is undefined
+     behaviour.
+   - The header says the map is unsynchronised. ThreadSanitizer runs only nightly, so nothing reports it before merge.
+   - Test: a ThreadSanitizer test that binds a parser from the worker while the GUI thread runs ticks.
+
+### Plausible
+
+The code path is real; whether a user reaches it was not traced.
+
+- **2. Filters and transforms are not advanced by producers other than a running stream.**
    - Steps: open a large file that loads progressively, apply a filter to a growing topic while the progress row runs,
      let the load finish.
    - Effect: the filtered curve stops at the rows present when the filter was created, with no stale mark. Statistics,
@@ -344,51 +426,46 @@ and none was executed, so the first step for each is the failing test.
    - Variants: a toolbox appends through the write API to an existing topic; a dataset merge.
    - Test: write N rows through `DatastoreSourceWriteHost`, flush, `notifyIngest`, `applyFilter`, write N more the same
      way, and expect 2N output rows. The control feeds the same rows through `commitChunks`.
-3. **A stream that ends while paused is merged at resume with no filter, marker or announcement step.**
-   - Steps: start a stream, plot a topic, add a filter, press Pause, the stream ends by itself, press Resume.
-   - Effect: the rows received between Pause and the end are stored, but plots keep the old curve until a zoom, and
-     filters and markers never see them.
-   - Test: extend `streaming_preset_test` with its `end_file` mock and expect a `samplesIngested` naming the ended
-     dataset's topics.
-4. **The last rows of a stream are not announced when it exits on a poll error.**
+- **4. The last rows of a stream are not announced when it exits on a poll error.**
    - Steps: stop the PJ Bridge server while data flows, or send a UDP batch in which one datagram fails to parse.
    - Effect: up to one poll of final samples, the data just before the connection loss, is stored but undrawn, and
      filters never consume it.
    - Test: a mock plugin whose `onPoll` pushes K rows and returns an error.
-5. **Log panels keep a wiped dataset's topics pending after "Remove all".** Single removal discards them. This is a
-   product decision nobody recorded, not a crash.
 
 ### Rated probable
 
-6. **Object topics fail to bind after "Remove all" and a reconnect.**
+- **6. Object topics fail to bind after "Remove all" and a reconnect.**
    - Steps: a stream with an image, point cloud or TF topic ends on its own, "Remove all Datasets", start the stream
      again.
    - Effect: "Failed to create parser ... object topic id already in use", and those topics receive no data until
      restart.
    - Cause: the wipe restarts primary object ids at 1 while the paused store still holds the dead stream's ids.
-7. **Final rows are unannounced for fan-out loads and for a toolbox releasing parser ingest.** #828 fixed this for
+- **7. Final rows are unannounced for fan-out loads and for a toolbox releasing parser ingest.** #828 fixed this for
    single-file loads only. A curve bound during the load ends early until the user zooms.
-8. **Marker rules are not re-marked stale while a file load grows or when it finishes.** Markers cover only the part
+- **8. Marker rules are not re-marked stale while a file load grows or when it finishes.** Markers cover only the part
    loaded when the rule last ran.
-9. **A dataset merge runs no filter step.** The filtered curve keeps its pre-merge output while the raw curve shows the
+- **9. A dataset merge runs no filter step.** The filtered curve keeps its pre-merge output while the raw curve shows
+  the
    merged data.
-10. **A robot model layer keeps a raw object topic id after "Remove all"** and re-binds to whatever topic reuses the id.
+- **10. A robot model layer keeps a raw object topic id after "Remove all"** and re-binds to whatever topic reuses the
+  id.
     A layout saved in between loses the layer.
-11. **The TF buffer is not frozen by the pause.** In a paused 3D view, poses are lost once the pause exceeds about twice
+- **11. The TF buffer is not frozen by the pause.** In a paused 3D view, poses are lost once the pause exceeds about
+  twice
     the buffer length.
-12. **"Remove all" can re-list datasets it is about to erase**, because each `removeDataset` triggers a catalog rebuild
+- **12. "Remove all" can re-list datasets it is about to erase**, because each `removeDataset` triggers a catalog
+  rebuild
     inside the loop.
-13. **The menu "Remove all" keeps pending curve drops and scene restores.** The trash-all copy clears them.
-14. **MCP `stop_stream` while paused discards the paused rows**, although the tool says the data stays loaded.
+- **14. MCP `stop_stream` while paused discards the paused rows**, although the tool says the data stays loaded.
 
 ### Rated unlikely or unknown
 
-15. Object topics registered through `pj.source_object_write.v1` have no twin in the paused store. No official streaming
+- **15.** Object topics registered through `pj.source_object_write.v1` have no twin in the paused store. No official
+  streaming
     plugin does this today.
-16. `parser_bindings_` is iterated on the GUI thread while the stream thread inserts, with no lock. A ThreadSanitizer
-    test would report it.
-17. A toolbox that appends to an already plotted topic and calls `notifyDataChanged` announces no ingest.
-18. A toolbox import running across "Remove all" may push object entries into a topic of the next dataset. Not traced to
+- **17.** A toolbox that appends to an already plotted topic and calls `notifyDataChanged` announces no ingest.
+- **18.** A toolbox import running across "Remove all" may push object entries into a topic of the next dataset. Not
+  traced to
     the end.
 
 The skeptic also cleared one suspicion: scene layers, Log panels, custom widgets, TF sets and parser slots do not alias
@@ -396,8 +473,10 @@ a reused object id, and three existing tests assert that.
 
 ## What to change in the architecture
 
-Start with the two moves that remove whole classes of bug without a large refactor, and put an oracle in front of every
-other move. All three skeptics gave the same verdict on the larger refactors: oracle first, then refactor.
+These moves follow the oracles, not the other way round. Start with the two that remove whole classes of bug without a
+large refactor, and put an oracle in front of every other move. All three skeptics gave the same verdict on the larger
+refactors: oracle first, then refactor. The plan review added: order the larger moves by what the operation driver
+finds, not by this list.
 
 ### 1. Owners keep their own invariants
 
@@ -414,22 +493,29 @@ Replace "whoever removes a dataset must also clean X" with owners that reconcile
 These close defects 1, 3, 6 and 16, and they need no new owner. The header comment that states the obligation in prose
 can then go.
 
-### 2. Level-triggered freshness
+### 2. Level-triggered freshness, where it is safe
 
-Make consumers pull a per-topic write revision, so a missing announcement costs one tick of latency and not correctness.
-This is untested reasoning: no skeptic has challenged it yet.
+Let consumers reconcile against current state on their own tick, so a missing announcement costs one tick of latency.
+That holds only where nothing is lost while waiting.
 
+- **GUI projections, now.** Trackers, the curve adapter's generation check, zoom limits and side-panel pages never
+  consume rows, so pulling has no retention hazard. The plot tracker alone took six fixes (**Reported**). Start with
+  `PlotWidget`'s stale-tracker flag, and give a frame-rate number at streaming rate.
+- **Data, only for producers that never trim.** On a live stream the tick advances stateful filters before it trims, so
+  each node consumes every row before eviction. A pull on the node's own tick could let rows be evicted unseen; the
+  engine can detect that gap but not recover the rows (**Verified** by the plan review). File loads, toolboxes and
+  headless sessions never trim, so pull is safe there. Streams keep the push-before-trim step.
 - Today a view is correct only if every producer announces the right topic ids at the right moment. Defects 2, 3, 4, 7,
   8, 9 and 17 are all a missing announcement or a missing advance.
-- The proposal: stamp a per-topic commit sequence in the stores. Plot adapters, the processor service, marker rules and
-  scene docks compare it on their own tick. Announcements stay as wake-up hints.
+- The proposal for data: stamp a per-topic commit sequence in the stores. Consumers of non-trimming producers compare it
+  on their own tick. Announcements stay as wake-up hints.
 - Two precedents exist: the plot adapter pulls `seriesGeneration()`, and `SessionManager` already computes a per-topic
   marker input stamp.
 - A back-test judge proposed the same for #1601 without prompting, because chunk ids come from one process-wide counter
   and are compared across topics.
 - Measure first: advancing user filters on the GUI thread during bulk file flushes. The skeptic flagged that cost as
   unmeasured, and it matters more in the browser.
-- First step: use the pull check as an oracle. A debug auditor compares each topic's stamp with the stamp at its last
+- First step: use the pull check as an oracle. A runtime auditor compares each topic's stamp with the stamp at its last
   announcement, and each node's consumed position with its input, and asserts when a mismatch persists while no ingest
   is active.
 
@@ -468,13 +554,14 @@ all" copies folded into one function. Risk is high as one change and medium when
 
 The shell should wire views; the session should own what happens to data.
 
-- Candidates, in order: `TransformService`, the paused stores, the publication helper, the removal owner, a layout
-  restore session.
-- The local evidence for extraction is the fix rate: the shell's big files take a quarter to a third of their commits as
-  fixes, and extracted controllers almost none.
+- Candidates: `TransformService`, the paused stores, the publication helper, the removal owner, a layout restore
+  session.
+- Order them by what the operation driver and the conformance suites fail on, not by fix rate. Fix rates are flat across
+  modules; what singles out `pj_app` is that most cross-module fixes touch it.
 - Each extraction starts with a characterisation test and replaces one copy at a time.
-- Guard the direction with ratchets that may only go down: lines, includes, `connect` calls and friend test peers of
-  `MainWindow`.
+- Guard the direction with ratchets on structure, not lines: the number of hand-written family walkers, the entries on
+  the copy list, member flags that track a lifecycle. A line count is easy to game by moving code to another file. Allow
+  a reviewed bump with a stated reason.
 - Add a target-graph allow-list test. It fails today on the `Qt6::Widgets` edge of `pj_runtime`.
 
 ### 6. Explicit state machines
@@ -485,7 +572,8 @@ Give each lifecycle one enum, one transition function and one table test.
 - Stream session: starting, live, paused, ending.
 - Layout restore: one session object per load in place of about ten members, with one exit that emits
   `layoutRestoreSettled`.
-- Marketplace: move the install queue into `ExtensionManager`, so no entry point can race the single-install guard.
+- Marketplace: move the install queue into `ExtensionManager`, so no entry point can race the single-install guard. The
+  marketplace has the highest fix rate in the tree, so this move may deserve to come early.
 
 ### 7. Widget families: one registry, required lifecycle hooks
 
@@ -530,44 +618,60 @@ minority of future bugs.
 
 ## Complementary test layers
 
-The existing layers share the same holes, so a new layer is worth adding only if its holes are elsewhere. The first two
-layers are ranked by the back-test of 21 fixes. Auditors and model-based tests were not in its catalogue, and the other
-layers scored one or two catches.
+The existing layers share the same holes, so a new layer is worth adding only if its holes are elsewhere. The plan
+review's three independent angles converged on one layer as the core: a seeded operation driver with oracles that need
+no expected value. The others support it or cover what it cannot see.
 
 ### The holes the current layers share
 
 - **Tests feed data through a door production does not use.** `SessionManager::commitChunks` has one production caller,
-  the `--test-data` path. Sixty-two test files outside the datastore call it. They exercise a publication sequence no
+  the `--test-data` path. About sixty test files outside the datastore call it. They exercise a publication sequence no
   real producer runs. **Checked.**
 - **Test peers call private slots.** A test that enters below the entry point skips the wiring, which is where the bugs
   are.
 - **Test mirrors re-implement protocols.** A helper that removes a dataset in its own order tests the helper.
+- **Tests check one feature at a time.** Nothing exercises a feature against every concern it must handle: undo, layout,
+  reload, remove, the browser.
 - **Plugins and hosts are mocked.** Real parsers, real files and real plugin timing arrive only in manual use.
-- **Every lane is a Release build.** No lane enables Qt or SDK assertions, so stated invariants are never executed.
-  **Checked.**
+- **Every build is a Release build.** No build enables Qt or SDK assertions, so stated invariants are never executed. QA
+  sessions run Release builds too. **Checked.**
+- **Sanitizers run nightly only.** ASan, TSan and MSan run when `main` has moved, so a race reaches `main` before any
+  instrumented run. **Checked.**
 - **Rendering is mostly off.** GUI tests disable the GPU plot canvas and replay scripts run offscreen. **Reported.**
 - **The QA agent samples.** Two passes found 22 and 16 issues with 7 in common. Capture–recapture puts the findable pool
-  near 50, with 31 found. A sampler finds bugs; it cannot say that none remain, so it cannot gate.
+  at least near 50, with 31 found; the passes used the same skill and charters, so the true pool is larger. A sampler
+  finds bugs; it cannot say that none remain, so it cannot gate.
 
-### 1. Equivalence oracles
+### 1. A seeded operation driver with equivalence oracles
 
-Assert that two routes to the same state agree, so the test needs no expected value and no knowledge of the bug. The
-back-test credits this layer with three blind catches.
+Run random, seeded sequences of operations against an offscreen app and check relations that need no expected value. A
+failure shrinks to a minimal sequence and prints its seed.
 
-- **Path equivalence.** The same rows through file load, stream, toolbox and headless session give the same stored data,
-  the same filter output and the same markers.
-- **Pause invariance.** Any sequence run with pause and resume inserted gives the same final state as the sequence
-  without them.
+- **Operations.** Name them after the MCP data tools, which already have stable schemas: open, reload, unload, remove
+  all, start and stop a mock stream, pause and resume, add a filter or script series, add a curve, duplicate a tab,
+  undo, redo, save layout, load layout. The same vocabulary then drives the in-process tests and the MCP walker.
+- **Data enters through a production-path test producer**, not `commitChunks`.
+- **Undo identity.** Undo then redo restores the captured workspace, and each edit adds exactly one undo step.
+  `CapturedWorkspace` already compares with `==`.
+- **Fixpoint.** Save, load, save gives the same layout bytes.
+- **Fresh twin.** The catalog equals a full rebuild, and incrementally derived series equal a from-scratch computation.
+  `CatalogModelIncrementalRebuild` in `catalog_model_test.cpp` already does the first and is the model to copy.
 - **No residue.** Add then remove leaves every store, catalog, cache and widget as it was.
-- **Fixpoint.** Save, load, save gives the same layout file.
-- **Fresh twin.** A state reached incrementally equals the state rebuilt from scratch.
-- **Cadence invariance.** Chunk size and commit timing do not change what is stored.
-  `ChunkGrowthProperty.CommitCadenceDoesNotChangeWhatIsStored` already does this and is the model to copy.
-- **Leg equivalence.** Every way to restore a layout (startup argument, menu, MCP, drop) ends in the same state.
-- **Relocation invariance.** Save, move the folder, load.
+- **Entry-point equivalence.** The same operation through two entry points (menu and MCP, trash and menu "Remove all",
+  Custom Topics and the toolbox) gives the same capture.
+- **Leg equivalence.** Every way to restore a layout (startup argument, menu, MCP, drop, a layout loaded before its
+  stream) ends in the same state.
+- **Path equivalence.** The same rows through file load, stream, toolbox and headless session give the same stored data,
+  filter output and markers.
+- **Pause invariance.** A sequence with pause and resume inserted gives the same final state as without them. Pause and
+  resume are two more operations, not a separate harness.
+- **Cadence and relocation invariance.** Chunk size and commit timing do not change what is stored
+  (`ChunkGrowthProperty.CommitCadenceDoesNotChangeWhatIsStored` does this today); save, move the folder, load.
+- **Negative controls.** Revert the product part of three past fixes (#1723, #1620, #1724) and check that the driver
+  fails on each.
 
 Compare a normalised projection: sorted rows per topic and column, time and payload per object topic, id and name sets.
-Storage layout differs legitimately.
+Storage layout differs legitimately. Start with about a dozen seeds per test run and a longer nightly run.
 
 ### 2. Conformance suites at the seams
 
@@ -580,42 +684,58 @@ module again. The back-test credits producer conformance with three blind catche
   every stored row is covered by an announcement issued after it became readable, and that the marker stamp is current.
   By reading, this fails today for at least five producers.
 - **Widget families.** One suite run against plot, 2D scene, 3D scene, log and custom widget: remove a dataset under it,
-  reload, restore, playhead after restore, a second dataset with the same name.
+  reload, restore, playhead after restore, a second dataset with the same name, and `xmlLoadState(xmlSaveState())` on a
+  live dock changes nothing.
 - **Removal entry points.** The no-residue check over the seven entry points listed under the removal seam.
 - **Transport twins.** One MCP client-lifecycle suite run over both the socket and the relay.
 - **SDK contract probe.** A plugin that exercises every host surface and reports what it observed, run against each host
   build.
-- **A production-path test producer.** Replace direct `commitChunks` calls in tests with a helper that goes through a
-  real producer path. This is the cheapest way to close the first hole.
 
-### 3. Always-on auditors
+### 3. Runtime auditors
 
 An auditor is an invariant checked inside the running app, so every existing test and every QA run becomes a test of it.
 
+- Compile them into every build behind a runtime flag: `--debug-mode`, which already exists, or an environment variable.
+  Turn the flag on in every test run, at each GUI test's teardown, after each MCP reply, and in the `qa-session` skill.
+  An auditor gated on assertions would never run, because every build and every QA session is Release.
 - Paused stores hold no dataset the primary lacks, checked after each wipe and each stream end.
-- No topic's data stamp is ahead of its last announcement while ingest is idle.
-- No derived node's consumed position is behind its input while ingest is idle.
+- The undo tip equals a live capture of the workspace. Today `hydrateCurrentUndoState` overwrites the baseline after
+  every undo and hides a mismatch.
+- The catalog matches the stores; labels are unique.
+- No topic's data stamp is ahead of its last announcement while ingest is idle, and no derived node's consumed position
+  is behind its input.
+- No nested event loop on desktop where the browser build cannot have one.
 - A log allow-list: any warning not on the list fails the test.
-- The auditors need a lane with assertions enabled. That lane alone would have caught none of the 21 fixes, so treat it
-  as the cheap precondition and not as a layer.
 
-### 4. Stateful model-based tests
+### 4. An obligations table for cross-cutting concerns
 
-Generate random command sequences against a small model and shrink failures to a minimal sequence. Three machines
-justify the cost: dataset lifecycle (load, reload, merge, remove, remove all), pause and resume with a stream that can
-end by itself, and the `ExtensionManager` install queue. Start with about a dozen fixed seeds in CI and a longer nightly
-run.
+One table lists the concerns every feature must handle: layout legs, undo, reload, remove one and remove all, merge, the
+browser build, theme, clock time, the MCP surface. When a diff adds a widget kind, an edit path or a data path, each
+concern it touches is answered by a named test or a stated reason.
 
-### 5. Seeded random walk through the UI
+- Machine-check what can be: every widget kind and edit path registers its undo, layout and browser handling in a table,
+  in the spirit of the existing feature-catalog test.
+- The rest goes into the `ship-check` skill (see the reviewer section).
+- A playhead and time-origin decision table the maintainer owns, read by a table-driven test. A changed row is a policy
+  change and needs the maintainer.
 
-A script picks random legal actions through the MCP UI tools, with the auditors on, and writes a `.pjqa` replay when one
-fires. This turns the QA agent's sampling into something repeatable and cheap. The back-test credits it with one catch.
-It finds crashes and auditor violations, not wrong pixels.
+### 5. Repeatable QA through the MCP data tools
 
-### 6. Real plugins and real data, nightly
+- A seeded walker (`pjqa.py walk`) picks random legal operations through the MCP data tools, with the auditors on, and
+  writes a `.pjqa` replay when one fires. Keep a walk through the UI tools only for UI wiring.
+- Record every QA-agent session as a `.pjqa` script, so a finding replays without the agent.
+- Then a differential: the same script on the desktop and the browser build, compared on the capture.
+
+This answers the concern that the QA agent is not repeatable. It finds crashes, auditor violations and divergences, not
+wrong pixels.
+
+### 6. Real plugins, real data and a small golden corpus
 
 - A corpus lane: for each file and layout pair, load, restore, exit, and compare the diagnostics dump with a stored one.
   The app already has the flags for this.
+- About five scenarios compared on a normalised capture: layout bytes, catalog, curve hashes, playhead, undo depth. A
+  `--bless` step updates them, and the PR body explains every blessed difference. This covers "unintended effect
+  elsewhere" without the problems of pixel goldens.
 - Fuzz targets for the parsers and the layout reader. None exists today, and the pinned Clang already serves the
   sanitizer lanes.
 - Fault injection at the plugin boundary: a source that fails mid-load, a parser that throws, a stream that ends during
@@ -627,22 +747,32 @@ It finds crashes and auditor violations, not wrong pixels.
 
 ### 7. Gates on the process
 
-- **Fail-on-base.** On a fix PR, run the new test against the base commit and require it to fail. In the back-test, 12
-  of 21 fix tests fail without the fix; 5 pass through a non-production path and 4 fixes had no test.
-- **Mutation on the diff.** Mutate only changed lines and report survivors to the reviewer.
+- **Fail-on-base.** On a fix PR, run the new test against the base commit and require it to fail. A script in CI and in
+  `ship-check`. In the back-test, 12 of 21 fix tests fail without the fix; 5 pass through a non-production path and 4
+  fixes had no test.
+- **Red-first fix workflow.** A fixing agent writes the failing test first, then enumerates the neighbouring cases from
+  the obligations table. Fix-of-fix chains (#1647 then #1651, #1728 then #1752) show the first test pinned only the
+  reported case.
+- **Sanitizers on every PR.** ASan and TSan move from the nightly schedule to the PR path; their slowness was the only
+  reason given for keeping them off it.
+- **Mutation on the diff.** Mutate only changed lines, Qt-free modules first, and report survivors to the reviewer.
 - **Skip budget.** The count of skipped or disabled tests may only go down.
 - **Merge when green.** `main` has no required checks today.
+- **A soak rule before a release tag.** Every feature merged since the last QA pass gets a full `qa-session` pass. #1728
+  merged shortly before the 4.2.0 tag and shipped a crash that #1752 fixed.
 
 ### What these layers will not do
 
 Together, the architecture moves and the generic layers cover 11 of the 21 back-tested fixes. Nine had no cover from
 anything proposed here: UI style, product decisions and plain logic slips. Example tests and a human look at the screen
-stay necessary for those.
+stay necessary for those. A per-PR set of before-and-after screenshots, judged by a reviewer agent that can see images,
+is a cheap way to give that look.
 
 ## Reviewer agent
 
-A longer checklist is unlikely to be the lever; what the reviewer can see, and three questions, matter more. The
-evidence for this is thin, as noted below.
+A long free-text checklist is unlikely to be the lever; what the reviewer can see, three questions, and an obligations
+table answered with named tests matter more. With coding agents, review happens at the agent's finish line, so that is
+where these belong: the `ship-check` skill. The evidence is thin, as noted below.
 
 ### What the experiment showed
 
@@ -652,7 +782,8 @@ evidence for this is thin, as noted below.
 - In both pairs, both arms reported the defect that was later fixed (#587 then #678, and #408 then #528). Both arms had
   the whole tree to read.
 - The back-test agrees: judges credited a reviewer checklist with no blind catch in 21 fixes, and five "maybe".
-- So the cards showed no measurable gain. Two cases cannot show they are useless either. The cards are in the appendix.
+- Both arms found the bug in both pairs, a ceiling effect that cannot separate them. So the cards showed no measurable
+  gain, and two cases cannot show they are useless either. The cards are in the appendix.
 
 ### Three questions that carry most of the value
 
@@ -663,6 +794,20 @@ evidence for this is thin, as noted below.
    passed through a path production does not take.
 3. **Which comment in the diff states an assumption about another component, and what would make it executable?**
    "Whoever erases a dataset must too" is a failing test waiting to be written.
+
+### Where it runs: `ship-check`
+
+The skill's diff self-review gate today checks dependencies, headers, `objectName`s, history comments and domain
+neutrality (**Checked**). It has no sibling-path or test-validity step. Add:
+
+- the three questions above;
+- the copy list;
+- the obligations table: for each cross-cutting concern the diff touches, a named test that CI shows exists, or a stated
+  reason;
+- the fail-on-base result for every new test.
+
+Everything in this list is documentation (`.claude/skills/`), which the repository's commit policy sends straight to
+`main` once `pre-commit` passes.
 
 ### What to give the reviewer
 
@@ -677,7 +822,8 @@ evidence for this is thin, as noted below.
 Anything a machine can decide should not use reviewer attention.
 
 - Target-graph allow-list: a new dependency edge fails a test.
-- Ratchets on `MainWindow`: lines, includes, `connect` calls, friend test peers.
+- Ratchets on structure: hand-written family walkers, copy-list entries, lifecycle flags. Not on lines, which an agent
+  can move to another file.
 - A small clang-tidy subset for lifetime and unchecked results, and `[[nodiscard]]` on `Status` returns.
 - Lints for known slips: every tooltip key is bound; what a hover accepts, the drop accepts.
 - `objectName` removals checked against stylesheets, tests and replay scripts.
@@ -696,8 +842,9 @@ Anything a machine can decide should not use reviewer attention.
 ### How to know whether it works
 
 The history holds 44 pairs of a change and the fix that followed. Replay the reviewer on the change, without the fix,
-and count how often it names the defect. Re-run after every change to the prompt or the cards. Seven of the nine sampled
-pairs are still unrun.
+and count how often it names the defect. Do this before ranking review against the test layers: it is cheap with agents,
+and the back-test's ranking rests on 21 fixes judged by agents who knew the proposals. Re-run after every change to the
+prompt, the cards or the table. Seven of the nine sampled pairs are still unrun.
 
 ## What not to do
 
@@ -708,15 +855,25 @@ Each item below is a reasonable-sounding move that the evidence here argues agai
 - **A long static checklist for the reviewer.** No blind catch in 21 back-tested fixes, and no gain in the two
   experiment pairs. Attention spent on a list is not spent reading sibling code.
 - **A `MainWindow` rewrite.** It freezes feature work and re-creates the copies in a new place. Extract one protocol at
-  a time, behind an oracle, guided by fix history.
+  a time, behind an oracle, in the order the oracles' failures point to.
+- **One operation registry shared by the UI, MCP, plugin services and headless sessions.** It would catch entry points
+  that diverge, but it costs an estimated 15 to 25 agent-days, and a half-finished migration leaves two paths per
+  operation. The driver's entry-point equivalence oracle catches the same bugs more cheaply. Reconsider for one
+  operation family if that oracle keeps failing.
+- **A workspace document as the single source of truth, with widgets reconciling to it.** An estimated 25 to 40
+  agent-days and the highest risk of any option. Its cheap part, "restoring a dock's saved state onto itself changes
+  nothing", is already an oracle in the family suite.
+- **One graph in front of the three derived engines.** About 6 to 8 past fixes point at it. Write the cross-engine tests
+  first.
+- **Usage counters to decide which modes to drop.** Telemetry is opt-in and desktop-only, and it would take a release
+  cycle to say anything.
+- **Line-count ratchets.** An agent satisfies them by moving code to a sibling file. Ratchet structural counts instead.
 - **`publishCommitted` as one change.** The skeptic listed about a dozen obstacles, among them thread affinity,
   phase-dependent order and GUI cost. Grow a helper from the one sequence that is already shared.
 - **One removal owner as one change.** The same verdict: "Remove all" is not N removals, and the subscriber order is a
   memory-safety contract.
 - **A single store with a frozen read watermark.** It moves the pause invariant from about five writer-side classes to
   every reader in six modules and the plugin read ABI.
-- **A unified derived engine now.** No back-tested fix points at the split itself. Write the cross-engine equivalence
-  tests first.
 - **QA agent passes as a merge gate.** It samples: two passes shared 7 of 31 findings. Use it to discover, then turn
   each finding into a replay script or a test.
 - **Pixel goldens everywhere.** They break across four graphics backends and on font changes. Keep them to a few
@@ -725,67 +882,87 @@ Each item below is a reasonable-sounding move that the evidence here argues agai
   cannot see it.
 - **Full deterministic simulation.** It needs control of every thread, timer and plugin, which the plugin ABI does not
   give. Seeded sequences with a workerless ingest seam get most of the value.
-- **An assertions lane as a layer.** It caught none of the 21 fixes. It is worth having only as the place where auditors
-  run.
+- **An assertions lane.** It would have caught none of the 21 fixes, and auditors gated on assertions would never run
+  where bugs are found, because every build and every QA session is Release. Put the auditors behind a runtime flag
+  instead.
+- **Parking known defects behind new infrastructure.** A defect that silently stops every resume should not wait for
+  auditors or oracles. Fix it with its own failing test first.
 
 ## Suggested order of work
 
-Each stage produces something that makes the next one safer, and each has a checkable exit criterion. The first four
-stages need no design decision.
+The order assumes a continuous stream of coding agents, coarse PRs, and CI time that is not the constraint. Each stage
+has a checkable exit criterion. Fixes for confirmed defects come first and do not wait for infrastructure.
 
-### Stage 1. Turn the traced defects into failing tests
+### Before Stage 2: settle the open PRs in the same seams
 
-- Write a test for each of the five defects rated reachable, entering through the production path.
-- They were traced by reading and never executed, because the study environment could not build the app.
-- **Exit:** each test fails on `main` for the stated reason, or the defect is struck from the list.
+- #1770 (inputs joined across sample times), #1766 (derived series restored when their input arrives) and #1771
+  (`pj.time_origin`) change streaming, derived series and layout restore.
+- Land them or rebase onto them, then refresh the producer table and the line numbers in this file.
 
-### Stage 2. An assertions lane and three auditors
+### Stage 1. One fix PR per confirmed defect
 
-- One CI lane with Qt and SDK assertions enabled.
-- Auditors: paused stores are a subset of the primary; no data stamp ahead of its last announcement at idle; no derived
-  node behind its input at idle.
-- **Exit:** the lane is green apart from failures that map to listed defects, and the QA skill runs with auditors on.
+- One PR each for defects 1, 3, 5 with 13, and 16. Each holds a test that enters through the production path, the fix,
+  and proof that the test fails on the base commit.
+- Defects 5 and 13 become one shared "Remove all" function. Its proposed behaviour is the superset of both copies: clear
+  pending curve drops and scene restores, drop the paused rows, discard the Log panels' pending topics. The PR flags
+  this as the answer to open question 3.
+- Defect 16 gets a lock and a ThreadSanitizer test.
+- Fix issue #1782 (the Marketplace use-after-free) the same way.
+- Propose moving ASan and TSan onto the PR path in the same week.
+- **Exit:** each test fails on the base commit and passes with the fix, or the defect is struck from this file.
 
-### Stage 3. Two conformance oracles
+### Stage 2. The operation driver and runtime auditors
 
-- The no-residue test over the seven removal entry points.
-- The producer-conformance test over the producer list.
-- **Exit:** both run in CI; each known failure is tagged with its defect number, and the tag count may only go down.
+- One coarse PR: the production-path test producer, the seeded operation driver over an offscreen `MainWindow`, its
+  first oracles (undo identity, save-load-save fixpoint, catalog equals rebuild, no residue, entry-point equivalence),
+  and the auditors behind a runtime flag that is on in every test run and in `qa-session`.
+- Negative controls: revert the product part of #1723, #1620 and #1724 and show the driver fails on each.
+- **Exit:** the driver runs in CI with fixed seeds; each failure on `main` is either fixed or tagged with a new defect
+  entry here, and the tag count may only go down.
 
-### Stage 4. The small fixes
+### Stage 3. Put the process at the agents' finish line
 
-- One shared "Remove all" function that also clears the paused stores.
-- Resume catch-up over the datasets present in the paused stores.
+- Documentation only: `ship-check` gains the three questions, the copy list and the obligations table; a red-first fix
+  skill uses the table for neighbouring cases.
+- Code: the fail-on-base script in CI; the playhead and time-origin decision table with its table-driven test, rows
+  confirmed by the maintainer.
+- **Exit:** the next five fix PRs show a fail-on-base result and an answered obligations table.
+
+### Stage 4. Conformance suites and the restore legs
+
+- Producer conformance over the producer list; this settles plausible defects 2 and 4.
+- Layout leg equivalence and the family suite added to the driver.
 - The post-commit helper used at the end of a non-replacing file load.
-- A lock for `parser_bindings_`, a user-visible error on a failed flush, and monotonic object topic ids.
-- **Exit:** the Stage 1 tests pass and the Stage 3 tag count has dropped accordingly.
+- **Exit:** both suites run in CI; known failures are tagged with defect numbers and the count only goes down.
 
-### Stage 5. The pause-invariance property
+### Stage 5. Owners keep their invariants, and GUI projections reconcile
 
-- Add a workerless session-adoption seam next to `ingestTickForTests`.
-- Step alphabet: tick, pause, resume, stream ends unprompted, remove dataset, remove all, second stream, object topic
-  write.
-- **Exit:** about a dozen seeds pass in CI and a longer run passes nightly, with one run under TSan.
+- The paused stores reconcile against the primary; the resume catch-up runs over every dataset in the paused stores; a
+  failed flush is reported to the user; object topic ids are never reused.
+- Pause and resume join the driver's operations, which gives pause invariance.
+- Plot trackers and similar projections reconcile on their own tick, with a frame-rate number at streaming rate.
+- **Exit:** the pause-invariance seeds pass, with one run under TSan, and the probable defects 6 to 14 are fixed or
+  struck.
 
-### Stage 6. Decide on level-triggered freshness
+### Stage 6. Decide on data-plane pull for non-trimming producers
 
 - Measure the GUI-thread cost of advancing filters during a bulk file flush, on desktop and in the browser.
-- Write the per-topic revision design and run a skeptic on it.
+- Write the per-topic revision design for file loads, toolboxes and headless sessions, and run a skeptic on it.
 - **Exit:** a go or no-go with a number behind it.
 
-### Stage 7. Extractions into `AppSession`
+### Stage 7. Move protocols out of `MainWindow`
 
-- One protocol at a time, in the order the fix history gives: `TransformService`, paused stores, publication helper,
-  removal owner, layout restore session.
-- **Exit per extraction:** the oracle from Stage 3 or 5 is unchanged and green, and the `MainWindow` ratchets have gone
+- One protocol at a time, in the order the driver and the suites point to: candidates are `TransformService`, the paused
+  stores, the publication helper, the removal owner, a layout restore session, and the marketplace install queue.
+- **Exit per extraction:** the driver and the suites are unchanged and green, and the structural ratchets have gone
   down.
 
 ### In parallel, at any time
 
-- The fail-on-base gate, the skip budget and merge-when-green.
-- The target-graph allow-list test and the `MainWindow` ratchets.
-- The nightly corpus lane and the first fuzz targets.
-- The reviewer replay set of 44 pairs.
+- The 44-pair reviewer replay, before ranking review against tests.
+- The MCP walker and the QA session recorder, then the desktop and browser differential.
+- The small golden corpus, the nightly real-data corpus and the first fuzz targets.
+- The target-graph allow-list test, the skip budget, merge-when-green and the soak rule before a release tag.
 
 ## Open questions
 
@@ -797,18 +974,23 @@ These are product and ownership decisions the code cannot answer; each one block
    a shell only, but the protocols live there today. Stage 7 depends on a yes.
 2. **Is the pause mirror a requirement, or one way to meet it?** The assumed requirement is: while paused, views stay
    frozen and no data is lost. If that is all, the mirror can stay and only needs to keep its own invariant.
-3. **What should "Remove all" do with pending state?** The copies disagree about Log topics not yet shown, pending
-   layout restores and session-bound generators. A single owner needs one answer.
+3. **What should "Remove all" do with pending state?** The copies disagree about Log topics not yet shown, pending curve
+   drops, pending scene restores and paused rows. Stage 1 needs one answer. The proposed default is the superset: clear
+   all of them.
 4. **Should filters and markers stay current during a file load, or only at its end?** The first costs GUI time during
    bulk flushes; the second leaves derived series stale while progress is shown.
 5. **May `IDataWidget` grow required hooks?** Every family and every custom-widget plugin host then has to implement
    them. The alternative is a conformance test that tolerates the defaults.
 6. **Which released hosts and layout versions must keep working?** This sets the size of the layout fixture set and the
    SDK contract-probe matrix.
-7. **What CI budget is acceptable?** An assertions lane adds a second build and test run on one platform. A sanitizer
-   subset on each PR costs more.
+7. **May ASan and TSan run on every PR?** CI time is not the constraint, and their slowness is the only reason the
+   workflow gives for running them nightly.
 8. **Is the raster canvas a supported path or a fallback?** If supported, it needs the same family conformance run as
    the GPU canvas.
+9. **Which rows go in the playhead and time-origin decision table?** About 12 fixes re-decided this policy. The table
+   needs the maintainer's answers, not an agent's.
+10. **May the `ship-check` changes go straight to `main`?** They are documentation under the repository's commit policy,
+    but they change how every agent finishes its work.
 
 ### What is still unverified
 
@@ -817,11 +999,13 @@ These are product and ownership decisions the code cannot answer; each one block
 - Twenty-one of 42 sampled fixes were judged in the back-test.
 - Two of nine reviewer pairs ran, with no blind judge.
 - No defect was executed. The study environment could not reach the Qt and Conan hosts, so nothing was built.
-- The level-triggered proposal is untested reasoning. No skeptic has read it and nothing has been measured.
+- The level-triggered proposal for data is untested reasoning, and the plan review showed it unsafe for trimming
+  producers. Nothing has been measured.
+- The plan review's own claims are labelled **Reported** unless a count or a location was re-checked.
 
-## Appendix: review cards and the back-test sample
+## Appendix: review cards, the back-test sample and the alternatives
 
-This appendix holds the two artefacts the sections above refer to. The cards showed no measurable gain in the two pairs
+This appendix holds the artefacts the sections above refer to. The cards showed no measurable gain in the two pairs
 that ran, so read them as a starting point to evaluate.
 
 ### Review cards
@@ -908,3 +1092,32 @@ the bug unlikely or impossible. "Caught" names a generic test layer that would h
 - A screenshot gallery on each PR for a human glance.
 - Staged visibility for partially loaded data, a cache-audit build, and a leg table with a meta-test that every leg is
   listed.
+
+### Alternatives the plan review considered
+
+Three agents proposed approaches without reading this plan, from three angles: architecture, verification, and product
+scope and process. A judge decided each against the code.
+
+**Adopted or added**
+
+- A seeded operation driver with metamorphic oracles over an offscreen app. Both the architecture and the verification
+  angle named it their best single bet. It is now the first test layer.
+- Runtime auditors behind a flag, in place of an assertions lane.
+- GUI projections that reconcile on their own tick, starting with the plot tracker.
+- A seeded walker through the MCP data tools, recording of QA sessions, and a desktop and browser differential.
+- A small golden corpus compared on a normalised capture.
+- An obligations table for cross-cutting concerns, in `ship-check`. The process angle named it its best single bet.
+- A maintainer-owned decision table for playhead and time-origin policy.
+- A red-first, neighbour-enumerating fix workflow.
+- A soak rule before a release tag.
+
+**Rejected for now**
+
+- One operation registry for the UI, MCP, plugins and headless sessions.
+- A workspace document as the single source of truth.
+- One graph in front of the three derived engines.
+- Usage counters to shrink the mode space.
+- A nightly preview channel and crash upload: a deploy and a privacy cost, both the maintainer's call.
+
+The reasons are under [What not to do](#what-not-to-do). The judge's bottom line: the plan stays the backbone, with the
+operation driver as its core and the architecture moves ordered by what the driver finds.

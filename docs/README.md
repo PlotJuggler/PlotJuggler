@@ -14,7 +14,7 @@ documentation rules.
 | [`RECORDING_AND_CACHING.md`](./RECORDING_AND_CACHING.md) | The session recorder and the source cache: intent, architecture, trade-offs and rejected alternatives. |
 | [`MCP_SERVER.md`](./MCP_SERVER.md) | AI agents over MCP: the in-app server, its stdio bridge and the `pj.mcp_endpoint.v1` plugin endpoint, jobs, tokens, security and tests. |
 | [`visibility_gated_updates_plan.md`](./visibility_gated_updates_plan.md) | Open proposal: stop updating docks the user cannot see (maximize-hidden siblings, the scene streaming seam), with the catch-up on show it needs. |
-| [`robustness_plan.md`](./robustness_plan.md) | Open proposal and hand-over: the protocols no module owns (publication, removal, pause, layout restore), the suspected defects found by reading them, and a staged plan of architecture moves, test layers and review checks. |
+| [`robustness_plan.md`](./robustness_plan.md) | Open proposal and hand-over: why changes break other parts (hand-copied protocols, features that miss a cross-cutting concern), the suspected defects found by reading the seams, and a staged plan: per-defect fixes, a seeded operation driver with runtime auditors, review checks in `ship-check`, then architecture moves. |
 
 ## Guides
 
