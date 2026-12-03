@@ -164,16 +164,20 @@ class PlotWidgetBase::QwtPlotPimpl : public QwtPlot {
 
   // Each end of the X axis keeps the room its widest tick label would overhang there
   // (QwtScaleWidget::setMinBorderDist). Without it the aligned canvas gives up that room only while a label sits near
-  // an end, so a scrolling plot shrinks and regrows its canvas at every tick step, by up to half a label.
+  // an end, so a scrolling plot shrinks and regrows its canvas at every tick step, by up to half a label. XY plots
+  // reserve nothing: their X does not scroll with time, and a narrower canvas would make the keep-ratio fit widen every
+  // restored view.
   void updateLayout() override {
     QwtScaleWidget* x_axis = axisWidget(QwtPlot::xBottom);
     const QwtScaleDraw* draw = x_axis->scaleDraw();
     double start = 0.0;
     double end = 0.0;
-    for (const double tick : draw->scaleDiv().ticks(QwtScaleDiv::MajorTick)) {
-      const QRectF label = draw->labelRect(x_axis->font(), tick);
-      start = std::max(start, -label.left());
-      end = std::max(end, label.right());
+    if (!parent->isXYPlot()) {
+      for (const double tick : draw->scaleDiv().ticks(QwtScaleDiv::MajorTick)) {
+        const QRectF label = draw->labelRect(x_axis->font(), tick);
+        start = std::max(start, -label.left());
+        end = std::max(end, label.right());
+      }
     }
     x_axis->setMinBorderDist(static_cast<int>(std::ceil(start)), static_cast<int>(std::ceil(end)));
     QwtPlot::updateLayout();
