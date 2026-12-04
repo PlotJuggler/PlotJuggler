@@ -155,6 +155,30 @@ TEST_F(PlotScaleDrawTest, TimeLabelFormatSwapsOnlyTheTimeAxis) {
   EXPECT_NE(dynamic_cast<const PJ::PlotScaleDraw*>(x_draw()), nullptr);
 }
 
+// A scrolling plot moves a tick label through the end of the X axis at every tick step: the canvas must keep its width
+// whether a tick sits on the end or half a step inside it.
+TEST_F(PlotScaleDrawTest, CanvasWidthHoldsWhileTickLabelsScrollPastTheEnd) {
+  TestPlot plot;
+  plot.setTimeLabelFormat(PJ::TimeLabelFormat::kUtcClock);
+  plot.resize(600, 300);
+  plot.show();
+  QApplication::processEvents();
+  QwtPlot* qwt = plot.qwtPlot();
+  const auto canvas_width = [&](double right) {
+    qwt->setAxisScale(QwtPlot::xBottom, right - 10.0, right);
+    qwt->replot();
+    QApplication::processEvents();
+    return qwt->canvas()->width();
+  };
+  constexpr double kWholeMinute = 1794066660.0;  // a tick at every step the axis can pick
+  // The first replot also settles the Y axis, whose 0..1 labels change its width.
+  canvas_width(kWholeMinute + 0.5);
+  const int tick_inside = canvas_width(kWholeMinute + 0.5);
+  for (const double right : {0.0, 0.25, 1.0, 0.0}) {
+    EXPECT_EQ(canvas_width(kWholeMinute + right), tick_inside) << right;
+  }
+}
+
 // The tracker's time line reads like the X axis: clock time while the date-time toggle is on, seconds otherwise.
 TEST_F(PlotScaleDrawTest, TrackerTimeFollowsTheAxisFormat) {
   TestPlot plot;

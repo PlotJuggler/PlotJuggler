@@ -368,6 +368,43 @@ TEST_F(MainWindowLayoutSettleTest, AKeptTransformWhoseOutputIsTakenIsNotSaved) {
   EXPECT_TRUE(saved.contains(R"(owner_plugin="other")")) << saved.toStdString();
 }
 
+// A derived object the load skipped is restored once its input arrives (a stream's first message, a file loaded
+// later), with no new warning; the entries whose inputs are still missing stay kept for the next save.
+TEST_F(MainWindowLayoutSettleTest, AKeptDerivedObjectIsRestoredWhenItsInputArrives) {
+  const QString layout_path = writeDerivedInputMissingLayout(appSession(), project_dir_->path());
+  Peer::loadLayout(window(), layout_path, /*interactive=*/false);
+  flushQueuedEvents();
+  PJ::DataProcessorService& service = appSession().sessionManager().dataProcessorService();
+  ASSERT_FALSE(service.isTransformLive("owner/sine_x3"));
+  PJ::DatasetId dataset = 0;
+  for (const auto& item : appSession().catalogModel().items()) {
+    if (item.topic_name == "/cosine"_L1) {
+      dataset = item.dataset_id;
+    }
+  }
+  ASSERT_NE(dataset, 0u);
+
+  QStringList failures;
+  QObject scope;
+  QObject::connect(
+      window().diagnosticBridge(), &PJ::QtDiagnosticBridge::diagnosticReported, &scope,
+      [&failures](int, const QString&, const QString& id, const QString& message) {
+        if (id.endsWith(u"-restore-failed"_s)) {
+          failures.push_back(id + u": "_s + message);
+        }
+      });
+  ASSERT_NE(pj_test::addScalarTopic(appSession(), dataset, "/sine", 1'000, 2'000), 0u);
+  flushQueuedEvents();
+
+  EXPECT_TRUE(service.isTransformLive("owner/sine_x3"));
+  EXPECT_TRUE(failures.isEmpty()) << failures.join(u"\n").toStdString();
+  const QByteArray saved = savedLayout(window(), project_dir_->path());
+  EXPECT_EQ(saved.count("<transform "), 1) << "the live transform, not a kept copy too: " << saved.toStdString();
+  // The filter reads /sine's unnamed column, which the new topic does not have; the recipe reads another dataset.
+  EXPECT_TRUE(saved.contains(R"(output_name="sine[Absolute]")")) << "still waiting: " << saved.toStdString();
+  EXPECT_TRUE(saved.contains(R"(id="crop")")) << "still waiting: " << saved.toStdString();
+}
+
 // Removing every dataset, through Remove all or by trashing the last catalog row, forgets the kept entries.
 TEST_F(MainWindowLayoutSettleTest, EmptyingTheCatalogForgetsTheKeptEntries) {
   const QString layout_path = writeDerivedInputMissingLayout(appSession(), project_dir_->path());

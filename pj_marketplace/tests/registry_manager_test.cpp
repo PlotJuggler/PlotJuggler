@@ -10,10 +10,12 @@
 
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDir>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QSignalSpy>
 #include <QString>
 #include <QTcpServer>
@@ -162,6 +164,24 @@ TEST_F(RegistryManagerTest, MarketplaceWindowStartsItsFirstFetchAfterConstructio
   ASSERT_TRUE(spy_finished.wait(3000));
   EXPECT_EQ(spy_started.count(), 1);
   EXPECT_EQ(window.registryManager()->url(), server_->url());
+}
+
+// A diagnostic recorded while no window is open (a staged install rejected at startup) is shown in the status line of
+// the next window that opens, and only once.
+TEST_F(RegistryManagerTest, MarketplaceWindowShowsDiagnosticRecordedBeforeItOpened) {
+  QTemporaryDir root;
+  ASSERT_TRUE(root.isValid());
+  ASSERT_TRUE(QDir().mkpath(root.filePath("pending/bad-extension")));
+  ExtensionManager manager(nullptr, root.filePath("extensions"), root.filePath("pending"));
+  manager.applyPendingInstalls();
+  ASSERT_TRUE(manager.hasUnsurfacedDiagnostics());
+
+  server_->setResponseBody(kEmptyExtensionsJson);
+  MarketplaceWindow window(&manager, server_->url());
+  const auto* status = window.findChild<QLabel*>("marketplaceStatusError");
+  ASSERT_NE(status, nullptr);
+  EXPECT_EQ(status->text(), "Marketplace diagnostic: " + manager.diagnostics().constLast().message);
+  EXPECT_FALSE(manager.hasUnsurfacedDiagnostics());
 }
 
 // fetchStarted is emitted synchronously, before any I/O takes place

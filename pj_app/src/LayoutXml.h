@@ -289,6 +289,32 @@ struct DatasetIdentity {
   friend bool operator==(const DatasetIdentity&, const DatasetIdentity&) = default;
 };
 
+// The attribute names of one dataset qualifier shape: an (id, source, path) triple and the attributes naming the
+// topic it qualifies (`topic_name` is the scene spelling). The shapes differ by prefix: none (a curve, a recipe input,
+// a marker rule or scope, a scene layer), `x_` and `y_` (the XY curve axes), `input_` (a filter's input) and `source_`
+// (a scene robot model or trail).
+struct DatasetIdentityAttributes {
+  QString id;
+  QString source;
+  QString path;
+  QString topic;
+  QString topic_name;
+};
+
+// One dataset qualifier an element carries, as forEachQualifier yields it.
+struct ElementQualifier {
+  const DatasetIdentityAttributes& names;
+  std::optional<std::uint32_t> dataset_id;  ///< the id attribute, when present (0 when it is not a number)
+  bool names_dataset = false;  ///< the path or source attribute is present: a saved identity, not only a session id
+  QString path;
+  QString topic;  ///< `<prefix>topic`, else `<prefix>topic_name`; empty when the element names none
+};
+
+// Calls `visit` for each qualifier shape `element` carries (its id, source or path attribute is present), in a fixed
+// shape order, and not for its children. `visit` may change the attributes its qualifier names. What a qualifier that
+// names no topic reads is the caller's rule.
+void forEachQualifier(const QDomElement& element, const std::function<void(const ElementQualifier&)>& visit);
+
 // The distinct datasets the layout's qualifiers name, in document order. The entries of one fan-out file share its
 // path and differ by label, so each (path, label) pair is a dataset; a qualifier carrying only the path, or only the
 // label, of another names that one.

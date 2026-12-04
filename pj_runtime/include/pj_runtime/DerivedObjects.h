@@ -27,6 +27,9 @@ class SessionManager;
 struct DerivedDiagnostic {
   const char* id = "";
   QString message;
+  /// The saved element of the entry a restore skipped with this warning (the one `DerivedRestoreReport::skipped`
+  /// lists); null when the warning skips none.
+  QDomElement entry;
 };
 
 /// One <processor> entry of a snapshot: the input path as persisted plus the

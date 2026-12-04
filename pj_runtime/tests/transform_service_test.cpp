@@ -522,6 +522,24 @@ TEST(TransformService, ActiveTapMakesIncrementalDrainAZeroResolveNoOp) {
   EXPECT_TRUE(resolves(*service.transformBuffer(1), "f0", "f1", 100));
 }
 
+TEST(TransformService, ActiveTapStillDrainsTopicsWithoutAParserBinding) {
+  PJ::SessionManager session;
+  PJ::ObjectStore& store = session.objectStore();
+  const auto parser_backed = registerMockTfTopic(session, /*dataset_id=*/1, "/tf");
+  const auto direct = registerCanonicalTfTopic(store, /*dataset_id=*/1, "/toolbox/tf");
+  ASSERT_TRUE(store.pushOwned(parser_backed, 100, edgePayload(/*parent=*/0, /*child=*/1)).has_value());
+  ASSERT_TRUE(store.pushOwned(direct, 200, canonicalEdgePayload("m0", "m1", 200)).has_value());
+
+  TransformService service(session);
+  service.activateIngestTap();
+  EXPECT_TRUE(service.ingestNewTransforms(/*dataset_id=*/1));
+  EXPECT_TRUE(resolves(*service.transformBuffer(1), "m0", "m1", 200)) << "an object pushed straight into the store";
+  EXPECT_FALSE(resolves(*service.transformBuffer(1), "f0", "f1", 100)) << "a parser-backed topic is the tap's";
+
+  ASSERT_TRUE(store.pushOwned(direct, 300, canonicalEdgePayload("m0", "m1", 300)).has_value());
+  EXPECT_TRUE(service.ingestNewTransforms(/*dataset_id=*/1)) << "later entries follow the cursor";
+}
+
 TEST(TransformService, ExplicitRebuildWithTapActiveMatchesTapBuiltBuffer) {
   PJ::SessionManager session;
   const auto topic = registerMockTfTopic(session, /*dataset_id=*/1, "/tf");

@@ -1073,7 +1073,9 @@ void MarketplaceWindow::showLatestDiagnostic() {
   if (!ext_mgr_->hasUnsurfacedDiagnostics()) {
     return;
   }
-  const ExtensionDiagnostic& diagnostic = ext_mgr_->diagnostics().back();
+  // Held in a local: a reference into the temporary that diagnostics() returns dangles once the statement ends.
+  const QList<ExtensionDiagnostic> diagnostics = ext_mgr_->diagnostics();
+  const ExtensionDiagnostic& diagnostic = diagnostics.constLast();
   ext_mgr_->markDiagnosticsSurfaced();
   setStatus("Marketplace diagnostic: " + diagnostic.message, diagnostic.is_error);
 }

@@ -1606,8 +1606,17 @@ struct DatastoreToolboxHostState {
   // The datasets create_data_source made: the only ones whose topics the toolbox may describe.
   std::unordered_set<DatasetId> created;
 
+  // The plugin pushes on its own threads while the GUI thread drains it.
+  std::mutex object_written_mu;
+  std::unordered_set<uint32_t> object_written_topics;
+
   void setObjectError(std::string msg) {
     object_last_error = std::move(msg);
+  }
+
+  void markObjectWritten(uint32_t topic_id) {
+    const std::lock_guard lock(object_written_mu);
+    object_written_topics.insert(topic_id);
   }
 };
 
@@ -2186,6 +2195,7 @@ bool toolboxPushOwnedObject(
       propagateError(out_error, impl->object_last_error.c_str());
       return false;
     }
+    impl->markObjectWritten(topic.id);
     impl->object_last_error.clear();
     return true;
   } catch (const std::exception& e) {
@@ -2797,6 +2807,20 @@ PJ_toolbox_host_t DatastoreToolboxHost::raw() noexcept {
 
 void DatastoreToolboxHost::flushPending() {
   state_->core.write.flushPending();
+}
+
+std::vector<ObjectTopicId> DatastoreToolboxHost::takeObjectWrittenTopics() {
+  std::unordered_set<uint32_t> written;
+  {
+    const std::lock_guard lock(state_->object_written_mu);
+    written.swap(state_->object_written_topics);
+  }
+  std::vector<ObjectTopicId> topics;
+  topics.reserve(written.size());
+  for (const uint32_t id : written) {
+    topics.push_back(ObjectTopicId{id});
+  }
+  return topics;
 }
 
 DatastoreSourceObjectWriteHost::DatastoreSourceObjectWriteHost(ObjectStore& store, DatasetId dataset_id)

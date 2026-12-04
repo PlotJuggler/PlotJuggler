@@ -525,6 +525,33 @@ TEST(DerivedObjectsTest, UnresolvedBindingOfAKeptGeneratorIsReported) {
   EXPECT_NE(engine.firstBinding(rule.id), nullptr) << "the binding that resolves stays live";
 }
 
+// Each warning of a skipped entry names the element it skipped, so a caller can treat the skipped entries apart.
+TEST(DerivedObjectsTest, ASkippedEntrysWarningNamesItsElement) {
+  Session fixture;
+  const QDomDocument doc = parseXml(
+      uR"(<root><data_processors>
+  <processor input_topic="/nope" input_field="value" processor_id="absolute" output_name="nope_abs"><![CDATA[{}]]></processor>
+  <transform owner_plugin="tool" id="lost" backend="luau" api_version="1">
+    <input name="/nope"/>
+    <output name="lost"/>
+    <script><![CDATA[)"_s +
+      QString::fromStdString(times10("lost")) +
+      uR"(]]></script>
+  </transform>
+</data_processors></root>)"_s);
+
+  DerivedObjects derived = fixture.derived();
+  const DerivedRestoreReport report = derived.restore(derived.parse(doc.documentElement(), RestoreIntent::kReplace));
+
+  EXPECT_FALSE(report.restored_all);
+  ASSERT_EQ(report.diagnostics.size(), 2U);
+  ASSERT_EQ(report.skipped.size(), 2U);
+  EXPECT_EQ(report.diagnostics[0].entry.tagName(), u"processor"_s);
+  EXPECT_EQ(report.diagnostics[1].entry.tagName(), u"transform"_s);
+  EXPECT_EQ(report.diagnostics[0].entry, report.skipped[0]);
+  EXPECT_EQ(report.diagnostics[1].entry, report.skipped[1]);
+}
+
 // A generic layout (the generator names no dataset) with a rule that reads no series
 // binds to the one loaded dataset: every dataset carries an empty input set.
 TEST(DerivedObjectsTest, GenericRuleWithoutInputsBindsToTheOnlyLoadedDataset) {

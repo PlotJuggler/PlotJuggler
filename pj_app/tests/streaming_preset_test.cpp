@@ -44,9 +44,11 @@
 #include "pj_plotting/PlotWidget.h"
 #include "pj_runtime/AppSession.h"
 #include "pj_runtime/CatalogModel.h"
+#include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/PlaybackEngine.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/Time.h"
+#include "pj_runtime/TopicDemandTracker.h"
 #include "pj_widgets/IntScrubber.h"
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
@@ -799,6 +801,97 @@ class DesktopStreamLayoutTest : public StreamingPresetTest {
         });
   }
 
+  // A <transform> "owner/<id>" that doubles the series `input` (a raw <input> element) names.
+  static QString doublingTransform(const QString& id, const QString& input) {
+    return uR"(<transform api_version="1" backend="luau" id="%1" owner_plugin="owner">%2<output name="robot/%1"/>)"
+           uR"(<params><![CDATA[{}]]></params><script><![CDATA[-- pj-script: luau
+return { id="%1", name="%1", output="same",
+  create = function(p) return { calculate = function(t, v) return v * 2 end } end }
+]]></script></transform>)"_s.arg(id, input);
+  }
+
+  // The robot layout with the transform "owner/doubled" of the stream's "robot/data" (of `inputs`, raw <input>
+  // elements, when given), then `more_transforms`. The stream sends nothing until openGate().
+  [[nodiscard]] QByteArray gatedTransformLayout(const QString& more_transforms = {}, const QString& inputs = {}) const {
+    return robotLayout(uR"({"topic":"robot/data","gate_file":"%1"})"_s.arg(gatePath()))
+        .replace(
+            "</root>", uR"(<data_processors>%1%2</data_processors></root>)"_s
+                           .arg(
+                               doublingTransform(u"doubled"_s, inputs.isEmpty() ? streamInput(u"value"_s) : inputs),
+                               more_transforms)
+                           .toUtf8());
+  }
+
+  // The <input> naming `field` of the stream's "robot/data".
+  static QString streamInput(const QString& field) {
+    return uR"(<input name="robot/data/%1" topic="robot/data" field="%1" dataset_path="pj-stream://robot"/>)"_s.arg(
+        field);
+  }
+
+  [[nodiscard]] QString gatePath() const {
+    return probe_dir_.filePath(u"gate"_s);
+  }
+
+  void openGate() const {
+    QFile gate(gatePath());
+    ASSERT_TRUE(gate.open(QIODevice::WriteOnly));
+  }
+
+  [[nodiscard]] bool doubledIsLive() const {
+    return PresetTestPeer::session(*window_).sessionManager().dataProcessorService().isTransformLive("owner/doubled");
+  }
+
+  // The node of the live transform "owner/doubled"; 0 when there is none.
+  [[nodiscard]] PJ::NodeId doubledNode() const {
+    const auto recipes = PresetTestPeer::session(*window_).sessionManager().dataProcessorService().transformRecipes();
+    const auto doubled =
+        std::find_if(recipes.begin(), recipes.end(), [](const auto& recipe) { return recipe.key == "owner/doubled"; });
+    return doubled == recipes.end() ? PJ::NodeId{0} : doubled->node_id;
+  }
+
+  // Appends to `failures`, while `scope` lives, each derived restore failure reported, as "<level> <message>".
+  void watchRestoreFailures(QObject& scope, QStringList& failures) const {
+    QObject::connect(
+        window_->diagnosticBridge(), &PJ::QtDiagnosticBridge::diagnosticReported, &scope,
+        [&failures](int level, const QString&, const QString& id, const QString& message) {
+          if (id.endsWith(u"-restore-failed"_s)) {
+            failures.push_back(QString::number(level) + u" "_s + message);
+          }
+        });
+  }
+
+  // Opens `layout` from the app, where "owner/doubled" waits for the stream's topic and so is not asked about, then
+  // opens the gate: once the topic is there and the transform still cannot be restored, it is reported in one
+  // warning that gives the `reason`, and dropped, as "Continue without them" would have.
+  void expectReportedOnceItsTopicArrives(const QByteArray& layout, const QString& reason) {
+    QString asked;
+    answerNextQuestion(u"Start streaming"_s);
+    answerNextQuestion(u"Continue without them"_s, &asked);
+    ASSERT_TRUE(openLayoutFile(layout, /*interactive=*/true));
+    EXPECT_TRUE(asked.isEmpty()) << asked.toStdString();
+    QStringList failures;
+    QObject scope;
+    watchRestoreFailures(scope, failures);
+
+    openGate();
+    ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::curveKeys(*window_).size() == 1; }));
+    EXPECT_TRUE(pumpUntil([&failures] { return !failures.isEmpty(); }));
+    pj_app_test::flushQueuedEvents();
+    ASSERT_EQ(failures.size(), 1) << failures.join(u"\n"_s).toStdString();
+    EXPECT_TRUE(failures.front().startsWith(QString::number(static_cast<int>(PJ::DiagnosticLevel::kWarning))))
+        << failures.front().toStdString();
+    EXPECT_TRUE(failures.front().contains(u"owner/doubled"_s)) << failures.front().toStdString();
+    EXPECT_TRUE(failures.front().contains(reason)) << failures.front().toStdString();
+    EXPECT_FALSE(doubledIsLive());
+
+    const QString saved_path = probe_dir_.filePath(u"saved.pj4.xml"_s);
+    PresetTestPeer::saveLayoutFile(*window_, saved_path, /*include_data_source=*/true);
+    QFile saved_file(saved_path);
+    ASSERT_TRUE(saved_file.open(QIODevice::ReadOnly));
+    const QByteArray saved = saved_file.readAll();
+    EXPECT_FALSE(saved.contains(R"(id="doubled")")) << saved.toStdString();
+  }
+
   // Declared in the derived fixture, so destroyed before the base's window_.
   pj_app_test::ModalAnswerer answerer_{10};
 };
@@ -1049,6 +1142,265 @@ TEST_F(DesktopStreamLayoutTest, StreamCurveBindsWhenItsTopicArrivesAfterTheFiles
   gate_file.close();
   ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::curveKeys(*window_).size() == 2; }));
   EXPECT_EQ(plotDatasets(u"plot1"_s), std::vector<PJ::DatasetId>{streamSessions().value(u"robot"_s)});
+}
+
+// A transform saved with a stream-bound layout reads a topic the stream has not sent when the layout opens: the load
+// skips it, and it is created once the topic arrives, bound to that stream.
+TEST_F(DesktopStreamLayoutTest, StreamTransformIsRestoredWhenItsInputArrives) {
+  ASSERT_TRUE(openLayoutFile(gatedTransformLayout()));
+  ASSERT_FALSE(doubledIsLive());
+
+  openGate();
+  ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::curveKeys(*window_).size() == 1; }));
+  EXPECT_TRUE(pumpUntil([this] { return doubledIsLive(); }));
+  const auto recipes = PresetTestPeer::session(*window_).sessionManager().dataProcessorService().transformRecipes();
+  const auto doubled =
+      std::find_if(recipes.begin(), recipes.end(), [](const auto& recipe) { return recipe.key == "owner/doubled"; });
+  ASSERT_NE(doubled, recipes.end());
+  EXPECT_EQ(doubled->dataset_id, streamSessions().value(u"robot"_s));
+}
+
+// A stream that subscribes per topic sends only the topics something demands, so the waiting transform demands its
+// input until it is restored; afterwards the curve it feeds is what keeps the topic.
+TEST_F(DesktopStreamLayoutTest, AWaitingStreamTransformDemandsItsInputTopic) {
+  ASSERT_TRUE(openLayoutFile(gatedTransformLayout()));
+  ASSERT_FALSE(doubledIsLive());
+  const PJ::TopicDemandTracker& tracker = PresetTestPeer::session(*window_).topicDemandTracker();
+  const PJ::DatasetId stream = streamSessions().value(u"robot"_s);
+  EXPECT_EQ(tracker.activeTopics(stream), std::vector<QString>{u"robot/data"_s});
+
+  openGate();
+  EXPECT_TRUE(pumpUntil([this] { return doubledIsLive(); }));
+}
+
+// Opened from the app, the same layout does not ask about that transform: its input is a stream the layout starts,
+// not missing data, so it waits for the topic as it does under --layout.
+TEST_F(DesktopStreamLayoutTest, AppLoadKeepsAStreamTransformForItsInput) {
+  QString asked;
+  answerNextQuestion(u"Start streaming"_s);
+  answerNextQuestion(u"Continue without them"_s, &asked);
+  ASSERT_TRUE(openLayoutFile(gatedTransformLayout(), /*interactive=*/true));
+  EXPECT_TRUE(asked.isEmpty()) << asked.toStdString();
+  ASSERT_FALSE(doubledIsLive());
+
+  openGate();
+  EXPECT_TRUE(pumpUntil([this] { return doubledIsLive(); }));
+}
+
+// A transform whose input no source of the layout provides is still listed, alone; "Continue without them" drops it
+// and keeps the one that waits for its stream.
+TEST_F(DesktopStreamLayoutTest, AppLoadAsksOnlyAboutTheDerivedObjectsWhoseDataIsMissing) {
+  QString asked;
+  answerNextQuestion(u"Start streaming"_s);
+  answerNextQuestion(u"Continue without them"_s, &asked);
+  ASSERT_TRUE(openLayoutFile(
+      gatedTransformLayout(
+          doublingTransform(u"lost"_s, uR"(<input name="lost/data/value" topic="lost/data" field="value"/>)"_s)),
+      /*interactive=*/true));
+  EXPECT_TRUE(asked.contains(u"owner/lost"_s)) << asked.toStdString();
+  EXPECT_FALSE(asked.contains(u"owner/doubled"_s)) << asked.toStdString();
+
+  const QString saved_path = probe_dir_.filePath(u"saved.pj4.xml"_s);
+  PresetTestPeer::saveLayoutFile(*window_, saved_path, /*include_data_source=*/true);
+  QFile saved_file(saved_path);
+  ASSERT_TRUE(saved_file.open(QIODevice::ReadOnly));
+  const QByteArray saved = saved_file.readAll();
+  EXPECT_TRUE(saved.contains(R"(id="doubled")")) << "still waiting: " << saved.toStdString();
+  EXPECT_FALSE(saved.contains(R"(id="lost")")) << saved.toStdString();
+
+  openGate();
+  EXPECT_TRUE(pumpUntil([this] { return doubledIsLive(); }));
+}
+
+// Once the stream has sent the topic, a transform of it that still cannot be restored is not waiting for anything: it
+// is listed, here for a field the topic does not have.
+TEST_F(DesktopStreamLayoutTest, AppLoadListsAStreamTransformWhoseTopicHasArrived) {
+  ASSERT_TRUE(openLayoutFile(robotLayout()));
+  ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::curveKeys(*window_).size() == 1; }));
+
+  QString asked;
+  answerNextQuestion(u"Continue without them"_s, &asked);
+  ASSERT_TRUE(openLayoutFile(
+      robotLayout().replace(
+          "</root>", uR"(<data_processors>%1</data_processors></root>)"_s
+                         .arg(doublingTransform(u"doubled"_s, streamInput(u"nope"_s)))
+                         .toUtf8()),
+      /*interactive=*/true));
+  EXPECT_TRUE(asked.contains(u"owner/doubled"_s)) << asked.toStdString();
+  EXPECT_FALSE(doubledIsLive());
+}
+
+// A transform that waited for its stream's topic and still cannot be restored once it came, here for a field the
+// topic does not have, is reported then: the prompt left it out only because the topic had not arrived.
+TEST_F(DesktopStreamLayoutTest, AppLoadReportsAStreamTransformThatFailsOnceItsTopicArrives) {
+  expectReportedOnceItsTopicArrives(gatedTransformLayout({}, streamInput(u"nope"_s)), u"nope"_s);
+}
+
+// The same for a transform that also reads an input no source of the layout provides.
+TEST_F(DesktopStreamLayoutTest, AppLoadReportsAStreamTransformMissingAnotherInputOnceItsTopicArrives) {
+  expectReportedOnceItsTopicArrives(
+      gatedTransformLayout(
+          {}, streamInput(u"value"_s) + uR"(<input name="lost/data/value" topic="lost/data" field="value"/>)"_s),
+      u"lost/data/value"_s);
+}
+
+// The same for a transform whose script does not run.
+TEST_F(DesktopStreamLayoutTest, AppLoadReportsABrokenStreamTransformOnceItsTopicArrives) {
+  QByteArray layout = gatedTransformLayout();
+  layout.replace("return v * 2", "return v *");
+  ASSERT_TRUE(layout.contains("return v * end")) << layout.toStdString();
+  expectReportedOnceItsTopicArrives(layout, u"Expected identifier"_s);
+}
+
+// A stream input that names no topic waits for as long as its stream runs: nothing tells its series from one still to
+// come. The load does not ask about it, and the arrival of the stream's topics neither restores nor reports it.
+TEST_F(DesktopStreamLayoutTest, AppLoadKeepsAStreamTransformWhoseInputNamesNoTopic) {
+  QString asked;
+  answerNextQuestion(u"Start streaming"_s);
+  answerNextQuestion(u"Continue without them"_s, &asked);
+  ASSERT_TRUE(openLayoutFile(
+      gatedTransformLayout({}, uR"(<input name="robot/data/value" field="value" dataset_path="pj-stream://robot"/>)"_s),
+      /*interactive=*/true));
+  EXPECT_TRUE(asked.isEmpty()) << asked.toStdString();
+  QStringList failures;
+  QObject scope;
+  watchRestoreFailures(scope, failures);
+
+  openGate();
+  ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::curveKeys(*window_).size() == 1; }));
+  pj_app_test::flushQueuedEvents();
+  EXPECT_TRUE(failures.isEmpty()) << failures.join(u"\n"_s).toStdString();
+  EXPECT_FALSE(doubledIsLive());
+  const QString saved_path = probe_dir_.filePath(u"saved.pj4.xml"_s);
+  PresetTestPeer::saveLayoutFile(*window_, saved_path, /*include_data_source=*/true);
+  QFile saved_file(saved_path);
+  ASSERT_TRUE(saved_file.open(QIODevice::ReadOnly));
+  const QByteArray saved = saved_file.readAll();
+  EXPECT_TRUE(saved.contains(R"(id="doubled")")) << saved.toStdString();
+  EXPECT_TRUE(saved.contains(R"(dataset_path="pj-stream://robot")")) << saved.toStdString();
+}
+
+// A stream that stops before it sends the topic shows nothing missing: the same stream started again may still send
+// it. The transform stays kept through the stop and through an unrelated load, without a report, and is restored once
+// the restarted stream sends the topic.
+TEST_F(DesktopStreamLayoutTest, AppLoadKeepsAStreamTransformWhileItsStreamIsStopped) {
+  QString asked;
+  answerNextQuestion(u"Start streaming"_s);
+  answerNextQuestion(u"Continue without them"_s, &asked);
+  ASSERT_TRUE(openLayoutFile(gatedTransformLayout(), /*interactive=*/true));
+  EXPECT_TRUE(asked.isEmpty()) << asked.toStdString();
+  QStringList failures;
+  QObject scope;
+  watchRestoreFailures(scope, failures);
+
+  PJ::StreamingSourceManager& streams = PresetTestPeer::streams(*window_);
+  streams.stopAllAndWait(u"test"_s);
+  pj_app_test::flushQueuedEvents();
+  ASSERT_TRUE(streamSessions().isEmpty());
+  QFile data(probe_dir_.filePath(u"data.mock"_s));
+  ASSERT_TRUE(data.open(QIODevice::WriteOnly) && data.write("data.mock") > 0);
+  data.close();
+  const auto file_loaded = [this] {
+    const auto items = PresetTestPeer::session(*window_).catalogModel().items();
+    return std::any_of(
+        items.begin(), items.end(), [](const auto& item) { return item.topic_name == "mock/file_data"_L1; });
+  };
+  ASSERT_TRUE(PresetTestPeer::fileLoader(*window_).loadFile(data.fileName(), window_.get()));
+  ASSERT_TRUE(pumpUntil(file_loaded));
+  pj_app_test::flushQueuedEvents();
+  EXPECT_TRUE(failures.isEmpty()) << failures.join(u"\n"_s).toStdString();
+  EXPECT_FALSE(doubledIsLive());
+  const QString saved_path = probe_dir_.filePath(u"saved.pj4.xml"_s);
+  PresetTestPeer::saveLayoutFile(*window_, saved_path, /*include_data_source=*/true);
+  QFile saved_file(saved_path);
+  ASSERT_TRUE(saved_file.open(QIODevice::ReadOnly));
+  const QByteArray saved = saved_file.readAll();
+  EXPECT_TRUE(saved.contains(R"(id="doubled")")) << "still waiting: " << saved.toStdString();
+
+  PJ::layout_xml::StreamingSourceRef robot;
+  robot.id = u"robot"_s;
+  robot.plugin_id = QString::fromLatin1(kPluginId);
+  robot.plugin_manifest_id = QString::fromLatin1(kManifestId);
+  robot.plugin_config_json = uR"({"topic":"robot/data","gate_file":"%1"})"_s.arg(gatePath());
+  QString error;
+  const PJ::DatasetId restarted = streams.startFromLayout(robot, robot.plugin_config_json, error);
+  ASSERT_NE(restarted, 0U) << error.toStdString();
+  openGate();
+  EXPECT_TRUE(pumpUntil([this] { return doubledIsLive(); }));
+  EXPECT_TRUE(failures.isEmpty()) << failures.join(u"\n"_s).toStdString();
+  const auto recipes = PresetTestPeer::session(*window_).sessionManager().dataProcessorService().transformRecipes();
+  const auto doubled =
+      std::find_if(recipes.begin(), recipes.end(), [](const auto& recipe) { return recipe.key == "owner/doubled"; });
+  ASSERT_NE(doubled, recipes.end());
+  EXPECT_EQ(doubled->dataset_id, restarted);
+}
+
+// Dropping a waiting transform that still fails once its topic arrives releases the topic it demanded. No curve here
+// reads that topic, so nothing else holds it.
+TEST_F(DesktopStreamLayoutTest, DroppingAReportedStreamTransformReleasesItsInputTopic) {
+  QByteArray layout = gatedTransformLayout({}, streamInput(u"nope"_s));
+  const QByteArray curve = streamCurve(u"robot/data"_s, u"robot"_s).toUtf8();
+  ASSERT_TRUE(layout.contains(curve)) << layout.toStdString();
+  layout.replace(curve, "");
+  answerNextQuestion(u"Start streaming"_s);
+  answerNextQuestion(u"Continue without them"_s);
+  ASSERT_TRUE(openLayoutFile(layout, /*interactive=*/true));
+  const PJ::TopicDemandTracker& tracker = PresetTestPeer::session(*window_).topicDemandTracker();
+  const PJ::DatasetId stream = streamSessions().value(u"robot"_s);
+  ASSERT_NE(stream, 0U);
+  ASSERT_EQ(tracker.activeTopics(stream), std::vector<QString>{u"robot/data"_s});
+  QStringList failures;
+  QObject scope;
+  watchRestoreFailures(scope, failures);
+
+  openGate();
+  ASSERT_TRUE(pumpUntil([&failures] { return !failures.isEmpty(); }));
+  pj_app_test::flushQueuedEvents();
+  EXPECT_FALSE(doubledIsLive());
+  EXPECT_TRUE(tracker.activeTopics(stream).empty());
+}
+
+// The topic may arrive while the missing-data prompt is still open, when nothing is kept yet: the transform is
+// restored once the load ends, without waiting for another topic.
+TEST_F(DesktopStreamLayoutTest, StreamTransformIsRestoredWhenItsInputArrivedUnderThePrompt) {
+  answerNextQuestion(u"Start streaming"_s);
+  bool gate_open = false;
+  answerNextQuestion(u"Continue without them"_s, nullptr, [this, &gate_open] {
+    if (!gate_open) {
+      openGate();
+      gate_open = true;
+    }
+    const auto items = PresetTestPeer::session(*window_).catalogModel().items();
+    return std::any_of(items.begin(), items.end(), [](const auto& item) { return item.topic_name == "robot/data"_L1; });
+  });
+  ASSERT_TRUE(openLayoutFile(
+      gatedTransformLayout(
+          doublingTransform(u"lost"_s, uR"(<input name="lost/data/value" topic="lost/data" field="value"/>)"_s)),
+      /*interactive=*/true));
+  ASSERT_TRUE(gate_open);
+  EXPECT_TRUE(pumpUntil([this] { return doubledIsLive(); }));
+}
+
+// The restored transform is data that arrived late, not an edit: undoing an edit made before it arrived keeps it,
+// and so does the redo.
+TEST_F(DesktopStreamLayoutTest, UndoKeepsAStreamTransformRestoredAfterTheEdit) {
+  ASSERT_TRUE(openLayoutFile(gatedTransformLayout()));
+  PJ::PlotWidget* plot = PresetTestPeer::plot(*window_, u"plot1"_s);
+  ASSERT_NE(plot, nullptr);
+  plot->setStateId(u"edited"_s);
+  PresetTestPeer::recordDiscreteState(*window_);
+
+  openGate();
+  ASSERT_TRUE(pumpUntil([this] { return doubledIsLive(); }));
+  const PJ::NodeId node = doubledNode();
+
+  // Every history state holds the transform as a capture writes it, so neither step rebuilds it.
+  PresetTestPeer::undo(*window_);
+  ASSERT_NE(PresetTestPeer::plot(*window_, u"plot1"_s), nullptr) << "the edit is undone";
+  EXPECT_EQ(doubledNode(), node);
+  PresetTestPeer::redo(*window_);
+  ASSERT_NE(PresetTestPeer::plot(*window_, u"edited"_s), nullptr) << "the edit is redone";
+  EXPECT_EQ(doubledNode(), node);
 }
 
 // The report of a stream that could not start is a modal box in the app; the file the
