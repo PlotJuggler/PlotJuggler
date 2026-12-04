@@ -239,6 +239,24 @@ TEST_F(StreamingIngestTickTest, AResumeCatchesUpADatasetWhoseStreamHasNoSession)
   EXPECT_EQ(announced_live, std::optional<bool>{true}) << "follow-live consumers, the TF drain among them, skip it";
 }
 
+// Paused rows of a dataset the main store no longer lists (an ended stream's id that a merge consumed) have nowhere to
+// merge: the resume announces nothing for it, and the dataset does not turn live.
+TEST_F(StreamingIngestTickTest, AResumeSkipsPausedRowsOfADatasetTheMainStoreNoLongerLists) {
+  manager_.onPauseToggled(true);
+  manager_.applyWriteTargetsForCurrentPauseState(*host_);
+  writeA(2, 2.0);
+  ASSERT_TRUE(session_.sessionManager().removeDataset(dataset_id_));
+  int announcements = 0;
+  QObject::connect(
+      &session_.sessionManager(), &SessionManager::samplesIngested, &manager_,
+      [&announcements](const QVector<TopicId>&, bool) { ++announcements; });
+
+  manager_.onPauseToggled(false);
+
+  EXPECT_EQ(announcements, 0) << "the resume announced a dataset that is gone";
+  EXPECT_FALSE(session_.sessionManager().isLive(dataset_id_)) << "a dataset that is gone turned live";
+}
+
 // The merged rows are trimmed to the retention window too, as the stream's ticks would have trimmed them had it never
 // paused. The fixture's first row is at 1 ns, so a paused row 2 s later leaves it outside a 1 s window.
 TEST_F(StreamingIngestTickTest, AResumeTrimsTheMergedRowsOfADatasetWhoseStreamHasNoSession) {
