@@ -3784,5 +3784,134 @@ TEST(MimoHoldJoinTest, AFullRecomputeGivesTheSameRows) {
   EXPECT_EQ(f.rows(), incremental);
 }
 
+// A caller that reads the output once (a preview) gets the rows held for a live input; the runs after it wait again.
+TEST(MimoHoldJoinTest, ReleasedRowsAreWrittenOnceThenTheNodeWaitsAgain) {
+  HoldJoinFixture f;
+  f.derived.setDatasetLive(f.ds, true);
+  f.addNode();
+  f.run({f.fast, f.slow});
+  ASSERT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}}));
+
+  ASSERT_TRUE(f.derived.releaseHeldRows(f.node));
+  ASSERT_TRUE(f.derived.scheduleAll().has_value());
+  EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}, {30, 203.0}, {40, 204.0}}));
+  EXPECT_FALSE(f.derived.releaseHeldRows(f.node)) << "nothing waits any more";
+
+  // 28 lands before rows the release wrote: the replay waits for `slow` again, now known up to 45.
+  appendRows(f.engine, f.slow, {{28, 250.0}, {45, 300.0}});
+  f.run({f.slow});
+  EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}, {30, 253.0}, {40, 254.0}}));
+  appendRows(f.engine, f.fast, {{50, 5.0}});
+  f.run({f.fast});
+  EXPECT_EQ(f.rows().size(), 4u) << "50 is past `slow`'s newest sample";
+}
+
+TEST(MimoHoldJoinTest, AFirstInputTimestampHeldTwiceGivesOneRowFromTheLastCommitted) {
+  DataEngine engine;
+  IncrementalEngine derived(engine);
+  const PJ::DatasetId ds = makeDataset(engine);
+  const PJ::TopicId fast = makeTopic(engine, ds, "fast", {{0, 0.0}, {10, 1.0}, {10, 1.5}, {20, 2.0}});
+  const PJ::TopicId slow = makeTopic(engine, ds, "slow", {{5, 100.0}});
+  const PJ::NodeId node =
+      *derived.addMimoTransform({fast, slow}, {"sum"}, ds, std::make_unique<HoldSumMimoTransform>());
+  notify(derived, {fast, slow});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  EXPECT_EQ(collectRows(engine, derived.outputTopics(node)[0]), (Rows{{10, 101.5}, {20, 102.0}}));
+}
+
+// The rows before a third input's first sample are skipped, while the second input still advances through them.
+TEST(MimoHoldJoinTest, ThreeInputsWriteFromTheLastFirstSample) {
+  HoldJoinFixture f;
+  const PJ::TopicId late = makeTopic(f.engine, f.ds, "late", {{22, 1000.0}});
+  const PJ::NodeId node =
+      *f.derived.addMimoTransform({f.fast, f.slow, late}, {"sum"}, f.ds, std::make_unique<HoldSumMimoTransform>());
+  notify(f.derived, {f.fast, f.slow, late});
+  ASSERT_TRUE(f.derived.scheduleAll().has_value());
+  EXPECT_EQ(collectRows(f.engine, f.derived.outputTopics(node)[0]), (Rows{{30, 1203.0}, {40, 1204.0}}));
+}
+
+class HoldSumDiffMimoTransform : public IMIMOTransform {
+ public:
+  JoinPolicy joinPolicy() const override {
+    return JoinPolicy::kHold;
+  }
+  std::vector<StorageKind> outputKinds(PJ::Span<const StorageKind> /*input_kinds*/) const override {
+    return {StorageKind::kFloat64, StorageKind::kFloat64};
+  }
+  bool calculate(
+      PJ::Timestamp time, PJ::Span<const VarValue> inputs, PJ::Timestamp& out_time,
+      std::vector<VarValue>& output) override {
+    out_time = time;
+    output[0] = std::get<double>(inputs[0]) + std::get<double>(inputs[1]);
+    output[1] = std::get<double>(inputs[0]) - std::get<double>(inputs[1]);
+    return true;
+  }
+};
+
+TEST(MimoHoldJoinTest, AGroupedOutputWritesEveryColumnOfARow) {
+  HoldJoinFixture f;
+  const PJ::NodeId node = *f.derived.addMimoTransform(
+      {f.fast, f.slow}, {"sum", "diff"}, f.ds, std::make_unique<HoldSumDiffMimoTransform>(), {}, "pair");
+  f.run({f.fast, f.slow});
+  const std::vector<PJ::TopicId> outputs = f.derived.outputTopics(node);
+  ASSERT_EQ(outputs.size(), 1u);
+  EXPECT_EQ(collectRowsCol(f.engine, outputs[0], 0), (Rows{{10, 101.0}, {20, 102.0}, {30, 203.0}, {40, 204.0}}));
+  EXPECT_EQ(collectRowsCol(f.engine, outputs[0], 1), (Rows{{10, -99.0}, {20, -98.0}, {30, -197.0}, {40, -196.0}}));
+}
+
+// Inputs in two live datasets: the end of one stream writes only the rows the other no longer holds back.
+TEST(MimoHoldJoinTest, TheEndOfOneStreamReleasesOnlyWhatTheOtherAllows) {
+  DataEngine engine;
+  IncrementalEngine derived(engine);
+  const PJ::DatasetId fast_ds = makeDataset(engine);
+  const PJ::DatasetId slow_ds = makeDataset(engine);
+  const PJ::DatasetId other_ds = makeDataset(engine);
+  const PJ::TopicId fast = makeTopic(engine, fast_ds, "fast", {{0, 0.0}, {10, 1.0}, {20, 2.0}, {30, 3.0}, {40, 4.0}});
+  const PJ::TopicId slow = makeTopic(engine, slow_ds, "slow", {{5, 100.0}, {25, 200.0}});
+  const PJ::TopicId other = makeTopic(engine, other_ds, "other", {{5, 1000.0}, {35, 2000.0}});
+  derived.setDatasetLive(slow_ds, true);
+  derived.setDatasetLive(other_ds, true);
+  const PJ::NodeId node =
+      *derived.addMimoTransform({fast, slow, other}, {"sum"}, fast_ds, std::make_unique<HoldSumMimoTransform>());
+  const PJ::TopicId out = derived.outputTopics(node)[0];
+  notify(derived, {fast, slow, other});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  ASSERT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}}));
+
+  ASSERT_TRUE(derived.setDatasetLive(slow_ds, false));
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  EXPECT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}, {30, 1203.0}}));
+
+  ASSERT_TRUE(derived.setDatasetLive(other_ds, false));
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  EXPECT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}, {30, 1203.0}, {40, 2204.0}}));
+}
+
+class HoldLatchedFailureSumMimoTransform : public LatchedFailureSumMimoTransform {
+ public:
+  JoinPolicy joinPolicy() const override {
+    return JoinPolicy::kHold;
+  }
+};
+
+// A failed script writes nothing more and reports its error; the rows written before the failure stay.
+TEST(MimoHoldJoinTest, AFailedScriptStopsTheJoinAndReportsItsError) {
+  HoldJoinFixture f;
+  auto op = std::make_unique<HoldLatchedFailureSumMimoTransform>();
+  HoldLatchedFailureSumMimoTransform* failing = op.get();
+  const PJ::NodeId node = *f.derived.addMimoTransform({f.fast, f.slow}, {"sum"}, f.ds, std::move(op));
+  const PJ::TopicId out = f.derived.outputTopics(node)[0];
+  f.run({f.fast, f.slow});
+  const Rows before = collectRows(f.engine, out);
+  ASSERT_EQ(before.size(), 4u);
+
+  failing->fail();
+  appendRows(f.engine, f.fast, {{50, 5.0}});
+  notify(f.derived, {f.fast});
+  EXPECT_FALSE(f.derived.scheduleAll().has_value());
+  EXPECT_EQ(f.derived.nodeError(node), "LatchedFailureSumMimoTransform: broken");
+  EXPECT_EQ(collectRows(f.engine, out), before);
+}
+
 }  // namespace
 }  // namespace PJ

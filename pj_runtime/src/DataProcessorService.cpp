@@ -950,6 +950,9 @@ Expected<bool> DataProcessorService::transformJoinsOnHold(
   if (!compiled.has_value()) {
     return PJ::unexpected(compiled.error());
   }
+  if ((*compiled)->failed()) {
+    return PJ::unexpected((*compiled)->error());
+  }
   return (*compiled)->joinPolicy() == JoinPolicy::kHold;
 }
 
@@ -1221,6 +1224,11 @@ Expected<DataProcessorService::TransformRecipe> DataProcessorService::installTra
     }
     recipe.node_id = old.node_id;
     recipe.output_topic_ids = old.output_topic_ids;
+    // As for a new preview below: the replaced preview is read right back.
+    if (recipe.ephemeral && derived_->releaseHeldRows(recipe.node_id)) {
+      (void)derived_->scheduleAll();
+      reportTransformFailures();
+    }
     existing->second = recipe;
     announceRewrittenOutputs(outputsWithDependents(recipe.node_id));
     return recipe;
@@ -1251,6 +1259,10 @@ Expected<DataProcessorService::TransformRecipe> DataProcessorService::installTra
   } else {
     derived_->onSourceCommitted(input_topic_ids);
     materialized = derived_->scheduleAll();
+    // A preview's caller reads the whole output right back: a hold join writes the rows it held for a live input.
+    if (materialized.has_value() && recipe.ephemeral && derived_->releaseHeldRows(*node)) {
+      materialized = derived_->scheduleAll();
+    }
   }
   if (!materialized.has_value()) {
     reportTransformFailures();

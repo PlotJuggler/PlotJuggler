@@ -5,7 +5,6 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace PJ::scripting {
@@ -54,9 +53,10 @@ struct FilterClass {
   std::string description;
   std::string version;
   std::string output_kind = "double";  ///< "double" | "int64" | "same" | "string"
-  /// The class's `join` field is "hold": a multi-input node reads each further input at its newest sample at or before
-  /// the first input's timestamp, instead of requiring one at exactly that timestamp.
-  bool hold_join = false;
+  /// The class's `join` field when it is a string, else "exact". Only a multi-input node reads it (`LuaMimoTransform`):
+  /// "exact" joins on equal timestamps, "hold" reads each further input at its newest sample at or before the first
+  /// input's, and any other text fails that node. A one-input class may keep the name for its own use.
+  std::string join = "exact";
   std::vector<ParamSpec> parameters;
   std::string source;  ///< full module text the class was parsed from
   std::string origin;  ///< provenance label (e.g. "bundled")
@@ -66,12 +66,5 @@ struct FilterClass {
     return output_kind == "string";
   }
 };
-
-/// Reads a class's `join` field into `hold`: "exact" (the default) or "hold". False for any other text, so a misspelt
-/// value is an error instead of a silent exact join.
-[[nodiscard]] inline bool parseJoinField(std::string_view text, bool& hold) {
-  hold = text == "hold";
-  return hold || text == "exact";
-}
 
 }  // namespace PJ::scripting

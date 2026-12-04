@@ -65,7 +65,8 @@ instead of working around it.
   so inputs that share none (different messages at different rates) are refused; fields of one message always share
   timestamps. For inputs at different rates pass `join: "hold"`: one sample per sample of the first input, each other
   input at its newest sample at or before that time (`evaluate` takes it too). On a live stream the joined series
-  stops while another input is quiet (a latched or on-change topic), until that input publishes or the stream ends.
+  stops while another input is quiet (a latched or on-change topic), until that input publishes or the stream ends,
+  and `points` counts rows the series reaches only then; `evaluate` never waits.
   `output_type: "string"` makes a text series (each sample returns a label such as "walking", nil skips it): shown
   as coloured states in a State Transitions panel, not plotted, and refused by `read_series`/`export_series`. Never
   feed a text series into a formula: it reads as 0.

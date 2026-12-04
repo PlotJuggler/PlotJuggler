@@ -224,8 +224,8 @@ TEST(LuaSisoTransform, ArithmeticOnTextFailsNamingTheString) {
   EXPECT_NE(xf.error().find("string"), std::string::npos) << xf.error();
 }
 
-// A class's `join` field is the node's join policy: exact unless it says "hold", and a misspelt value is a class error
-// instead of a silent exact join.
+// A class's `join` field is the node's join policy: exact unless it says "hold". A misspelt value fails the multi-input
+// transform instead of joining on exact timestamps, and a one-input class may keep the name for its own use.
 TEST(LuaMimoTransform, JoinFieldSetsTheJoinPolicy) {
   const auto sum = [](const std::string& join_field) {
     return "return { id=\"sum\", name=\"Sum\", " + join_field +
@@ -245,9 +245,21 @@ TEST(LuaMimoTransform, JoinFieldSetsTheJoinPolicy) {
   EXPECT_EQ(policy("join = function(a, b) return a .. b end,"), PJ::JoinPolicy::kExact);
 
   auto misspelt = engine->inspectModule(sum("join = \"nearest\","), "test");
-  ASSERT_FALSE(misspelt.has_value());
-  EXPECT_NE(misspelt.error().find("`join` must be \"exact\" or \"hold\""), std::string::npos) << misspelt.error();
-  EXPECT_NE(misspelt.error().find("nearest"), std::string::npos) << misspelt.error();
+  ASSERT_TRUE(misspelt.has_value()) << misspelt.error();
+  const LuaMimoTransform refused(engine, misspelt->front(), "{}", 1);
+  ASSERT_TRUE(refused.failed());
+  EXPECT_NE(refused.error().find("`join` must be \"exact\" or \"hold\""), std::string::npos) << refused.error();
+  EXPECT_NE(refused.error().find("nearest"), std::string::npos) << refused.error();
+
+  auto one_input = engine->inspectModule(
+      "return { id=\"sep\", name=\"Sep\", join = \",\", create = function(p) return { calculate = "
+      "function(t, v) return v end } end }",
+      "test");
+  ASSERT_TRUE(one_input.has_value()) << one_input.error();
+  LuaSisoTransform siso(engine, one_input->front(), "{}");
+  const auto out = siso.calculateNextPoint(Sample::scalar(0, PJ::VarValue{4.0}));
+  ASSERT_TRUE(out.has_value()) << siso.error();
+  EXPECT_DOUBLE_EQ(dbl(*out), 4.0);
 }
 
 // A MIMO formula sees each input with its own kind: an integer widens to a number, text stays a string.

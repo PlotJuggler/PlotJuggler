@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "pj_datastore/engine.hpp"
+#include "pj_datastore/topic_storage.hpp"
 #include "pj_datastore/writer.hpp"
 #include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/SessionManager.h"
@@ -486,6 +487,43 @@ TEST_F(SessionManagerIngestCancelTest, StreamEndAnnouncesTheRowsAHoldJoinHeldBac
 
   manager_.notifyStreamEnded(ds);
   EXPECT_EQ(ingested.count(), 1) << "nothing waits any more";
+}
+
+// A dataset removed while its stream was live takes the mark with it: a dataset created later under the same id (a
+// restore asks for one) is a file, and its hold joins do not wait.
+TEST_F(SessionManagerIngestCancelTest, ADatasetRemovedWhileLiveLeavesNoMarkOnItsId) {
+  constexpr Timestamp kSec = 1'000'000'000LL;
+  const DatasetId ds = makeDataset("stream");
+  DataProcessorService& service = manager_.dataProcessorService();
+  (void)service.setDatasetLive(ds, true);
+  manager_.removeDataset(ds);
+
+  const auto reminted = manager_.dataEngine().createDataset(DatasetDescriptor{.source_name = "file"}, ds);
+  ASSERT_TRUE(reminted.has_value()) << reminted.error();
+  ASSERT_EQ(*reminted, ds);
+  DataWriter writer = manager_.dataEngine().createWriter();
+  const auto fast = *writer.registerScalarSeries(ds, "fast", NumericType::kFloat64);
+  const auto slow = *writer.registerScalarSeries(ds, "slow", NumericType::kFloat64);
+  for (int i = 0; i < 4; ++i) {
+    writer.appendScalar(fast, i * kSec, static_cast<double>(i));
+  }
+  writer.appendScalar(slow, kSec / 2, 100.0);
+  manager_.dataEngine().commitChunks(writer.flushAll());
+  const auto rec = service.upsertTransform(
+      "owner", "sum", {"fast", "slow"}, {"held"},
+      "-- pj-script: luau\nreturn { id=\"sum\", join=\"hold\", create = function(p) return { calculate = "
+      "function(t, a, b) return a + b end } end }",
+      "{}");
+  ASSERT_TRUE(rec.has_value()) << rec.error();
+  ASSERT_FALSE(service.materializationPending());
+  const auto lock = manager_.dataEngine().lockEngine();
+  const TopicStorage* out = manager_.dataEngine().getTopicStorage(rec->output_topic_ids[0]);
+  ASSERT_NE(out, nullptr);
+  std::size_t rows = 0;
+  for (const TopicChunk& chunk : out->sealedChunks()) {
+    rows += chunk.stats.row_count;
+  }
+  EXPECT_EQ(rows, 3u) << "the rows at 1 s, 2 s and 3 s";
 }
 
 }  // namespace PJ::test

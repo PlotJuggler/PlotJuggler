@@ -571,7 +571,8 @@ class T:
   EXPECT_NE(xf.error().find("str"), std::string::npos) << xf.error();
 }
 
-// A class attribute `join = "hold"` is the node's join policy; any other text but "exact" is refused.
+// A class attribute `join = "hold"` is the node's join policy; any other text but "exact" fails a multi-input
+// transform.
 TEST(PythonEngine, JoinAttributeSetsTheJoinPolicy) {
   const std::string source = R"PY(# pj-script: python
 class T:
@@ -598,7 +599,7 @@ class T:
 
   std::string misspelt = source;
   misspelt.replace(misspelt.find("hold"), 4, "nearest");
-  auto refused = engine->inspectModule(misspelt, "test");
-  ASSERT_FALSE(refused.has_value());
-  EXPECT_NE(refused.error().find("'join' must be"), std::string::npos) << refused.error();
+  const LuaMimoTransform refused(engine, pythonClass(engine, misspelt.c_str()), "{}", 1);
+  ASSERT_TRUE(refused.failed());
+  EXPECT_NE(refused.error().find("`join` must be"), std::string::npos) << refused.error();
 }

@@ -285,6 +285,8 @@ struct DerivedNode {
   bool mimo_rows_held_back = false;
   // Hold join: a stream ended while rows were waiting, so the node runs although its inputs hold nothing new.
   bool mimo_release_due = false;
+  // Hold join: the next run joins as if no input were live (IncrementalEngine::releaseHeldRows()), then waits again.
+  bool mimo_ignore_live_once = false;
   // SISO: a chunk a time-sliced step stopped inside (0 = none), and its first unfed row; the per-chunk path resumes
   // there. A node with one is deferred: materializeStep()'s until its replay catches up, and the scheduling passes
   // skip it.
@@ -968,10 +970,11 @@ static PJ::Status writeMimoRow(DataWriter& writer, const DerivedNode& node, PJ::
 
 // The hold join over the gathered rows: one row per timestamp of input 0 that every other input has a sample at or
 // before, each of them at its newest such sample. A live input (IncrementalEngine::setDatasetLive()) stops the pass at
-// its newest sample: the rows of input 0 after it stay unconsumed, and are gathered again by a later run.
+// its newest sample: the rows of input 0 after it stay unconsumed, and are gathered again by a later run. With
+// `ignore_live` no input stops it.
 static PJ::Status runMimoHold(
     const IncrementalEngineImpl& impl, DataEngine& engine, DerivedNode& node,
-    std::vector<std::vector<SampleLoc>>& per_topic) {
+    std::vector<std::vector<SampleLoc>>& per_topic, bool ignore_live) {
   const std::size_t num_inputs = per_topic.size();
   // A copy, stored with the watermark it belongs to: an early return leaves both as they were.
   std::vector<DerivedNode::HeldSample> held = node.mimo_held;
@@ -982,7 +985,7 @@ static PJ::Status runMimoHold(
     std::stable_sort(rows.begin(), rows.end(), [](const SampleLoc& a, const SampleLoc& b) { return a.ts < b.ts; });
   }
   PJ::Timestamp live_edge = std::numeric_limits<PJ::Timestamp>::max();
-  for (std::size_t i = 1; i < num_inputs; ++i) {
+  for (std::size_t i = 1; i < num_inputs && !ignore_live; ++i) {
     const TopicStorage* storage = engine.getTopicStorage(node.mimo_input_topic_ids[i]);
     if (storage == nullptr || !impl.live_datasets.contains(storage->descriptor().dataset_id)) {
       continue;
@@ -1070,6 +1073,7 @@ static PJ::Status runMimoIncremental(IncrementalEngineImpl& impl, DataEngine& en
   // This run decides again whether rows wait; a failed or replaced transform leaves none waiting.
   node.mimo_rows_held_back = false;
   node.mimo_release_due = false;
+  const bool ignore_live = std::exchange(node.mimo_ignore_live_once, false);
   // A sticky-failed transform produces no rows until a replace or full recompute resets it, so the join is skipped. Its
   // input still counts as consumed, as for a failed SISO node, or retention would pass the frozen watermark and read as
   // a gap on every tick.
@@ -1120,7 +1124,7 @@ static PJ::Status runMimoIncremental(IncrementalEngineImpl& impl, DataEngine& en
   // without a join, so a fruitless chunk is not flagged again.
   node.mimo_input_marks = std::move(input_marks);
   if (node.mimo_op->joinPolicy() == JoinPolicy::kHold) {
-    return runMimoHold(impl, engine, node, per_topic);
+    return runMimoHold(impl, engine, node, per_topic, ignore_live);
   }
   for (std::size_t i = 0; i < num_inputs; ++i) {
     // If any topic has no new data, no new join is possible.
@@ -1421,6 +1425,17 @@ bool IncrementalEngine::setDatasetLive(PJ::DatasetId dataset_id, bool live) {
     }
   }
   return any_waiting;
+}
+
+bool IncrementalEngine::releaseHeldRows(PJ::NodeId id) {
+  const auto it = impl_->nodes.find(id);
+  if (it == impl_->nodes.end() || !it->second.mimo_rows_held_back) {
+    return false;
+  }
+  it.value().dirty = true;
+  it.value().mimo_release_due = true;
+  it.value().mimo_ignore_live_once = true;
+  return true;
 }
 
 PJ::Status IncrementalEngine::scheduleAll() {

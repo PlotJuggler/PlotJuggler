@@ -41,7 +41,7 @@ A class table:
 | `description` | no | catalogue / tooltip |
 | `version` | no | semver string |
 | `output` | no (⇒ `"double"`) | `"double"` \| `"int64"` \| `"same"` (`"mirror"` is an alias) \| `"string"`: the stored column kind; `"same"` keeps the input column's kind (a text input gives `"double"`); `"string"` stores text ("Text outputs") |
-| `join` | no (⇒ `"exact"`) | MIMO only: `"exact"` \| `"hold"`: how the inputs are matched to one timestamp ("MIMO"); any other text is a class error |
+| `join` | no (⇒ `"exact"`) | MIMO only: `"exact"` \| `"hold"`: how the inputs are matched to one timestamp ("MIMO"); any other text fails a multi-input transform, and a one-input class may use the name for itself |
 | `parameters` | no (⇒ none) | the schema array below |
 | `create` | yes | `function(params) -> instance` factory |
 

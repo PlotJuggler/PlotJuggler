@@ -143,6 +143,11 @@ class IncrementalEngine {
   /// rows to emit.
   bool setDatasetLive(PJ::DatasetId dataset_id, bool live);
 
+  /// Makes the next run of node `id` join as if no input were live, writing the rows a kHold node held back, for a
+  /// caller that reads the output once (a preview). Later runs wait again, so a sample that then arrives at or before
+  /// a written row replays the node. Returns true when the node held rows back and is now dirty.
+  bool releaseHeldRows(PJ::NodeId id);
+
   // ---- Node management -----------------------------------------------------
   PJ::Status removeNode(PJ::NodeId id);
   [[nodiscard]] bool hasNode(PJ::NodeId id) const noexcept;

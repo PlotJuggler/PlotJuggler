@@ -280,9 +280,7 @@ std::string readClassMetadata(lua_State* L, FilterClass& fc) {
   fc.description = stringField(L, idx, "description");
   fc.version = stringField(L, idx, "version");
   fc.output_kind = stringField(L, idx, "output", "double");
-  if (const std::string join = joinField(L, idx); !parseJoinField(join, fc.hold_join)) {
-    return "filter class '" + fc.id + "': `join` must be \"exact\" or \"hold\", got '" + join + "'";
-  }
+  fc.join = joinField(L, idx);
   return readParameters(L, idx, fc.parameters);
 }
 

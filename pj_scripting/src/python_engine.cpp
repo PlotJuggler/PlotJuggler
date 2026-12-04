@@ -398,9 +398,7 @@ class PythonEngine final : public ScriptEngine {
       fc.description = attrString(cls, "description", "");
       fc.version = attrString(cls, "version", "");
       fc.output_kind = attrString(cls, "output", "double");
-      if (const std::string join = joinAttr(cls); !parseJoinField(join, fc.hold_join)) {
-        return PJ::unexpected("Python filter class 'T': 'join' must be \"exact\" or \"hold\", got '" + join + "'");
-      }
+      fc.join = joinAttr(cls);
       fc.source = source;
       fc.origin = origin;
       return std::vector<FilterClass>{std::move(fc)};

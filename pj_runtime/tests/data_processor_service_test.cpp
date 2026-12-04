@@ -1263,5 +1263,49 @@ return { id="sum", name="Sum", join="hold",
   EXPECT_TRUE(service.setDatasetLive(ds, false).empty()) << "nothing waits any more";
 }
 
+// A preview's caller reads its output right back: installed or replaced while its dataset is live, a hold join writes
+// every row, and its later runs wait again.
+TEST(DataProcessorServiceTest, AHoldJoinPreviewWritesEveryRowWhileTheDatasetIsLive) {
+  constexpr const char* kHoldSumSrc = R"LUAU(-- pj-script: luau
+return { id="sum", name="Sum", join="hold",
+  create = function(p) return { calculate = function(t, a, b) return a + b end } end }
+)LUAU";
+  constexpr const char* kHoldDiffSrc = R"LUAU(-- pj-script: luau
+return { id="sum", name="Sum", join="hold",
+  create = function(p) return { calculate = function(t, a, b) return a - b end } end }
+)LUAU";
+  constexpr Timestamp kSec = 1'000'000'000LL;
+  DataEngine engine;
+  DataProcessorService service(engine);
+  const DatasetId ds = *engine.createDataset(DatasetDescriptor{.source_name = "t", .time_domain_id = 0});
+  DataWriter writer = engine.createWriter();
+  const auto fast = *writer.registerScalarSeries(ds, "fast", NumericType::kFloat64);
+  const auto slow = *writer.registerScalarSeries(ds, "slow", NumericType::kFloat64);
+  for (int i = 0; i < 5; ++i) {
+    writer.appendScalar(fast, i * kSec, static_cast<double>(i));
+  }
+  writer.appendScalar(slow, kSec / 2, 100.0);
+  writer.appendScalar(slow, 5 * kSec / 2, 200.0);
+  engine.commitChunks(writer.flushAll());
+  (void)service.setDatasetLive(ds, true);
+
+  const auto preview =
+      service.upsertTransform("pluginA", "sum", {"fast", "slow"}, {"held"}, kHoldSumSrc, "{}", /*ephemeral=*/true);
+  ASSERT_TRUE(preview.has_value()) << preview.error();
+  const TopicId out = preview->output_topic_ids[0];
+  EXPECT_EQ(readValues(engine, out), (std::vector<double>{101.0, 102.0, 203.0, 204.0}));
+
+  const auto replaced =
+      service.upsertTransform("pluginA", "sum", {"fast", "slow"}, {"held"}, kHoldDiffSrc, "{}", /*ephemeral=*/true);
+  ASSERT_TRUE(replaced.has_value()) << replaced.error();
+  EXPECT_EQ(readValues(engine, out), (std::vector<double>{-99.0, -98.0, -197.0, -196.0}));
+
+  // 2.8 s lands before rows already written: the replay waits for `slow` again, known up to 2.8 s.
+  writer.appendScalar(slow, 28 * kSec / 10, 250.0);
+  engine.commitChunks(writer.flushAll());
+  (void)service.advanceOnCommit({slow.topic_id});
+  EXPECT_EQ(readValues(engine, out), (std::vector<double>{-99.0, -98.0})) << "3 s and 4 s wait for `slow`";
+}
+
 }  // namespace
 }  // namespace PJ

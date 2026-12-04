@@ -30,7 +30,7 @@ class LuaMimoTransform : public PJ::IMIMOTransform {
 
   void reset() override;
   [[nodiscard]] PJ::JoinPolicy joinPolicy() const override {
-    return klass_.hold_join ? PJ::JoinPolicy::kHold : PJ::JoinPolicy::kExact;
+    return klass_.join == "hold" ? PJ::JoinPolicy::kHold : PJ::JoinPolicy::kExact;
   }
   [[nodiscard]] std::vector<PJ::StorageKind> outputKinds(PJ::Span<const PJ::StorageKind> input_kinds) const override;
   [[nodiscard]] bool calculate(

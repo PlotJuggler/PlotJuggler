@@ -1766,6 +1766,11 @@ bool SessionManager::removeDataset(DatasetId dataset_id, bool remove_dependent_p
                                      << QString::fromStdString(removed.error());
     }
   }
+  // Before the erase, as the release runs nodes that may still read it; a reminted id must not start out live.
+  if (const std::vector<TopicId> released = processor_service_->setDatasetLive(dataset_id, /*live=*/false);
+      !released.empty()) {
+    notifyIngest(QVector<TopicId>(released.begin(), released.end()), /*live=*/false);
+  }
   data_engine_.removeDataset(dataset_id);
   dataset_source_paths_.erase(dataset_id);
   // A removed dataset's record must not resolve a future query (a reminted id could collide).

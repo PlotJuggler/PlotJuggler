@@ -243,7 +243,8 @@ reports when the node is added (`outputKind(s)`), numbers or text (`kString`); a
   sample. A sample of any input at or before the watermark is late input, as above: the replay starts from the
   retained input, so rows whose held sample was evicted are not written again. For an input in a dataset marked live
   (`setDatasetLive()`, which `pj_runtime` sets while a stream runs), a row waits until that input has a sample at or
-  after its time; clearing the mark writes the rows still waiting. A live input that stops publishing therefore
+  after its time; clearing the mark writes the rows still waiting, and `releaseHeldRows()` writes them in the
+  node's next run only, for a caller that reads the output once. A live input that stops publishing therefore
   stops the node's output until it publishes again or the mark is cleared; there is no time-out. Rows that wait
   longer than the retention window are lost with their chunk, without a recorded gap.
 - **Recompute is transactional.** The node's current output is set aside, not cleared, and the graph below it is

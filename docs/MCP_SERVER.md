@@ -76,7 +76,9 @@ timestamps" refusal, and refuse only a join that yields no row: a first input th
 `evaluate` refuses `join: "hold"` with an object input, `at_s` or `window`: that path computes one result at a time and has
 no join. On a live stream a hold join waits for every other input to reach a row's time, so an input that is quiet
 (latched, or published only on change) stops the joined series until it publishes again or the stream ends; a loaded
-file has no wait.
+file has no wait. `create_derived_series` reports as `points` what the samples recorded so far yield, so on a live
+stream the series holds fewer until the other inputs catch up. `evaluate` reads its result once and never waits
+(`DataProcessorService::upsertTransform`, preview transforms).
 
 A call that passes an argument its tool's `inputSchema.properties` does not declare, as `tools/list` publishes it for
 the caller's set, is refused with a tool error naming the arguments the tool takes (`mcp::undeclaredArgument`):

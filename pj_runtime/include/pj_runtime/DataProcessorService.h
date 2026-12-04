@@ -221,7 +221,10 @@ class DataProcessorService {
   /// rejected before mutating.
   ///
   /// `ephemeral`: a preview, never persisted; the caller keeps it out of the catalog and removes it. A persistent
-  /// transform reading a preview's output is refused (the preview's removal would cascade into it).
+  /// transform reading a preview's output is refused (the preview's removal would cascade into it). Its caller reads
+  /// the output right back, so a preview's install or replacement writes every row a hold join would hold for a live
+  /// input
+  /// (`IncrementalEngine::releaseHeldRows`); later runs wait as any node does.
   ///
   /// A new persistent key replays the input history time-sliced: only the first `kMaterializationSliceBudget` slice
   /// runs in the call (so a script failing on its first rows is still rejected), the rest from a zero-timer
