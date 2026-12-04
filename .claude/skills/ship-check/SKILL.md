@@ -7,7 +7,7 @@ description: Use when a PJ4 change is believed complete and it's time to prepare
 
 ## Overview
 
-Recorded failure modes at the finish line: shipping with a stalled recompile, misreading a pre-existing red as a regression (or vice versa), hook-dirty commits after rebases, stale docs, acting without a go-ahead, a fix whose test passes without it, a sibling path left without the change, and a feature that forgot a concern such as undo or layout restore. Run the gates **in order**; each exists because skipping it has cost real time.
+Recorded failure modes at the finish line: shipping with a stalled recompile, misreading a pre-existing red as a regression (or vice versa), hook-dirty commits after rebases, stale docs, acting without a go-ahead, a fix whose test passes without it, a sibling path left without the change, a feature that forgot a concern such as undo or layout restore, and a defect the checklist pass read past. Run the gates **in order**; each exists because skipping it has cost real time.
 
 **Gate 0 — the go-ahead.** Root `CLAUDE.md` "Commit policy" lists the actions that need the user's explicit go-ahead (PRs and issues, releases and uploads, deletions, force-pushing another's branch); it comes after the user has seen the diff. `git commit` and `git push` to your own branch need none.
 
@@ -94,9 +94,25 @@ A change that adds a widget kind, a user edit, a data path or user-visible state
   A test that passes on the base proves nothing: rewrite it. If the test cannot compile without the fix, say so instead.
 - Read every comment the diff adds or touches that states an assumption about another component ("whoever erases a dataset must also…"). Make it executable with a test or an assertion, or say why not.
 
+### Independent review
+
+Start it at Gate 1, so it reads while the build runs. A pass through this checklist reads the diff for what the checklist lists. On a 34-file feature, that pass missed four defects that a reviewer without the skill found in three minutes, with no false finding:
+
+- a one-shot tool that returned truncated results while a stream ran;
+- production wiring that no test reached;
+- engine branches that no test covered;
+- a new class field name that stopped existing scripts from loading.
+
+To run it:
+
+- Spawn one `general-purpose` agent with `model: "fable"` and `run_in_background: true`.
+- Give it the diff to review (`git diff <base>...HEAD` in a named checkout, or the PR number) and nothing of yours: not this skill, not your findings, not where you think the bugs are. A reviewer handed a hypothesis tends to confirm it.
+- Brief it to stay read-only (no edits, builds, tests, commits or GitHub posts) and to find real defects: logic errors, wrong edge cases, state that is not reset or kept consistent, lifetime and ownership problems, places that should have changed and did not, tests that would not catch a regression, docs or comments the code contradicts. For each finding it gives file:line, what is wrong, a concrete scenario, a severity (bug, design concern or nit) and its confidence, and it drops any finding it cannot support from the code. It also lists what it checked and found correct, in under 800 words.
+- Check every finding against the code yourself before acting on it. In your own change, fix a confirmed bug and run Gates 1 to 3 again; on someone else's PR, report it. Keep a rejected finding in the Gate 6 summary with the reason it does not hold.
+
 ## Gate 6 — Surface and ask
 
-Present: summary of the change, test results (including any pre-existing red), the fail-on-base result for a fix, the sibling paths checked, the answered obligation rows, the diff or `git diff --stat`, and the proposed commit message:
+Present: summary of the change, test results (including any pre-existing red), the fail-on-base result for a fix, the sibling paths checked, the answered obligation rows, the independent reviewer's findings with your verdict on each, the diff or `git diff --stat`, and the proposed commit message:
 
 ```
 type(scope): subject          # feat|fix|chore|ci|docs|refactor|perf|test; scope = module/feature
@@ -137,4 +153,5 @@ Then commit and push your own branch; **stop and ask** before any Gate 0 action 
 | "The other paths don't need this" | Open each copy in the sibling-path table and say why, one line per copy |
 | "I'll fix the docs in a follow-up PR" | Same change or an explicit question; stale docs don't ship |
 | "Skip pre-commit, CI will catch it" | CI catching it costs a full round-trip; the hook costs seconds |
+| "I already read the whole diff" | Your read follows this checklist; the independent reviewer reads for what the checklist does not list |
 | "The user said run to completion" | Run-to-completion stops **at** the Gate 0 actions, not through them |
