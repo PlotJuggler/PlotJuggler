@@ -381,6 +381,7 @@ std::string DataSourceRuntimeHost::lastError() const {
 void DataSourceRuntimeHost::setObjectRetentionBudget(int64_t time_window_ns, size_t max_memory_bytes) {
   // The active store (the secondary while paused), so the paused tail stays bounded; the frozen store is untouched.
   ObjectStore* target = object_store_target_.load();
+  std::lock_guard lock(bindings_mu_);
   for (auto& [_id, binding] : parser_bindings_) {
     if (!binding.object_topic_id.has_value()) {
       continue;
@@ -398,6 +399,7 @@ void DataSourceRuntimeHost::setObjectStoreTarget(ObjectStore* target) {
   // Each host's atomic swap lets in-flight pushes finish on the old target; the manager guarantees `target` already
   // has the topics (lockstep mirror).
   source_object_write_host_.setTarget(target);
+  std::lock_guard lock(bindings_mu_);
   for (auto& [_id, binding] : parser_bindings_) {
     if (binding.object_write_host != nullptr) {
       binding.object_write_host->setTarget(target);
@@ -410,6 +412,7 @@ void DataSourceRuntimeHost::setDataEngineTarget(DataEngine* target) {
   // frozen primary.
   data_engine_target_.store(target);
   source_write_host_.setTarget(target);
+  std::lock_guard lock(bindings_mu_);
   for (auto& [_id, binding] : parser_bindings_) {
     if (binding.write_host != nullptr) {
       binding.write_host->setTarget(target);
@@ -834,20 +837,23 @@ bool DataSourceRuntimeHost::cbEnsureParserBinding(
       return self->fail(out_error, ("failed to bind parser services: " + status.error()).c_str());
     }
 
+    ParserBinding binding{
+        std::move(registry_builder),
+        std::move(write_host),
+        std::move(object_write_host),
+        std::move(parser),
+        std::string(topic_name),
+        std::move(signature),
+        object_kind,
+        object_topic_id,
+    };
+    binding.object_only = object_topic_id.has_value() && selection.scalar_winner_object_only;
+    binding.log_parser = std::move(log_parser);
     const uint32_t binding_id = self->next_binding_id_++;
-    const auto inserted = self->parser_bindings_.emplace(
-        binding_id, ParserBinding{
-                        std::move(registry_builder),
-                        std::move(write_host),
-                        std::move(object_write_host),
-                        std::move(parser),
-                        std::string(topic_name),
-                        std::move(signature),
-                        object_kind,
-                        object_topic_id,
-                    });
-    inserted.first->second.object_only = object_topic_id.has_value() && selection.scalar_winner_object_only;
-    inserted.first->second.log_parser = std::move(log_parser);
+    {
+      std::lock_guard lock(self->bindings_mu_);
+      self->parser_bindings_.emplace(binding_id, std::move(binding));
+    }
 
     *out = PJ_parser_binding_handle_t{binding_id};
     qCInfo(lcIngestBind) << "[parser-bind] encoding="
@@ -889,7 +895,7 @@ bool DataSourceRuntimeHost::cbPushMessage(
                             ? self->policy_resolver_.resolve(self->source_id_, binding.topic_name, binding.object_kind)
                             : sdk::ObjectIngestPolicy::kEager;
 
-    // One log context per binding (worker thread; parser_bindings_ is unsynchronized).
+    // One log context per binding, created and read on the push thread only.
     auto lazy_context = [self, &binding]() -> std::shared_ptr<const LazyFetchTopicContext> {
       if (binding.lazy_fetch_context == nullptr) {
         binding.lazy_fetch_context = std::make_shared<const LazyFetchTopicContext>(LazyFetchTopicContext{

@@ -331,7 +331,7 @@ class DataSourceRuntimeHost {
     ParserBinding& operator=(ParserBinding&&) noexcept;
   };
 
-  // nullopt on a first bind or a retype. Worker thread, as the push path: parser_bindings_ is unsynchronized.
+  // nullopt on a first bind or a retype. Push thread only: it reads parser_bindings_ without bindings_mu_.
   [[nodiscard]] std::optional<uint32_t> findReusableBinding(
       std::string_view topic_name, const ParserBinding::Signature& signature) const;
 
@@ -403,6 +403,11 @@ class DataSourceRuntimeHost {
   std::string last_reported_problem_;
   std::atomic<bool> stop_requested_{false};
   uint32_t next_binding_id_ = 1;
+  // parser_bindings_ grows only on the push thread, inside a plugin's ensure_parser_binding, and only under
+  // bindings_mu_. Any other thread walks it under bindings_mu_ (the GUI thread on every ingest tick and pause toggle),
+  // or an insert's rehash runs under the walk. The push thread reads it without the lock: it is the only writer.
+  // Taken before a store's or an engine's lock, never while holding one.
+  std::mutex bindings_mu_;
   std::unordered_map<uint32_t, ParserBinding> parser_bindings_;
   // First decoder provider per object topic. A retype picking another provider stays scalar-only, so old lazy entries
   // are never re-decoded by another implementation.
