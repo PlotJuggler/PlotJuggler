@@ -3465,12 +3465,15 @@ void MainWindow::removeAllDatasets() {
   }
   // Every waiting intent goes before the data, as in removeDatasetData. A plot keeps its curve drops apart from the
   // binder's entries, as workspace state: a saved layout writes them and the next binding rebuild stages them again.
+  // A resolved Custom Widget wire goes too: once its data goes it turns pending, and binds when the source returns.
   if (pending_binder_ != nullptr) {
     pending_binder_->clear();
   }
   forEachPlot([](PlotWidget* plot) { plot->forgetAllPendingCurveIntents(); });
   clearPendingSceneRestores();
   forEachLogPanel([](LogDockWidget* log) { log->discardAll(); });
+  forEachCustomWidgetDock([](CustomWidgetDockWidget* panel) { panel->discardAll(); });
+  forEachStateStrip([](StateTransitionsDockWidget* strip) { strip->discardAll(); });
   kept_derived_ = QDomDocument();
   syncKeptDerivedDemand();
   // Objects go before the catalog changes, so cleared() subscribers see the topics gone. Eviction stays out of

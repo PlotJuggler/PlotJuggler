@@ -217,11 +217,13 @@ restores before the data goes, and drops its paused rows (`StreamingSourceManage
 
 `MainWindow::removeAllDatasets` erases every dataset, for "Remove all Datasets" and for trash with every row selected,
 and is a restart: nothing that waited for the removed data survives it, because it would bind when the same file is
-loaded or the same stream starts again, where a fresh start binds nothing. It stops every stream, then clears the
-binder's curve drops and each plot's retained ones (`PlotWidget::forgetAllPendingCurveIntents`), the scene restores,
-every Log panel topic (`LogDockWidget::discardAll`), the derived entries a layout kept, the paused rows and the undo
-history. The layout stays. Tests: `MainWindowRemoveAllTest`, `StreamingRemoveAllTest` and the "Remove all" cases of
-`MainWindowLogPanelTest`.
+loaded or the same stream starts again, where a fresh start binds nothing. It stops every stream and clears what
+waits for data: the binder's curve drops and each plot's retained ones (`PlotWidget::forgetAllPendingCurveIntents`),
+the scene restores, and through each family's `discardAll` every Log panel topic, every Custom Widget wire (a resolved
+one too, since a wire whose data goes turns pending) and the series a State Transitions strip waits for. The derived
+entries a layout kept, the paused rows and the undo history go too; the layout stays. Tests:
+`MainWindowRemoveAllTest`, `StreamingRemoveAllTest` and the "Remove all" cases of `MainWindowLogPanelTest` and
+`MainWindowCustomWidgetTest`.
 
 ## Streaming sources
 
@@ -873,6 +875,8 @@ Suites with their own executable and ctest entry, and why:
   or scene views embedded in a toolbox panel as displayed.
 - Removing curves rebuilds the whole curve tree (`CurveListPanel::onCatalogItemsRemoved`); expansion and scroll are
   restored, the selection is not.
+- Removing one dataset leaves its Custom Widget wires pending, so they bind again when the same source returns; the
+  Log panels and scene docks drop theirs (`removeDatasetData`), and "Remove all" drops every wire.
 - In-band embedded assets are not routed to Scene3D docks on load.
 - The Source Timeline's "Align starts", "Align ends" and "Reset" keep every plot's view, as a drag does, so a plot
   showing only a dataset they move is left on its old window, empty, until zoomed out (from the code, not

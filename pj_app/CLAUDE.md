@@ -31,8 +31,9 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   destroyed first is a use-after-free. Both toolbox owners take their store from `makeToolboxSettings`
   (`ToolboxHostWiring.h`). Who gets which store: `pj_runtime` ARCHITECTURE "Plugin settings".
 - `MainWindow::removeAllDatasets` is the one wipe of every dataset ("Remove all Datasets" and trash with every row
-  selected) and a restart: a waiting intent it leaves behind (a curve drop, a scene restore, a Log panel topic, paused
-  rows) binds or merges when the same file or stream returns. A new kind of waiting intent is cleared there too.
+  selected) and a restart: a waiting intent it leaves behind (a curve drop, a scene restore, a Log panel topic, a
+  Custom Widget wire, a State Transitions series, paused rows) binds or merges when the same file or stream returns.
+  A new kind of waiting intent is cleared there too.
 - Recording is a runtime capability: Record affordances follow `RecordingService::isSupported()`, never a build flag.
   A stream ending mid-capture finalizes only its own file (`RecordingService::onSourceEnded`); stopping the capture
   there would cut every other source's file short.

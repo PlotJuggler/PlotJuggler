@@ -1260,6 +1260,44 @@ TEST_F(CustomWidgetDockTest, APendingWireReportsTheTopicItWaitsFor) {
   EXPECT_TRUE(dock->pendingDemands().empty());
 }
 
+// Every dataset removed ("Remove all"): every wire goes, resolved or waiting, and none binds when its data returns. The
+// inputs and the settings stay, as after unwiring each input by hand.
+TEST_F(CustomWidgetDockTest, DiscardingAllDropsEveryWireAndKeepsTheInputs) {
+  const QString xml =
+      u"<CustomWidget plugin=\"test_widgets\" type=\"gauge\">"
+      u"<input name=\"value\" slot=\"0\" kind=\"number\" dataset_source=\"robot.mcap\" topic=\"/late\" "
+      u"field=\"value\"/>"
+      u"<input name=\"status\" slot=\"0\" kind=\"text\" dataset_source=\"robot.mcap\" topic=\"/mode\" "
+      u"field=\"state\"/>"
+      u"</CustomWidget>"_s;
+  QDomDocument doc;
+  auto dock = makeDock();
+  ASSERT_TRUE(dock->xmlLoadState(parseElement(doc, xml)));
+  ASSERT_EQ(dock->bindings().size(), 2U);
+  ASSERT_FALSE(dock->bindings()[0].resolved);
+  ASSERT_TRUE(dock->bindings()[1].resolved);
+  const std::size_t inputs = dock->inputs().size();
+  const QString settings = dock->settingsJson();
+  int bindings_changed = 0;
+  QObject::connect(dock.get(), &CustomWidgetDockWidget::bindingsChanged, [&] { ++bindings_changed; });
+
+  dock->discardAll();
+  EXPECT_TRUE(dock->bindings().empty());
+  EXPECT_TRUE(dock->displayedTopics().empty());
+  EXPECT_TRUE(dock->pendingDemands().empty());
+  EXPECT_EQ(bindings_changed, 1);
+  EXPECT_EQ(dock->inputs().size(), inputs);
+  EXPECT_EQ(dock->settingsJson(), settings);
+  EXPECT_TRUE(g.last_values.empty()) << "the widget sees no wire, as a fresh panel does";
+  QDomDocument saved;
+  EXPECT_TRUE(dock->xmlSaveState(saved).firstChildElement(u"input"_s).isNull());
+
+  dock->discardAll();
+  EXPECT_EQ(bindings_changed, 1) << "nothing left to discard";
+  pj_cw_test::addNumberTopic(*app_, dataset_, "/late", {{1.0, 5.0}});
+  EXPECT_TRUE(dock->bindings().empty()) << "a discarded wire came back with its data";
+}
+
 TEST_F(CustomWidgetDockTest, HistoryServiceReadsTheWireOfTheInputAndSlot) {
   auto dock = makeBound(u"table"_s);
   const QString other = pj_cw_test::addNumberTopic(*app_, dataset_, "/other", {{1.0, 1.0}});

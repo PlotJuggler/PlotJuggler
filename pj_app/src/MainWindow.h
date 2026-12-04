@@ -549,8 +549,8 @@ class MainWindow : public QMainWindow {
   void removeDatasetData(DatasetId dataset_id);
   // "Remove all Datasets" and trash with every dataset selected, a restart of the data: stops every stream and erases
   // every dataset. Nothing that waited for the removed data survives (curve drops, scene restores, Log panel topics,
-  // paused rows), or it would bind or merge when the same source returns. The derived entries a layout kept and the
-  // undo history go too.
+  // Custom Widget wires, State Transitions series, paused rows), or it would bind or merge when the same source
+  // returns. The derived entries a layout kept and the undo history go too.
   void removeAllDatasets();
 
   void onShowPreferencesDialog();

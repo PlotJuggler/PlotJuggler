@@ -229,6 +229,32 @@ TEST_F(StateTransitionsDockWidgetTest, UnresolvedRestoresNamesEachPendingSeries)
   EXPECT_EQ(dock->unresolvedRestores(), (QStringList{u"/late/state"_s, u"/late/mode/value"_s}));
 }
 
+// Every dataset removed ("Remove all"): every series leaves the strip, shown or waiting for its file.
+TEST_F(StateTransitionsDockWidgetTest, DiscardingAllDropsShownAndWaitingSeries) {
+  auto dock = makeDock();
+  ASSERT_TRUE(dock->tryAcceptSeriesKeys({string_key_}));
+  QDomDocument doc;
+  QDomElement saved = dock->xmlSaveState(doc);
+  QDomElement waiting = saved.firstChildElement(u"series"_s).cloneNode().toElement();
+  waiting.setAttribute(u"dataset_id"_s, u"999"_s);
+  waiting.setAttribute(u"dataset_source"_s, u"late.mcap"_s);
+  waiting.setAttribute(u"topic"_s, u"/late"_s);
+  saved.appendChild(waiting);
+  ASSERT_TRUE(dock->xmlLoadState(saved));
+  ASSERT_EQ(dock->controller()->rowCount(), 1);
+  ASSERT_EQ(dock->unresolvedRestores(), QStringList{u"/late/state"_s});
+  QSignalSpy changed(dock.get(), &StateTransitionsDockWidget::workspaceChanged);
+
+  dock->discardAll();
+  EXPECT_EQ(dock->controller()->rowCount(), 0);
+  EXPECT_TRUE(dock->unresolvedRestores().isEmpty());
+  QDomDocument resaved;
+  EXPECT_TRUE(dock->xmlSaveState(resaved).firstChildElement(u"series"_s).isNull());
+  EXPECT_EQ(changed.count(), 1);
+  dock->discardAll();
+  EXPECT_EQ(changed.count(), 1) << "nothing left to discard";
+}
+
 TEST_F(StateTransitionsDockWidgetTest, PendingSeriesResolvesWhenDatasetLoadsLater) {
   // Restore a layout whose dataset is NOT loaded: the row stays pending...
   auto dock = makeDock();
