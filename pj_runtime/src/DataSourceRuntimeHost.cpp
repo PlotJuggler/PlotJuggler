@@ -852,6 +852,14 @@ bool DataSourceRuntimeHost::cbEnsureParserBinding(
     const uint32_t binding_id = self->next_binding_id_++;
     {
       std::lock_guard lock(self->bindings_mu_);
+      // A target swap since the reads above walked the bindings without this one. Read again under the lock the swap
+      // walks under: a swap that ran first is seen here, a later one finds the binding inserted.
+      if (binding.write_host != nullptr) {
+        binding.write_host->setTarget(self->data_engine_target_.load());
+      }
+      if (binding.object_write_host != nullptr) {
+        binding.object_write_host->setTarget(self->object_store_target_.load());
+      }
       self->parser_bindings_.emplace(binding_id, std::move(binding));
     }
 
