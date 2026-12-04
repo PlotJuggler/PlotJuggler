@@ -1284,7 +1284,8 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   connect(
       &session_->sessionManager(), qOverload<DatasetId>(&SessionManager::displayOffsetChanged), this,
       &MainWindow::scheduleCustomTopicsSync);
-  connect(ui_->curveListPanel, &CurveListPanel::clearAllCurvesRequested, this, &MainWindow::removeAllDatasets);
+  connect(
+      ui_->curveListPanel, &CurveListPanel::clearAllCurvesRequested, this, &MainWindow::onRemoveAllDatasetsRequested);
 
   QSettings settings;
   // Read before buildGlobalToolbar() creates the buttons.
@@ -3324,7 +3325,7 @@ void MainWindow::confirmAndRemoveDependentTransforms(
 
 void MainWindow::onCatalogTrashRequested(QStringList keys, bool covers_all) {
   if (covers_all) {
-    removeAllDatasets();
+    onRemoveAllDatasetsRequested();
     return;
   }
   CatalogModel& catalog = session_->catalogModel();
@@ -3444,16 +3445,21 @@ void MainWindow::onRemoveDatasetsRequested(const QList<DatasetId>& dataset_ids) 
       });
 }
 
+void MainWindow::onRemoveAllDatasetsRequested() {
+  MessageBox::questionAsync(
+      this, tr("Remove all datasets"),
+      tr("Are you sure you want to remove all datasets and their data? Running streams stop. Plots and panels stay, "
+         "empty, and won't fill again when the same data returns. This cannot be undone."),
+      {{tr("Remove all"), MessageBox::kDestructiveRole}, {tr("Cancel"), MessageBox::kCancelRole}},
+      [this](int choice, bool) {
+        if (choice != 0) {
+          return;  // Cancel / Esc
+        }
+        removeAllDatasets();
+      });
+}
+
 void MainWindow::removeDatasets(const QList<DatasetId>& dataset_ids) {
-  // A removal that leaves no dataset is "Remove all Datasets", whatever its route ("Remove" on every dataset row, an
-  // agent unloading the last dataset): removing them one at a time keeps what waits for their data.
-  const auto every_dataset = session_->sessionManager().dataEngine().listDatasets();
-  if (!every_dataset.empty() && std::all_of(every_dataset.begin(), every_dataset.end(), [&dataset_ids](DatasetId id) {
-        return dataset_ids.contains(id);
-      })) {
-    removeAllDatasets();
-    return;
-  }
   for (const DatasetId id : dataset_ids) {
     removeDatasetData(id);
   }

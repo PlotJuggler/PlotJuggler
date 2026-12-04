@@ -69,7 +69,7 @@ log keeps what the streaming window keeps, like every other topic. A topic that 
 goes back to pending and binds again by the identity it was added with (its dataset's id, source and path, kept from
 when the dataset was loaded). A topic or dataset the user deletes leaves the panel instead (`discardTopic` /
 `discardDataset`, called by the shell before the store drops it; a pending topic goes only when its identity resolves
-to that dataset). Removing every dataset empties the panel (`discardAll`), a pending topic of a file that is not loaded
+to that dataset). "Remove all Datasets" empties the panel (`discardAll`), a pending topic of a file that is not loaded
 included. A merge needs no call: the catalog's changes refresh the panel, a topic the merge reparented stays
 shown under the merged dataset's identity (`DataEngine::mergeDestination`), and one it folded into the merged
 dataset's topic of the same name goes pending and binds to that topic, as does a pending topic of a consumed dataset,
