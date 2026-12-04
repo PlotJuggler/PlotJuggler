@@ -41,6 +41,7 @@ A class table:
 | `description` | no | catalogue / tooltip |
 | `version` | no | semver string |
 | `output` | no (⇒ `"double"`) | `"double"` \| `"int64"` \| `"same"` (`"mirror"` is an alias) \| `"string"`: the stored column kind; `"same"` keeps the input column's kind (a text input gives `"double"`); `"string"` stores text ("Text outputs") |
+| `join` | no (⇒ `"exact"`) | MIMO only: `"exact"` \| `"hold"`: how the inputs are matched to one timestamp ("MIMO"); any other text fails a multi-input transform, and a one-input class may use the name for itself |
 | `parameters` | no (⇒ none) | the schema array below |
 | `create` | yes | `function(params) -> instance` factory |
 
@@ -182,7 +183,7 @@ PJ3 custom Lua functions are not source-compatible. In PJ4:
 - a filter returns a value, `(t, v)`, or `nil` per input sample: there is no
   table-of-rows form;
 - a SISO filter has one input, and a MIMO class N inputs joined to one timestamp
-  (see "MIMO"); the engine node owns the join, not the script;
+  (see "MIMO"); the engine node does the join, by the policy the class declares;
 - no helper globals are injected: the script keeps its own previous-value state.
 
 ---
@@ -257,10 +258,24 @@ A class may instead be **MIMO**: it reads **N** inputs and emits **M** outputs.
 - **`calculate`** receives the primary value plus the secondary inputs as extra
   positional args: `calculate(self, t, v, v1, v2, …, vN-1)`. `t` is as above;
   `v` is input 0 (the primary), `v1..vN-1` the secondary inputs. The inputs arrive
-  **already aligned to one timestamp**: the *join* (how the secondary inputs are
-  matched to the primary's sample) is the engine node's concern, **not** the
-  script's. (Exact-timestamp join and nearest-sample-to-primary are two different
-  engine nodes; the script is agnostic to which one drives it.)
+  **already aligned to one timestamp**: the engine node does the *join* (how the
+  secondary inputs are matched to the primary's sample), by the class's `join` field.
+- **`join = "exact"`** (the default): `calculate` runs only where every input has a
+  sample at exactly the same timestamp. Right for fields of one message; inputs
+  from different messages usually share no timestamp and produce nothing.
+- **`join = "hold"`**: `calculate` runs once per sample of input 0, with every other
+  input at its newest sample at or before that time. No row is written until every
+  other input has had a sample. Right for inputs at different rates (a slow status
+  beside a fast signal). While the inputs are streaming, a row waits until every
+  other input has a sample at or after its time, so a late sample cannot change a
+  row already written; the rows still waiting are written when the stream ends.
+  An input that goes quiet on a live stream (a latched topic, one published only
+  on change, a sensor that drops out) therefore stops the output until it
+  publishes again or the stream ends, and rows that wait longer than the
+  streaming buffer are lost. A loaded file has no wait. A nearest-sample join is
+  not offered: a row would depend on a sample that arrives after it.
+- Only a string under `join` is the setting: a class that keeps a number or a
+  function under that name joins on `"exact"`.
 - **Returns M numbers** (M strings for a text class) as a Luau multi-return: `return out0, out1, …, outM-1`. They
   map **positionally** to the M output topics declared at install time. Returning
   `nil` (or nothing) as the first result **suppresses** the row (nothing emitted).
@@ -309,11 +324,12 @@ class T:
   input time, a two-element `(out_time, value)` at an explicit time, `None` suppresses, a
   runtime error fails the node (sticky).
 - **MIMO.** The secondary inputs arrive in `*args`, and `calculate` returns a tuple or list
-  of M numbers (a bare number is one output; `None` suppresses).
+  of M numbers (a bare number is one output; `None` suppresses). The join policy is the class
+  attribute `join = "hold"`.
 - **Text.** A text input arrives as a `str`. With `output = "string"`, every returned value is a `str` instead
   ("Text outputs").
-- **No parameter schema.** The engine reads only `id`, `name`, `description`, `version` and
-  `output` from the class, so a Python filter gets no generated `ParameterForm`; `create`
+- **No parameter schema.** The engine reads only `id`, `name`, `description`, `version`,
+  `output` and `join` from the class, so a Python filter gets no generated `ParameterForm`; `create`
   receives the params JSON as a dict.
 - **Imports.** Only `math`, `cmath` and `statistics`; any other import is refused with an
   error naming the allowed set.

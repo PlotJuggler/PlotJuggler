@@ -572,6 +572,9 @@ The optional settings store (SDK `SettingsStoreService` / `SettingsView`; host s
   `pj_app`'s marker-generator series resolver); the barrier does nothing on another thread,
   where a toolbox worker gets the current, possibly partial, rows. Only a new single-input
   node's first replay is sliced ([Known gaps](#known-gaps)).
+- **Live datasets.** `setDatasetLive` passes a stream's state to `IncrementalEngine::setDatasetLive`: the shell
+  marks the dataset live on each ingest tick and `SessionManager::notifyStreamEnded` clears it, which writes the rows
+  a `join = "hold"` transform held back for the stream's other inputs.
 - **Failures.** After every scheduling pass, a transform whose node newly failed
   (`IncrementalEngine::nodeError`) is reported once through `setDiagnosticSink` (source
   "Data Processors", id = transform key) and again only after it recovered; `AppSession`

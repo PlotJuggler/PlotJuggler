@@ -18,8 +18,9 @@ namespace PJ::scripting {
 /// M values. Time contract, sticky failure and output-kind coercion are those of `LuaSisoTransform`.
 /// A one-input, one-output filter takes the dedicated SISO node (`LuaSisoTransform`) instead.
 ///
-/// The join (exact-timestamp or nearest-sample-to-primary) is decided by the engine node that installs it; `inputs`
-/// arrive already aligned to one timestamp.
+/// The engine node joins the inputs by the class's `join` field (`joinPolicy()`): on equal timestamps, or, for
+/// "hold", each further input at its newest sample at or before the first input's. Either way `inputs` arrive
+/// already matched to one timestamp of the first input.
 class LuaMimoTransform : public PJ::IMIMOTransform {
  public:
   /// Builds a live instance from `klass` + `params_json`. `calculate` must return exactly `num_outputs` values (the
@@ -28,6 +29,9 @@ class LuaMimoTransform : public PJ::IMIMOTransform {
       std::shared_ptr<ScriptEngine> engine, FilterClass klass, std::string params_json, std::size_t num_outputs);
 
   void reset() override;
+  [[nodiscard]] PJ::JoinPolicy joinPolicy() const override {
+    return klass_.join == "hold" ? PJ::JoinPolicy::kHold : PJ::JoinPolicy::kExact;
+  }
   [[nodiscard]] std::vector<PJ::StorageKind> outputKinds(PJ::Span<const PJ::StorageKind> input_kinds) const override;
   [[nodiscard]] bool calculate(
       PJ::Timestamp time, PJ::Span<const PJ::VarValue> inputs, PJ::Timestamp& out_time,

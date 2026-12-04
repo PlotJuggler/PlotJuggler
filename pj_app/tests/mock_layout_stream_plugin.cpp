@@ -11,6 +11,7 @@
 //   "end_file":"<path>"   end the stream, as its source closing would, once that file exists
 //   "late_file":"<path>"  once that file exists, one poll also writes a sample stamped
 //                         kStampBase, before every other sample (a late arrival)
+//   "quiet_topic":"<name>"  the first poll also writes one sample to that topic, which then stays quiet
 //   "reject":true     loadConfig() refuses the configuration
 //   "fail_start":true start() fails
 //   "probe_services":true  start() and the destructor append "services <where>:ok|missing" (a services() lookup);
@@ -169,6 +170,7 @@ class MockLayoutStream : public PJ::StreamSourceBase {
     gate_file_ = stringValue(config_, "gate_file", "");
     end_file_ = stringValue(config_, "end_file", "");
     late_file_ = stringValue(config_, "late_file", "");
+    quiet_topic_name_ = stringValue(config_, "quiet_topic", "");
     remember_on_poll_ = stringValue(config_, "remember_on_poll", "");
     return PJ::okStatus();
   }
@@ -201,6 +203,13 @@ class MockLayoutStream : public PJ::StreamSourceBase {
     }
     const PJ::Timestamp stamp{kStampBase + static_cast<int64_t>(polls_) * 1'000'000LL};
     auto status = writeHost().appendRecord(*topic_, stamp, {{.name = "value", .value = value_}});
+    if (status && polls_ == 1 && !quiet_topic_name_.empty()) {
+      auto quiet = writeHost().ensureTopic(quiet_topic_name_);
+      if (!quiet) {
+        return PJ::unexpected(quiet.error());
+      }
+      status = writeHost().appendRecord(*quiet, stamp, {{.name = "value", .value = value_}});
+    }
     if (status && !late_sent_ && !late_file_.empty() && std::ifstream(late_file_).good()) {
       late_sent_ = true;
       status = writeHost().appendRecord(*topic_, PJ::Timestamp{kStampBase}, {{.name = "value", .value = value_}});
@@ -249,6 +258,7 @@ class MockLayoutStream : public PJ::StreamSourceBase {
   std::string remember_on_poll_;
   bool late_sent_ = false;
   int polls_ = 0;
+  std::string quiet_topic_name_;
   std::optional<PJ::sdk::TopicHandle> topic_;
 };
 

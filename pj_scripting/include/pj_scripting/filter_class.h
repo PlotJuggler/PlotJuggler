@@ -53,6 +53,10 @@ struct FilterClass {
   std::string description;
   std::string version;
   std::string output_kind = "double";  ///< "double" | "int64" | "same" | "string"
+  /// The class's `join` field when it is a string, else "exact". Only a multi-input node reads it (`LuaMimoTransform`):
+  /// "exact" joins on equal timestamps, "hold" reads each further input at its newest sample at or before the first
+  /// input's, and any other text fails that node. A one-input class may keep the name for its own use.
+  std::string join = "exact";
   std::vector<ParamSpec> parameters;
   std::string source;  ///< full module text the class was parsed from
   std::string origin;  ///< provenance label (e.g. "bundled")

@@ -15,6 +15,7 @@
 #include <optional>
 #include <pj_base/builtin/plot_markers.hpp>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "pj_runtime/agent_tools/series_stats.hpp"
@@ -568,6 +569,34 @@ ToolResult createMarkersFromRule(const json& args, ToolContext& ctx) {
   return ToolResult::success(result.dump());
 }
 
+// The `join` argument of the tools that generate a transform class: true for "hold".
+PJ::Expected<bool> parseJoinArg(const json& args) {
+  const std::string join = args.value("join", std::string("exact"));
+  if (join != "exact" && join != "hold") {
+    return PJ::unexpected("'join' must be \"exact\" (default) or \"hold\", got '" + join + "'");
+  }
+  return join == "hold";
+}
+
+// Why a join that yields no row is refused. `what` names the series ("joined", "computed"), `who` the caller's join.
+std::string emptyJoinError(const JoinForecast& forecast, bool hold, std::string_view what, std::string_view who) {
+  std::string why =
+      hold ? "the first input ends before another input has a sample" : "these inputs share no timestamps";
+  why += ", so the " + std::string(what) + " series would have 0 points: ";
+  for (std::size_t i = 0; i < forecast.rates.size(); ++i) {
+    why += (i == 0 ? "" : ", ") + forecast.rates[i];
+  }
+  if (hold) {
+    return why + ". join \"hold\" reads every other input at its newest sample at or before the first input's time.";
+  }
+  why += ". " + std::string(who) +
+         " on exact timestamp equality by default. For series of one recording at different rates, pass join "
+         "\"hold\": every other input is then read at its newest sample at or before the first input's time. To "
+         "relate series that are not on the same clock (two runs, two devices), read_series each one and compare the "
+         "statistics, or tell the user to plot them together.";
+  return why;
+}
+
 }  // namespace
 
 ToolResult createDerivedSeries(const json& args, ToolContext& ctx) {
@@ -592,6 +621,10 @@ ToolResult createDerivedSeries(const json& args, ToolContext& ctx) {
     return ToolResult::failure("'output_type' must be \"number\" (default) or \"string\", got '" + output_type + "'");
   }
   const bool text_output = output_type == "string";
+  const auto hold_join = parseJoinArg(args);
+  if (!hold_join) {
+    return ToolResult::failure(hold_join.error());
+  }
   const std::string name = args["name"].get<std::string>();
   // One node can produce SEVERAL series: the host accepts a span of outputs and our wrapper forwards every value the
   // body returns (MULTRET), so roll/pitch/yaw out of one quaternion is one node rather than three recomputing the same
@@ -654,17 +687,9 @@ ToolResult createDerivedSeries(const json& args, ToolContext& ctx) {
     // but share no timestamps. Refuse, and point at what does work: relating two recordings is legitimate even when a
     // joined series cannot express it.
     if (inputs.size() > 1) {
-      forecast = forecastJoin(ctx, *catalog, inputs);
+      forecast = forecastJoin(ctx, *catalog, inputs, *hold_join);
       if (forecast.checked && forecast.shared == 0) {
-        std::string why = "these inputs share no timestamps, so the joined series would have 0 points: ";
-        for (std::size_t i = 0; i < forecast.rates.size(); ++i) {
-          why += (i == 0 ? "" : ", ") + forecast.rates[i];
-        }
-        why +=
-            ". Multi-input transforms join on exact timestamp equality, so they only work on series recorded on the "
-            "same clock. To relate series that are not (two runs, two devices), read_series each one and compare the "
-            "statistics, or tell the user to plot them together.";
-        return ToolResult::failure(why);
+        return ToolResult::failure(emptyJoinError(forecast, *hold_join, "joined", "Multi-input transforms join"));
       }
     }
   }
@@ -680,11 +705,11 @@ ToolResult createDerivedSeries(const json& args, ToolContext& ctx) {
   // "__validate__" (DataProcessorService::validateScript), so the validation
   // script MUST use that id — while the install script keeps the real name.
   const std::string validate_script =
-      buildTransformScript("__validate__", "__validate__", global, body, num_extra, text_output);
+      buildTransformScript("__validate__", "__validate__", global, body, num_extra, text_output, *hold_join);
   if (auto v = ctx.dp.validateScript("transform", kScriptLanguage, validate_script); !v) {
     return ToolResult::failure("invalid expression: " + v.error());
   }
-  const std::string script = buildTransformScript(name, name, global, body, num_extra, text_output);
+  const std::string script = buildTransformScript(name, name, global, body, num_extra, text_output, *hold_join);
 
   std::vector<std::string_view> in_views(inputs.begin(), inputs.end());
   std::vector<std::string_view> out_views(outputs.begin(), outputs.end());
@@ -726,7 +751,8 @@ ToolResult createDerivedSeries(const json& args, ToolContext& ctx) {
     // a usable series and a handful of stray points.
     result["points"] = forecast.shared;
     if (forecast.shared < forecast.smallest) {
-      result["shortest_input_points"] = forecast.smallest;
+      // Under hold the first input sets the length, whatever the others hold.
+      result[*hold_join ? "first_input_points" : "shortest_input_points"] = forecast.smallest;
     }
   } else if (single_input_points) {
     // Single input: nothing joins, so the output is as long as the input.
@@ -763,6 +789,10 @@ ToolResult evaluateSeries(const json& args, ToolContext& ctx) {
   if (inputs.empty()) {
     return ToolResult::failure("'inputs' contained no string paths");
   }
+  const auto hold_join = parseJoinArg(args);
+  if (!hold_join) {
+    return ToolResult::failure(hold_join.error());
+  }
 
   // The OBJECT path: selected when any input is an object topic (per the v2 catalog) or the model asked to evaluate at
   // a specific time ('at_s'/'window') rather than over the whole series. A different host surface (kind="on_demand" via
@@ -781,6 +811,11 @@ ToolResult evaluateSeries(const json& args, ToolContext& ctx) {
     const bool has_time_selector =
         (args.contains("at_s") && !args["at_s"].is_null()) || (args.contains("window") && !args["window"].is_null());
     if (any_object_input || has_time_selector) {
+      if (*hold_join) {
+        return ToolResult::failure(
+            "'join' applies to an evaluate over whole number series; with an object input, 'at_s' or 'window' the "
+            "result is computed at one time and nothing is joined. Drop 'join', or drop the time selector.");
+      }
       return evaluateObjectPath(args, ctx, inputs);
     }
   }
@@ -802,17 +837,9 @@ ToolResult evaluateSeries(const json& args, ToolContext& ctx) {
     in = transformInputPath(*catalog, *lookup.resolved);
   }
   if (inputs.size() > 1) {
-    forecast = forecastJoin(ctx, *catalog, inputs);
+    forecast = forecastJoin(ctx, *catalog, inputs, *hold_join);
     if (forecast.checked && forecast.shared == 0) {
-      std::string why = "these inputs share no timestamps, so the computed series would have 0 points: ";
-      for (std::size_t i = 0; i < forecast.rates.size(); ++i) {
-        why += (i == 0 ? "" : ", ") + forecast.rates[i];
-      }
-      why +=
-          ". evaluate joins multiple inputs on exact timestamp equality, so it only works on series recorded on "
-          "the same clock. To relate series that are not (two runs, two devices), read_series each one and "
-          "compare the statistics.";
-      return ToolResult::failure(why);
+      return ToolResult::failure(emptyJoinError(forecast, *hold_join, "computed", "evaluate joins multiple inputs"));
     }
   }
 
@@ -825,11 +852,12 @@ ToolResult evaluateSeries(const json& args, ToolContext& ctx) {
   const std::string id = "__evaluate_" + std::to_string(call_id);
   // Same "__validate__" id trick create_derived_series uses: the host's
   // validator instantiates the class under that fixed name.
-  const std::string validate_script = buildTransformScript("__validate__", "__validate__", global, body, num_extra);
+  const std::string validate_script =
+      buildTransformScript("__validate__", "__validate__", global, body, num_extra, /*text_output=*/false, *hold_join);
   if (auto v = ctx.dp.validateScript("transform", kScriptLanguage, validate_script); !v) {
     return ToolResult::failure("invalid expression: " + v.error());
   }
-  const std::string script = buildTransformScript(id, id, global, body, num_extra);
+  const std::string script = buildTransformScript(id, id, global, body, num_extra, /*text_output=*/false, *hold_join);
 
   const std::string output_name = id + "/value";
   std::vector<std::string_view> in_views(inputs.begin(), inputs.end());

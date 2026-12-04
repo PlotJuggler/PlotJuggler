@@ -1176,6 +1176,94 @@ TEST_F(McpServerTest, InputsThatShareNoTimestampsAreRefused) {
   })) << text;
 }
 
+// A class declaring join = "hold" needs no shared timestamp: it is refused only when its first input ends before
+// another begins, and a class that does not load is reported as that, not as a join problem.
+TEST_F(McpServerTest, AHoldJoinClassTakesInputsThatShareNoTimestamps) {
+  ASSERT_NE(loadMock(), 0);  // samples at 100..300 ns; the stream's start at 1 s
+  const auto [started, start_error] =
+      result(call("start_stream", {{"source", "Mock Layout Stream"}, {"config", {{"topic", "live"}}}}));
+  ASSERT_FALSE(start_error) << started;
+  const auto add = [&](const char* name, const std::vector<std::string>& inputs, const std::string& join) {
+    return result(call(
+        "add_script_series", {{"name", name},
+                              {"inputs", inputs},
+                              {"script", "return { join = \"" + join +
+                                             "\", create = function() return { calculate = function(t, a, b) "
+                                             "return a + b end } end }"}}));
+  };
+  // Until the stream's first samples land the input is unknown; then the file, which ends before them, has no row.
+  std::string text;
+  EXPECT_TRUE(pumpUntil([&] {
+    const auto [answer, error] = add("early", {"mock/file_data/value", "live/value"}, "hold");
+    EXPECT_TRUE(error) << answer;
+    text = answer;
+    return answer.find("ends before another input has a sample") != std::string::npos;
+  })) << text;
+
+  // A second series of the file's own dataset, 50 ns behind it: no timestamp in common with the file's.
+  const auto [shifted, shifted_error] = result(call(
+      "add_script_series", {{"name", "shifted"},
+                            {"inputs", {"mock/file_data/value"}},
+                            {"script",
+                             "return { create = function() return { calculate = function(t, v) return t + 5e-8, v "
+                             "end } end }"}}));
+  ASSERT_FALSE(shifted_error) << shifted;
+  const json topics = json::parse(shifted, nullptr, false).value("topics", json::object());
+  ASSERT_FALSE(topics.empty() || topics.begin()->empty()) << shifted;
+  const std::vector<std::string> inputs{
+      "mock/file_data/value", topics.begin().key() + "/" + topics.begin()->front().get<std::string>()};
+
+  const auto [exact, exact_error] = add("exact", inputs, "exact");
+  EXPECT_TRUE(exact_error);
+  EXPECT_NE(exact.find("share no timestamps"), std::string::npos) << exact;
+
+  const auto [misspelt, misspelt_error] = add("misspelt", inputs, "Hold");
+  EXPECT_TRUE(misspelt_error);
+  EXPECT_NE(misspelt.find("`join` must be"), std::string::npos) << misspelt;
+  EXPECT_EQ(misspelt.find("share no timestamps"), std::string::npos) << misspelt;
+
+  const auto [held, held_error] = add("held", inputs, "hold");
+  EXPECT_FALSE(held_error) << held;
+}
+
+// While a stream runs, a hold join waits for its quiet input, and the end of the stream writes the rows it held back;
+// an evaluate reads its result once, so it never waits.
+TEST_F(McpServerTest, AHoldJoinWaitsForAQuietStreamAndEvaluateDoesNot) {
+  const auto [started, start_error] = result(call(
+      "start_stream", {{"source", "Mock Layout Stream"}, {"config", {{"topic", "fast"}, {"quiet_topic", "quiet"}}}}));
+  ASSERT_FALSE(start_error) << started;
+  const auto count = [&](const std::string& path) {
+    const auto [read, error] = result(call("read_series", {{"paths", {path}}}));
+    return error ? 0 : json::parse(read, nullptr, false).value("stats", json::object()).value("count", 0);
+  };
+  ASSERT_TRUE(pumpUntil([&] { return count("quiet/value") == 1 && count("fast/value") >= 2; }));
+
+  const auto [added, add_error] = result(call(
+      "add_script_series", {{"name", "held"},
+                            {"inputs", {"fast/value", "quiet/value"}},
+                            {"script",
+                             "return { join = \"hold\", create = function() return { calculate = function(t, a, b) "
+                             "return a + b end } end }"}}));
+  ASSERT_FALSE(add_error) << added;
+  const json topics = json::parse(added, nullptr, false).value("topics", json::object());
+  ASSERT_FALSE(topics.empty() || topics.begin()->empty()) << added;
+  const std::string held = topics.begin().key() + "/" + topics.begin()->front().get<std::string>();
+
+  // `quiet` holds one sample, at `fast`'s first timestamp: every later row of `fast` waits for it.
+  ASSERT_TRUE(pumpUntil([&] { return count("fast/value") >= 10; }));
+  EXPECT_EQ(count(held), 1);
+
+  const int fast_rows = count("fast/value");
+  const auto [evaluated, evaluate_error] = result(
+      call("evaluate", {{"inputs", {"fast/value", "quiet/value"}}, {"expression", "value + v1"}, {"join", "hold"}}));
+  ASSERT_FALSE(evaluate_error) << evaluated;
+  EXPECT_GE(json::parse(evaluated, nullptr, false)["stats"].value("count", 0), fast_rows) << evaluated;
+  EXPECT_EQ(count(held), 1) << "the evaluate released rows of the user's series";
+
+  ASSERT_FALSE(result(call("stop_stream", {{"dataset", json::parse(started)["dataset_id"]}})).second);
+  EXPECT_TRUE(pumpUntil([&] { return count(held) >= fast_rows; })) << count(held) << " of " << fast_rows;
+}
+
 // A script declaring output = "string" makes a text series: listed with its field like any series, and refused by
 // the tools that read numbers, with the reason.
 TEST_F(McpServerTest, ATextSeriesIsListedAndRefusedByTheNumberReaders) {

@@ -295,6 +295,7 @@ void StreamingSourceManager::onPauseToggled(bool paused) {
   // interval about to be evicted.
   for (const auto& [streaming_dataset_id, _catchup_sess] : sessions_) {
     const auto filter_inputs = session_manager_.createReader().listTopics(streaming_dataset_id);
+    (void)session_manager_.dataProcessorService().setDatasetLive(streaming_dataset_id, /*live=*/true);
     (void)session_manager_.dataProcessorService().advanceOnCommit(filter_inputs);
     // A marker rule whose inputs changed only during the pause would keep drawing
     // pre-pause data: mark it stale, and the batch engine's brake re-runs it.
@@ -776,7 +777,8 @@ void StreamingSourceManager::onIngestTick(DatasetId dataset_id) {
   const auto window_ns = static_cast<int64_t>(retention_seconds_) * 1'000'000'000LL;
   // Every tick, because the plugin creates object topics mid-stream and a one-time budget would miss them;
   // idempotent and cheap.
-  if (const auto session_it = sessions_.find(dataset_id); session_it != sessions_.end()) {
+  const auto session_it = sessions_.find(dataset_id);
+  if (session_it != sessions_.end()) {
     session_it->second->runtime_host->setObjectRetentionBudget(window_ns, kStreamingObjectMemoryBudget);
   }
   const auto topic_ids = session_manager_.createReader().listTopics(dataset_id);
@@ -786,6 +788,11 @@ void StreamingSourceManager::onIngestTick(DatasetId dataset_id) {
   // last tick, and a node with nothing new is cheap (docs/derived_objects/ARCHITECTURE.md "Streaming"). While
   // paused the writes land in the secondary engine (no IncrementalEngine); the resume catches up.
   if (!paused_) {
+    // Live first: a hold join then waits for its other inputs from this stream's first tick. Not for a tick queued
+    // before the stream stopped: marked live again, its hold joins would wait for samples that never come.
+    if (session_it != sessions_.end()) {
+      (void)session_manager_.dataProcessorService().setDatasetLive(dataset_id, /*live=*/true);
+    }
     (void)session_manager_.dataProcessorService().advanceOnCommit(topic_ids);
   }
 

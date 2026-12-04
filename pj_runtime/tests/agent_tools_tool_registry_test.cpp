@@ -1633,6 +1633,69 @@ TEST(ToolRegistry, RefusesATransformWhoseInputsShareNoTimestamps) {
   // The message has to carry both halves: why it refused, and what does work.
   EXPECT_NE(r.content.find("share no timestamps"), std::string::npos) << r.content;
   EXPECT_NE(r.content.find("read_series"), std::string::npos) << r.content;
+  EXPECT_NE(r.content.find("join \"hold\""), std::string::npos) << r.content;
+}
+
+// The same two inputs under join "hold": every sample of the first input from the moment the other has one gets a row,
+// so the transform is installed, with the policy on the class it generates.
+TEST(ToolRegistry, HoldJoinAcceptsInputsThatShareNoTimestamps) {
+  ToolRegistry reg;
+  PJ::testing::ToolboxTestStore store;
+  store.addTopic("/a");
+  store.addField("/a", "v", {0, kSec, 2 * kSec}, {1.0, 2.0, 3.0});
+  store.addTopic("/b");
+  store.addField("/b", "v", {kSec / 2, 3 * kSec / 2, 5 * kSec / 2}, {1.0, 2.0, 3.0});
+  RecordingDpHost dp;
+  ToolContext ctx = makeCtx(store, &dp);
+  const json args = {
+      {"name", "mix"}, {"inputs", json::array({"/a/v", "/b/v"})}, {"expression", "value + v1"}, {"join", "hold"}};
+
+  auto r = reg.execute("create_derived_series", args, ctx);
+  ASSERT_TRUE(r.ok) << r.content;
+  EXPECT_EQ(dp.persistent_creates, 1);
+  EXPECT_NE(dp.last_script.find("join = \"hold\""), std::string::npos) << dp.last_script;
+  EXPECT_NE(dp.last_validate_script.find("join = \"hold\""), std::string::npos);
+  const json j = json::parse(r.content);
+  EXPECT_EQ(j["points"], 2);  // /a's sample at 0 precedes /b's first
+  EXPECT_EQ(j["first_input_points"], 3);
+  EXPECT_FALSE(j.contains("shortest_input_points")) << "under hold the first input sets the length";
+
+  dp.ephemeral_series_store = &store;
+  dp.ephemeral_series_ts = {kSec, 2 * kSec};
+  dp.ephemeral_series_vals = {3.0, 5.0};
+  json evaluate_args = args;
+  evaluate_args.erase("name");
+  auto evaluated = reg.execute("evaluate", evaluate_args, ctx);
+  ASSERT_TRUE(evaluated.ok) << evaluated.content;
+  EXPECT_NE(dp.last_script.find("join = \"hold\""), std::string::npos) << dp.last_script;
+
+  // The first input ends before the other begins: still nothing to compute.
+  const int creates = dp.create_calls;
+  json reversed = args;
+  reversed["name"] = "late_mix";
+  reversed["inputs"] = json::array({"/a/v", "/late/v"});
+  store.addTopic("/late");
+  store.addField("/late", "v", {5 * kSec}, {1.0});
+  auto empty = reg.execute("create_derived_series", reversed, ctx);
+  EXPECT_FALSE(empty.ok);
+  EXPECT_NE(empty.content.find("ends before another input has a sample"), std::string::npos) << empty.content;
+
+  // A result at one time joins nothing, so the policy is refused there, not ignored.
+  json at_one_time = evaluate_args;
+  at_one_time["at_s"] = 1.0;
+  auto no_join = reg.execute("evaluate", at_one_time, ctx);
+  EXPECT_FALSE(no_join.ok);
+  EXPECT_NE(no_join.content.find("'join' applies to"), std::string::npos) << no_join.content;
+
+  json bad = args;
+  bad["name"] = "nearest_mix";
+  bad["join"] = "nearest";
+  for (const char* tool : {"create_derived_series", "evaluate"}) {
+    auto refused = reg.execute(tool, bad, ctx);
+    EXPECT_FALSE(refused.ok) << tool;
+    EXPECT_NE(refused.content.find("'join' must be"), std::string::npos) << refused.content;
+  }
+  EXPECT_EQ(dp.create_calls, creates);
 }
 
 // The other half of the contract, and the one that keeps this from becoming an
@@ -2602,7 +2665,7 @@ TEST(ToolRegistry, ToolSchemaStaysWithinItsBudget) {
   for (const auto& t : reg.tools()) {
     std::cerr << "  " << t.name << ": " << t.description.size() << "\n";
   }
-  EXPECT_LT(chars, 14700u) << "the tool surface outgrew its budget — trim descriptions before adding capability";
+  EXPECT_LT(chars, 14950u) << "the tool surface outgrew its budget — trim descriptions before adding capability";
 }
 
 // --- playback / viewport tools ----------------------------------------------

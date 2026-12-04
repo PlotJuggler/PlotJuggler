@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,6 +24,8 @@
 #include "event_pump_test_utils.h"
 #include "marker_test_utils.h"
 #include "pj_base/builtin/plot_markers.hpp"
+#include "pj_datastore/query.hpp"
+#include "pj_datastore/topic_storage.hpp"
 #include "pj_datastore/writer.hpp"
 #include "pj_runtime/AppSession.h"
 #include "pj_runtime/CatalogModel.h"
@@ -100,12 +103,39 @@ class Session {
 
   // Adds a one-sample `topic` to the dataset (a new topic, so /imu keeps its rows).
   void addTopic(std::string_view topic) {
+    addTopic(topic, {{6 * kSecond, 1.0}});
+  }
+
+  void addTopic(std::string_view topic, const std::vector<std::pair<Timestamp, double>>& rows) {
     DataWriter writer = session().dataEngine().createWriter();
     auto handle = writer.registerScalarSeries(dataset_, topic, NumericType::kFloat64);
     ASSERT_TRUE(handle.has_value());
-    writer.appendScalar(*handle, 6 * kSecond, 1.0);
+    for (const auto& [timestamp, value] : rows) {
+      writer.appendScalar(*handle, timestamp, value);
+    }
     ASSERT_FALSE(session().commitChunks(writer.flushAll()).empty());
     app_.catalogModel().rebuildFromDatastore();
+  }
+
+  // The values of the session's one transform output, in time order.
+  [[nodiscard]] std::vector<double> transformValues() {
+    std::vector<double> out;
+    const std::vector<DataProcessorService::TransformRecipe> recipes =
+        session().dataProcessorService().transformRecipes();
+    if (recipes.size() != 1 || recipes.front().output_topic_ids.size() != 1) {
+      ADD_FAILURE() << "expected the one transform with one output";
+      return out;
+    }
+    DataEngine& engine = session().dataEngine();
+    const auto lock = engine.lockEngine();
+    const TopicStorage* storage = engine.getTopicStorage(recipes.front().output_topic_ids.front());
+    if (storage == nullptr) {
+      ADD_FAILURE() << "the transform output has no storage";
+      return out;
+    }
+    auto cursor = rangeQuery(storage->sealedChunks(), 0, std::numeric_limits<Timestamp>::max());
+    cursor.forEach([&](const SampleRow& row) { out.push_back(row.chunk->readNumericAsDouble(0, row.row_index)); });
+    return out;
   }
 
   // The values of the markers published under `output` on this dataset.
@@ -262,6 +292,36 @@ TEST(DerivedObjectsTest, RoundTripKeepsTheLayoutFormat) {
   EXPECT_TRUE(report.diagnostics.empty());
 
   EXPECT_EQ(savedBlock(target.derived()), first_save);
+}
+
+// The join policy travels in the class source: a transform that declares join = "hold" joins that way again after a
+// layout, and one without the field (every layout written before the field existed) still joins on equal timestamps.
+TEST(DerivedObjectsTest, JoinPolicySurvivesTheLayout) {
+  const auto sum = [](const std::string& join_field) {
+    return "-- pj-script: luau\nreturn { id=\"sum\", name=\"sum\", " + join_field +
+           "\n  create = function(p) return { calculate = function(t, a, b) return a + b end } end }\n";
+  };
+  // /imu holds -2..2 at 1..5 s; /slow has no timestamp in common with it.
+  const std::vector<std::pair<Timestamp, double>> slow{{3 * kSecond / 2, 10.0}, {7 * kSecond / 2, 20.0}};
+  const auto round_trip = [&](const std::string& join_field, const std::vector<double>& expected) {
+    QByteArray saved;
+    {
+      Session source;
+      source.addTopic("/slow", slow);
+      ASSERT_TRUE(source.session()
+                      .dataProcessorService()
+                      .upsertTransform("tool", "sum", {"/imu", "/slow"}, {"sum"}, sum(join_field), "{}")
+                      .has_value());
+      EXPECT_EQ(source.transformValues(), expected) << join_field;
+      saved = savedBlock(source.derived());
+    }
+    Session target;
+    target.addTopic("/slow", slow);
+    restoreCleanly(target.derived(), parseXml(QString::fromUtf8(saved)), RestoreIntent::kReplace);
+    EXPECT_EQ(target.transformValues(), expected) << join_field;
+  };
+  round_trip("join = \"hold\",", {9.0, 10.0, 21.0, 22.0});  // nothing at 1 s: /slow has no sample yet
+  round_trip("", {});
 }
 
 // One marker per /imu sample, from the rule `tool/rule` on the fixture's dataset.
