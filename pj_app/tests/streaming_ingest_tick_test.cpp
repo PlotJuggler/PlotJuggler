@@ -233,5 +233,24 @@ TEST_F(StreamingIngestTickTest, AResumeCatchesUpADatasetWhoseStreamHasNoSession)
   EXPECT_EQ(announced_live, std::optional<bool>{false});
 }
 
+// The merged rows are trimmed to the retention window too, as the stream's ticks would have trimmed them had it never
+// paused. The fixture's first row is at 1 ns, so a paused row 2 s later leaves it outside a 1 s window.
+TEST_F(StreamingIngestTickTest, AResumeTrimsTheMergedRowsOfADatasetWhoseStreamHasNoSession) {
+  manager_.onBufferChanged(1);
+  manager_.onPauseToggled(true);
+  manager_.applyWriteTargetsForCurrentPauseState(*host_);
+  constexpr int64_t kTwoSecondsNs = 2'000'000'000;
+  writeA(kTwoSecondsNs, 2.0);
+  manager_.ingestTickForTests(dataset_id_);
+  ASSERT_EQ(primaryRows(topic_a_.id), 1U);
+
+  manager_.onPauseToggled(false);
+
+  const auto merged = DataReader(session_.sessionManager().dataEngine()).getMetadata(topic_a_.id);
+  ASSERT_TRUE(merged.has_value());
+  EXPECT_EQ(merged->time_range_max, kTwoSecondsNs) << "the paused row did not merge";
+  EXPECT_EQ(merged->total_row_count, 1U) << "the row older than the window outlived the resume";
+}
+
 }  // namespace
 }  // namespace PJ
