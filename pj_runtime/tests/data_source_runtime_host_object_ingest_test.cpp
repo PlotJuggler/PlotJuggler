@@ -13,6 +13,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "hermetic_catalog.h"
@@ -485,6 +486,45 @@ TEST_F(DataSourceRuntimeHostObjectIngestTest, SetObjectRetentionBudgetAppliesToE
     const auto budget = object_store_.retentionBudget(*topic_id);
     EXPECT_EQ(budget.time_window_ns, kWindowNs);
     EXPECT_EQ(budget.max_memory_bytes, kMemCap);
+  }
+}
+
+// A plugin binds parsers on the stream thread, inside poll(), while the GUI thread applies the retention budget on
+// every ingest tick and retargets the stores on every pause toggle; all three walk the bindings. ThreadSanitizer
+// reports a walk that is not ordered against the insert. Scalar bindings take no store lock in the budget walk, so no
+// incidental lock orders the two threads and hides the race.
+TEST_F(DataSourceRuntimeHostObjectIngestTest, BindingOnTheStreamThreadWhileTheGuiThreadBudgetsAndRetargets) {
+  constexpr int kTopics = 96;
+  constexpr int64_t kWindowNs = 5'000'000'000LL;
+  constexpr size_t kMemCap = 16U * 1024U * 1024U;
+  const auto topic_name = [](int i) { return "/stream/topic_" + std::to_string(i); };
+
+  std::atomic<bool> binding_done{false};
+  std::vector<std::string> bind_errors;
+  std::thread stream_thread([&] {
+    for (int i = 0; i < kTopics; ++i) {
+      auto binding = bindTopic(topic_name(i), i % 2 == 0 ? "mock/scalar" : "mock/image");
+      if (!binding.has_value()) {
+        bind_errors.push_back(binding.error());
+      }
+    }
+    binding_done.store(true);
+  });
+  while (!binding_done.load()) {
+    host_->setObjectRetentionBudget(kWindowNs, kMemCap);
+    host_->setObjectStoreTarget(&object_store_);
+    host_->setDataEngineTarget(&engine_);
+  }
+  stream_thread.join();
+  for (const auto& error : bind_errors) {
+    ADD_FAILURE() << error;
+  }
+
+  host_->setObjectRetentionBudget(kWindowNs, kMemCap);
+  for (int i = 1; i < kTopics; i += 2) {
+    auto topic_id = object_store_.findTopic(dataset_id_, topic_name(i));
+    ASSERT_TRUE(topic_id.has_value()) << topic_name(i);
+    EXPECT_EQ(object_store_.retentionBudget(*topic_id).time_window_ns, kWindowNs) << topic_name(i);
   }
 }
 
