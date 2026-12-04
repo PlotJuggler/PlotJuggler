@@ -553,6 +553,49 @@ TEST_F(StreamingPresetTest, RemovingADatasetDropsThePausedRowsOfItsEndedStream) 
   EXPECT_TRUE(merged.has_value()) << merged.error();
 }
 
+// A stream that ends while streaming is paused leaves its paused rows and no session. The resume merges them with the
+// catch-up a running stream's rows get: the announcement names the stream's topics, so its plots redraw, and calls
+// them not live, since that stream's live edge will not move again.
+TEST_F(StreamingPresetTest, ResumeAnnouncesTheRowsOfAStreamThatEndedWhilePaused) {
+  const QString end_file = probe_dir_.filePath(u"end"_s);
+  ASSERT_EQ(
+      loadPreset(
+          u"live"_s, streamLayout(
+                         {{u"plot1"_s, streamCurve(u"robot/data"_s, u"robot"_s)}},
+                         {{u"robot"_s, uR"({"topic":"robot/data","end_file":"%1"})"_s.arg(end_file)}})),
+      u"ok"_s);
+  PJ::StreamingSourceManager& streams = PresetTestPeer::streams(*window_);
+  const PJ::DatasetId dataset = streamSessions().value(u"robot"_s);
+  ASSERT_NE(dataset, 0U);
+
+  streams.onPauseToggled(true);
+  PJ::DataEngine& paused = streams.secondaryEngineForTests();
+  ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(paused, dataset) > 0; }));
+  QSignalSpy stopped(&streams, &PJ::StreamingSourceManager::streamStopped);
+  {
+    QFile end(end_file);
+    ASSERT_TRUE(end.open(QIODevice::WriteOnly));
+  }
+  ASSERT_TRUE(pumpUntil([&] { return !stopped.isEmpty(); }));
+  QApplication::processEvents();  // an ingest tick queued before the end runs while still paused
+  const std::vector<PJ::TopicId> topics = sessionManager().dataEngine().listTopics(dataset);
+  ASSERT_FALSE(topics.empty());
+  std::vector<std::pair<QVector<PJ::TopicId>, bool>> announcements;
+  QObject receiver;  // after `announcements`: destroyed first, so no emission reaches a dead vector
+  QObject::connect(
+      &sessionManager(), &PJ::SessionManager::samplesIngested, &receiver,
+      [&announcements](const QVector<PJ::TopicId>& ids, bool live) { announcements.emplace_back(ids, live); });
+
+  streams.onPauseToggled(false);
+  EXPECT_EQ(datasetRowCount(paused, dataset), 0U) << "the paused rows did not merge";
+  const auto names_every_topic = [&topics](const auto& announcement) {
+    return std::ranges::all_of(topics, [&](PJ::TopicId id) { return announcement.first.contains(id); });
+  };
+  const auto announced = std::ranges::find_if(announcements, names_every_topic);
+  ASSERT_NE(announced, announcements.end()) << "the resume did not announce the ended stream's merged rows";
+  EXPECT_FALSE(announced->second) << "the ended stream was announced as live";
+}
+
 namespace {
 
 // Starts the test stream `id` from a layout record, on `topic` and with `extra` added to its configuration.

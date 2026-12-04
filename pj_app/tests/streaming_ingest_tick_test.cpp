@@ -4,6 +4,7 @@
 // One streaming poll tick (StreamingSourceManager::onIngestTick), driven through ingestTickForTests over a bare
 // DataSourceRuntimeHost: no plugin, no worker thread. Eager processors advance over every topic of the dataset,
 // including one committed straight into the engine as a toolbox does, and the ingest announcement names every topic.
+// The host has no session, as a stream that ended does: a resume catches its paused rows up the same way.
 
 #include <gtest/gtest.h>
 
@@ -201,6 +202,34 @@ TEST_F(StreamingIngestTickTest, APausedTickAdvancesNoProcessor) {
 
   EXPECT_EQ(primaryRows(a_neg_), 1U);
   EXPECT_EQ(primaryRows(b_neg_), 1U);
+  EXPECT_EQ(announced_live, std::optional<bool>{false});
+}
+
+// A stream that ended during the pause has no session at the resume. Its paused rows merge with the same catch-up:
+// its processors see them and the announcement names its topics, as not live.
+TEST_F(StreamingIngestTickTest, AResumeCatchesUpADatasetWhoseStreamHasNoSession) {
+  manager_.onPauseToggled(true);
+  manager_.applyWriteTargetsForCurrentPauseState(*host_);
+  writeA(2, 2.0);
+  manager_.ingestTickForTests(dataset_id_);
+  ASSERT_EQ(primaryRows(a_neg_), 1U);
+  std::optional<QVector<TopicId>> announced;
+  std::optional<bool> announced_live;
+  QObject::connect(
+      &session_.sessionManager(), &SessionManager::samplesIngested, &manager_,
+      [&](const QVector<TopicId>& ids, bool live) {
+        announced = ids;
+        announced_live = live;
+      });
+
+  manager_.onPauseToggled(false);
+
+  EXPECT_EQ(primaryRows(topic_a_.id), 2U) << "the paused row did not merge";
+  EXPECT_EQ(primaryRows(a_neg_), 2U) << "the paused row never reached its processor";
+  ASSERT_TRUE(announced.has_value()) << "the merged rows were not announced";
+  for (const TopicId topic_id : {topic_a_.id, a_neg_}) {
+    EXPECT_TRUE(announced->contains(topic_id)) << "topic " << topic_id << " missing from the announcement";
+  }
   EXPECT_EQ(announced_live, std::optional<bool>{false});
 }
 
