@@ -160,6 +160,9 @@ class PlotWidget : public PlotWidgetBase {
   void forgetPendingCurveIntent(const QDomElement& curve_element, bool notify = false);
   /// Drops every retained intent, when the data they wait for is gone for good ("Remove all").
   void forgetAllPendingCurveIntents();
+  /// Drops the hidden <marker_scope> entries kept for datasets that are not loaded, when the data they wait for is gone
+  /// for good ("Remove all"): kept, they hide a file's markers when it loads again.
+  void forgetPendingMarkerScopes();
   [[nodiscard]] std::size_t pendingCurveIntentCount() const noexcept {
     return pending_curve_intents_.size();
   }

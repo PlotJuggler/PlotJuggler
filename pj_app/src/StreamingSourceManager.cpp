@@ -488,6 +488,15 @@ void StreamingSourceManager::removeSecondaryDataset(DatasetId dataset_id) {
   secondary_data_engine_->removeDataset(dataset_id);
 }
 
+void StreamingSourceManager::clearPauseBuffer() {
+  for (const ObjectTopicId topic_id : secondary_object_store_->listTopics()) {
+    secondary_object_store_->removeTopic(topic_id);
+  }
+  for (const DatasetId dataset_id : secondary_data_engine_->listDatasets()) {
+    secondary_data_engine_->removeDataset(dataset_id);
+  }
+}
+
 void StreamingSourceManager::discardDataset(DatasetId dataset_id) {
   removeSecondaryDataset(dataset_id);
   session_manager_.evictDatasetObjects(dataset_id);

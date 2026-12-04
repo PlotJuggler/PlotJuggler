@@ -30,13 +30,13 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   the plugin reaches the host's registry and services, its settings store included, up to its destructor, so a host
   destroyed first is a use-after-free. Both toolbox owners take their store from `makeToolboxSettings`
   (`ToolboxHostWiring.h`). Who gets which store: `pj_runtime` ARCHITECTURE "Plugin settings".
-- `MainWindow::removeAllDatasets` is the one wipe of every dataset and a restart. "Remove all Datasets" and trash with
-  every dataset selected run it once the user confirms `onRemoveAllDatasetsRequested`'s question. A waiting intent it
-  leaves behind (a curve drop, a scene restore, a Log panel topic, a Custom Widget wire, a State Transitions series,
-  paused rows) binds or merges when the same file or stream returns. A new kind of waiting intent is cleared there
-  too, and checked in `tests/support/restart_check.h`. Removing datasets one at a time stays `removeDatasets`, the
-  last one included ("Remove" on rows, `unload_file`): sent to the wipe, it would drop a layout's references to
-  sources that are not loaded, such as curves waiting for a stream that has not started.
+- `MainWindow::removeAllDatasets` is the one wipe of every dataset and a restart. "Remove all Datasets" and trash
+  covering every curve run it once the user confirms `onRemoveAllDatasetsRequested`'s question. A waiting intent it
+  leaves behind (a curve drop, a plot's hidden marker scope, a scene restore, a Log panel topic, a Custom Widget wire, a
+  State Transitions series, paused rows) binds or merges when the same file or stream returns. A new kind of waiting
+  intent is cleared there too, and checked in `tests/support/restart_check.h`. Removing datasets one at a time stays
+  `removeDatasets`, the last one included ("Remove" on rows, `unload_file`): sent to the wipe, it would drop a layout's
+  references to sources that are not loaded, such as curves waiting for a stream that has not started.
 - Recording is a runtime capability: Record affordances follow `RecordingService::isSupported()`, never a build flag.
   A stream ending mid-capture finalizes only its own file (`RecordingService::onSourceEnded`); stopping the capture
   there would cut every other source's file short.

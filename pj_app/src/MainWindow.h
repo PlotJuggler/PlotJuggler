@@ -542,7 +542,7 @@ class MainWindow : public QMainWindow {
   void onCatalogTrashRequested(QStringList keys, bool covers_all);
   // One combined confirmation, then removeDatasets().
   void onRemoveDatasetsRequested(const QList<DatasetId>& dataset_ids);
-  // "Remove all Datasets", and trash with every dataset selected: asks first, then removeAllDatasets().
+  // "Remove all Datasets", and trash covering every curve: asks first, then removeAllDatasets().
   void onRemoveAllDatasetsRequested();
   // Confirms, merges, and marks the result on the Source Timeline.
   void onMergeDatasetsRequested(const QList<DatasetId>& dataset_ids);

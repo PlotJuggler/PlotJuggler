@@ -217,13 +217,15 @@ restores before the data goes, and drops its paused rows (`StreamingSourceManage
 keeps each plot's curve drops and the derived entries a layout kept, even when it removes the last dataset: they wait
 for a later file or stream.
 
-`MainWindow::removeAllDatasets` erases every dataset, for "Remove all Datasets" and for trash with every row selected,
-once the user confirms the question `onRemoveAllDatasetsRequested` asks. It is a restart: nothing that waited for the
-removed data survives it, because it would bind when the same file is loaded or the same stream starts again, where a
-fresh start binds nothing. It stops every stream and clears what waits for data: the binder's curve drops and each
-plot's retained ones (`PlotWidget::forgetAllPendingCurveIntents`), the scene restores, and through each family's
+`MainWindow::removeAllDatasets` erases every dataset, for "Remove all Datasets" and for trash covering every curve
+(every curve selected, or none), once the user confirms the question `onRemoveAllDatasetsRequested` asks. It is a
+restart: nothing that waited for the removed data survives it, because it would bind when the same file is loaded or the
+same stream starts again, where a fresh start binds nothing. It stops every stream and clears what waits for data: the
+binder's curve drops, each plot's retained ones and its hidden marker scopes for files not loaded
+(`PlotWidget::forgetAllPendingCurveIntents`, `forgetPendingMarkerScopes`), the scene restores, and through each family's
 `discardAll` every Log panel topic, every Custom Widget wire (a resolved one too, since a wire whose data goes turns
-pending) and the series a State Transitions strip waits for. The derived entries a layout kept, the paused rows and the
+pending) and the series a State Transitions strip waits for. The derived entries a layout kept, the whole pause buffer
+(`StreamingSourceManager::clearPauseBuffer`, which also holds rows of an ended stream whose id a merge consumed) and the
 undo history go too; the layout stays.
 
 ## Streaming sources

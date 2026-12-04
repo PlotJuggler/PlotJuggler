@@ -114,6 +114,10 @@ class StreamingSourceManager : public QObject {
   // rows of a dataset the primary no longer has make every later resume (DataEngine::flushTo) merge nothing, for
   // every stream.
   void removeSecondaryDataset(DatasetId dataset_id);
+  // Drops everything the secondary (paused) buffers hold, a dataset the primary no longer lists included (a merge
+  // consumes an ended stream's id in the primary and leaves its paused rows). With no stream running only: a running
+  // stream's paused rows would be lost.
+  void clearPauseBuffer();
 
   // Asks the session streaming into `dataset_id` to stop, without waiting: streamStopped follows from the event loop
   // once its worker has wound down. For a caller that must not block (nor erase the dataset next). Returns false

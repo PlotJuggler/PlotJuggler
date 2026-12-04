@@ -1580,6 +1580,10 @@ void PlotWidget::loadHiddenMarkerScopes(const QDomElement& plot_element) {
   }
 }
 
+void PlotWidget::forgetPendingMarkerScopes() {
+  pending_marker_scopes_.clear();
+}
+
 void PlotWidget::resolvePendingMarkerScopes() {
   if (catalog_ == nullptr || pending_marker_scopes_.empty()) {
     return;

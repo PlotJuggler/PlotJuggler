@@ -3484,7 +3484,10 @@ void MainWindow::removeAllDatasets() {
   if (pending_binder_ != nullptr) {
     pending_binder_->clear();
   }
-  forEachPlot([](PlotWidget* plot) { plot->forgetAllPendingCurveIntents(); });
+  forEachPlot([](PlotWidget* plot) {
+    plot->forgetAllPendingCurveIntents();
+    plot->forgetPendingMarkerScopes();
+  });
   clearPendingSceneRestores();
   forEachLogPanel([](LogDockWidget* log) { log->discardAll(); });
   forEachCustomWidgetDock([](CustomWidgetDockWidget* panel) { panel->discardAll(); });
@@ -3507,12 +3510,12 @@ void MainWindow::removeAllDatasets() {
   // emptied shells. AppSession's cleared() hook also resets the transport to empty.
   session_->catalogModel().clearAll(/*tombstone=*/false);
   SessionManager& session_manager = session_->sessionManager();
+  // A stream that ended on its own while paused had no session to stop and left its paused rows, under an id the
+  // primary may no longer list (a merge consumed it): kept, they fail every later resume's merge.
+  if (streaming_manager_ != nullptr) {
+    streaming_manager_->clearPauseBuffer();
+  }
   for (const DatasetId id : session_manager.dataEngine().listDatasets()) {
-    if (streaming_manager_ != nullptr) {
-      // A stream that ended on its own while paused had no session to stop and left its paused rows: kept, they fail
-      // every later resume's merge.
-      streaming_manager_->removeSecondaryDataset(id);
-    }
     session_manager.removeDataset(id);
   }
   resetUndoHistory();
