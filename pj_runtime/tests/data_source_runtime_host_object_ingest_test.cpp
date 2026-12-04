@@ -528,6 +528,33 @@ TEST_F(DataSourceRuntimeHostObjectIngestTest, BindingOnTheStreamThreadWhileTheGu
   }
 }
 
+// A push-model plugin can bind parsers on a thread of its own while the stream worker flushes every binding after each
+// poll. ThreadSanitizer reports a flush walk that is not ordered against the insert.
+TEST_F(DataSourceRuntimeHostObjectIngestTest, BindingOnAPluginThreadWhileTheWorkerFlushes) {
+  constexpr int kTopics = 96;
+  const auto topic_name = [](int i) { return "/plugin/topic_" + std::to_string(i); };
+
+  std::atomic<bool> binding_done{false};
+  std::vector<std::string> bind_errors;
+  std::thread plugin_thread([&] {
+    for (int i = 0; i < kTopics; ++i) {
+      auto binding = bindTopic(topic_name(i), i % 2 == 0 ? "mock/scalar" : "mock/image");
+      if (!binding.has_value()) {
+        bind_errors.push_back(binding.error());
+      }
+    }
+    binding_done.store(true);
+  });
+  while (!binding_done.load()) {
+    host_->flushPending();
+  }
+  plugin_thread.join();
+  host_->flushAll();
+  for (const auto& error : bind_errors) {
+    ADD_FAILURE() << error;
+  }
+}
+
 // Object pushes must follow setObjectStoreTarget so the primary is frozen (never written, never evicted) while paused;
 // otherwise paused frames slide the primary's retention window and shrink the scrub-back range.
 TEST_F(DataSourceRuntimeHostObjectIngestTest, ObjectPushFollowsStoreTargetSwap) {
