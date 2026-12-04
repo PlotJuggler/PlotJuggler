@@ -1073,7 +1073,7 @@ void MarketplaceWindow::showLatestDiagnostic() {
   if (!ext_mgr_->hasUnsurfacedDiagnostics()) {
     return;
   }
-  const ExtensionDiagnostic& diagnostic = ext_mgr_->diagnostics().back();
+  const ExtensionDiagnostic diagnostic = ext_mgr_->diagnostics().back();
   ext_mgr_->markDiagnosticsSurfaced();
   setStatus("Marketplace diagnostic: " + diagnostic.message, diagnostic.is_error);
 }
