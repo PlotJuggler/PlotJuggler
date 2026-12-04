@@ -13,6 +13,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "hermetic_catalog.h"
@@ -488,6 +489,45 @@ TEST_F(DataSourceRuntimeHostObjectIngestTest, SetObjectRetentionBudgetAppliesToE
   }
 }
 
+// A plugin binds parsers on the stream thread, inside poll(), while the GUI thread applies the retention budget on
+// every ingest tick and retargets the stores on every pause toggle; all three walk the bindings. ThreadSanitizer
+// reports a walk that is not ordered against the insert. Scalar bindings take no store lock in the budget walk, so no
+// incidental lock orders the two threads and hides the race.
+TEST_F(DataSourceRuntimeHostObjectIngestTest, BindingOnTheStreamThreadWhileTheGuiThreadBudgetsAndRetargets) {
+  constexpr int kTopics = 96;
+  constexpr int64_t kWindowNs = 5'000'000'000LL;
+  constexpr size_t kMemCap = 16U * 1024U * 1024U;
+  const auto topic_name = [](int i) { return "/stream/topic_" + std::to_string(i); };
+
+  std::atomic<bool> binding_done{false};
+  std::vector<std::string> bind_errors;
+  std::thread stream_thread([&] {
+    for (int i = 0; i < kTopics; ++i) {
+      auto binding = bindTopic(topic_name(i), i % 2 == 0 ? "mock/scalar" : "mock/image");
+      if (!binding.has_value()) {
+        bind_errors.push_back(binding.error());
+      }
+    }
+    binding_done.store(true);
+  });
+  while (!binding_done.load()) {
+    host_->setObjectRetentionBudget(kWindowNs, kMemCap);
+    host_->setObjectStoreTarget(&object_store_);
+    host_->setDataEngineTarget(&engine_);
+  }
+  stream_thread.join();
+  for (const auto& error : bind_errors) {
+    ADD_FAILURE() << error;
+  }
+
+  host_->setObjectRetentionBudget(kWindowNs, kMemCap);
+  for (int i = 1; i < kTopics; i += 2) {
+    auto topic_id = object_store_.findTopic(dataset_id_, topic_name(i));
+    ASSERT_TRUE(topic_id.has_value()) << topic_name(i);
+    EXPECT_EQ(object_store_.retentionBudget(*topic_id).time_window_ns, kWindowNs) << topic_name(i);
+  }
+}
+
 // Object pushes must follow setObjectStoreTarget so the primary is frozen (never written, never evicted) while paused;
 // otherwise paused frames slide the primary's retention window and shrink the scrub-back range.
 TEST_F(DataSourceRuntimeHostObjectIngestTest, ObjectPushFollowsStoreTargetSwap) {
@@ -545,6 +585,74 @@ TEST_F(DataSourceRuntimeHostObjectIngestTest, ObjectPushFollowsStoreTargetSwap) 
   push(400);
   EXPECT_EQ(object_store_.entryCount(*primary_topic), 2U);
   EXPECT_EQ(secondary_object_store.entryCount(*secondary_topic), 2U);
+}
+
+// The GUI thread's pause toggle can land while the stream thread binds a parser: after the binding read the write
+// targets and before it joined the bindings, so the toggle's walk does not reach it. The host calls its decoder
+// registrar inside that window, so a registrar that toggles stands in for the GUI thread. The new binding writes where
+// the host writes after the toggle, as every binding the walk reached does.
+TEST_F(DataSourceRuntimeHostObjectIngestTest, APauseToggleWhileAParserBindsRetargetsTheNewBinding) {
+  PJ::DataEngine secondary_engine;
+  PJ::ObjectStore secondary_object_store;
+  auto secondary_dataset =
+      secondary_engine.createDataset(PJ::DatasetDescriptor{.source_name = "test", .time_domain_id = 0});
+  ASSERT_TRUE(secondary_dataset.has_value()) << secondary_dataset.error();
+  ASSERT_EQ(static_cast<PJ::DatasetId>(*secondary_dataset), dataset_id_);
+
+  PJ::DataSourceRuntimeHost* toggled_host = nullptr;
+  int toggles = 0;
+  PJ::ServiceRegistryBuilder builder;
+  PJ::DataSourceRuntimeHost host(
+      engine_, catalog_, dataset_id_, source_handle_, object_store_, "toggle_in_bind_src",
+      /*parser_registrar=*/
+      [&](PJ::ObjectTopicId, std::unique_ptr<PJ::MessageParserHandle>) {
+        toggled_host->setDataEngineTarget(&secondary_engine);
+        toggled_host->setObjectStoreTarget(&secondary_object_store);
+        ++toggles;
+      },
+      &secondary_object_store, &secondary_engine, /*library_keepalive=*/nullptr);
+  toggled_host = &host;
+  host.policyResolver().setDefault(PJ::sdk::ObjectIngestPolicy::kEager);
+  ASSERT_TRUE(host.registerServices(builder).has_value());
+
+  PJ::sdk::ServiceRegistry services(builder.view());
+  auto runtime_or = services.require<PJ::sdk::DataSourceRuntimeHostService>();
+  ASSERT_TRUE(runtime_or.has_value()) << runtime_or.error();
+  PJ::DataSourceRuntimeHostView runtime = *runtime_or;
+
+  auto binding = runtime.ensureParserBinding(
+      PJ::ParserBindingRequest{
+          .topic_name = "/camera/image",
+          .parser_encoding = "runtime_host_object",
+          .type_name = "mock/image",
+          .schema = PJ::Span<const uint8_t>{},
+          .parser_config_json = "{}",
+      });
+  ASSERT_TRUE(binding.has_value()) << binding.error();
+  ASSERT_EQ(toggles, 1) << "the registrar did not run inside the bind";
+
+  auto status = runtime.pushMessage(*binding, 100, []() -> std::vector<uint8_t> { return {1, 2, 3, 4}; });
+  ASSERT_TRUE(status.has_value()) << status.error();
+  host.flushAll();
+
+  const auto row_count = [this](const PJ::DataEngine& engine) {
+    PJ::DataReader reader(engine);
+    uint64_t rows = 0;
+    for (const auto topic : reader.listTopics(dataset_id_)) {
+      if (const auto metadata = reader.getMetadata(topic); metadata.has_value()) {
+        rows += metadata->total_row_count;
+      }
+    }
+    return rows;
+  };
+  EXPECT_EQ(row_count(engine_), 0U) << "the paused message's scalars reached the frozen primary";
+  EXPECT_EQ(row_count(secondary_engine), 1U);
+  const auto primary_topic = object_store_.findTopic(dataset_id_, "/camera/image");
+  const auto secondary_topic = secondary_object_store.findTopic(dataset_id_, "/camera/image");
+  ASSERT_TRUE(primary_topic.has_value());
+  ASSERT_TRUE(secondary_topic.has_value());
+  EXPECT_EQ(object_store_.entryCount(*primary_topic), 0U) << "the paused message's object reached the frozen primary";
+  EXPECT_EQ(secondary_object_store.entryCount(*secondary_topic), 1U);
 }
 
 // A topic interleaving publishers whose embedded stamps disagree (amcl_test_bag: amcl future-dates map->odom by
