@@ -54,6 +54,7 @@
 #include "support/modal_answerer.h"
 #include "support/preset_test_support.h"
 #include "support/route_server.h"
+#include "ui/CurveListPanel.h"
 
 #ifndef PJ_MOCK_FILE_SOURCE_PLUGIN_PATH
 #error "PJ_MOCK_FILE_SOURCE_PLUGIN_PATH must be defined"
@@ -616,6 +617,54 @@ PJ::DatasetId startStream(PJ::StreamingSourceManager& streams, const QString& id
 }
 
 }  // namespace
+
+// "Remove all" is a restart: a stream that ended on its own while paused leaves no paused rows behind it. Kept, they
+// make every later resume merge nothing, for every stream: the paused buffer holds rows of a dataset the session no
+// longer has, and the merge fails as a whole.
+class StreamingRemoveAllTest : public StreamingPresetTest {
+ protected:
+  // Ends a stream while paused, runs `remove_all` on the Datasets panel, then pauses a new stream's rows and resumes.
+  void expectTheNextResumeMerges(const std::function<void(PJ::CurveListPanel&)>& remove_all) {
+    const QString end_file = probe_dir_.filePath(u"end"_s);
+    ASSERT_EQ(
+        loadPreset(
+            u"live"_s, streamLayout(
+                           {{u"plot1"_s, streamCurve(u"robot/data"_s, u"robot"_s)}},
+                           {{u"robot"_s, uR"({"topic":"robot/data","end_file":"%1"})"_s.arg(end_file)}})),
+        u"ok"_s);
+    PJ::StreamingSourceManager& streams = PresetTestPeer::streams(*window_);
+    const PJ::DatasetId ended = streamSessions().value(u"robot"_s);
+    ASSERT_NE(ended, 0U);
+    streams.onPauseToggled(true);
+    PJ::DataEngine& paused = streams.secondaryEngineForTests();
+    ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(paused, ended) > 0; }));
+    QSignalSpy stopped(&streams, &PJ::StreamingSourceManager::streamStopped);
+    {
+      QFile end(end_file);
+      ASSERT_TRUE(end.open(QIODevice::WriteOnly));
+    }
+    ASSERT_TRUE(pumpUntil([&] { return !stopped.isEmpty(); }));
+
+    auto* panel = window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s);
+    ASSERT_NE(panel, nullptr);
+    remove_all(*panel);
+    EXPECT_EQ(datasetRowCount(paused, ended), 0U) << "the ended stream's paused rows outlived Remove all";
+
+    const PJ::DatasetId next = startStream(streams, u"next"_s);
+    ASSERT_NE(next, 0U);
+    ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(paused, next) > 0; }));
+    streams.onPauseToggled(false);
+    EXPECT_EQ(datasetRowCount(paused, next), 0U) << "the resume after Remove all merged nothing";
+  }
+};
+
+TEST_F(StreamingRemoveAllTest, RemoveAllDatasetsDropsThePausedRowsOfAnEndedStream) {
+  expectTheNextResumeMerges([](PJ::CurveListPanel& panel) { emit panel.clearAllCurvesRequested(); });
+}
+
+TEST_F(StreamingRemoveAllTest, TrashingEveryDatasetDropsThePausedRowsOfAnEndedStream) {
+  expectTheNextResumeMerges([](PJ::CurveListPanel& panel) { emit panel.trashRequested({}, /*covers_all=*/true); });
+}
 
 // The newest stream is the one followed live. When it stops while an older one still runs,
 // the older one is followed: playback keeps playing and the cursor jumps to its tip.

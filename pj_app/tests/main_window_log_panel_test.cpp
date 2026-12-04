@@ -31,6 +31,7 @@
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/Time.h"
 #include "pj_widgets/VisualizationPlaceholderWidget.h"
+#include "ui/CurveListPanel.h"
 
 using namespace Qt::StringLiterals;
 
@@ -113,6 +114,27 @@ class MainWindowLogPanelTest : public ::testing::Test {
         dock_, "onCatalogItemsDropped", Qt::DirectConnection, Q_ARG(QStringList, QStringList{key_}));
   }
 
+  [[nodiscard]] CurveListPanel* datasetsPanel() const {
+    return window_->findChild<CurveListPanel*>(u"curveListPanel"_s);
+  }
+
+  // "Remove all" is a restart: nothing stays shown or waits in @p log, and loading the same file again leaves the
+  // panel empty, as after a fresh start.
+  void expectNothingLeftToRebind(LogDockWidget* log) {
+    QTest::qWait(LogDockWidget::kEntriesLandedIntervalMs + 50);
+    EXPECT_TRUE(log->displayedTopics().empty());
+    EXPECT_FALSE(log->hasPendingTopic(u"/rosout"_s));
+    EXPECT_TRUE(log->pendingDemands().empty());
+
+    AppSession& app = Peer::session(*window_);
+    const DatasetId reloaded = pj_test::createDataset(app, "robot.mcap");
+    ASSERT_NE(reloaded, 0U);
+    pushLog(logTopic(reloaded, "/rosout"), 1'000'000'000LL, "reloaded");
+    app.catalogModel().rebuildFromDatastore();
+    QTest::qWait(LogDockWidget::kEntriesLandedIntervalMs + 50);
+    EXPECT_EQ(log->view()->store().size(), 0U) << "the reloaded file's /rosout came back into the panel";
+  }
+
   QTemporaryDir extensions_dir_;
   std::unique_ptr<MainWindow> window_;
   TabbedPlotWidget* tabs_ = nullptr;
@@ -181,6 +203,26 @@ TEST_F(MainWindowLogPanelTest, RemovingTheDatasetOfAShownTopicLeavesNoPendingDem
   EXPECT_TRUE(log->displayedTopics().empty());
   EXPECT_FALSE(log->hasPendingTopic(u"/rosout"_s));
   EXPECT_TRUE(log->pendingDemands().empty());
+}
+
+TEST_F(MainWindowLogPanelTest, RemoveAllDatasetsLeavesNothingToRebind) {
+  ASSERT_TRUE(drop());
+  LogDockWidget* log = logOf(dock_);
+  ASSERT_NE(log, nullptr);
+  CurveListPanel* panel = datasetsPanel();
+  ASSERT_NE(panel, nullptr);
+  emit panel->clearAllCurvesRequested();
+  expectNothingLeftToRebind(log);
+}
+
+TEST_F(MainWindowLogPanelTest, TrashingEveryDatasetLeavesNothingToRebind) {
+  ASSERT_TRUE(drop());
+  LogDockWidget* log = logOf(dock_);
+  ASSERT_NE(log, nullptr);
+  CurveListPanel* panel = datasetsPanel();
+  ASSERT_NE(panel, nullptr);
+  emit panel->trashRequested({key_}, /*covers_all=*/true);
+  expectNothingLeftToRebind(log);
 }
 
 // The other dataset starts earlier, so it is the merge's anchor: the shown /rosout folds into its /rosout, and the

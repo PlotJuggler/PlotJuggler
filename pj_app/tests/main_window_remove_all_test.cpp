@@ -1,0 +1,162 @@
+// Copyright 2026 Davide Faconti
+// SPDX-License-Identifier: MPL-2.0
+
+// "Remove all Datasets" is a restart, from the Datasets menu and from trash with every dataset selected: a drop that
+// waited for the removed data does not bind when the same stream starts again, as it would not after a fresh start.
+
+#include <gtest/gtest.h>
+
+#include <QApplication>
+#include <QPointer>
+#include <QString>
+#include <QTemporaryDir>
+#include <functional>
+#include <memory>
+
+#include "MainWindow.h"
+#include "dataset_test_helpers.h"
+#include "pj_base/sdk/object_topic_metadata.hpp"
+#include "pj_datastore/object_store.hpp"
+#include "pj_plotting/DockWidget.h"
+#include "pj_plotting/PlotDocker.h"
+#include "pj_plotting/PlotWidget.h"
+#include "pj_plotting/TabbedPlotWidget.h"
+#include "pj_runtime/AppSession.h"
+#include "pj_runtime/CatalogModel.h"
+#include "pj_runtime/SessionManager.h"
+#include "pj_widgets/VisualizationKind.h"
+#include "support/preset_test_support.h"
+#include "ui/CurveListPanel.h"
+#ifdef PJ_WITH_SCENE3D
+#include "pj_scene3d_widgets/Scene3DDockWidget.h"
+#endif
+
+using namespace Qt::StringLiterals;
+
+namespace PJ {
+namespace {
+
+using RemoveAll = std::function<void(CurveListPanel&)>;
+
+void removeAllFromTheMenu(CurveListPanel& panel) {
+  emit panel.clearAllCurvesRequested();
+}
+
+void trashEveryDataset(CurveListPanel& panel) {
+  emit panel.trashRequested({}, /*covers_all=*/true);
+}
+
+class MainWindowRemoveAllTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_TRUE(extensions_dir_.isValid());
+    window_ = std::make_unique<MainWindow>(extensions_dir_.path());
+    auto* tabs = window_->findChild<TabbedPlotWidget*>(u"tabbedPlotWidget"_s);
+    ASSERT_NE(tabs, nullptr);
+    docker_ = tabs->currentTab();
+    ASSERT_NE(docker_, nullptr);
+    dock_ = docker_->plotAt(0);
+    ASSERT_NE(dock_, nullptr);
+    panel_ = window_->findChild<CurveListPanel*>(u"curveListPanel"_s);
+    ASSERT_NE(panel_, nullptr);
+  }
+
+  [[nodiscard]] AppSession& app() const {
+    return PresetTestPeer::session(*window_);
+  }
+
+  // The dataset of a stream that advertised `topic_name` and sent nothing for it yet.
+  [[nodiscard]] DatasetId advertisingDataset(const QString& topic_name, sdk::BuiltinObjectType classification) {
+    const DatasetId dataset = pj_test::createDataset(app(), "stream", /*own_time_domain=*/true);
+    EXPECT_NE(dataset, 0U);
+    app().catalogModel().setAdvertisedTopics(dataset, {AdvertisedTopic{topic_name, classification}});
+    return dataset;
+  }
+
+  // A drop of the advertised scalar topic /future waits on the plot for its first data; after `remove_all` the same
+  // stream starts again (a new dataset of the same source) and brings a /future with data.
+  void expectThePendingCurveDropIsGone(const RemoveAll& remove_all) {
+    const DatasetId streamed = advertisingDataset(u"/future"_s, sdk::BuiltinObjectType::kNone);
+    ASSERT_NE(streamed, 0U);
+    QPointer<PlotWidget> plot = dock_->ensurePlotWidget();
+    ASSERT_FALSE(plot.isNull());
+    emit dock_->placeholderTopicDropped(dock_, streamed, u"/future"_s, sdk::BuiltinObjectType::kNone);
+    ASSERT_EQ(plot->pendingCurveIntentCount(), 1U);
+
+    remove_all(*panel_);
+    // The plot keeps the drop as workspace state apart from the binder's entry: a saved layout writes it, and the
+    // next binding rebuild stages it again.
+    if (!plot.isNull()) {
+      EXPECT_EQ(plot->pendingCurveIntentCount(), 0U) << "the plot still keeps the drop made before Remove all";
+    }
+
+    const DatasetId restarted = pj_test::createDataset(app(), "stream", /*own_time_domain=*/true);
+    ASSERT_NE(restarted, 0U);
+    ASSERT_NE(pj_test::addScalarTopic(app(), restarted, "/future"), 0U);
+    QApplication::processEvents();
+    EXPECT_EQ(PresetTestPeer::curveCount(*window_), 0)
+        << "the drop made before Remove all bound to the restarted stream";
+  }
+
+#ifdef PJ_WITH_SCENE3D
+  [[nodiscard]] static Scene3DDockWidget* sceneOf(DockWidget* dock) {
+    IDataWidget* widget = dock != nullptr ? dock->objectWidget() : nullptr;
+    return widget != nullptr ? qobject_cast<Scene3DDockWidget*>(widget->widget()) : nullptr;
+  }
+
+  // A drop of the advertised point cloud /cloud waits on a 3D view for its first data; after `remove_all` the same
+  // stream starts again and brings a /cloud.
+  void expectThePendingSceneDropIsGone(const RemoveAll& remove_all) {
+    const DatasetId streamed = advertisingDataset(u"/cloud"_s, sdk::BuiltinObjectType::kPointCloud);
+    ASSERT_NE(streamed, 0U);
+    emit docker_->objectFamilyRequested(dock_, VisualizationKind::kScene3D);
+    QPointer<Scene3DDockWidget> scene = sceneOf(dock_);
+    ASSERT_FALSE(scene.isNull());
+    emit dock_->placeholderTopicDropped(dock_, streamed, u"/cloud"_s, sdk::BuiltinObjectType::kPointCloud);
+    ASSERT_TRUE(scene->hasPendingRestoreDemands());
+
+    remove_all(*panel_);
+    ASSERT_FALSE(scene.isNull()) << "a 3D view that never held content stays";
+    EXPECT_FALSE(scene->hasPendingRestoreDemands()) << "the 3D view still waits for the drop made before Remove all";
+
+    const DatasetId restarted = pj_test::createDataset(app(), "stream", /*own_time_domain=*/true);
+    ASSERT_NE(restarted, 0U);
+    const auto metadata =
+        sdk::ObjectTopicMetadataBuilder().builtinObjectType(sdk::BuiltinObjectType::kPointCloud).build();
+    ASSERT_TRUE(metadata.has_value());
+    const auto cloud = app().sessionManager().objectStore().registerTopic(
+        ObjectTopicDescriptor{.dataset_id = restarted, .topic_name = "/cloud", .metadata_json = *metadata});
+    ASSERT_TRUE(cloud.has_value()) << cloud.error();
+    app().catalogModel().rebuildFromDatastore();
+    QApplication::processEvents();
+    EXPECT_TRUE(scene->layers().empty()) << "the drop made before Remove all bound to the restarted stream";
+  }
+#endif
+
+  QTemporaryDir extensions_dir_;
+  std::unique_ptr<MainWindow> window_;
+  PlotDocker* docker_ = nullptr;
+  DockWidget* dock_ = nullptr;
+  CurveListPanel* panel_ = nullptr;
+};
+
+TEST_F(MainWindowRemoveAllTest, RemoveAllDatasetsDropsAPendingCurveDrop) {
+  expectThePendingCurveDropIsGone(removeAllFromTheMenu);
+}
+
+TEST_F(MainWindowRemoveAllTest, TrashingEveryDatasetDropsAPendingCurveDrop) {
+  expectThePendingCurveDropIsGone(trashEveryDataset);
+}
+
+#ifdef PJ_WITH_SCENE3D
+TEST_F(MainWindowRemoveAllTest, RemoveAllDatasetsDropsAPendingSceneDrop) {
+  expectThePendingSceneDropIsGone(removeAllFromTheMenu);
+}
+
+TEST_F(MainWindowRemoveAllTest, TrashingEveryDatasetDropsAPendingSceneDrop) {
+  expectThePendingSceneDropIsGone(trashEveryDataset);
+}
+#endif
+
+}  // namespace
+}  // namespace PJ
