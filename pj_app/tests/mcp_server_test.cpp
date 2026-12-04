@@ -90,6 +90,7 @@
 #include "pj_widgets/ToggleSwitch.h"
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
+#include "support/restart_check.h"
 #include "support/route_server.h"
 #include "ui/McpJobsDialog.h"
 
@@ -466,6 +467,25 @@ TEST_F(McpServerTest, UnloadWithDependentSeriesRepliesOnceAfterTheUserConfirms) 
   const auto [text, error] = result(answer);
   EXPECT_FALSE(error) << text;
   EXPECT_EQ(json::parse(text, nullptr, false).value("unloaded", 0), dataset);
+}
+
+// An agent removes everything by unloading the last dataset, and leaves what "Remove all Datasets" leaves: a curve
+// drop waiting for the stream's first data goes with it.
+TEST_F(McpServerTest, UnloadingTheLastDatasetLeavesWhatARestartLeaves) {
+  PJ::AppSession& session = window_->appSession();
+  const PJ::DatasetId streamed = pj_test::createDataset(session, "stream", /*own_time_domain=*/true);
+  ASSERT_NE(streamed, 0U);
+  session.catalogModel().setAdvertisedTopics(
+      streamed, {PJ::AdvertisedTopic{u"/future"_s, PJ::sdk::BuiltinObjectType::kNone}});
+  PJ::DockWidget* dock = PJ::McpTestPeer::userPlotDock(*window_);
+  QPointer<PJ::PlotWidget> plot = dock->ensurePlotWidget();
+  ASSERT_FALSE(plot.isNull());
+  emit dock->placeholderTopicDropped(dock, streamed, u"/future"_s, PJ::sdk::BuiltinObjectType::kNone);
+  ASSERT_EQ(plot->pendingCurveIntentCount(), 1U);
+
+  const auto [text, error] = result(call("unload_file", {{"dataset", streamed}}));
+  ASSERT_FALSE(error) << text;
+  PJ::expectWhatARestartLeaves(*window_);
 }
 
 TEST_F(McpServerTest, UnloadWithDependentSeriesRepliesOnceAfterTheUserCancels) {
