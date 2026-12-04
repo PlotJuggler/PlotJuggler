@@ -1284,39 +1284,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   connect(
       &session_->sessionManager(), qOverload<DatasetId>(&SessionManager::displayOffsetChanged), this,
       &MainWindow::scheduleCustomTopicsSync);
-  connect(ui_->curveListPanel, &CurveListPanel::clearAllCurvesRequested, this, [this]() {
-    if (streaming_manager_ != nullptr &&
-        (streaming_manager_->hasActiveSession() || streaming_manager_->hasPendingStart())) {
-      streaming_manager_->stopAllAndWait(tr("dataset removed"));
-      active_streaming_dataset_id_ = 0;
-      streaming_playback_seeded_ = false;
-    }
-    // Objects go before the catalog changes, so cleared() subscribers see the topics gone. Eviction stays out of
-    // clearAll(), which speculative callers use. lastLoadedSource is kept for quick reload. An all_datasets generator
-    // is bound to the session, not a dataset: removeDataset() would leave it publishing onto whatever loads next.
-    kept_derived_ = QDomDocument();
-    syncKeptDerivedDemand();
-    session_->sessionManager().batchEngine().clearAllGenerators();
-    session_->sessionManager().clearAllObjects();
-#ifdef PJ_WITH_SCENE3D
-    if (transform_service_ != nullptr) {
-      transform_service_->invalidateAll();
-    }
-#endif
-    // Objects go before the catalog, so its cleared() finds them gone and resets the 2D viewers. The catalog (no
-    // tombstone) goes before the engine erase, so widgets drop their curve adapters on cleared() before the storage
-    // goes (DataEngine::removeDataset's invalidate-first contract). Without the erase a reload would reattach to the
-    // emptied shells.
-    session_->catalogModel().clearAll(/*tombstone=*/false);
-    SessionManager& session_manager = session_->sessionManager();
-    for (const DatasetId id : session_manager.dataEngine().listDatasets()) {
-      session_manager.removeDataset(id);
-    }
-    resetUndoHistory();
-#ifdef PJ_TARGET_WASM
-    updateBrowserLayoutActions();
-#endif
-  });
+  connect(ui_->curveListPanel, &CurveListPanel::clearAllCurvesRequested, this, &MainWindow::removeAllDatasets);
 
   QSettings settings;
   // Read before buildGlobalToolbar() creates the buttons.
@@ -3355,40 +3323,11 @@ void MainWindow::confirmAndRemoveDependentTransforms(
 }
 
 void MainWindow::onCatalogTrashRequested(QStringList keys, bool covers_all) {
-  CatalogModel& catalog = session_->catalogModel();
   if (covers_all) {
-    if (streaming_manager_ != nullptr &&
-        (streaming_manager_->hasActiveSession() || streaming_manager_->hasPendingStart())) {
-      streaming_manager_->stopAllAndWait(tr("dataset removed"));
-      active_streaming_dataset_id_ = 0;
-      streaming_playback_seeded_ = false;
-    }
-    if (pending_binder_ != nullptr) {
-      pending_binder_->clear();
-    }
-    clearPendingSceneRestores();
-    // Same order as the "Remove all Datasets" wipe in the constructor.
-    kept_derived_ = QDomDocument();
-    syncKeptDerivedDemand();
-    session_->sessionManager().batchEngine().clearAllGenerators();
-    session_->sessionManager().clearAllObjects();
-#ifdef PJ_WITH_SCENE3D
-    if (transform_service_ != nullptr) {
-      transform_service_->invalidateAll();
-    }
-#endif
-    // AppSession's cleared() hook also resets the transport to empty.
-    catalog.clearAll(/*tombstone=*/false);
-    SessionManager& session_manager = session_->sessionManager();
-    for (const DatasetId id : session_manager.dataEngine().listDatasets()) {
-      session_manager.removeDataset(id);
-    }
-    resetUndoHistory();
-#ifdef PJ_TARGET_WASM
-    updateBrowserLayoutActions();
-#endif
+    removeAllDatasets();
     return;
   }
+  CatalogModel& catalog = session_->catalogModel();
   std::vector<TopicId> removed_topics;
   for (const QString& key : keys) {
     if (const auto d = catalog.curveDescriptor(key, SeriesCapability::kAny)) {
@@ -3515,6 +3454,53 @@ void MainWindow::removeDatasets(const QList<DatasetId>& dataset_ids) {
     session_->seedPlaybackFromSession();
   }
   resetUndoHistory();
+}
+
+void MainWindow::removeAllDatasets() {
+  if (streaming_manager_ != nullptr &&
+      (streaming_manager_->hasActiveSession() || streaming_manager_->hasPendingStart())) {
+    streaming_manager_->stopAllAndWait(tr("dataset removed"));
+    active_streaming_dataset_id_ = 0;
+    streaming_playback_seeded_ = false;
+  }
+  // Every waiting intent goes before the data, as in removeDatasetData. A plot keeps its curve drops apart from the
+  // binder's entries, as workspace state: a saved layout writes them and the next binding rebuild stages them again.
+  if (pending_binder_ != nullptr) {
+    pending_binder_->clear();
+  }
+  forEachPlot([](PlotWidget* plot) { plot->forgetAllPendingCurveIntents(); });
+  clearPendingSceneRestores();
+  forEachLogPanel([](LogDockWidget* log) { log->discardAll(); });
+  kept_derived_ = QDomDocument();
+  syncKeptDerivedDemand();
+  // Objects go before the catalog changes, so cleared() subscribers see the topics gone. Eviction stays out of
+  // clearAll(), which speculative callers use. lastLoadedSource is kept for quick reload. An all_datasets generator
+  // is bound to the session, not a dataset: removeDataset() would leave it publishing onto whatever loads next.
+  session_->sessionManager().batchEngine().clearAllGenerators();
+  session_->sessionManager().clearAllObjects();
+#ifdef PJ_WITH_SCENE3D
+  if (transform_service_ != nullptr) {
+    transform_service_->invalidateAll();
+  }
+#endif
+  // Objects go before the catalog, so its cleared() finds them gone and resets the 2D viewers. The catalog (no
+  // tombstone) goes before the engine erase, so widgets drop their curve adapters on cleared() before the storage
+  // goes (DataEngine::removeDataset's invalidate-first contract). Without the erase a reload would reattach to the
+  // emptied shells. AppSession's cleared() hook also resets the transport to empty.
+  session_->catalogModel().clearAll(/*tombstone=*/false);
+  SessionManager& session_manager = session_->sessionManager();
+  for (const DatasetId id : session_manager.dataEngine().listDatasets()) {
+    if (streaming_manager_ != nullptr) {
+      // A stream that ended on its own while paused had no session to stop and left its paused rows: kept, they fail
+      // every later resume's merge.
+      streaming_manager_->removeSecondaryDataset(id);
+    }
+    session_manager.removeDataset(id);
+  }
+  resetUndoHistory();
+#ifdef PJ_TARGET_WASM
+  updateBrowserLayoutActions();
+#endif
 }
 
 void MainWindow::onMergeDatasetsRequested(const QList<DatasetId>& dataset_ids) {

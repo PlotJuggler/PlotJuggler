@@ -30,6 +30,9 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   the plugin reaches the host's registry and services, its settings store included, up to its destructor, so a host
   destroyed first is a use-after-free. Both toolbox owners take their store from `makeToolboxSettings`
   (`ToolboxHostWiring.h`). Who gets which store: `pj_runtime` ARCHITECTURE "Plugin settings".
+- `MainWindow::removeAllDatasets` is the one wipe of every dataset ("Remove all Datasets" and trash with every row
+  selected) and a restart: a waiting intent it leaves behind (a curve drop, a scene restore, a Log panel topic, paused
+  rows) binds or merges when the same file or stream returns. A new kind of waiting intent is cleared there too.
 - Recording is a runtime capability: Record affordances follow `RecordingService::isSupported()`, never a build flag.
   A stream ending mid-capture finalizes only its own file (`RecordingService::onSourceEnded`); stopping the capture
   there would cut every other source's file short.
@@ -112,9 +115,9 @@ exceptions are listed in ARCHITECTURE "Tests". `benchmarks/` holds the mixed-lay
 
 ## Docs
 
-- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): threads and teardown, startup, file loading and progress, streaming,
-  recording, layouts, cloud import, owned views, toolbox presentation, Custom Topics, Custom Widgets, Log panels,
-  browser boundary and presets, MCP, tests, known gaps.
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): threads and teardown, startup, file loading and progress, dataset
+  removal, streaming, recording, layouts, cloud import, owned views, toolbox presentation, Custom Topics, Custom
+  Widgets, Log panels, browser boundary and presets, MCP, tests, known gaps.
 - [docs/TECHNICAL_NOTES.md](./docs/TECHNICAL_NOTES.md): the measurements and incidents behind browser, linking, export
   and packaging choices.
 - Cross-module: [derived objects](../docs/derived_objects/ARCHITECTURE.md),

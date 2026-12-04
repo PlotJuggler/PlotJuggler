@@ -209,6 +209,20 @@ prompt while `FileLoader` is busy; otherwise it routes by the strip's displayed 
 `cancelActiveImportJob()` (that job ends cancelled, the batch continues), interactive toolbox imports take
 `stopAllToolboxImports()`.
 
+## Removing datasets
+
+`MainWindow::removeDatasetData` erases one dataset, for the "Remove" prompt and MCP `unload_file` (through
+`removeDatasets`) and for a preset or layout-import rollback. It discards the dataset's Log panel topics and scene
+restores before the data goes, and drops its paused rows (`StreamingSourceManager::removeSecondaryDataset`).
+
+`MainWindow::removeAllDatasets` erases every dataset, for "Remove all Datasets" and for trash with every row selected,
+and is a restart: nothing that waited for the removed data survives it, because it would bind when the same file is
+loaded or the same stream starts again, where a fresh start binds nothing. It stops every stream, then clears the
+binder's curve drops and each plot's retained ones (`PlotWidget::forgetAllPendingCurveIntents`), the scene restores,
+every Log panel topic (`LogDockWidget::discardAll`), the derived entries a layout kept, the paused rows and the undo
+history. The layout stays. Tests: `MainWindowRemoveAllTest`, `StreamingRemoveAllTest` and the "Remove all" cases of
+`MainWindowLogPanelTest`.
+
 ## Streaming sources
 
 `StreamingSourceManager` owns the live sessions (one `DatasetId` each) and the secondary tail buffers used while
@@ -689,8 +703,9 @@ it, so a log topic dropped on an empty area opens a Log panel (the drop factory 
 (`TopicDemandController::handleLogDockPlaceholderDrop`) while `PendingDisplayBinder::addPendingLogTopic` holds its
 demand; a restored layout's unresolved topics are collected the same way. Deleting a topic or a dataset from the
 Datasets panel calls `discardTopic` / `discardDataset` first, next to the scene docks' `discardPendingRestoresFor*`,
-so the panel drops it instead of waiting for it. `applyTimeLabelFormat` reaches every panel
-through `forEachLogPanel`. The curve list badges a log row with the Log glyph (`objectTypeBadgeIcon`).
+and removing every dataset calls `discardAll`, so the panel drops them instead of waiting for them.
+`applyTimeLabelFormat` reaches every panel through `forEachLogPanel`. The curve list badges a log row with the Log
+glyph (`objectTypeBadgeIcon`).
 
 ## Browser (WebAssembly) boundary
 

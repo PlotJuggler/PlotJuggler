@@ -573,6 +573,30 @@ TEST_F(LogDockWidgetTest, DeletingADatasetKeepsARestoredTopicOfAnotherFile) {
   EXPECT_EQ(dock->unresolvedRestores(), QStringList{u"/elsewhere"_s});
 }
 
+// Every dataset removed ("Remove all"): every topic leaves the panel, shown or waiting, even a restored topic of
+// another file, which deleting one dataset keeps.
+TEST_F(LogDockWidgetTest, RemovingEveryDatasetDropsEveryTopic) {
+  const DatasetId base = addDataset("base.mcap");
+  catalog_->rebuildFromDatastore();
+  auto dock = makeDock();
+  QDomDocument doc;
+  QDomElement state = doc.createElement(u"log"_s);
+  state.appendChild(topicElement(doc, dataset_id_, u"robot.mcap"_s, u"/rosout"_s));
+  state.appendChild(topicElement(doc, base, u"other.mcap"_s, u"/elsewhere"_s));
+  ASSERT_TRUE(dock->xmlLoadState(state));
+  dock->addPendingTopic(base, u"/later"_s);
+  ASSERT_EQ(dock->displayedTopics().size(), 1U);
+  ASSERT_EQ(savedTopics(*dock), 3);
+  QSignalSpy changed(dock.get(), &LogDockWidget::topicsChanged);
+
+  dock->discardAll();
+  EXPECT_TRUE(dock->displayedTopics().empty());
+  EXPECT_TRUE(dock->unresolvedRestores().isEmpty());
+  EXPECT_EQ(savedTopics(*dock), 0);
+  EXPECT_EQ(dock->view()->store().size(), 0U);
+  EXPECT_EQ(changed.count(), 1);
+}
+
 // A pending topic of a dataset a merge consumed waits for the merged dataset: deleting that one drops it too.
 TEST_F(LogDockWidgetTest, DeletingAMergedDatasetDropsItsSourcesPendingTopics) {
   const DatasetId base = addDataset("base.mcap");

@@ -158,6 +158,8 @@ class PlotWidget : public PlotWidgetBase {
   /// fulfills it.
   bool rememberPendingCurveIntent(const QDomElement& curve_element, bool notify = true);
   void forgetPendingCurveIntent(const QDomElement& curve_element, bool notify = false);
+  /// Drops every retained intent, when the data they wait for is gone for good ("Remove all").
+  void forgetAllPendingCurveIntents();
   [[nodiscard]] std::size_t pendingCurveIntentCount() const noexcept {
     return pending_curve_intents_.size();
   }

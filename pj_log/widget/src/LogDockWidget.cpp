@@ -421,6 +421,10 @@ void LogDockWidget::discardDataset(DatasetId dataset_id) {
   discardIf([dataset_id](const SavedSeriesPath& saved) { return saved.dataset_id == dataset_id; });
 }
 
+void LogDockWidget::discardAll() {
+  discardIf([](const SavedSeriesPath&) { return true; });
+}
+
 void LogDockWidget::discardIf(const std::function<bool(const SavedSeriesPath&)>& matches) {
   // A pending topic is matched by the dataset it resolves to: its saved id may be its saved session's (another file's
   // here) or one a merge consumed.

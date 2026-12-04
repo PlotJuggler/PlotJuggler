@@ -547,6 +547,11 @@ class MainWindow : public QMainWindow {
   // storage; drops its file association. Does not confirm, re-seed playback or reset undo: the caller does
   // those once per batch.
   void removeDatasetData(DatasetId dataset_id);
+  // "Remove all Datasets" and trash with every dataset selected, a restart of the data: stops every stream and erases
+  // every dataset. Nothing that waited for the removed data survives (curve drops, scene restores, Log panel topics,
+  // paused rows), or it would bind or merge when the same source returns. The derived entries a layout kept and the
+  // undo history go too.
+  void removeAllDatasets();
 
   void onShowPreferencesDialog();
   void onShowAboutDialog();
