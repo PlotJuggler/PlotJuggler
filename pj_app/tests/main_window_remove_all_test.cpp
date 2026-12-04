@@ -1,14 +1,17 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 
-// "Remove all Datasets" is a restart, from the Datasets menu and from trash with every dataset selected: a drop that
-// waited for the removed data does not bind when the same stream starts again, as it would not after a fresh start.
+// "Remove all Datasets" is a restart, from the Datasets menu and from trash with every dataset selected: a drop or a
+// restored series that waited for the removed data does not bind when the same stream starts or the same file loads
+// again, as it would not after a fresh start.
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QDomDocument>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <functional>
 #include <memory>
@@ -20,6 +23,8 @@
 #include "pj_plotting/DockWidget.h"
 #include "pj_plotting/PlotDocker.h"
 #include "pj_plotting/PlotWidget.h"
+#include "pj_plotting/StateTransitionsController.h"
+#include "pj_plotting/StateTransitionsDockWidget.h"
 #include "pj_plotting/TabbedPlotWidget.h"
 #include "pj_runtime/AppSession.h"
 #include "pj_runtime/CatalogModel.h"
@@ -133,6 +138,11 @@ class MainWindowRemoveAllTest : public ::testing::Test {
   }
 #endif
 
+  [[nodiscard]] static StateTransitionsDockWidget* stripOf(DockWidget* dock) {
+    IDataWidget* widget = dock != nullptr ? dock->objectWidget() : nullptr;
+    return widget != nullptr ? qobject_cast<StateTransitionsDockWidget*>(widget->widget()) : nullptr;
+  }
+
   QTemporaryDir extensions_dir_;
   std::unique_ptr<MainWindow> window_;
   PlotDocker* docker_ = nullptr;
@@ -146,6 +156,29 @@ TEST_F(MainWindowRemoveAllTest, RemoveAllDatasetsDropsAPendingCurveDrop) {
 
 TEST_F(MainWindowRemoveAllTest, TrashingEveryDatasetDropsAPendingCurveDrop) {
   expectThePendingCurveDropIsGone(trashEveryDataset);
+}
+
+// A strip series a layout restored before its file loaded waits for that file; after Remove all the file loads.
+TEST_F(MainWindowRemoveAllTest, RemoveAllDatasetsDropsAStripSeriesWaitingForItsFile) {
+  emit docker_->objectFamilyRequested(dock_, VisualizationKind::kStateTransitions);
+  QPointer<StateTransitionsDockWidget> strip = stripOf(dock_);
+  ASSERT_FALSE(strip.isNull());
+  QDomDocument doc;
+  ASSERT_TRUE(doc.setContent(
+      u"<state_transitions><series dataset_id=\"999\" dataset_source=\"robot.csv\" topic=\"/mode\" field=\"value\"/>"
+      u"</state_transitions>"_s));
+  ASSERT_TRUE(strip->xmlLoadState(doc.documentElement()));
+  ASSERT_EQ(strip->unresolvedRestores(), QStringList{u"/mode/value"_s});
+
+  removeAllFromTheMenu(*panel_);
+  ASSERT_FALSE(strip.isNull()) << "a strip stays, as every panel does";
+  EXPECT_TRUE(strip->unresolvedRestores().isEmpty()) << "the strip still waits for robot.csv after Remove all";
+
+  const DatasetId loaded = pj_test::createDataset(app(), "robot.csv");
+  ASSERT_NE(loaded, 0U);
+  ASSERT_NE(pj_test::addScalarTopic(app(), loaded, "/mode"), 0U);
+  QApplication::processEvents();
+  EXPECT_EQ(strip->controller()->rowCount(), 0) << "the series restored before Remove all bound to robot.csv";
 }
 
 #ifdef PJ_WITH_SCENE3D
