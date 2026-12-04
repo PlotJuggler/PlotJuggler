@@ -44,6 +44,7 @@
 #include "pj_scene3d_widgets/Scene3DDockWidget.h"
 #include "pj_widgets/CurveTreeView.h"
 #include "pj_widgets/VisualizationKind.h"
+#include "support/restart_check.h"
 #include "ui/CurveListPanel.h"
 
 using namespace Qt::StringLiterals;
@@ -401,6 +402,7 @@ TEST(MainWindowOnDemandRestoreTest, RemoveAllDatasetsEndsTheOpenPanelsPreviews) 
   EXPECT_FALSE(fx.installed(preview.key()));
   EXPECT_FALSE(fx.installed(orphan.key()));
   EXPECT_FALSE(fx.topic(topicOf(preview)).has_value());
+  PJ::expectWhatARestartLeaves(fx.window);
 }
 
 // `id`: one number output `n` over the fixture's cloud topic, so a series whose topic is named like its key.

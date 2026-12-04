@@ -31,6 +31,7 @@
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/Time.h"
 #include "pj_widgets/VisualizationPlaceholderWidget.h"
+#include "support/restart_check.h"
 #include "ui/CurveListPanel.h"
 
 using namespace Qt::StringLiterals;
@@ -125,6 +126,7 @@ class MainWindowLogPanelTest : public ::testing::Test {
     EXPECT_TRUE(log->displayedTopics().empty());
     EXPECT_FALSE(log->hasPendingTopic(u"/rosout"_s));
     EXPECT_TRUE(log->pendingDemands().empty());
+    PJ::expectWhatARestartLeaves(*window_);
 
     AppSession& app = Peer::session(*window_);
     const DatasetId reloaded = pj_test::createDataset(app, "robot.mcap");

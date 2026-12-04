@@ -35,6 +35,7 @@
 #include "support/layout_import_gui_support.h"
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
+#include "support/restart_check.h"
 #include "ui/CurveListPanel.h"
 
 using namespace Qt::StringLiterals;
@@ -268,6 +269,7 @@ TEST_F(MainWindowCustomWidgetTest, RemoveAllDatasetsDropsEveryWire) {
   emit datasets->clearAllCurvesRequested();
   ASSERT_NE(dock, nullptr) << "a Custom Widget panel stays, as every panel does";
   EXPECT_TRUE(dock->bindings().empty()) << "a wire outlived Remove all";
+  PJ::expectWhatARestartLeaves(*window_);
 
   const PJ::DatasetId reloaded = pj_test::createDataset(session(), "other.csv", /*own_time_domain=*/true);
   ASSERT_NE(reloaded, 0U);

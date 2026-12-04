@@ -53,6 +53,7 @@
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
 #include "support/preset_test_support.h"
+#include "support/restart_check.h"
 #include "support/route_server.h"
 #include "ui/CurveListPanel.h"
 
@@ -649,6 +650,7 @@ class StreamingRemoveAllTest : public StreamingPresetTest {
     ASSERT_NE(panel, nullptr);
     remove_all(*panel);
     EXPECT_EQ(datasetRowCount(paused, ended), 0U) << "the ended stream's paused rows outlived Remove all";
+    PJ::expectWhatARestartLeaves(*window_);
 
     const PJ::DatasetId next = startStream(streams, u"next"_s);
     ASSERT_NE(next, 0U);
