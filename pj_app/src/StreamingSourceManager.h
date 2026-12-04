@@ -179,7 +179,8 @@ class StreamingSourceManager : public QObject {
 
   // Pause redirects every session's writes into the secondary tail buffers, so the primary (what the views read)
   // stays frozen while the workers keep polling; ingest ticks carry live=false. Resume merges the tail into the
-  // primary, catches the eager processors up, re-trims, then announces a live ingest.
+  // primary, then catches up every dataset it merged into: the eager processors, the marker rules, the re-trim and a
+  // live announcement. A stream that ended during the pause then ends again, after its merged rows.
   void onPauseToggled(bool paused);
 
   // The retention window in seconds; every session's next ingest tick applies it, and retentionWindowChanged
@@ -278,6 +279,10 @@ class StreamingSourceManager : public QObject {
   // Moves every sealed chunk of the secondary DataEngine into the primary; same call-order rule as
   // flushSecondaryIntoPrimary.
   void flushSecondaryDataEngineIntoPrimary();
+
+  // The datasets with rows or object entries in the secondary stores and no session: their stream ended during the
+  // pause. Read before the resume flush, which empties those stores.
+  [[nodiscard]] std::vector<DatasetId> endedDatasetsWithPausedRows() const;
 
   SessionManager& session_manager_;
   ExtensionCatalogService& extensions_;

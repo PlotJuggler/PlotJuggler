@@ -1627,10 +1627,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   connect(
       &session_->sessionManager(), &SessionManager::samplesIngested, this, [this](const QVector<TopicId>&, bool live) {
         auto& engine = session_->playbackEngine();
-        if (live) {
-          if (active_streaming_dataset_id_ == 0) {
-            return;
-          }
+        if (live && active_streaming_dataset_id_ != 0) {
           if (const auto range = session_->sessionManager().datasetDisplayRange(active_streaming_dataset_id_);
               range.has_value()) {
             streaming_playback_seeded_ = true;
@@ -1646,7 +1643,8 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
           return;
         }
         // File ingest grows the union of every dataset: one file's range would clamp the cursor forward to each
-        // new file's start in a multi-file load. The cursor is set on completion by seedPlaybackFromSession.
+        // new file's start in a multi-file load. The cursor is set on completion by seedPlaybackFromSession. A live
+        // ingest with no stream running does the same: a resume merging the paused rows of a stream that ended.
         session_->recomputeRange();
       });
   // The range covers only listed items, and during a load the catalog may list a commit's topics later, from a timer.
