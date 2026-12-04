@@ -44,6 +44,7 @@
 #include "pj_scene3d_widgets/Scene3DDockWidget.h"
 #include "pj_widgets/CurveTreeView.h"
 #include "pj_widgets/VisualizationKind.h"
+#include "support/remove_all.h"
 #include "support/restart_check.h"
 #include "ui/CurveListPanel.h"
 
@@ -397,7 +398,7 @@ TEST(MainWindowOnDemandRestoreTest, RemoveAllDatasetsEndsTheOpenPanelsPreviews) 
   auto* panel = fx.window.findChild<PJ::CurveListPanel*>(u"curveListPanel"_s);
   ASSERT_NE(panel, nullptr);
 
-  emit panel->clearAllCurvesRequested();
+  pj_app_test::answerRemoveAll([panel] { emit panel->clearAllCurvesRequested(); });
 
   EXPECT_FALSE(fx.installed(preview.key()));
   EXPECT_FALSE(fx.installed(orphan.key()));

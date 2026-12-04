@@ -35,6 +35,7 @@
 #include "support/layout_import_gui_support.h"
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
+#include "support/remove_all.h"
 #include "support/restart_check.h"
 #include "ui/CurveListPanel.h"
 
@@ -266,7 +267,7 @@ TEST_F(MainWindowCustomWidgetTest, RemoveAllDatasetsDropsEveryWire) {
   auto* datasets = window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s);
   ASSERT_NE(datasets, nullptr);
 
-  emit datasets->clearAllCurvesRequested();
+  pj_app_test::answerRemoveAll([datasets] { emit datasets->clearAllCurvesRequested(); });
   ASSERT_NE(dock, nullptr) << "a Custom Widget panel stays, as every panel does";
   EXPECT_TRUE(dock->bindings().empty()) << "a wire outlived Remove all";
   PJ::expectWhatARestartLeaves(*window_);

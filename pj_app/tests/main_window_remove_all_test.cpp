@@ -1,10 +1,10 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 
-// Removing every dataset is a restart, whatever the route: the Datasets menu's "Remove all Datasets", "Remove" on every
-// dataset row, trash with every dataset selected. A drop or a restored series that waited for the removed data does
-// not bind when the same stream starts or the same file loads again, as it would not after a fresh start, and each
-// route leaves what a restart leaves.
+// "Remove all Datasets" asks first, then restarts the data, from the Datasets menu or from trash with every dataset
+// selected. A drop or a restored series that waited for the removed data does not bind when the same stream starts or
+// the same file loads again, as it would not after a fresh start, and each route leaves what a restart leaves.
+// Removing the last dataset row is an ordinary removal: what waits for a source that is not loaded keeps waiting.
 
 #include <gtest/gtest.h>
 
@@ -34,6 +34,7 @@
 #include "pj_widgets/VisualizationKind.h"
 #include "support/modal_answerer.h"
 #include "support/preset_test_support.h"
+#include "support/remove_all.h"
 #include "support/restart_check.h"
 #include "ui/CurveListPanel.h"
 #ifdef PJ_WITH_SCENE3D
@@ -48,11 +49,11 @@ namespace {
 using RemoveAll = std::function<void(CurveListPanel&)>;
 
 void removeAllFromTheMenu(CurveListPanel& panel) {
-  emit panel.clearAllCurvesRequested();
+  pj_app_test::answerRemoveAll([&panel] { emit panel.clearAllCurvesRequested(); });
 }
 
 void trashEveryDataset(CurveListPanel& panel) {
-  emit panel.trashRequested({}, /*covers_all=*/true);
+  pj_app_test::answerRemoveAll([&panel] { emit panel.trashRequested({}, /*covers_all=*/true); });
 }
 
 class MainWindowRemoveAllTest : public ::testing::Test {
@@ -74,23 +75,57 @@ class MainWindowRemoveAllTest : public ::testing::Test {
     return PresetTestPeer::session(*window_);
   }
 
-  // "Remove" in the dataset rows' context menu with every row selected, confirmed.
-  [[nodiscard]] RemoveAll removeEveryDatasetRow() {
-    return [this](CurveListPanel& panel) {
-      QList<DatasetId> every_dataset;
+  // "Remove" in the dataset rows' context menu on `dataset_ids`, confirmed.
+  void removeDatasetRows(const QList<DatasetId>& dataset_ids) {
+    pj_app_test::ModalAnswerer answerer;
+    int confirmations = 0;
+    answerer.next(pj_app_test::messageBoxWithButton({u"Remove"_s}), [&confirmations](QWidget* box) {
+      ++confirmations;
+      pj_app_test::clickMessageBoxButton(box, {u"Remove"_s});
+    });
+    emit panel_->removeDatasetsRequested(dataset_ids);
+    test::pumpUntil([this, &dataset_ids] {
       for (const DatasetId id : app().sessionManager().dataEngine().listDatasets()) {
-        every_dataset.push_back(id);
+        if (dataset_ids.contains(id)) {
+          return false;
+        }
       }
-      pj_app_test::ModalAnswerer answerer;
-      int confirmations = 0;
-      answerer.next(pj_app_test::messageBoxWithButton({u"Remove"_s}), [&confirmations](QWidget* box) {
-        ++confirmations;
-        pj_app_test::clickMessageBoxButton(box, {u"Remove"_s});
-      });
-      emit panel.removeDatasetsRequested(every_dataset);
-      test::pumpUntil([this] { return app().sessionManager().dataEngine().listDatasets().empty(); });
-      EXPECT_EQ(confirmations, 1) << "the removal never asked the user";
-    };
+      return true;
+    });
+    EXPECT_EQ(confirmations, 1) << "the removal never asked the user";
+  }
+
+  // A State Transitions strip in the first dock, holding a series a layout restored for robot.csv, which is not loaded.
+  [[nodiscard]] QPointer<StateTransitionsDockWidget> stripWaitingForRobotCsv() {
+    emit docker_->objectFamilyRequested(dock_, VisualizationKind::kStateTransitions);
+    QPointer<StateTransitionsDockWidget> strip = stripOf(dock_);
+    EXPECT_FALSE(strip.isNull());
+    if (strip.isNull()) {
+      return strip;
+    }
+    QDomDocument doc;
+    EXPECT_TRUE(doc.setContent(
+        u"<state_transitions><series dataset_id=\"999\" dataset_source=\"robot.csv\" topic=\"/mode\" field=\"value\"/>"
+        u"</state_transitions>"_s));
+    EXPECT_TRUE(strip->xmlLoadState(doc.documentElement()));
+    EXPECT_EQ(strip->unresolvedRestores(), QStringList{u"/mode/value"_s});
+    return strip;
+  }
+
+  // Loads robot.csv with the /mode the strip waits for.
+  void loadRobotCsv() {
+    const DatasetId loaded = pj_test::createDataset(app(), "robot.csv");
+    ASSERT_NE(loaded, 0U);
+    ASSERT_NE(pj_test::addScalarTopic(app(), loaded, "/mode"), 0U);
+    QApplication::processEvents();
+  }
+
+  // Loads other.csv, a file no panel waits for.
+  [[nodiscard]] DatasetId loadOtherCsv() {
+    const DatasetId loaded = pj_test::createDataset(app(), "other.csv");
+    EXPECT_NE(loaded, 0U);
+    EXPECT_NE(pj_test::addScalarTopic(app(), loaded, "/speed"), 0U);
+    return loaded;
   }
 
   // The dataset of a stream that advertised `topic_name` and sent nothing for it yet.
@@ -183,32 +218,51 @@ TEST_F(MainWindowRemoveAllTest, TrashingEveryDatasetDropsAPendingCurveDrop) {
   expectThePendingCurveDropIsGone(trashEveryDataset);
 }
 
-TEST_F(MainWindowRemoveAllTest, RemovingEveryDatasetRowDropsAPendingCurveDrop) {
-  expectThePendingCurveDropIsGone(removeEveryDatasetRow());
-}
-
 // A strip series a layout restored before its file loaded waits for that file; after Remove all the file loads.
 TEST_F(MainWindowRemoveAllTest, RemoveAllDatasetsDropsAStripSeriesWaitingForItsFile) {
-  emit docker_->objectFamilyRequested(dock_, VisualizationKind::kStateTransitions);
-  QPointer<StateTransitionsDockWidget> strip = stripOf(dock_);
+  const QPointer<StateTransitionsDockWidget> strip = stripWaitingForRobotCsv();
   ASSERT_FALSE(strip.isNull());
-  QDomDocument doc;
-  ASSERT_TRUE(doc.setContent(
-      u"<state_transitions><series dataset_id=\"999\" dataset_source=\"robot.csv\" topic=\"/mode\" field=\"value\"/>"
-      u"</state_transitions>"_s));
-  ASSERT_TRUE(strip->xmlLoadState(doc.documentElement()));
-  ASSERT_EQ(strip->unresolvedRestores(), QStringList{u"/mode/value"_s});
 
   removeAllFromTheMenu(*panel_);
   expectWhatARestartLeaves(*window_);
   ASSERT_FALSE(strip.isNull()) << "a strip stays, as every panel does";
   EXPECT_TRUE(strip->unresolvedRestores().isEmpty()) << "the strip still waits for robot.csv after Remove all";
 
-  const DatasetId loaded = pj_test::createDataset(app(), "robot.csv");
-  ASSERT_NE(loaded, 0U);
-  ASSERT_NE(pj_test::addScalarTopic(app(), loaded, "/mode"), 0U);
-  QApplication::processEvents();
+  loadRobotCsv();
   EXPECT_EQ(strip->controller()->rowCount(), 0) << "the series restored before Remove all bound to robot.csv";
+}
+
+// The question comes before anything goes: Cancel keeps the data and what waits for more, "Remove all" then wipes.
+TEST_F(MainWindowRemoveAllTest, RemoveAllDatasetsAsksBeforeItRemovesAnything) {
+  const QPointer<StateTransitionsDockWidget> strip = stripWaitingForRobotCsv();
+  ASSERT_FALSE(strip.isNull());
+  ASSERT_NE(loadOtherCsv(), 0U);
+
+  pj_app_test::answerRemoveAll([this] { emit panel_->clearAllCurvesRequested(); }, u"Cancel"_s);
+  EXPECT_EQ(app().sessionManager().dataEngine().listDatasets().size(), 1U) << "Cancel removed the data";
+  ASSERT_FALSE(strip.isNull());
+  EXPECT_EQ(strip->unresolvedRestores(), QStringList{u"/mode/value"_s}) << "Cancel dropped a series waiting for data";
+
+  removeAllFromTheMenu(*panel_);
+  expectWhatARestartLeaves(*window_);
+}
+
+// "Remove" on the last dataset row removes that dataset, as on any other row: a series a layout restored for a file
+// that is not loaded keeps waiting for it, and binds when it loads.
+TEST_F(MainWindowRemoveAllTest, RemovingTheLastDatasetRowKeepsASeriesWaitingForAnotherFile) {
+  const QPointer<StateTransitionsDockWidget> strip = stripWaitingForRobotCsv();
+  ASSERT_FALSE(strip.isNull());
+  const DatasetId other = loadOtherCsv();
+  ASSERT_NE(other, 0U);
+
+  removeDatasetRows({other});
+  ASSERT_TRUE(app().sessionManager().dataEngine().listDatasets().empty());
+  ASSERT_FALSE(strip.isNull());
+  EXPECT_EQ(strip->unresolvedRestores(), QStringList{u"/mode/value"_s})
+      << "removing the last dataset row dropped a series waiting for robot.csv";
+
+  loadRobotCsv();
+  EXPECT_EQ(strip->controller()->rowCount(), 1) << "the waiting series did not bind when robot.csv loaded";
 }
 
 #ifdef PJ_WITH_SCENE3D
@@ -218,10 +272,6 @@ TEST_F(MainWindowRemoveAllTest, RemoveAllDatasetsDropsAPendingSceneDrop) {
 
 TEST_F(MainWindowRemoveAllTest, TrashingEveryDatasetDropsAPendingSceneDrop) {
   expectThePendingSceneDropIsGone(trashEveryDataset);
-}
-
-TEST_F(MainWindowRemoveAllTest, RemovingEveryDatasetRowDropsAPendingSceneDrop) {
-  expectThePendingSceneDropIsGone(removeEveryDatasetRow());
 }
 #endif
 

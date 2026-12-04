@@ -53,6 +53,7 @@
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
 #include "support/preset_test_support.h"
+#include "support/remove_all.h"
 #include "support/restart_check.h"
 #include "support/route_server.h"
 #include "ui/CurveListPanel.h"
@@ -661,11 +662,15 @@ class StreamingRemoveAllTest : public StreamingPresetTest {
 };
 
 TEST_F(StreamingRemoveAllTest, RemoveAllDatasetsDropsThePausedRowsOfAnEndedStream) {
-  expectTheNextResumeMerges([](PJ::CurveListPanel& panel) { emit panel.clearAllCurvesRequested(); });
+  expectTheNextResumeMerges([](PJ::CurveListPanel& panel) {
+    pj_app_test::answerRemoveAll([&panel] { emit panel.clearAllCurvesRequested(); });
+  });
 }
 
 TEST_F(StreamingRemoveAllTest, TrashingEveryDatasetDropsThePausedRowsOfAnEndedStream) {
-  expectTheNextResumeMerges([](PJ::CurveListPanel& panel) { emit panel.trashRequested({}, /*covers_all=*/true); });
+  expectTheNextResumeMerges([](PJ::CurveListPanel& panel) {
+    pj_app_test::answerRemoveAll([&panel] { emit panel.trashRequested({}, /*covers_all=*/true); });
+  });
 }
 
 // The newest stream is the one followed live. When it stops while an older one still runs,

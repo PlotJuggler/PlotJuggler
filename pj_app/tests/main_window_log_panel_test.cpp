@@ -31,6 +31,7 @@
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/Time.h"
 #include "pj_widgets/VisualizationPlaceholderWidget.h"
+#include "support/remove_all.h"
 #include "support/restart_check.h"
 #include "ui/CurveListPanel.h"
 
@@ -213,7 +214,7 @@ TEST_F(MainWindowLogPanelTest, RemoveAllDatasetsLeavesNothingToRebind) {
   ASSERT_NE(log, nullptr);
   CurveListPanel* panel = datasetsPanel();
   ASSERT_NE(panel, nullptr);
-  emit panel->clearAllCurvesRequested();
+  pj_app_test::answerRemoveAll([panel] { emit panel->clearAllCurvesRequested(); });
   expectNothingLeftToRebind(log);
 }
 
@@ -223,7 +224,7 @@ TEST_F(MainWindowLogPanelTest, TrashingEveryDatasetLeavesNothingToRebind) {
   ASSERT_NE(log, nullptr);
   CurveListPanel* panel = datasetsPanel();
   ASSERT_NE(panel, nullptr);
-  emit panel->trashRequested({key_}, /*covers_all=*/true);
+  pj_app_test::answerRemoveAll([this, panel] { emit panel->trashRequested({key_}, /*covers_all=*/true); });
   expectNothingLeftToRebind(log);
 }
 
