@@ -179,8 +179,8 @@ class StreamingSourceManager : public QObject {
 
   // Pause redirects every session's writes into the secondary tail buffers, so the primary (what the views read)
   // stays frozen while the workers keep polling; ingest ticks carry live=false. Resume merges the tail into the
-  // primary, then catches up every dataset it merged into: the eager processors, the marker rules, the re-trim and
-  // the announcement, live for a running stream and not live for one that ended during the pause.
+  // primary, then catches up every dataset it merged into: the eager processors, the marker rules, the re-trim and a
+  // live announcement. A stream that ended during the pause then ends again, after its merged rows.
   void onPauseToggled(bool paused);
 
   // The retention window in seconds; every session's next ingest tick applies it, and retentionWindowChanged

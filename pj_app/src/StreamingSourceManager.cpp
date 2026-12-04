@@ -294,14 +294,14 @@ void StreamingSourceManager::onPauseToggled(bool paused) {
   // paused rows but no session.
   struct Merged {
     DatasetId dataset_id;
-    bool live;  ///< its stream still runs
+    bool ended;  ///< its stream ended during the pause
   };
   std::vector<Merged> merged;
   for (const auto& [dataset_id, _sess] : sessions_) {
-    merged.push_back({.dataset_id = dataset_id, .live = true});
+    merged.push_back({.dataset_id = dataset_id, .ended = false});
   }
   for (const DatasetId dataset_id : endedDatasetsWithPausedRows()) {
-    merged.push_back({.dataset_id = dataset_id, .live = false});
+    merged.push_back({.dataset_id = dataset_id, .ended = true});
   }
   flushSecondaryIntoPrimary();
   flushSecondaryDataEngineIntoPrimary();
@@ -310,7 +310,7 @@ void StreamingSourceManager::onPauseToggled(bool paused) {
   for (const Merged& dataset : merged) {
     const auto filter_inputs = session_manager_.createReader().listTopics(dataset.dataset_id);
     // Only a running stream is live: an ended one marked live again would hold its join rows back for good.
-    if (dataset.live) {
+    if (!dataset.ended) {
       (void)session_manager_.dataProcessorService().setDatasetLive(dataset.dataset_id, /*live=*/true);
     }
     (void)session_manager_.dataProcessorService().advanceOnCommit(filter_inputs);
@@ -326,12 +326,17 @@ void StreamingSourceManager::onPauseToggled(bool paused) {
       session_manager_.dataEngine().enforceRetention(window_ns, dataset.dataset_id);
     }
   }
-  // A running stream's ingest is live, so follow-live consumers (plot auto-fit, Scene2D latest frame) land on the
-  // merged live edge. An ended stream's is not: its edge never moves again, and a live ingest would follow it.
+  // A live ingest, as a running stream's tick: follow-live consumers (plot auto-fit, Scene2D latest frame, the 3D
+  // view's TF drain, on-demand recipes and series) land on the merged live edge. A stream that ended during the pause
+  // then ends again: its end ran before these rows reached the primary, and an on-demand series computes its tail only
+  // at an end.
   for (const Merged& dataset : merged) {
     const auto topic_ids = session_manager_.createReader().listTopics(dataset.dataset_id);
     session_manager_.notifyIngest(
-        QVector<TopicId>(topic_ids.begin(), topic_ids.end()), dataset.live, dataset.dataset_id);
+        QVector<TopicId>(topic_ids.begin(), topic_ids.end()), /*live=*/true, dataset.dataset_id);
+    if (dataset.ended) {
+      session_manager_.notifyStreamEnded(dataset.dataset_id);
+    }
   }
 }
 

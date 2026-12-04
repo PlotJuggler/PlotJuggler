@@ -248,14 +248,16 @@ buffer smaller than the user's default would never apply. `MainWindow::restoreLe
 runs at `commitRestoredLayout`, so a progressive restore that aborts changes neither the streams nor the panel.
 Streams the layout starts itself run with the previous window until that commit.
 
-**Pause and resume.** While paused, each session writes to the secondary engine and object store. Resume swaps the
-write targets back first (a push already in flight finishes on the secondary, the next lands on the primary; flushing
-first would race new arrivals), then moves the secondary chunks and entries into the primary without copying. Every
-dataset the move merged into is caught up: the eager processors and marker rules on the merged tail, then a re-trim
-(the engine flush does not trim), then the ingest announcement. That includes a stream that ended during the pause,
-which left its rows in the secondary stores and no session (`endedDatasetsWithPausedRows`, read before the move). A
-running stream's announcement is live, so follow-live views land on the merged edge; an ended stream's is not, since
-its edge never moves again. Tests: `StreamingIngestTickTest` and the paused cases of `StreamingPresetTest`.
+**Pause and resume.** While paused, each session writes to the secondary engine and object store. Resume swaps the write
+targets back first (a push already in flight finishes on the secondary, the next lands on the primary; flushing first
+would race new arrivals), then moves the secondary chunks and entries into the primary without copying. Every dataset
+the move merged into is caught up: the eager processors and marker rules on the merged tail, then a re-trim (the engine
+flush does not trim), then a live ingest announcement, so follow-live consumers (plot auto-fit, the Scene2D latest
+frame, the 3D view's TF drain, on-demand recipes and series) land on the merged edge. That includes a stream that ended
+during the pause: it left its rows in the secondary stores and no session, so the datasets to catch up are read before
+the move. Its announcement is the last live tick it never got, and its end is replayed after it, because its first end
+came before these rows and an on-demand series computes its tail only at an end. With no stream left running,
+`MainWindow` widens the timeline over a live ingest as over a file's.
 
 `StreamingSourceManager::onIngestTick` is the GUI half of each poll cycle (`ingestTickForTests` drives it): eager
 processors advance over every topic of the dataset (skipped while paused), then retention trims the engine being
