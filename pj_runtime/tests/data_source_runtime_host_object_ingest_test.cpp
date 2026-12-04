@@ -587,6 +587,74 @@ TEST_F(DataSourceRuntimeHostObjectIngestTest, ObjectPushFollowsStoreTargetSwap) 
   EXPECT_EQ(secondary_object_store.entryCount(*secondary_topic), 2U);
 }
 
+// The GUI thread's pause toggle can land while the stream thread binds a parser: after the binding read the write
+// targets and before it joined the bindings, so the toggle's walk does not reach it. The host calls its decoder
+// registrar inside that window, so a registrar that toggles stands in for the GUI thread. The new binding writes where
+// the host writes after the toggle, as every binding the walk reached does.
+TEST_F(DataSourceRuntimeHostObjectIngestTest, APauseToggleWhileAParserBindsRetargetsTheNewBinding) {
+  PJ::DataEngine secondary_engine;
+  PJ::ObjectStore secondary_object_store;
+  auto secondary_dataset =
+      secondary_engine.createDataset(PJ::DatasetDescriptor{.source_name = "test", .time_domain_id = 0});
+  ASSERT_TRUE(secondary_dataset.has_value()) << secondary_dataset.error();
+  ASSERT_EQ(static_cast<PJ::DatasetId>(*secondary_dataset), dataset_id_);
+
+  PJ::DataSourceRuntimeHost* toggled_host = nullptr;
+  int toggles = 0;
+  PJ::ServiceRegistryBuilder builder;
+  PJ::DataSourceRuntimeHost host(
+      engine_, catalog_, dataset_id_, source_handle_, object_store_, "toggle_in_bind_src",
+      /*parser_registrar=*/
+      [&](PJ::ObjectTopicId, std::unique_ptr<PJ::MessageParserHandle>) {
+        toggled_host->setDataEngineTarget(&secondary_engine);
+        toggled_host->setObjectStoreTarget(&secondary_object_store);
+        ++toggles;
+      },
+      &secondary_object_store, &secondary_engine, /*library_keepalive=*/nullptr);
+  toggled_host = &host;
+  host.policyResolver().setDefault(PJ::sdk::ObjectIngestPolicy::kEager);
+  ASSERT_TRUE(host.registerServices(builder).has_value());
+
+  PJ::sdk::ServiceRegistry services(builder.view());
+  auto runtime_or = services.require<PJ::sdk::DataSourceRuntimeHostService>();
+  ASSERT_TRUE(runtime_or.has_value()) << runtime_or.error();
+  PJ::DataSourceRuntimeHostView runtime = *runtime_or;
+
+  auto binding = runtime.ensureParserBinding(
+      PJ::ParserBindingRequest{
+          .topic_name = "/camera/image",
+          .parser_encoding = "runtime_host_object",
+          .type_name = "mock/image",
+          .schema = PJ::Span<const uint8_t>{},
+          .parser_config_json = "{}",
+      });
+  ASSERT_TRUE(binding.has_value()) << binding.error();
+  ASSERT_EQ(toggles, 1) << "the registrar did not run inside the bind";
+
+  auto status = runtime.pushMessage(*binding, 100, []() -> std::vector<uint8_t> { return {1, 2, 3, 4}; });
+  ASSERT_TRUE(status.has_value()) << status.error();
+  host.flushAll();
+
+  const auto row_count = [this](const PJ::DataEngine& engine) {
+    PJ::DataReader reader(engine);
+    uint64_t rows = 0;
+    for (const auto topic : reader.listTopics(dataset_id_)) {
+      if (const auto metadata = reader.getMetadata(topic); metadata.has_value()) {
+        rows += metadata->total_row_count;
+      }
+    }
+    return rows;
+  };
+  EXPECT_EQ(row_count(engine_), 0U) << "the paused message's scalars reached the frozen primary";
+  EXPECT_EQ(row_count(secondary_engine), 1U);
+  const auto primary_topic = object_store_.findTopic(dataset_id_, "/camera/image");
+  const auto secondary_topic = secondary_object_store.findTopic(dataset_id_, "/camera/image");
+  ASSERT_TRUE(primary_topic.has_value());
+  ASSERT_TRUE(secondary_topic.has_value());
+  EXPECT_EQ(object_store_.entryCount(*primary_topic), 0U) << "the paused message's object reached the frozen primary";
+  EXPECT_EQ(secondary_object_store.entryCount(*secondary_topic), 1U);
+}
+
 // A topic interleaving publishers whose embedded stamps disagree (amcl_test_bag: amcl future-dates map->odom by
 // seconds) must lose nothing: the datastore's monotonic append rejects regressed scalar rows, which must not fail the
 // whole pushMessage and drop the object entry with it (the 3D view's TF buffer would freeze).
