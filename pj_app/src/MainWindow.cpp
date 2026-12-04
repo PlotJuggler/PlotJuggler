@@ -3445,6 +3445,15 @@ void MainWindow::onRemoveDatasetsRequested(const QList<DatasetId>& dataset_ids) 
 }
 
 void MainWindow::removeDatasets(const QList<DatasetId>& dataset_ids) {
+  // A removal that leaves no dataset is "Remove all Datasets", whatever its route ("Remove" on every dataset row, an
+  // agent unloading the last dataset): removing them one at a time keeps what waits for their data.
+  const auto every_dataset = session_->sessionManager().dataEngine().listDatasets();
+  if (!every_dataset.empty() && std::all_of(every_dataset.begin(), every_dataset.end(), [&dataset_ids](DatasetId id) {
+        return dataset_ids.contains(id);
+      })) {
+    removeAllDatasets();
+    return;
+  }
   for (const DatasetId id : dataset_ids) {
     removeDatasetData(id);
   }

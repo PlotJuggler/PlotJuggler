@@ -30,10 +30,11 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   the plugin reaches the host's registry and services, its settings store included, up to its destructor, so a host
   destroyed first is a use-after-free. Both toolbox owners take their store from `makeToolboxSettings`
   (`ToolboxHostWiring.h`). Who gets which store: `pj_runtime` ARCHITECTURE "Plugin settings".
-- `MainWindow::removeAllDatasets` is the one wipe of every dataset ("Remove all Datasets" and trash with every row
-  selected) and a restart: a waiting intent it leaves behind (a curve drop, a scene restore, a Log panel topic, a
+- `MainWindow::removeAllDatasets` is the one wipe of every dataset and a restart, whatever the route: "Remove all
+  Datasets", and any removal that leaves no dataset (`removeDatasets` runs it: "Remove" on every dataset row, an agent
+  unloading the last one). A waiting intent it leaves behind (a curve drop, a scene restore, a Log panel topic, a
   Custom Widget wire, a State Transitions series, paused rows) binds or merges when the same file or stream returns.
-  A new kind of waiting intent is cleared there too.
+  A new kind of waiting intent is cleared there too, and checked in `tests/support/restart_check.h`.
 - Recording is a runtime capability: Record affordances follow `RecordingService::isSupported()`, never a build flag.
   A stream ending mid-capture finalizes only its own file (`RecordingService::onSourceEnded`); stopping the capture
   there would cut every other source's file short.

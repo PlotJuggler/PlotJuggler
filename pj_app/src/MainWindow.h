@@ -364,7 +364,7 @@ class MainWindow : public QMainWindow {
       dialog_presenter::DialogWatch on_dialog = {});
 
   // No prompt: the caller has confirmed and removed the dependent derived series. Re-seeds playback (unless a
-  // stream is live) and resets undo once for the batch.
+  // stream is live) and resets undo once for the batch. Ids that cover every dataset run removeAllDatasets().
   void removeDatasets(const QList<DatasetId>& dataset_ids);
 
   // Reloads `dataset_id` from its file with the plugin and config recorded at its load. `policy` overrides the
@@ -547,10 +547,11 @@ class MainWindow : public QMainWindow {
   // storage; drops its file association. Does not confirm, re-seed playback or reset undo: the caller does
   // those once per batch.
   void removeDatasetData(DatasetId dataset_id);
-  // "Remove all Datasets" and trash with every dataset selected, a restart of the data: stops every stream and erases
-  // every dataset. Nothing that waited for the removed data survives (curve drops, scene restores, Log panel topics,
-  // Custom Widget wires, State Transitions series, paused rows), or it would bind or merge when the same source
-  // returns. The derived entries a layout kept and the undo history go too.
+  // "Remove all Datasets", and any removal that leaves no dataset (removeDatasets, trash with every dataset selected):
+  // a restart of the data. Stops every stream and erases every dataset. Nothing that waited for the removed data
+  // survives (curve drops, scene restores, Log panel topics, Custom Widget wires, State Transitions series, paused
+  // rows), or it would bind or merge when the same source returns. The derived entries a layout kept and the undo
+  // history go too.
   void removeAllDatasets();
 
   void onShowPreferencesDialog();

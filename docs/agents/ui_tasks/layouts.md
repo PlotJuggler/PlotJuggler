@@ -30,8 +30,9 @@ Right-click a dataset's top row in the Datasets panel:
 | "Refresh derived" | re-runs the dataset's marker rules (needed when Derived markers is Manual) | UI only |
 | "Remove" | asks "Are you sure you want to remove '...' and its data?", then about dependent derived series | `unload_file` |
 
-The Datasets options button (`buttonDatasetsMenu`) holds "Show Values" (a Value column with the value at the
-cursor), "Preserve Topic Name" and "Remove all Datasets", which asks nothing and clears everything, streams included.
+The Datasets options button (`buttonDatasetsMenu`) holds "Show Values" (a Value column with the value at the cursor),
+"Preserve Topic Name" and "Remove all Datasets", which asks nothing and clears everything, streams included.
+`unload_file` on the last dataset left clears the same way.
 
 ## Save a layout
 

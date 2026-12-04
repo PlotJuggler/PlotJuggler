@@ -213,17 +213,19 @@ prompt while `FileLoader` is busy; otherwise it routes by the strip's displayed 
 
 `MainWindow::removeDatasetData` erases one dataset, for the "Remove" prompt and MCP `unload_file` (through
 `removeDatasets`) and for a preset or layout-import rollback. It discards the dataset's Log panel topics and scene
-restores before the data goes, and drops its paused rows (`StreamingSourceManager::removeSecondaryDataset`).
+restores before the data goes, and drops its paused rows (`StreamingSourceManager::removeSecondaryDataset`). A removal
+that leaves other datasets keeps each plot's curve drops and the derived entries a layout kept: they wait for a later
+file or stream.
 
-`MainWindow::removeAllDatasets` erases every dataset, for "Remove all Datasets" and for trash with every row selected,
-and is a restart: nothing that waited for the removed data survives it, because it would bind when the same file is
-loaded or the same stream starts again, where a fresh start binds nothing. It stops every stream and clears what
-waits for data: the binder's curve drops and each plot's retained ones (`PlotWidget::forgetAllPendingCurveIntents`),
-the scene restores, and through each family's `discardAll` every Log panel topic, every Custom Widget wire (a resolved
-one too, since a wire whose data goes turns pending) and the series a State Transitions strip waits for. The derived
-entries a layout kept, the paused rows and the undo history go too; the layout stays. Tests:
-`MainWindowRemoveAllTest`, `StreamingRemoveAllTest` and the "Remove all" cases of `MainWindowLogPanelTest` and
-`MainWindowCustomWidgetTest`.
+`MainWindow::removeAllDatasets` erases every dataset, for "Remove all Datasets" and for any removal that leaves no
+dataset: `removeDatasets` runs it when its ids cover every dataset ("Remove" with every row selected, an agent unloading
+the last dataset), and so does trash with every row selected. It is a restart: nothing that waited for the removed data
+survives it, because it would bind when the same file is loaded or the same stream starts again, where a fresh start
+binds nothing. It stops every stream and clears what waits for data: the binder's curve drops and each plot's retained
+ones (`PlotWidget::forgetAllPendingCurveIntents`), the scene restores, and through each family's `discardAll` every Log
+panel topic, every Custom Widget wire (a resolved one too, since a wire whose data goes turns pending) and the series a
+State Transitions strip waits for. The derived entries a layout kept, the paused rows and the undo history go too; the
+layout stays.
 
 ## Streaming sources
 
@@ -857,6 +859,8 @@ Suites with their own executable and ctest entry, and why:
 
 ## Known gaps
 
+- "Remove all" stops every stream, but a file load, a toolbox import, a layout-import batch or a progressive layout
+  restore in flight runs on: what it adds afterwards lands in the emptied session.
 - Startup with `-d` and `-l`: the batch question leaves out every file the layout configures, on the prediction that
   its preset is used. A plugin that refuses the preset, or a named plugin that is not installed, then opens one
   dialog per file with no "ask once" choice. Unattended, a preset the plugin refuses fails that file.
