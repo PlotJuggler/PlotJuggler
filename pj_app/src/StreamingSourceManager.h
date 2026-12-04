@@ -281,7 +281,9 @@ class StreamingSourceManager : public QObject {
   void flushSecondaryDataEngineIntoPrimary();
 
   // The datasets with rows or object entries in the secondary stores and no session: their stream ended during the
-  // pause. Read before the resume flush, which empties those stores.
+  // pause. Read before the resume flush, which empties those stores. A dataset the primary no longer lists (a merge
+  // consumed its id) is left out: its rows have nowhere to merge, and announcing it would mark a dataset that is gone
+  // live.
   [[nodiscard]] std::vector<DatasetId> endedDatasetsWithPausedRows() const;
 
   SessionManager& session_manager_;

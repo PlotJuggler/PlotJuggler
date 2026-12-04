@@ -342,8 +342,10 @@ void StreamingSourceManager::onPauseToggled(bool paused) {
 
 std::vector<DatasetId> StreamingSourceManager::endedDatasetsWithPausedRows() const {
   std::vector<DatasetId> ended;
-  const auto add = [this, &ended](DatasetId dataset_id) {
-    if (!sessions_.contains(dataset_id) && std::ranges::find(ended, dataset_id) == ended.end()) {
+  const std::vector<DatasetId> listed = session_manager_.dataEngine().listDatasets();
+  const auto add = [this, &ended, &listed](DatasetId dataset_id) {
+    if (!sessions_.contains(dataset_id) && std::ranges::find(listed, dataset_id) != listed.end() &&
+        std::ranges::find(ended, dataset_id) == ended.end()) {
       ended.push_back(dataset_id);
     }
   };

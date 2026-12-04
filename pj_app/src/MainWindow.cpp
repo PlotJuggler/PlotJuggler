@@ -1627,6 +1627,9 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   connect(
       &session_->sessionManager(), &SessionManager::samplesIngested, this, [this](const QVector<TopicId>&, bool live) {
         auto& engine = session_->playbackEngine();
+        if (live && active_streaming_dataset_id_ == 0 && !streams_in_launch_order_.empty()) {
+          return;  // streams run, none with data to follow yet
+        }
         if (live && active_streaming_dataset_id_ != 0) {
           if (const auto range = session_->sessionManager().datasetDisplayRange(active_streaming_dataset_id_);
               range.has_value()) {
