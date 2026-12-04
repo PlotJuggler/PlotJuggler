@@ -554,8 +554,9 @@ TEST_F(StreamingPresetTest, RemovingADatasetDropsThePausedRowsOfItsEndedStream) 
 }
 
 // A stream that ends while streaming is paused leaves its paused rows and no session. The resume merges them with the
-// catch-up a running stream's rows get: the announcement names the stream's topics, so its plots redraw, and calls
-// them not live, since that stream's live edge will not move again.
+// catch-up a running stream's rows get, announced as the stream's last live tick would have been: the announcement
+// names its topics, so its plots redraw, and is live, so follow-live consumers (the TF drain among them) take the rows
+// in. With no stream left running, the timeline then covers the merged rows.
 TEST_F(StreamingPresetTest, ResumeAnnouncesTheRowsOfAStreamThatEndedWhilePaused) {
   const QString end_file = probe_dir_.filePath(u"end"_s);
   ASSERT_EQ(
@@ -593,7 +594,11 @@ TEST_F(StreamingPresetTest, ResumeAnnouncesTheRowsOfAStreamThatEndedWhilePaused)
   };
   const auto announced = std::ranges::find_if(announcements, names_every_topic);
   ASSERT_NE(announced, announcements.end()) << "the resume did not announce the ended stream's merged rows";
-  EXPECT_FALSE(announced->second) << "the ended stream was announced as live";
+  EXPECT_TRUE(announced->second) << "announced as not live: follow-live consumers, the TF drain among them, skip it";
+  const auto merged_range = sessionManager().datasetDisplayRange(dataset);
+  ASSERT_TRUE(merged_range.has_value());
+  EXPECT_GE(PresetTestPeer::session(*window_).playbackEngine().rangeMax().value, merged_range->max.value)
+      << "the timeline stops short of the merged rows";
 }
 
 namespace {
