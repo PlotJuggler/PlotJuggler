@@ -48,9 +48,10 @@ Recommended moves, in priority order:
    restores the workspace, save-load-save is a fixpoint, the catalog equals a full rebuild, removal leaves no residue,
    the same operation through two entry points gives the same state. Pair it with runtime auditors behind a flag that is
    on in every test run and QA session.
-3. Put the process where agents finish their work: the `ship-check` skill asks the sibling-path question, requires a
-   test that fails without the change, and asks which cross-cutting concerns the diff touches, each answered by a named
-   test or a reason.
+3. Put the process where agents finish their work. The `ship-check` skill on `main` now asks the sibling-path question,
+   requires a fix's test to fail on the base commit, and asks which cross-cutting concerns the diff touches, each
+   answered by a named test or a reason. What remains is the machine-checked part: a fail-on-base script in CI and a
+   feature-registration table.
 4. Add conformance suites at the seams (producers, widget families, removal entry points, restore legs), and make each
    owner keep its own invariant: the pause buffer reconciles against the primary store instead of trusting every
    remover.
@@ -719,7 +720,7 @@ concern it touches is answered by a named test or a stated reason.
 
 - Machine-check what can be: every widget kind and edit path registers its undo, layout and browser handling in a table,
   in the spirit of the existing feature-catalog test.
-- The rest goes into the `ship-check` skill (see the reviewer section).
+- The rest lives in the `ship-check` skill's obligations table (see the reviewer section).
 - A playhead and time-origin decision table the maintainer owns, read by a table-driven test. A changed row is a policy
   change and needs the maintainer.
 
@@ -751,8 +752,9 @@ wrong pixels.
 
 ### 7. Gates on the process
 
-- **Fail-on-base.** On a fix PR, run the new test against the base commit and require it to fail. A script in CI and in
-  `ship-check`. In the back-test, 12 of 21 fix tests fail without the fix; 5 pass through a non-production path and 4
+- **Fail-on-base.** On a fix PR, run the new test against the base commit and require it to fail. `ship-check` asks for
+  it by hand today; a script in CI should run it on every fix PR. In the back-test, 12 of 21 fix tests fail without the
+  fix; 5 pass through a non-production path and 4
   fixes had no test.
 - **Red-first fix workflow.** A fixing agent writes the failing test first, then enumerates the neighbouring cases from
   the obligations table. Fix-of-fix chains (#1647 then #1651, #1728 then #1752) show the first test pinned only the
@@ -801,17 +803,16 @@ where these belong: the `ship-check` skill. The evidence is thin, as noted below
 
 ### Where it runs: `ship-check`
 
-The skill's diff self-review gate today checks dependencies, headers, `objectName`s, history comments and domain
-neutrality (**Checked**). It has no sibling-path or test-validity step. Add:
+The skill's diff self-review gate now holds, beside its form checks:
 
-- the three questions above;
-- the copy list;
-- the obligations table: for each cross-cutting concern the diff touches, a named test that CI shows exists, or a stated
-  reason;
-- the fail-on-base result for every new test.
+- the sibling-path table: each protocol and where its copies live, to be opened one by one;
+- the cross-cutting obligations: each concern the diff touches is answered by a named test or a one-line reason, and
+  "Remove all" is held to the behaviour of a restart;
+- tests that prove the change: production entry points, a fix's test failing on the base commit, and assumptions stated
+  in comments made executable.
 
-Everything in this list is documentation (`.claude/skills/`), which the repository's commit policy sends straight to
-`main` once `pre-commit` passes.
+Still to do: a red-first fix skill that takes its neighbouring cases from the obligations table, and measuring the
+effect with the 44-pair replay.
 
 ### What to give the reviewer
 
@@ -926,8 +927,8 @@ has a checkable exit criterion. Fixes for confirmed defects come first and do no
 
 ### Stage 3. Put the process at the agents' finish line
 
-- Documentation only: `ship-check` gains the three questions, the copy list and the obligations table; a red-first fix
-  skill uses the table for neighbouring cases.
+- Documentation: a red-first fix skill that takes its neighbouring cases from `ship-check`'s obligations table. The
+  `ship-check` part has landed on `main`.
 - Code: the fail-on-base script in CI; the playhead and time-origin decision table with its table-driven test, rows
   confirmed by the maintainer.
 - **Exit:** the next five fix PRs show a fail-on-base result and an answered obligations table.
@@ -979,6 +980,8 @@ These are product and ownership decisions the code cannot answer; each one block
   entries kept for later, undo history or in-flight load. Every entry point that removes everything (the menu, trash
   with everything selected, MCP) behaves the same way. Whether the window's tabs and docks stay as they are is unchanged
   by this decision.
+- **Process changes to the agents' skills go straight to `main`**, under the repository's documentation exception. The
+  `ship-check` additions landed that way.
 
 ### Decisions for the maintainer
 
@@ -998,8 +1001,6 @@ These are product and ownership decisions the code cannot answer; each one block
    the GPU canvas.
 8. **Which rows go in the playhead and time-origin decision table?** About 12 fixes re-decided this policy. The table
    needs the maintainer's answers, not an agent's.
-9. **May the `ship-check` changes go straight to `main`?** They are documentation under the repository's commit policy,
-    but they change how every agent finishes its work.
 
 ### What is still unverified
 
