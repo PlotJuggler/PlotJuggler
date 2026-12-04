@@ -250,9 +250,12 @@ Streams the layout starts itself run with the previous window until that commit.
 
 **Pause and resume.** While paused, each session writes to the secondary engine and object store. Resume swaps the
 write targets back first (a push already in flight finishes on the secondary, the next lands on the primary; flushing
-first would race new arrivals), then moves the secondary chunks and entries into the primary without copying,
-catches the eager processors and marker rules up on the merged tail, then re-trims each streaming dataset (the
-engine flush does not trim) and announces a live ingest so follow-live views land on the merged edge.
+first would race new arrivals), then moves the secondary chunks and entries into the primary without copying. Every
+dataset the move merged into is caught up: the eager processors and marker rules on the merged tail, then a re-trim
+(the engine flush does not trim), then the ingest announcement. That includes a stream that ended during the pause,
+which left its rows in the secondary stores and no session (`endedDatasetsWithPausedRows`, read before the move). A
+running stream's announcement is live, so follow-live views land on the merged edge; an ended stream's is not, since
+its edge never moves again. Tests: `StreamingIngestTickTest` and the paused cases of `StreamingPresetTest`.
 
 `StreamingSourceManager::onIngestTick` is the GUI half of each poll cycle (`ingestTickForTests` drives it): eager
 processors advance over every topic of the dataset (skipped while paused), then retention trims the engine being

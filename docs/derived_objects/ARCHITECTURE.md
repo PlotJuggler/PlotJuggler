@@ -697,7 +697,8 @@ A numeric output of a function with object inputs can be a plottable series, com
   - The ingest announcement (`SessionManager::notifyIngest`) names every topic and is never skipped, because its
     `live` flag alone drives the object-only docks.
   - While paused, writes land in the secondary engine and no processor advances. Resuming catches up every topic over
-    the whole paused tail before the re-trim.
+    the whole paused tail before the re-trim, in every dataset the merge reached: a stream that ended during the pause
+    has no session left, and its announcement is not live.
 - **On-demand at the live edge.** A live announcement first runs `OnDemandService::followLiveEdge` for each dataset it
   names (the datasets of its ids, and the one a streaming tick names, since a dataset of object topics only lists no
   ids). A demanded node is requested at its live edge (`liveEdgeOf`: the newest stamp among its raw inputs, its
