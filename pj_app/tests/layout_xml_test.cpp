@@ -23,6 +23,8 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "FanoutConfig.h"
 #include "LayoutXml.h"
@@ -1945,6 +1947,64 @@ TEST(LayoutXmlTest, BindingANestedStreamReferenceMarksItsLayerPending) {
   const QDomElement file_bound = layers.at(2).toElement();
   EXPECT_FALSE(file_bound.hasAttribute(u"pending_intent"_s));
   EXPECT_FALSE(file_bound.hasAttribute(u"dataset_id"_s));
+}
+
+// forEachQualifier yields each qualifier shape an element carries, with the scene's `*_topic_name` spelling, and only
+// for that element.
+TEST(LayoutXmlTest, ForEachQualifierYieldsEachShapeOfTheElement) {
+  QDomDocument doc = parseLayout(
+      R"(<root><curve dataset_id="3" topic="/a" x_dataset_source="[stream] S" input_dataset_path="pj-stream://r"
+        input_topic="/b" source_dataset_id="5" source_topic_name="pose"><curve y_dataset_id="9" y_topic="/c"/></curve>
+      </root>)");
+  struct Seen {
+    QString id_attribute;
+    std::optional<std::uint32_t> dataset_id;
+    bool names_dataset;
+    QString path;
+    QString topic;
+  };
+  std::vector<Seen> seen;
+  PJ::layout_xml::forEachQualifier(
+      doc.documentElement().firstChildElement(), [&seen](const PJ::layout_xml::ElementQualifier& qualifier) {
+        seen.push_back(
+            {qualifier.names.id, qualifier.dataset_id, qualifier.names_dataset, qualifier.path, qualifier.topic});
+      });
+
+  ASSERT_EQ(seen.size(), 4U);
+  EXPECT_EQ(seen[0].id_attribute, u"dataset_id"_s);
+  EXPECT_EQ(seen[0].dataset_id, 3U);
+  EXPECT_FALSE(seen[0].names_dataset);
+  EXPECT_EQ(seen[0].topic, u"/a"_s);
+  EXPECT_EQ(seen[1].id_attribute, u"x_dataset_id"_s);
+  EXPECT_FALSE(seen[1].dataset_id.has_value());
+  EXPECT_TRUE(seen[1].names_dataset) << "a source label names the dataset";
+  EXPECT_TRUE(seen[1].topic.isEmpty());
+  EXPECT_EQ(seen[2].id_attribute, u"input_dataset_id"_s);
+  EXPECT_TRUE(seen[2].names_dataset);
+  EXPECT_EQ(seen[2].path, u"pj-stream://r"_s);
+  EXPECT_EQ(seen[2].topic, u"/b"_s);
+  EXPECT_EQ(seen[3].id_attribute, u"source_dataset_id"_s);
+  EXPECT_EQ(seen[3].dataset_id, 5U);
+  EXPECT_EQ(seen[3].topic, u"pose"_s) << "the scene spelling";
+}
+
+// A qualifier that names no topic is still yielded, with an empty topic: what it reads is the caller's rule. The
+// visitor may remove the attributes of the qualifier it is given.
+TEST(LayoutXmlTest, ForEachQualifierYieldsANamelessQualifierAndLetsTheVisitorEditIt) {
+  QDomDocument doc =
+      parseLayout(R"(<root><generator dataset_id="7" x_dataset_id="not a number" x_topic="/x"/></root>)");
+  QDomElement rule = doc.documentElement().firstChildElement();
+  std::vector<std::pair<std::uint32_t, QString>> seen;
+  PJ::layout_xml::forEachQualifier(rule, [&](const PJ::layout_xml::ElementQualifier& qualifier) {
+    seen.emplace_back(qualifier.dataset_id.value_or(99U), qualifier.topic);
+    rule.removeAttribute(qualifier.names.id);
+  });
+
+  const std::vector<std::pair<std::uint32_t, QString>> expected{{7U, QString()}, {0U, u"/x"_s}};
+  EXPECT_EQ(seen, expected);
+  EXPECT_FALSE(rule.hasAttribute(u"dataset_id"_s));
+  EXPECT_FALSE(rule.hasAttribute(u"x_dataset_id"_s));
+  EXPECT_EQ(rule.attribute(u"x_topic"_s), u"/x"_s);
 }
 
 // An on-demand input's name is the alias its script reads, and what it binds stays recorded beside it.

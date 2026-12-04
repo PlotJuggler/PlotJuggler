@@ -479,7 +479,8 @@ std::vector<DataProcessorService::TransformRecipe> DerivedObjects::parseWantedTr
     if (!transform_parse_error.isEmpty()) {
       snapshot.diagnostics.push_back(
           {"transform-restore-failed",
-           tr("Could not restore transform '%1': %2").arg(QString::fromStdString(recipe.key), transform_parse_error)});
+           tr("Could not restore transform '%1': %2").arg(QString::fromStdString(recipe.key), transform_parse_error),
+           transform});
       snapshot.unparsed_transforms.push_back(transform);
       continue;
     }
@@ -596,12 +597,15 @@ bool DerivedObjects::repairDataProcessors(
     }
   }
   for (const auto& [index, reason] : filter_failures) {
-    diagnostics.push_back({"processor-restore-failed", reason});
+    diagnostics.push_back({"processor-restore-failed", reason, wanted_filters[index].source});
     skipped.push_back(wanted_filters[index].source);
   }
   for (const auto& [key, reason] : transform_failures) {
-    diagnostics.push_back({"transform-restore-failed", reason});
-    if (const auto source = snapshot.transform_sources.find(key); source != snapshot.transform_sources.end()) {
+    const auto source = snapshot.transform_sources.find(key);
+    diagnostics.push_back(
+        {"transform-restore-failed", reason,
+         source != snapshot.transform_sources.end() ? source->second : QDomElement()});
+    if (source != snapshot.transform_sources.end()) {
       skipped.push_back(source->second);
     }
   }
@@ -997,8 +1001,9 @@ DerivedRestoreReport DerivedObjects::restore(DerivedSnapshot snapshot) {
     // id's other binding may be the one kept.
     if (!wanted.parse_error.isEmpty()) {
       report.diagnostics.push_back(
-          {"generator-restore-failed", tr("Could not restore marker generator '%1': %2")
-                                           .arg(QString::fromStdString(recipe.id), wanted.parse_error)});
+          {"generator-restore-failed",
+           tr("Could not restore marker generator '%1': %2").arg(QString::fromStdString(recipe.id), wanted.parse_error),
+           wanted.source});
       report.skipped.push_back(wanted.source);
       continue;
     }
@@ -1020,7 +1025,8 @@ DerivedRestoreReport DerivedObjects::restore(DerivedSnapshot snapshot) {
       report.diagnostics.push_back(
           {"generator-restore-failed",
            tr("Could not restore marker generator '%1': %2")
-               .arg(QString::fromStdString(recipe.id), QString::fromStdString(restored.error()))});
+               .arg(QString::fromStdString(recipe.id), QString::fromStdString(restored.error())),
+           wanted.source});
       report.skipped.push_back(wanted.source);
     } else {
       any_generator_restored = true;
@@ -1038,7 +1044,8 @@ DerivedRestoreReport DerivedObjects::restore(DerivedSnapshot snapshot) {
     const QString key = QString::fromStdString(wanted.recipe.key());
     if (!wanted.parse_error.isEmpty()) {
       report.diagnostics.push_back(
-          {"on-demand-restore-failed", tr("Could not restore on-demand recipe '%1': %2").arg(key, wanted.parse_error)});
+          {"on-demand-restore-failed", tr("Could not restore on-demand recipe '%1': %2").arg(key, wanted.parse_error),
+           wanted.source});
       report.skipped.push_back(wanted.source);
       on_demand_restored = false;
       continue;
@@ -1051,7 +1058,8 @@ DerivedRestoreReport DerivedObjects::restore(DerivedSnapshot snapshot) {
     } else {
       report.diagnostics.push_back(
           {"on-demand-restore-failed",
-           tr("Could not restore on-demand recipe '%1': %2").arg(key, QString::fromStdString(installed.error()))});
+           tr("Could not restore on-demand recipe '%1': %2").arg(key, QString::fromStdString(installed.error())),
+           wanted.source});
       report.skipped.push_back(wanted.source);
       on_demand_restored = false;
     }

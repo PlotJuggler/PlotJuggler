@@ -36,9 +36,19 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
 - `applyWorkspace` restores in order: read-only preflight, display offsets, processors, curve rebind. A processor
   restored before the offsets reads an unsettled display frame; a preflight after any mutation can no longer refuse
   cleanly. `syncCustomTopicsPanel` runs after every restore.
-- The `<data_processors>` entries a layout load skipped (`kept_derived_`, exactly the elements
-  `DerivedRestoreReport::skipped` names) are written back only by `layoutFileBytes`; in `xmlSaveState` they would
-  reach undo snapshots and `kExact` rollback targets, which then fail on the same missing input.
+- The `<data_processors>` entries a layout load skipped (`kept_derived_`: exactly the elements
+  `DerivedRestoreReport::skipped` names for an unattended load, of those only the ones waiting for a running stream's
+  topic for a load that prompts) are written back only by `layoutFileBytes`; in `xmlSaveState` they would
+  reach undo snapshots and `kExact` rollback targets, which then fail on the same missing input. `retryKeptDerived`
+  restores them together with the live recipes, never alone: `DerivedObjects::restore` makes the live set what the
+  snapshot wants, so a snapshot of only the kept entries would remove every live recipe. What it restores goes into
+  every undo and redo state (`addToHistoryStates`): only then is its input there, and an undo must not remove it.
+  It appends the entries as a `kHistory` capture writes them, never the kept form, or an undo rebuilds them.
+  Every change of `kept_derived_` is followed by `syncKeptDerivedDemand`: a kept entry holds its stream input topics
+  in `TopicDemandTracker`, or a stream that subscribes per topic never sends them and the entry waits forever.
+  The walkers over a kept entry's qualifiers (`keepSessionFreeQualifiers`, `waitsForStreamTopic`,
+  `namesStoppedStream`, `collectStreamInputTopics`) go through `layout_xml::forEachQualifier`: a second parser of the qualifier attributes
+  drifts from `LayoutXml`'s shapes, as the hand-written ones did by not reading the `*_topic_name` spelling.
 - Layout import (`LayoutImportBatch`, `HeadlessDescriptorProviderSession`, `SourcePromotionHost`, the
   rewrite-then-classify load path, the growing-import binder) implements host-side invariants defined in
   `docs/layout-import-architecture.md` of the `pj-mcap-server` repository; read it before changing them.
