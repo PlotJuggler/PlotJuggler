@@ -16,8 +16,8 @@ This file hands a study and its plan to whoever continues the work. Nothing in i
   that needs a build, and it confirms or strikes each defect.
 - **What to distrust.** Every claim carries a label, explained under [How to read this](#how-to-read-this). Only three
   of thirteen seams were challenged by a skeptic. Re-check a **Reported** claim against the code before acting on it.
-- **What needs a decision.** [Open questions](#open-questions) lists them. Stage 1 needs one: what "Remove all" clears.
-  The plan proposes a default.
+- **What needs a decision.** [Open questions](#open-questions) lists them, with the decisions already made. Stage 1
+  needs none.
 - **Open PRs in the same seams.** #1770 adds a "dataset is live" step to the stream tick, the resume and the stream end;
   #1766 adds a third pending-reference mechanism to `MainWindow`. Land or rebase onto them before Stage 2, so the new
   oracles cover them.
@@ -402,8 +402,8 @@ Two independent traces, the study's and the plan review's, followed each of thes
      filters and markers never see them.
    - Test: extend `streaming_preset_test` with its `end_file` mock and expect a `samplesIngested` naming the ended
      dataset's topics.
-- **5. Log panels keep a wiped dataset's topics pending after "Remove all".** Single removal discards them. This is a
-   product decision nobody recorded, not a crash.
+- **5. Log panels keep a wiped dataset's topics pending after "Remove all".** Single removal discards them. Not a crash,
+  but a defect: "Remove all" is a restart (see [Decided](#decided)).
 - **13. The menu "Remove all" keeps pending curve drops and scene restores.** The trash-all copy clears them. Its
   comment claims the "same order" as the trash-all branch.
 - **16. `parser_bindings_` is iterated on the GUI thread while the stream thread inserts, with no lock.** The plan
@@ -544,8 +544,10 @@ The target is one owner in `pj_runtime` that runs the order once and announces "
 - Writers must stop in an earlier phase than readers drop.
 - The subscriber order is part of the memory-safety contract, so the order of `connect` calls cannot carry it.
 - The subscribers are `pj_app` objects today, and 26 test calls use `SessionManager::removeDataset` directly.
-- Unifying forces product decisions that the copies answer differently (see the open questions).
-- No removal path stops a load or ingest still running into the erased dataset.
+- The copies answered "what survives Remove all" differently. That is now decided: nothing tied to data survives, as
+  after a restart (see [Decided](#decided)).
+- No removal path stops a load or ingest still running into the erased dataset. Under restart semantics, "Remove all"
+  must stop file loads and toolbox imports in flight too, as it already stops streams.
 
 First step: the failing tests, a shared no-residue helper grown from `expectNothingLeftBehind()`, and the two "Remove
 all" copies folded into one function. Risk is high as one change and medium when staged.
@@ -657,6 +659,8 @@ failure shrinks to a minimal sequence and prints its seed.
 - **Fresh twin.** The catalog equals a full rebuild, and incrementally derived series equal a from-scratch computation.
   `CatalogModelIncrementalRebuild` in `catalog_model_test.cpp` already does the first and is the model to copy.
 - **No residue.** Add then remove leaves every store, catalog, cache and widget as it was.
+- **Remove all equals a fresh start.** After any sequence, "Remove all" gives the same capture as a freshly started app
+  that only rebuilt the same windows. This is the decided behaviour, stated as an oracle.
 - **Entry-point equivalence.** The same operation through two entry points (menu and MCP, trash and menu "Remove all",
   Custom Topics and the toolbox) gives the same capture.
 - **Leg equivalence.** Every way to restore a layout (startup argument, menu, MCP, drop, a layout loaded before its
@@ -903,9 +907,9 @@ has a checkable exit criterion. Fixes for confirmed defects come first and do no
 
 - One PR each for defects 1, 3, 5 with 13, and 16. Each holds a test that enters through the production path, the fix,
   and proof that the test fails on the base commit.
-- Defects 5 and 13 become one shared "Remove all" function. Its proposed behaviour is the superset of both copies: clear
-  pending curve drops and scene restores, drop the paused rows, discard the Log panels' pending topics. The PR flags
-  this as the answer to open question 3.
+- Defects 5 and 13 become one shared "Remove all" function that behaves like a restart: it clears pending curve drops
+  and scene restores, the paused rows, the Log panels' pending topics, the derived entries a layout kept for later, and
+  the undo history. Its test compares the result with a fresh start.
 - Defect 16 gets a lock and a ThreadSanitizer test.
 - Fix issue #1782 (the Marketplace use-after-free) the same way.
 - Propose moving ASan and TSan onto the PR path in the same week.
@@ -968,28 +972,33 @@ has a checkable exit criterion. Fixes for confirmed defects come first and do no
 
 These are product and ownership decisions the code cannot answer; each one blocks or shapes a stage above.
 
+### Decided
+
+- **"Remove all" is like restarting the application.** The maintainer's answer. After it, nothing tied to the removed
+  data survives: no paused rows, pending curve drops, pending scene restores, Log panels' pending topics, derived
+  entries kept for later, undo history or in-flight load. Every entry point that removes everything (the menu, trash
+  with everything selected, MCP) behaves the same way. Whether the window's tabs and docks stay as they are is unchanged
+  by this decision.
+
 ### Decisions for the maintainer
 
 1. **May publication, removal and `TransformService` move into `AppSession`?** The root placement rules say `pj_app` is
    a shell only, but the protocols live there today. Stage 7 depends on a yes.
 2. **Is the pause mirror a requirement, or one way to meet it?** The assumed requirement is: while paused, views stay
    frozen and no data is lost. If that is all, the mirror can stay and only needs to keep its own invariant.
-3. **What should "Remove all" do with pending state?** The copies disagree about Log topics not yet shown, pending curve
-   drops, pending scene restores and paused rows. Stage 1 needs one answer. The proposed default is the superset: clear
-   all of them.
-4. **Should filters and markers stay current during a file load, or only at its end?** The first costs GUI time during
+3. **Should filters and markers stay current during a file load, or only at its end?** The first costs GUI time during
    bulk flushes; the second leaves derived series stale while progress is shown.
-5. **May `IDataWidget` grow required hooks?** Every family and every custom-widget plugin host then has to implement
+4. **May `IDataWidget` grow required hooks?** Every family and every custom-widget plugin host then has to implement
    them. The alternative is a conformance test that tolerates the defaults.
-6. **Which released hosts and layout versions must keep working?** This sets the size of the layout fixture set and the
+5. **Which released hosts and layout versions must keep working?** This sets the size of the layout fixture set and the
    SDK contract-probe matrix.
-7. **May ASan and TSan run on every PR?** CI time is not the constraint, and their slowness is the only reason the
+6. **May ASan and TSan run on every PR?** CI time is not the constraint, and their slowness is the only reason the
    workflow gives for running them nightly.
-8. **Is the raster canvas a supported path or a fallback?** If supported, it needs the same family conformance run as
+7. **Is the raster canvas a supported path or a fallback?** If supported, it needs the same family conformance run as
    the GPU canvas.
-9. **Which rows go in the playhead and time-origin decision table?** About 12 fixes re-decided this policy. The table
+8. **Which rows go in the playhead and time-origin decision table?** About 12 fixes re-decided this policy. The table
    needs the maintainer's answers, not an agent's.
-10. **May the `ship-check` changes go straight to `main`?** They are documentation under the repository's commit policy,
+9. **May the `ship-check` changes go straight to `main`?** They are documentation under the repository's commit policy,
     but they change how every agent finishes its work.
 
 ### What is still unverified
