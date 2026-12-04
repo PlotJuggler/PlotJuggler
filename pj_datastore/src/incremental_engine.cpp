@@ -1955,6 +1955,7 @@ PJ::Status IncrementalEngine::restoreInputBindingState(PJ::NodeId node_id, const
   binding_node.siso_last_ts = std::numeric_limits<PJ::Timestamp>::min();
   binding_node.mimo_last_ts = std::numeric_limits<PJ::Timestamp>::min();
   binding_node.mimo_input_marks.clear();
+  binding_node.mimo_held.clear();
   return PJ::okStatus();
 }
 

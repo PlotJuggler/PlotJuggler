@@ -1307,5 +1307,41 @@ return { id="sum", name="Sum", join="hold",
   EXPECT_EQ(readValues(engine, out), (std::vector<double>{-99.0, -98.0})) << "3 s and 4 s wait for `slow`";
 }
 
+// The pass that installs a preview also runs every other node of its inputs: one of them failing leaves the preview's
+// rows written all the same.
+TEST(DataProcessorServiceTest, AHoldJoinPreviewWritesEveryRowBesideAFailedTransform) {
+  constexpr const char* kHoldSumSrc = R"LUAU(-- pj-script: luau
+return { id="sum", name="Sum", join="hold",
+  create = function(p) return { calculate = function(t, a, b) return a + b end } end }
+)LUAU";
+  constexpr const char* kFailsAtFiveSrc = R"LUAU(-- pj-script: luau
+return { id="boom", name="Boom",
+  create = function(p) return { calculate = function(t, v) if v >= 5 then error("boom") end return v end } end }
+)LUAU";
+  constexpr Timestamp kSec = 1'000'000'000LL;
+  DataEngine engine;
+  DataProcessorService service(engine);
+  const DatasetId ds = *engine.createDataset(DatasetDescriptor{.source_name = "t", .time_domain_id = 0});
+  DataWriter writer = engine.createWriter();
+  const auto fast = *writer.registerScalarSeries(ds, "fast", NumericType::kFloat64);
+  const auto slow = *writer.registerScalarSeries(ds, "slow", NumericType::kFloat64);
+  for (int i = 0; i < 5; ++i) {
+    writer.appendScalar(fast, i * kSec, static_cast<double>(i));
+  }
+  writer.appendScalar(slow, kSec / 2, 100.0);
+  engine.commitChunks(writer.flushAll());
+  (void)service.setDatasetLive(ds, true);
+  ASSERT_TRUE(service.upsertTransform("pluginA", "boom", {"fast"}, {"boomed"}, kFailsAtFiveSrc, "{}").has_value());
+  ASSERT_FALSE(service.materializationPending());
+  writer.appendScalar(fast, 5 * kSec, 5.0);
+  engine.commitChunks(writer.flushAll());
+  (void)service.advanceOnCommit({fast.topic_id});
+
+  const auto preview =
+      service.upsertTransform("pluginA", "sum", {"fast", "slow"}, {"held"}, kHoldSumSrc, "{}", /*ephemeral=*/true);
+  ASSERT_TRUE(preview.has_value()) << preview.error();
+  EXPECT_EQ(readValues(engine, preview->output_topic_ids[0]), (std::vector<double>{101.0, 102.0, 103.0, 104.0, 105.0}));
+}
+
 }  // namespace
 }  // namespace PJ

@@ -1773,6 +1773,7 @@ bool SessionManager::removeDataset(DatasetId dataset_id, bool remove_dependent_p
   // Before the erase, as the release runs nodes that may still read it; a reminted id must not start out live.
   if (const std::vector<TopicId> released = processor_service_->setDatasetLive(dataset_id, /*live=*/false);
       !released.empty()) {
+    recomputeMarkersForChanged(released, /*scope=*/0);  // as at a stream's end
     notifyIngest(QVector<TopicId>(released.begin(), released.end()), /*live=*/false);
   }
   data_engine_.removeDataset(dataset_id);

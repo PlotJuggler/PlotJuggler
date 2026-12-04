@@ -1260,8 +1260,11 @@ Expected<DataProcessorService::TransformRecipe> DataProcessorService::installTra
     derived_->onSourceCommitted(input_topic_ids);
     materialized = derived_->scheduleAll();
     // A preview's caller reads the whole output right back: a hold join writes the rows it held for a live input.
-    if (materialized.has_value() && recipe.ephemeral && derived_->releaseHeldRows(*node)) {
-      materialized = derived_->scheduleAll();
+    // Whatever the pass reported, since the failure may be another node's.
+    if (recipe.ephemeral && derived_->releaseHeldRows(*node)) {
+      if (Status released = derived_->scheduleAll(); materialized.has_value()) {
+        materialized = std::move(released);
+      }
     }
   }
   if (!materialized.has_value()) {

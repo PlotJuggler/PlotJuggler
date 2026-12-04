@@ -393,9 +393,13 @@ the Luau and Python filter classes on it ([FILTER_CLASS.md](../../pj_scripting/d
   writes and a derived series have no `finish()`: their last chunk stays unencoded until another follows it.
 - A chunk dropped whole by retention does not say how many rows it held: the rows it gained after a node last read
   it are not reported as a gap.
-- A `kHold` node whose live other input has stopped publishing reads and sorts all the rows of its first input past
-  its last written row on every run, until that input publishes again or the stream ends: the cost of a run grows
-  with the rows waiting. Rows that wait past the retention window are lost without a recorded gap.
+- A `kHold` node re-reads and sorts, on every run, the rows of every input past its last written row. While a live
+  other input is quiet, the first input's rows pile up there until that input publishes again or the stream ends; while
+  the first input is quiet (on change, or stopped), the other inputs' rows do. The cost of a run grows with those rows,
+  up to the retention window, and rows that wait past it are lost without a recorded gap.
+- Hold moves a node's watermark to the end of its first input, so an input committed behind it (a file loader that
+  flushes one topic ahead of another) replays the node on each such commit, where an exact join would wait at its last
+  joined timestamp. The rows are right; the replays cost time.
 - A kLog topic pushed lazily (a plugin's `push_lazy`) is refused: the store decodes logs at push, and a lazy entry has
   no bytes yet. The plugin gets the store's error.
 - A row begun and never finished (an exception between `beginRow()` and `finishRow()`) keeps its topic's uncommitted
