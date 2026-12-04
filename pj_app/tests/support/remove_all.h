@@ -15,7 +15,7 @@
 
 namespace pj_app_test {
 
-// Runs `request` (the Datasets menu's "Remove all Datasets", or trash with every dataset selected) and clicks
+// Runs `request` (the Datasets menu's "Remove all Datasets", or trash covering every curve) and clicks
 // `button` in the question it asks: "Remove all" removes everything, "Cancel" nothing. Expects exactly one question.
 inline void answerRemoveAll(
     const std::function<void()>& request, const QString& button = QStringLiteral("Remove all")) {

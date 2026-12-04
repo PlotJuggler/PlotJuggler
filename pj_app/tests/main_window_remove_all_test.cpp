@@ -21,7 +21,9 @@
 #include "dataset_test_helpers.h"
 #include "event_pump_test_utils.h"
 #include "pj_base/sdk/object_topic_metadata.hpp"
+#include "pj_datastore/engine.hpp"
 #include "pj_datastore/object_store.hpp"
+#include "pj_datastore/writer.hpp"
 #include "pj_plotting/DockWidget.h"
 #include "pj_plotting/PlotDocker.h"
 #include "pj_plotting/PlotWidget.h"
@@ -230,6 +232,56 @@ TEST_F(MainWindowRemoveAllTest, RemoveAllDatasetsDropsAStripSeriesWaitingForItsF
 
   loadRobotCsv();
   EXPECT_EQ(strip->controller()->rowCount(), 0) << "the series restored before Remove all bound to robot.csv";
+}
+
+// A plot restored with a file's markers hidden keeps the hidden scope while the file is not loaded, and hides that
+// file's markers once it loads; after Remove all the file loads with its markers shown.
+TEST_F(MainWindowRemoveAllTest, RemoveAllDatasetsDropsAHiddenMarkerScopeWaitingForItsFile) {
+  QPointer<PlotWidget> plot = dock_->ensurePlotWidget();
+  ASSERT_FALSE(plot.isNull());
+  QDomDocument doc;
+  ASSERT_TRUE(doc.setContent(
+      u"<plot><marker_scope dataset_id=\"999\" dataset_source=\"robot.csv\" scope=\"dataset\" visible=\"false\"/>"
+      u"</plot>"_s));
+  ASSERT_TRUE(plot->xmlLoadState(doc.documentElement()));
+  QDomDocument saved;
+  ASSERT_FALSE(plot->xmlSaveState(saved).firstChildElement(u"marker_scope"_s).isNull())
+      << "the plot did not keep the scope waiting for robot.csv";
+
+  removeAllFromTheMenu(*panel_);
+  expectWhatARestartLeaves(*window_);
+  ASSERT_FALSE(plot.isNull());
+
+  loadRobotCsv();
+  const auto robot = app().sessionManager().dataEngine().listDatasets();
+  ASSERT_EQ(robot.size(), 1U);
+  plot->resolvePendingMarkerScopes();
+  EXPECT_TRUE(plot->datasetMarkerScopeVisible(robot.front(), MarkerScope::kDataset))
+      << "the scope restored before Remove all hid robot.csv's markers";
+}
+
+// Paused rows whose dataset the main store no longer lists (a stream that ended while paused, merged into a file
+// before its rows were resumed) go too: kept, they make every later resume merge nothing.
+TEST_F(MainWindowRemoveAllTest, RemoveAllDatasetsDropsPausedRowsTheMainStoreNoLongerLists) {
+  const DatasetId listed = loadOtherCsv();
+  ASSERT_NE(listed, 0U);
+  DataEngine& paused = PresetTestPeer::streams(*window_).secondaryEngineForTests();
+  auto orphan = paused.createDataset(DatasetDescriptor{.source_name = "stream", .time_domain_id = 0});
+  ASSERT_TRUE(orphan.has_value()) << orphan.error();
+  if (static_cast<DatasetId>(*orphan) == listed) {
+    orphan = paused.createDataset(DatasetDescriptor{.source_name = "stream", .time_domain_id = 0});
+    ASSERT_TRUE(orphan.has_value()) << orphan.error();
+  }
+  ASSERT_NE(static_cast<DatasetId>(*orphan), listed) << "the paused dataset must be one the main store does not list";
+  DataWriter writer = paused.createWriter();
+  auto handle = writer.registerScalarSeries(static_cast<DatasetId>(*orphan), "/late", NumericType::kFloat64);
+  ASSERT_TRUE(handle.has_value()) << handle.error();
+  writer.appendScalar(*handle, 100, 1.0);
+  static_cast<void>(paused.commitChunks(writer.flushAll()));
+  ASSERT_FALSE(paused.listDatasets().empty());
+
+  removeAllFromTheMenu(*panel_);
+  expectWhatARestartLeaves(*window_);
 }
 
 // The question comes before anything goes: Cancel keeps the data and what waits for more, "Remove all" then wipes.
