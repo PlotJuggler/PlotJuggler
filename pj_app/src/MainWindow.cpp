@@ -1417,7 +1417,8 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
     pending_tracker_time_ = time;
     tracker_broadcast_trigger_->request();
   });
-  // AppSession, connected first, has already recomputed the range and shifted the playhead for a moved origin.
+  // AppSession recomputes the range and shifts the playhead on a moved origin; the shell re-broadcasts the reference
+  // line and the time to its widgets.
   const auto rebroadcast_time = [this]() {
     broadcastReferenceLine();
     pending_tracker_time_ = toAxisDouble(session_->playbackEngine().currentTime());
@@ -1425,8 +1426,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   };
   connect(&session_->sessionManager(), qOverload<>(&SessionManager::displayOffsetChanged), this, rebroadcast_time);
   connect(
-      &session_->sessionManager(), qOverload<DatasetId>(&SessionManager::displayOffsetChanged), this,
-      [rebroadcast_time](DatasetId) { rebroadcast_time(); });
+      &session_->sessionManager(), qOverload<DatasetId>(&SessionManager::displayOffsetChanged), this, rebroadcast_time);
 
   // timelineStrip is empty in the .ui; the bottom-panel toggle and splitter already act on it.
   auto* source_timeline = new PJ::Timeline(ui_->timelineStrip);
@@ -1527,10 +1527,9 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   // pause unlocks scrubbing within the retained window, play snaps back to the newest sample.
   connect(streaming_manager_.get(), &StreamingSourceManager::streamStarted, this, [this](DatasetId id) {
     streams_in_launch_order_.push_back(id);
-    session_->setActiveStreamingDataset(id);  // scope recomputeRange to the live tip while playing
+    session_->setActiveStreamingDataset(id);  // scopes the range to the stream and holds the playhead at its tip
     streaming_playback_seeded_ = false;
     auto& engine = session_->playbackEngine();
-    engine.setHoldAtRangeMax(true);
     engine.setCurrentTime(engine.rangeMax());
     engine.play();
     refreshStreamingSeekLock();
@@ -1559,9 +1558,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
           const DatasetId next = found == streams_in_launch_order_.rend() ? 0 : *found;
           session_->setActiveStreamingDataset(next);
           streaming_playback_seeded_ = false;
-          if (next == 0) {
-            session_->playbackEngine().setHoldAtRangeMax(false);
-          } else if (session_->playbackEngine().isPlaying()) {
+          if (next != 0 && session_->playbackEngine().isPlaying()) {
             (void)snap_streaming_playback_to_live_edge();
           }
           refreshStreamingSeekLock();
@@ -1620,9 +1617,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
       });
   // The range covers only listed items, and during a load the catalog may list a commit's topics later, from a timer.
   connect(&session_->catalogModel(), &CatalogModel::itemsAdded, this, [this](const std::vector<CatalogItem>&) {
-    if (session_->activeStreamingDataset() == 0) {
-      session_->recomputeRange();
-    }
+    session_->recomputeRange();
   });
 
   refreshStreamingCombo();
@@ -6823,7 +6818,6 @@ void MainWindow::rollbackBrowserReplayImports() {
   if (transport.has_value() && transport->followed_stream != 0 &&
       !streaming_manager_->layoutSourceId(transport->followed_stream).isEmpty()) {
     session_->setActiveStreamingDataset(transport->followed_stream);
-    engine.setHoldAtRangeMax(true);
   }
   session_->seedPlaybackFromSession();
   if (transport.has_value()) {

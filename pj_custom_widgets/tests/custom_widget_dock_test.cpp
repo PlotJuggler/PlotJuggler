@@ -447,7 +447,7 @@ TEST_F(CustomWidgetDockTest, SeekingToTheLastSampleOfAnEpochRangeShowsThatSample
   }
   PlaybackEngine& engine = app_->playbackEngine();
   app_->catalogModel().rebuildFromDatastore();
-  ASSERT_TRUE(app_->focusPlaybackOnDatasets({epoch}));  // the range a file load sets
+  ASSERT_TRUE(app_->focusPlaybackOnDatasets({epoch}));  // an import of the file
   auto dock = makeBound(u"viewer"_s);
   QObject::connect(&engine, &PlaybackEngine::currentTimeChanged, dock.get(), &CustomWidgetDockWidget::onTrackerTime);
   ASSERT_TRUE(dock->tryAcceptObjectTopic(*topic, sdk::BuiltinObjectType::kImage, u"/epoch"_s));
@@ -476,7 +476,7 @@ TEST_F(CustomWidgetDockTest, SeekingToTheStartOfAnEpochRangeShowsTheFirstSample)
   }
   PlaybackEngine& engine = app_->playbackEngine();
   app_->catalogModel().rebuildFromDatastore();
-  ASSERT_TRUE(app_->focusPlaybackOnDatasets({epoch}));  // the range a file load sets
+  ASSERT_TRUE(app_->focusPlaybackOnDatasets({epoch}));  // an import of the file
   auto dock = makeBound(u"viewer"_s);
   QObject::connect(&engine, &PlaybackEngine::currentTimeChanged, dock.get(), &CustomWidgetDockWidget::onTrackerTime);
   ASSERT_TRUE(dock->tryAcceptObjectTopic(*topic, sdk::BuiltinObjectType::kImage, u"/epoch"_s));

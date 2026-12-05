@@ -59,12 +59,6 @@ class PlaybackEngine : public QObject {
     return hold_at_range_max_;
   }
 
-  // Compute the clamped cursor time for one playback tick. Pure + static so the
-  // branch precedence is unit-testable. While `hold_at_max` is set (live streaming),
-  // parking at `range_max` takes precedence over `looping`, so a live stream stays
-  // glued to the tip even if the loop toggle is on. Returns the clamped time; sets
-  // *reached_end true only when neither hold nor loop applies and the cursor ran past
-  // range_max (the caller then pauses). `reached_end` may be null.
   /// Why a seek a plugin or an agent asks for (`pj.playback.v1`) may not land now, or nullopt when it may. The
   /// engine's owner states the rule (AppSession: not while the transport follows a live stream); the user's own
   /// scrubbing is locked by the controls instead. [GUI thread]
@@ -76,6 +70,12 @@ class PlaybackEngine : public QObject {
     return external_seek_refusal_ ? external_seek_refusal_() : std::nullopt;
   }
 
+  // Compute the clamped cursor time for one playback tick. Pure + static so the
+  // branch precedence is unit-testable. While `hold_at_max` is set (live streaming),
+  // parking at `range_max` takes precedence over `looping`, so a live stream stays
+  // glued to the tip even if the loop toggle is on. Returns the clamped time; sets
+  // *reached_end true only when neither hold nor loop applies and the cursor ran past
+  // range_max (the caller then pauses). `reached_end` may be null.
   [[nodiscard]] static double clampTickTime(
       double next, double range_min, double range_max, bool hold_at_max, bool looping, bool* reached_end);
 

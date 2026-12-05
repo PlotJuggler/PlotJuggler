@@ -71,7 +71,9 @@ struct Drag {
 struct Follow {
   std::string file;
 };
-using Step = std::variant<Load, Import, Seek, AgentSeek, Play, Remove, Trash, ClearAll, Merge, Drag, Follow>;
+// The transport follows no stream any more, as when the followed stream stops with none to take over.
+struct Unfollow {};
+using Step = std::variant<Load, Import, Seek, AgentSeek, Play, Remove, Trash, ClearAll, Merge, Drag, Follow, Unfollow>;
 
 struct Expected {
   double playhead;
@@ -144,6 +146,12 @@ const std::vector<Row> kPolicy = {
     {"agent seek while following a live stream: refused",  //
      {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Play{}, Drag{"A", 0}, AgentSeek{35}},
      {.playhead = 30, .range_min = 30, .range_max = 40, .playing = true}},
+    {"import while following a stream: the playhead stays on the stream",  //
+     {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Seek{35}, Import{"B", 50, 60}},
+     {.playhead = 35, .range_min = 30, .range_max = 40, .playing = false}},
+    {"the follow ends: the range is the union again",  //
+     {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Drag{"A", 0}, Unfollow{}},
+     {.playhead = 30, .range_min = 10, .range_max = 40, .playing = false}},
     {"agent seek while a followed stream is paused: lands",  //
      {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Drag{"A", 0}, AgentSeek{35}},
      {.playhead = 35, .range_min = 30, .range_max = 40, .playing = false}},
@@ -214,6 +222,9 @@ class Driver {
   void operator()(const Follow& step) {
     session_.setActiveStreamingDataset(datasets_.at(step.file));
   }
+  void operator()(const Unfollow&) {
+    session_.setActiveStreamingDataset(0);
+  }
   void operator()(const Drag& step) {
     session_.sessionManager().setDisplayOffset(
         datasets_.at(step.file),
@@ -225,6 +236,25 @@ class Driver {
   PJ::AppSession& session_;
   std::map<std::string, PJ::DatasetId> datasets_;
 };
+
+// Following a stream parks the playhead on its newest sample while playing; ending the follow, or removing the
+// stream's dataset, lets playback run again.
+TEST(PlayheadPolicy, TheFollowHoldsThePlayheadAtTheTip) {
+  PJ::test::StoreTempDir dir;
+  ASSERT_TRUE(dir.isValid());
+  PJ::AppSession session(dir.path());
+  Driver driver(session);
+  const PJ::PlaybackEngine& engine = session.playbackEngine();
+  for (const Step& step : std::vector<Step>{Load{"S", 30, 40}, Follow{"S"}}) {
+    std::visit(driver, step);
+  }
+  EXPECT_TRUE(engine.holdsAtRangeMax());
+  driver(Unfollow{});
+  EXPECT_FALSE(engine.holdsAtRangeMax());
+  driver(Follow{"S"});
+  driver(Remove{"S"});
+  EXPECT_FALSE(engine.holdsAtRangeMax());
+}
 
 // The refusal tells the agent why, naming the stream it follows.
 TEST(PlayheadPolicy, RefusedAgentSeekNamesTheStream) {

@@ -1346,7 +1346,7 @@ TEST(AppSessionTest, RefillDoesNotHoldARemovedDatasetsExtent) {
 }
 
 // With "Use time offset" on, emptying the earliest dataset must not move the time origin to another dataset's start:
-// the shell shifts the playhead by every origin move (MainWindow's displayOffsetChanged handler, mirrored here).
+// AppSession shifts the playhead by every origin move.
 TEST(AppSessionTest, RefillKeepsTheTimeOriginAndThePlayhead) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());

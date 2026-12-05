@@ -127,18 +127,14 @@ class AppSession : public QObject {
   // is not clamped to the other datasets; SessionManager::refillClosed drops it and recomputes.
   std::optional<PJ::DisplaySeconds> recomputeRange();
 
-  // Sets the active live-stream dataset (0 = none); removing its dataset (SessionManager::datasetRemoved) sets none and
-  // ends the engine's hold at range max, so every reader asks here instead of keeping a copy. While set, playing or
-  // paused, recomputeRange() scopes the range to this dataset's tip, so a far-away file dataset cannot widen range_max
-  // past the live edge and jolt the tip-pinned cursor. A followed stream joins the playhead's seeding (live-follow
-  // drives the playhead, and the shell does not re-seed on a removal while following), so removing the data seeded
-  // before it does not re-snap; a stream-only session stays unseeded.
-  void setActiveStreamingDataset(PJ::DatasetId id) {
-    active_streaming_dataset_id_ = id;
-    if (id != 0 && !seeded_datasets_.empty()) {
-      seeded_datasets_.insert(id);
-    }
-  }
+  // Sets the followed live-stream dataset (0 = none); removing its dataset (SessionManager::datasetRemoved) sets none.
+  // The engine holds the playhead at range max exactly while a stream is followed. While set, playing or paused,
+  // recomputeRange() scopes the range to this dataset's tip, so a far-away file dataset cannot widen range_max past the
+  // live edge and jolt the tip-pinned cursor; ending the follow recomputes the range over all data. A followed stream
+  // joins the playhead's seeding (live-follow drives the playhead, so neither reseedPlaybackAfterRemoval nor an import
+  // moves it while following), so removing the data seeded before it does not re-snap; a stream-only session stays
+  // unseeded.
+  void setActiveStreamingDataset(PJ::DatasetId id);
   [[nodiscard]] PJ::DatasetId activeStreamingDataset() const {
     return active_streaming_dataset_id_;
   }

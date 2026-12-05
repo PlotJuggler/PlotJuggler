@@ -69,12 +69,12 @@ AppSession::AppSession(QString extensions_dir, DiagnosticSink sink, StaticPlugin
   });
   QObject::connect(session_manager_.get(), &SessionManager::datasetRemoved, this, [this](DatasetId dataset_id) {
     if (dataset_id == active_streaming_dataset_id_) {
-      active_streaming_dataset_id_ = 0;
-      playback_engine_->setHoldAtRangeMax(false);
+      setActiveStreamingDataset(0);
     }
   });
   // A moved time origin (a first load, a reload or removal that moves the earliest data) renames every display time:
   // the range is recomputed and the playhead shifted by the origin's move, so it stays on the same absolute instant.
+  // The demanded on-demand recipes are requested after the shift, at the playhead's raw time.
   QObject::connect(
       session_manager_.get(), qOverload<>(&SessionManager::displayOffsetChanged), this,
       [this, last_reference = session_manager_->globalTimeReference()]() mutable {
@@ -84,6 +84,9 @@ AppSession::AppSession(QString extensions_dir, DiagnosticSink sink, StaticPlugin
         last_reference = reference;
         (void)recomputeRange();
         playback_engine_->setCurrentTime(DisplaySeconds{old_time.value + frame_delta});
+        for (const std::string& key : session_manager_->onDemandService().demandedKeys()) {
+          requestOnDemandAtPlayhead(key);
+        }
       });
   // Following a live stream pins the playhead to its newest sample on every tick: a seek would land and be undone.
   playback_engine_->setExternalSeekRefusal([this]() -> std::optional<std::string> {
@@ -197,11 +200,6 @@ AppSession::AppSession(QString extensions_dir, DiagnosticSink sink, StaticPlugin
           requestOnDemandAtPlayhead(key);
         }
       });
-  QObject::connect(session_manager_.get(), qOverload<>(&SessionManager::displayOffsetChanged), this, [this] {
-    for (const std::string& key : session_manager_->onDemandService().demandedKeys()) {
-      requestOnDemandAtPlayhead(key);
-    }
-  });
   QObject::connect(session_manager_.get(), &SessionManager::onDemandRecipeInstalled, this, [this](const QString& key) {
     const OnDemandService& service = session_manager_->onDemandService();
     const std::string name = key.toStdString();
@@ -321,6 +319,18 @@ void AppSession::forEachVisibleRawRange(
     }
     const auto [raw_min, raw_max] = object_store.timeRange(object_topic_id);
     visit(dataset_id, raw_min, raw_max);
+  }
+}
+
+void AppSession::setActiveStreamingDataset(DatasetId id) {
+  const bool ended = active_streaming_dataset_id_ != 0 && id == 0;
+  active_streaming_dataset_id_ = id;
+  playback_engine_->setHoldAtRangeMax(id != 0);
+  if (id != 0 && !seeded_datasets_.empty()) {
+    seeded_datasets_.insert(id);
+  }
+  if (ended) {
+    (void)recomputeRange();
   }
 }
 
@@ -650,11 +660,13 @@ bool AppSession::focusPlaybackOnDatasets(const std::vector<DatasetId>& datasets)
     return false;
   }
   // Snap the cursor to the import's start on the first focus, or when a focus on new datasets finds it outside their
-  // span. A progressive import re-focuses on every notify as it grows: a cursor the user moved stays where it is. The
-  // cursor is read before recomputeRange, which clamps it into the range.
+  // span. A progressive import re-focuses on every notify as it grows: a cursor the user moved stays where it is. A
+  // followed stream drives the playhead, so an import never moves it then. The cursor is read before recomputeRange,
+  // which clamps it into the range.
   const DisplaySeconds cursor = playback_engine_->currentTime();
   const bool refocus = std::ranges::all_of(bounded, [this](DatasetId id) { return seeded_datasets_.contains(id); });
-  const bool snap = seeded_datasets_.empty() || (!refocus && (cursor < *t_min || cursor > *t_max));
+  const bool snap = active_streaming_dataset_id_ == 0 &&
+                    (seeded_datasets_.empty() || (!refocus && (cursor < *t_min || cursor > *t_max)));
   if (!recomputeRange().has_value()) {
     return false;
   }
