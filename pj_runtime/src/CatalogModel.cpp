@@ -831,6 +831,26 @@ std::vector<DatasetId> CatalogModel::datasetIds() const {
   return ids;
 }
 
+QStringList CatalogModel::consistencyViolations() const {
+  QStringList violations;
+  if (impl_->session == nullptr) {
+    return violations;
+  }
+  const DataEngine& engine = impl_->session->dataEngine();
+  const std::vector<DatasetId> stored = engine.listDatasets();
+  for (const auto& [dataset_id, label] : datasets()) {
+    if (std::find(stored.begin(), stored.end(), dataset_id) == stored.end()) {
+      violations.push_back(QStringLiteral("the catalog lists dataset %1 '%2', which the datastore no longer has")
+                               .arg(dataset_id)
+                               .arg(label));
+    } else if (const QString held = QString::fromStdString(engine.datasetLabel(dataset_id)); held != label) {
+      violations.push_back(
+          QStringLiteral("the catalog labels dataset %1 '%2', the datastore '%3'").arg(dataset_id).arg(label, held));
+    }
+  }
+  return violations;
+}
+
 std::optional<QString> CatalogModel::datasetLabel(DatasetId dataset_id) const {
   if (impl_->session == nullptr) {
     return std::nullopt;

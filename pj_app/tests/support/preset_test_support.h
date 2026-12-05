@@ -43,8 +43,8 @@ class PresetTestPeer {
   [[nodiscard]] static bool loadPending(const MainWindow& window) {
     return window.layout_selection_pending_;
   }
-  [[nodiscard]] static Workspace capture(const MainWindow& window) {
-    return window.captureWorkspace();
+  [[nodiscard]] static Workspace capture(const MainWindow& window, SnapshotScope scope = SnapshotScope::kFull) {
+    return window.captureWorkspace(scope);
   }
   // As --layout opens it, or as File → Load Layout does when `interactive` (which asks
   // before reloading or starting the layout's sources).
@@ -68,6 +68,22 @@ class PresetTestPeer {
   [[nodiscard]] static QByteArray liveState(const MainWindow& window) {
     return window.xmlSaveState().toByteArray(2);
   }
+  // Where `restored` differs from the history state `target`, as the runtime audit of an undo judges it.
+  [[nodiscard]] static QStringList historyDifferences(
+      const MainWindow& window, const Workspace& target, const Workspace& restored) {
+    return window.historyRestoreDifferences(target, restored);
+  }
+  // The newest undo state: once a change is recorded, the workspace as it is now.
+  [[nodiscard]] static std::optional<Workspace> historyTip(const MainWindow& window) {
+    return window.undo_states_.empty() ? std::nullopt : std::optional<Workspace>(window.undo_states_.back());
+  }
+  // No undo step waits on the scene debounce or a plugin's history step.
+  [[nodiscard]] static bool historySettled(const MainWindow& window) {
+    return !window.scene_undo_debounce_.isActive() && !window.plugin_history_step_.isActive();
+  }
+  static void syncCustomTopicsPanel(MainWindow& window) {
+    window.syncCustomTopicsPanel();
+  }
   static void recordDiscreteState(MainWindow& window) {
     window.onUndoableChange(/*force_new_state=*/true);
   }
@@ -90,6 +106,16 @@ class PresetTestPeer {
   }
   [[nodiscard]] static std::size_t redoStates(const MainWindow& window) {
     return window.redo_states_.size();
+  }
+  // Whether an undo or redo state's layout holds `text`.
+  [[nodiscard]] static bool historyMentions(const MainWindow& window, const QString& text) {
+    const QByteArray needle = text.toUtf8();
+    const auto holds = [&needle](const Workspace& state) { return state.xml.contains(needle); };
+    return std::ranges::any_of(window.undo_states_, holds) || std::ranges::any_of(window.redo_states_, holds);
+  }
+  // How many undo states the history keeps: a step past it drops the oldest.
+  [[nodiscard]] static constexpr std::size_t undoCapacity() {
+    return MainWindow::kMaxUndoStates;
   }
   // The stream the playback transport follows (0 = none).
   [[nodiscard]] static DatasetId followedStream(const MainWindow& window) {

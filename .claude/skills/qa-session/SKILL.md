@@ -125,7 +125,8 @@ scripts/qa/pjqa.py start --browser build-wasm/deploy   # serves it, starts the r
 For each finding: what you did, what you expected, what happened, how sure you are. Attach the steps as a
 replay script (below) and the screenshot path. Separate:
 
-- **Bug**: wrong result, crash (`start`'s `app.log` under `$PJQA_HOME`, or the app vanishes), lost data, a
+- **Bug**: wrong result, crash (`start`'s `app.log` under `$PJQA_HOME`, or the app vanishes), a `pj.audit` line in
+  `app.log` (an invariant the app checks at run time and found broken; `run` and `regress` fail on it), lost data, a
   control that does nothing it claims.
 - **UX**: works but confuses (no feedback, unclear text, an unlabeled control in `ui_tree`).
 - **Tool limit**: the tools could not do it (say which); not a PlotJuggler bug.

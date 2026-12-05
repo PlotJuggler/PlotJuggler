@@ -70,6 +70,7 @@
 #include "pj_datastore/reader.hpp"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/XmlCdata.h"
+#include "pj_test_audit.h"
 #include "support/layout_import_gui_support.h"
 #include "support/loader_test_support.h"
 
@@ -941,6 +942,7 @@ int main(int argc, char** argv) {
   QCoreApplication::setOrganizationName(QStringLiteral("pj4-e2e-test"));
   QCoreApplication::setApplicationName(QStringLiteral("layout-import-e2e"));
   QStandardPaths::setTestModeEnabled(true);
+  pj_test::enableRuntimeAudits();
   QApplication app(argc, argv);
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

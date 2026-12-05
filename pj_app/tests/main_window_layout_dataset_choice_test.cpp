@@ -409,11 +409,7 @@ TEST_F(LayoutDatasetChoiceTest, CancelLeavesTheWorkspaceUnchanged) {
 // Intended: datasets removed while the question was open are said so, not taken for a Cancel.
 TEST_F(LayoutDatasetChoiceTest, ChosenDatasetsRemovedMeanwhileAreReported) {
   answerNextQuestion({0, 1});
-  before_answer_ = [this]() {
-    PJ::SessionManager& sessions = PresetTestPeer::session(*window_).sessionManager();
-    sessions.removeDataset(run_a_);
-    sessions.removeDataset(run_b_);
-  };
+  before_answer_ = [this]() { window_->removeDatasets({run_a_, run_b_}); };
   load(genericLayout(/*with_transform=*/false), /*interactive=*/true);
   EXPECT_EQ(settles_, std::vector<bool>{false});
   EXPECT_EQ(other_modals_, 1);
@@ -423,7 +419,7 @@ TEST_F(LayoutDatasetChoiceTest, ChosenDatasetsRemovedMeanwhileAreReported) {
 // Intended: a choice partly removed while the question was open shows the rest and says some are gone.
 TEST_F(LayoutDatasetChoiceTest, SomeChosenDatasetsRemovedMeanwhileAreReported) {
   answerNextQuestion({0, 1});
-  before_answer_ = [this]() { PresetTestPeer::session(*window_).sessionManager().removeDataset(run_a_); };
+  before_answer_ = [this]() { window_->removeDatasets({run_a_}); };
   load(genericLayout(/*with_transform=*/false), /*interactive=*/true);
   EXPECT_EQ(settles_, std::vector<bool>{true});
   EXPECT_EQ(other_modals_, 1);

@@ -83,6 +83,8 @@ add_library(pj_app_shell OBJECT
     src/KeySequence.h
     src/DebugMode.cpp
     src/DebugMode.h
+    src/RuntimeAudit.cpp
+    src/RuntimeAudit.h
     src/PreferencesDialog.cpp
     src/PreferencesDialog.h
     src/PreferencesDialog.ui
@@ -393,6 +395,8 @@ endif()
 
 if(PJ_BUILD_TESTS)
     find_package(GTest REQUIRED)
+    # pj_test_audit.h, for the test mains of the standalone suites below.
+    include_directories("${PJ_TEST_MAINS_DIR}")
 
     # Qt-only helpers, compiled without the shell's dependency closure. No WARNINGS: not every test here builds
     # under -Werror.
@@ -543,9 +547,13 @@ if(PJ_BUILD_TESTS)
     if(DEFINED PJ_WARNING_FLAGS)
         target_compile_options(mock_layout_stream_plugin PRIVATE ${PJ_WARNING_FLAGS})
     endif()
-    list(APPEND PJ_APP_GUI_TEST_SOURCES
-        tests/streaming_preset_test.cpp)
-    set_source_files_properties(tests/streaming_preset_test.cpp PROPERTIES
+    # operation_driver_test: the seeded operation driver, random sequences of agent (MCP) and user operations with the
+    # runtime audits on and checks that need no expected value.
+    list(APPEND PJ_APP_GUI_TEST_SOURCES tests/streaming_preset_test.cpp)
+    if(NOT EMSCRIPTEN)  # it drives the MCP server over loopback HTTP
+        list(APPEND PJ_APP_GUI_TEST_SOURCES tests/operation_driver_test.cpp)
+    endif()
+    set_source_files_properties(tests/streaming_preset_test.cpp tests/operation_driver_test.cpp PROPERTIES
         COMPILE_DEFINITIONS
         "PJ_MOCK_FILE_SOURCE_PLUGIN_PATH=\"$<TARGET_FILE:mock_file_source_plugin>\";PJ_MOCK_LAYOUT_STREAM_PLUGIN_PATH=\"$<TARGET_FILE:mock_layout_stream_plugin>\"")
 

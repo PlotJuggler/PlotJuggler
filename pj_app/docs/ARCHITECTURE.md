@@ -843,6 +843,38 @@ to back almost every run: run a changed suite once that way. Two suites keep the
 layout-import e2e suite steps through one dialog several times (`driveWhenModal`), and a toolbox fold case closes
 whatever dialog a failure would raise, so the case reports instead of hanging.
 
+Runtime audits (`RuntimeAudit.h`) check invariants inside the running app, so every GUI test and every QA script also
+tests them. Every test main that can build a window (`cmake/test_mains/pj_test_audit.h`) sets `PJ_AUDIT=1` and fails the
+running test on a `pj.audit` line; `pjqa.py` sets it too and fails `run` and `regress` on one in `app.log`. Each owner
+states its invariant: `StreamingSourceManager::pauseBufferViolations` (every paused topic holding rows has its twin in
+the main store, or the next resume merges nothing), `CatalogModel::consistencyViolations` (no dataset the tree lists is
+gone or relabelled in the datastore) and `MainWindow::historyRestoreDifferences` (an undo or redo restores the history
+state). `MainWindow::auditInvariants` runs the first two at teardown, after "Remove all", at a stream's end, at pause
+and resume, and before every MCP reply; `restoreHistoryState` runs the third before `hydrateCurrentUndoState` replaces
+the tip with the live capture. The undo comparison allows what a restore changes by design: the selected tab (not undo
+state), a derived entry whose live twin is history-exempt, a pending curve whose data has since arrived, the `<range>` a
+plot saved without (its view was degenerate), the camera a bare `<scene3d>` left out, tracks of datasets loaded or
+removed since, and the Source Timeline's zoom and scroll over other data. It also compares `<data_processors>` entries
+by identity (`audit::sortDataProcessors`), a tag for the transform save order in pj_runtime's known gaps. A new
+invariant goes into its owner and one of those points.
+
+`OperationDriverTest` (`tests/operation_driver_test.cpp`) runs seeded random sequences against a shown, offscreen
+window. An agent's operations go through the MCP tools on loopback, with the token from the discovery file as a real
+bridge uses it; the user's go through the window: Undo, Redo, the Pause button, "Remove all Datasets", Save and Load
+Layout, a plot edit (`set_widget_state`, one undo step), a Transform Editor apply (no toolbox plugin: the driver calls
+the transform service and records the step as the toolbox host does) and a Custom Topics delete; a restart saves the
+layout with its sources, removes everything and opens it as `-l` does. Data comes from the mock file source and the mock
+stream, both plugins. After each step the audits run, the catalog equals a full rebuild of it, and once no step is
+pending the newest undo step is the workspace (not while a stream moves the views). Undo then redo restores the
+workspace (the redo's audit checks it); save, load and save, and a restart, give the same layout; "Remove all" leaves
+what a restart leaves (`restart_check.h`). No check needs an expected value, so a new operation adds coverage without
+new assertions. Twelve seeds of 40 steps run in CI; `PJ_DRIVER_SEED` replays one seed and `PJ_DRIVER_STEPS` lengthens
+the run, which is worth doing after a change to undo, layouts or streaming. A known open defect the driver reaches is
+tagged where its check is: the generator avoids it, or the comparison takes its difference out. Each tag names its
+defect, and goes with the fix. Its questions are answered by named button through `ModalAnswerer`, and one no rule
+answers fails the step. It does not reach curves that bind in separate turns as their files arrive: the mock files load
+within one.
+
 Suites with their own executable and ctest entry, and why:
 
 - `rhi_dock_lifecycle_test`, `rhi_mixed_dock_test`: `QRhiWidget`s in ADS docks through float/redock, split, tab
@@ -877,6 +909,16 @@ Suites with their own executable and ctest entry, and why:
 - A layout saved on Linux or macOS with data outside its folder, opened on Windows: the element qualifiers
   (`QDir::cleanPath`) and the `<fileInfo>` paths (`QFileInfo::absoluteFilePath`) may normalise a drive-less absolute
   path differently, so a `-d` file can miss its saved configuration (reasoning from the code, not run on Windows).
+- A layout load can leave the Source Timeline's scroll one pixel off the saved position when the time origin moved
+  since the timeline last rebuilt (seen by `OperationDriverTest` at 150 steps; not traced to the end).
+- An undo past a curve added beside the same series of another file can keep that file's curve and drop the first
+  (seen by `OperationDriverTest`; not traced to the end).
+- A topic first seen during a pause, with a file loaded, can take a topic id the file's topic already holds: the
+  pause buffer's engine mints it from its own counter, its mirror into the main store fails, and every resume then
+  merges nothing until "Remove all" (`StreamingPauseBufferTest`; the pause-buffer audit reports it).
+- An agent removing a series (history-exempt) that an undo or redo state plots leaves that state unrestorable: the
+  restore refuses its curve with no data, the status bar says only "Unable to restore undo state", and the user's
+  undo stops there (seen by `OperationDriverTest` at 150 steps).
 - The title-bar ingest strip is wired but hidden (`kShowTitleBarIngestStrip`); its keep/discard prompt path is
   exercised only when the flag is turned on.
 - `StreamingSourceManager` supports several sessions, but the left panel drives one active stream at a time.

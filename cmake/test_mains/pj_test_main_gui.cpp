@@ -17,6 +17,8 @@
 #include <QWindow>
 #include <clocale>
 
+#include "pj_test_audit.h"
+
 namespace {
 
 // A QRhi display pass (PJ_GRAPHICS_API, set by cmake/PjTests.cmake's backend
@@ -71,6 +73,7 @@ int main(int argc, char** argv) {
     qputenv("PJ_SCENE3D_SOFTWARE_HDR", "1");
   }
   QStandardPaths::setTestModeEnabled(true);
+  pj_test::enableRuntimeAudits();
   ::testing::InitGoogleTest(&argc, argv);
   // ctest discovery (--gtest_list_tests) only needs the case names: answer it
   // before Qt starts, because a cold fontconfig cache can push QApplication

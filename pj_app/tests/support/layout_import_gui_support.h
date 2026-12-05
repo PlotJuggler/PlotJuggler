@@ -37,6 +37,7 @@
 #include "pj_runtime/AppSession.h"
 #include "pj_runtime/ExtensionCatalogService.h"
 #include "pj_runtime/XmlCdata.h"
+#include "pj_test_audit.h"
 #include "pj_widgets/IngestProgressWidget.h"
 
 namespace PJ {
@@ -373,6 +374,7 @@ inline void recordDiagnosticIds(PJ::MainWindow& window, QStringList& ids) {
       qputenv("QT_QPA_PLATFORM", "offscreen");           \
     }                                                    \
     QStandardPaths::setTestModeEnabled(true);            \
+    pj_test::enableRuntimeAudits();                      \
     QApplication app(argc, argv);                        \
     ::testing::InitGoogleTest(&argc, argv);              \
     return RUN_ALL_TESTS();                              \

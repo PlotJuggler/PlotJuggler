@@ -350,6 +350,9 @@ class MainWindow : public QMainWindow {
   [[nodiscard]] static bool usesCustomFrame();
 
   // --- Agent control: the services and actions the MCP server (src/mcp/) drives. ---
+  // Runs the runtime audits (RuntimeAudit.h) when they are on; `where` names the point in the report. A no-op
+  // otherwise. Each point is one where the audited invariants must hold: the GUI thread is idle between steps.
+  void auditInvariants(const QString& where) const;
 
   // Before deleting `removed_topics`: finds the transforms depending on them transitively, asks, and on
   // confirmation removes them and their Custom Topics entries, then runs `proceed` (at once when nothing
@@ -1253,6 +1256,11 @@ class MainWindow : public QMainWindow {
   // refresh alone would fold it into the previous step, leaving it impossible to undo on its own.
   void refreshUndoBaselineForRemoval();
   void restoreHistoryState(const CapturedWorkspace& target, bool undo);
+  // The runtime audit of an undo or redo: where the workspace it restored differs from `target`, the history state it
+  // restored. Undo leaves data alone, so tracks of datasets loaded or removed since the capture are no difference,
+  // and the timeline's zoom and scroll, which clamp to the data's extent, are compared only over the same datasets.
+  [[nodiscard]] QStringList historyRestoreDifferences(
+      const CapturedWorkspace& target, const CapturedWorkspace& restored) const;
   void reconcileHistoryWithDataUniverse();
 
   // The raw storage identities that keep the history safe to replay; processor outputs are workspace state and
@@ -1597,6 +1605,7 @@ class MainWindow : public QMainWindow {
   // Empty on the desktop, where a configuration naming a deployment variable fails with "missing deployment
   // context".
   QUrl deployment_page_url_;
+  static constexpr std::size_t kMaxUndoStates = 100;
   std::deque<CapturedWorkspace> undo_states_;
   std::deque<CapturedWorkspace> redo_states_;
   QSet<QString> history_data_universe_;

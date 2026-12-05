@@ -29,6 +29,7 @@
 
 #include "FileLoader.h"
 #include "pj_datastore/reader.hpp"
+#include "pj_test_audit.h"
 
 namespace pj_app_test {
 
@@ -182,6 +183,7 @@ inline void flushQueuedEvents(int passes = 3) {
   int main(int argc, char** argv) {                                                      \
     qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));                          \
     ::testing::InitGoogleTest(&argc, argv);                                              \
+    pj_test::enableRuntimeAudits();                                                      \
     QApplication app(argc, argv);                                                        \
     QCoreApplication::setOrganizationName(QStringLiteral("PJ4Tests"));                   \
     QCoreApplication::setApplicationName(QStringLiteral(app_name));                      \
