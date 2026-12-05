@@ -329,18 +329,19 @@ std::optional<PJ::Range<PJ::Timestamp>> AppSession::datasetRawTimeRange(DatasetI
 }
 
 std::optional<DisplaySeconds> AppSession::recomputeRange() {
-  // While following a live stream (streaming + playing), scope the range to that dataset's tip ONLY, as the live-ingest
-  // path does: unioning in far-away file datasets would push range_max past the live edge and, the cursor being pinned
-  // to range_max (onTick), jolt the needle off the tip and back. When paused, fall through to the full union so the
-  // user can scrub against ALL loaded data.
-  if (active_streaming_dataset_id_ != 0 && playback_engine_->isPlaying()) {
+  // While following a live stream, playing or paused, the range is that dataset's only, as the live-ingest path sets
+  // it: unioning in far-away file datasets would push range_max past the live edge and, the cursor being pinned to
+  // range_max (onTick), jolt the needle off the tip and back.
+  if (active_streaming_dataset_id_ != 0) {
     if (const auto range = session_manager_->datasetDisplayRange(active_streaming_dataset_id_); range.has_value()) {
       playback_engine_->setRange(*range);
       return range->min;
     }
-    // Live-follow without a first sample yet: leave the transport alone rather than collapse a running stream to the
-    // empty state below.
-    return std::nullopt;
+    // A followed stream without a first sample yet: while playing, leave the transport alone rather than collapse a
+    // running stream to the empty state below; paused, the other data's range stands until the stream's first sample.
+    if (playback_engine_->isPlaying()) {
+      return std::nullopt;
+    }
   }
   // Union the bounds in DISPLAY-relative seconds, each item converted with its own dataset's offset, so the axis
   // matches what the plots render (display_time = raw_time - offset). Range only: never currentTime or

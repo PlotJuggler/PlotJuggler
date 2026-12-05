@@ -65,7 +65,8 @@ sits to its left.
 - **MCP:** UI only: no tool reads or sets a dataset's offset. `get_status` and `list_topics` report times after the
   offsets.
 - **Gotchas:** the timeline has no context menu. While a live stream plays it is frozen and reads "Streaming: pause
-  playback to interact with the timeline". Offsets change display time only, never the stored timestamps; a
+  playback to interact with the timeline". While a stream with data is followed, paused too, the timeline spans only
+  that stream's data, not the files loaded next to it. Offsets change display time only, never the stored timestamps; a
   source-bound layout saves them.
 
 ## Align dataset starts or ends

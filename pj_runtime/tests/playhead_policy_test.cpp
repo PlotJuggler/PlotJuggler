@@ -120,6 +120,9 @@ const std::vector<Row> kPolicy = {
     {"remove a file while following a stream: still playing",  //
      {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Play{}, Remove{"A"}},
      {.playhead = 30, .range_min = 30, .range_max = 40, .playing = true}},
+    {"followed stream paused: the range is the stream's only",  //
+     {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Drag{"A", 2}, Seek{15}},
+     {.playhead = 30, .range_min = 30, .range_max = 40, .playing = false}},
     {"remove the followed stream: the transport follows nothing",  //
      {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Play{}, Remove{"S"}, Play{}, Drag{"A", 2}},
      {.playhead = 10, .range_min = 8, .range_max = 18, .playing = true}},
