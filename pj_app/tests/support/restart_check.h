@@ -22,8 +22,8 @@
 #include "pj_runtime/AppSession.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/SessionManager.h"
-#include "preset_test_support.h"
 #include "pj_scene_common/scene_dock_widget.h"
+#include "preset_test_support.h"
 
 namespace PJ {
 
