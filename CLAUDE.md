@@ -200,6 +200,8 @@ Conan or `.qt/`): [packaging/nix/README.md](./packaging/nix/README.md).
 - Host code (`pj_app`, `pj_runtime`, `conanfile.txt`) stays **domain-neutral**: no plugin-specific terms
   (dataset-domain names, "episode") or hardcoded per-plugin policy. Mechanisms and protocols stay generic; the
   plugin supplies the meaning. A general capability motivated by one plugin is fine (e.g. a standard codec).
+- Fixing a bug: load the `fix-red-first` skill before writing fix code (test first, its neighbours named, then
+  `ship-check`).
 - "Do QA", "test with the QA agent", exploratory QA through the UI (a charter, or a UI bug to reproduce): load the
   `qa-session` skill and follow it. Its `qa-engineer` agents drive an isolated offscreen desktop app and the browser
   build with `scripts/qa/pjqa.py`, never on the user's display. A request without a narrower charter means the

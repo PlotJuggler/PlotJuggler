@@ -82,16 +82,7 @@ A change that adds a widget kind, a user edit, a data path or user-visible state
 ### Tests prove the change
 
 - Each new test enters the code the way a user does: through the production entry point, not a test-only door such as `SessionManager::commitChunks` or a private slot.
-- **A fix's test fails without the fix.** With the change committed on your branch, put back the base version of the modified product files, rebuild, run the new tests and see them fail for the reported reason; then restore:
-
-  ```bash
-  base=$(git merge-base HEAD origin/main)
-  files=$(git diff --name-only --diff-filter=M "$base" HEAD -- . ':(exclude)*/tests/*' ':(exclude)*.md')
-  [ -n "$files" ] && git checkout "$base" -- $files && ./build.sh && ./test.sh -R '<new tests>'   # must fail
-  git checkout HEAD -- $files && ./build.sh
-  ```
-
-  A test that passes on the base proves nothing: rewrite it. If the test cannot compile without the fix, say so instead.
+- **A fix's test fails without the fix.** With the change committed on your branch, run `scripts/ci/fail_on_base.sh` (under `host-job`): it puts back the base version of the modified product files, rebuilds, runs the gtest cases the diff adds, and restores the files. Read the failures: each must fail for the reported reason, not on a missing symbol. Linux CI runs it on every PR titled `fix…`, and fails the PR when every new case passes on the base. A test that passes on the base proves nothing: rewrite it. Put the script's output in the PR description.
 - Read every comment the diff adds or touches that states an assumption about another component ("whoever erases a dataset must also…"). Make it executable with a test or an assertion, or say why not.
 
 ### Independent review
