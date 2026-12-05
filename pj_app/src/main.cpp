@@ -418,7 +418,7 @@ int main(int argc, char* argv[]) {
   QCommandLineParser parser;
   parser.setApplicationDescription(u"PlotJuggler 4"_s);
   parser.addHelpOption();
-  parser.addVersionOption();
+  const QCommandLineOption version_option = parser.addVersionOption();
   const QCommandLineOption test_data_option(
       u"test-data"_s, u"Populate the datastore with generated sin/cos samples and one image."_s);
   parser.addOption(test_data_option);
@@ -514,6 +514,12 @@ int main(int argc, char* argv[]) {
   parser.addOption(QCommandLineOption(
       u"mcp-bridge"_s, u"Speak MCP over stdio, forwarding to a running PlotJuggler with MCP on (for agents)."_s));
 #endif
+  // QCommandLineParser::showVersion() leaves through exit(), past ~QApplication: LeakSanitizer then reports the font
+  // caches Qt still holds and fails every sanitizer run of `--version`.
+  if (parser.parse(app.arguments()) && parser.isSet(version_option)) {
+    std::fputs(qPrintable(app.applicationName() + u' ' + app.applicationVersion() + u'\n'), stdout);
+    return EXIT_SUCCESS;
+  }
   parser.process(app);
 
 #ifndef PJ_TARGET_WASM
