@@ -53,7 +53,6 @@
 #include "StreamingSourceManager.h"
 #include "mcp/McpProtocol.h"
 #include "pj_datastore/engine.hpp"
-#include "pj_datastore/reader.hpp"
 #include "pj_plotting/DockWidget.h"
 #include "pj_plotting/PlotDocker.h"
 #include "pj_plotting/TabbedPlotWidget.h"
@@ -101,16 +100,6 @@ int stepsFromEnvironment() {
   return ok && steps > 0 ? steps : kDefaultSteps;
 }
 
-uint64_t datasetRowCount(PJ::DataEngine& engine, PJ::DatasetId dataset) {
-  PJ::DataReader reader(engine);
-  uint64_t rows = 0;
-  for (const PJ::TopicId topic : engine.listTopics(dataset)) {
-    const auto meta = reader.getMetadata(topic);
-    rows += meta.has_value() ? meta->total_row_count : 0;
-  }
-  return rows;
-}
-
 // The Transform Editor's plugin id: what it creates is the user's, undoable.
 constexpr const char* kTransformEditor = "toolbox-transform-editor";
 
@@ -121,7 +110,6 @@ QByteArray withoutTaggedDefects(const QByteArray& layout) {
   if (!doc.setContent(layout)) {
     return layout;
   }
-  PJ::audit::sortDataProcessors(doc);  // tagged
   const QDomElement root = doc.documentElement();
   // Tagged: a layout load can put the Source Timeline's scroll one pixel off what was saved, when the time origin moved
   // since the timeline last rebuilt.
@@ -369,11 +357,6 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   }
 
   bool startStream() {
-    // Tagged (pj_app ARCHITECTURE "Known gaps", a topic first seen during a pause): a stream started while paused
-    // brings such a topic. The tag goes with its fix.
-    if (paused()) {
-      return false;
-    }
     const std::string topic = "s" + std::to_string(++streams_started_) + "/data";
     note("start_stream " + topic);
     (void)call("start_stream", {{"source", "Mock Layout Stream"}, {"config", {{"topic", topic}}}});
@@ -392,12 +375,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   }
 
   bool pause() {
-    // Tagged (the same gap): a pause before a stream's first row makes its topic one first seen during the pause.
-    PJ::DataEngine& primary = app().sessionManager().dataEngine();
-    const std::vector<PJ::DatasetId> live = liveStreams();
-    if (paused() || pauseButton() == nullptr || live.empty() || !pumpUntil([&] {
-          return std::ranges::all_of(live, [&](PJ::DatasetId stream) { return datasetRowCount(primary, stream) > 0; });
-        })) {
+    if (paused() || pauseButton() == nullptr || liveStreams().empty()) {
       return false;
     }
     note("pause");
@@ -451,11 +429,6 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       return false;
     }
     const std::string name = pick(agent_series_);
-    // Tagged (pj_app ARCHITECTURE "Known gaps", an agent removing a series an undo state plots): the undo to that state
-    // is then refused. The tag goes with its fix.
-    if (PresetTestPeer::historyMentions(*window_, u"topic=\"%1\""_s.arg(QString::fromStdString(name)))) {
-      return false;
-    }
     note("remove_script_series " + name);
     if (!call("remove_script_series", {{"name", name}}).error) {
       std::erase(agent_series_, name);
@@ -577,16 +550,6 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       }
     }
     return editUserDock("curve " + path.toStdString(), [dataset, &series](QDomDocument& doc) {
-      // Tagged: an undo past a curve added beside the same series of another file can keep that file's curve and drop
-      // the first one.
-      for (QDomElement shown = doc.documentElement().firstChildElement(u"curve"_s); !shown.isNull();
-           shown = shown.nextSiblingElement(u"curve"_s)) {
-        if (shown.attribute(u"topic"_s) == series.section(u'/', 0, -2) &&
-            shown.attribute(u"field"_s) == series.section(u'/', -1) &&
-            shown.attribute(u"dataset_id"_s) != QString::number(dataset)) {
-          return false;
-        }
-      }
       QDomElement curve = doc.createElement(u"curve"_s);
       curve.setAttribute(u"dataset_id"_s, QString::number(dataset));
       curve.setAttribute(u"topic"_s, series.section(u'/', 0, -2));

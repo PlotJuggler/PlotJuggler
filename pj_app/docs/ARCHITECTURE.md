@@ -228,6 +228,13 @@ whose data goes turns pending) and the series a State Transitions strip waits fo
 such reference drops it there. Every dataset's paused rows, the derived entries a layout kept and the undo history go
 too, and the Pause button is released; the layout stays.
 
+Removing data clears the undo history, since a state that plots it could not be restored. An agent's series (the output
+of a history-exempt transform or on-demand node, which an undo never recreates) counts as data here once a history state
+plots it: when one is gone, whoever removed it (MCP `remove_script_series`, a Custom Topics delete, its plugin),
+`MainWindow::forgetRemovedExemptOutputs` clears the history if an undo or redo state names its topic, and leaves it
+alone otherwise. It runs queued after the catalog's `itemsRemoved`, so every widget has pruned the series before a reset
+captures the new base state.
+
 ## Streaming sources
 
 `StreamingSourceManager` owns the live sessions (one `DatasetId` each) and the secondary tail buffers used while
@@ -853,12 +860,12 @@ the main store, or the next resume merges nothing), `CatalogModel::consistencyVi
 gone or relabelled in the datastore) and `MainWindow::historyRestoreDifferences` (an undo or redo restores the history
 state). `MainWindow::auditInvariants` runs the first two at teardown, after "Remove all", at a stream's end, at pause
 and resume, and before every MCP reply; `restoreHistoryState` runs the third before `hydrateCurrentUndoState` replaces
-the tip with the live capture. The undo comparison allows what a restore changes by design: the selected tab (not undo
-state), a derived entry whose live twin is history-exempt, a pending curve whose data has since arrived, the `<range>` a
-plot saved without (its view was degenerate), the camera a bare `<scene3d>` left out, tracks of datasets loaded or
-removed since, and the Source Timeline's zoom and scroll over other data. It also compares `<data_processors>` entries
-by identity (`audit::sortDataProcessors`), a tag for the transform save order in pj_runtime's known gaps. A new
-invariant goes into its owner and one of those points.
+the tip with the live capture. The undo comparison allows what a restore changes by design. `audit::historyComparable`
+(one unit test per allowance) allows the selected tab (not undo state), a derived entry whose live twin is
+history-exempt, a pending curve whose data has since arrived, the `<range>` a plot saved without (its view was
+degenerate) and the camera a bare `<scene3d>` left out; `historyRestoreDifferences` allows tracks of datasets loaded or
+removed since and the Source Timeline's zoom and scroll over other data. A new invariant goes into its owner and one of
+those points.
 
 `OperationDriverTest` (`tests/operation_driver_test.cpp`) runs seeded random sequences against a shown, offscreen
 window. An agent's operations go through the MCP tools on loopback, with the token from the discovery file as a real
@@ -913,14 +920,6 @@ Suites with their own executable and ctest entry, and why:
   path differently, so a `-d` file can miss its saved configuration (reasoning from the code, not run on Windows).
 - A layout load can leave the Source Timeline's scroll one pixel off the saved position when the time origin moved
   since the timeline last rebuilt (seen by `OperationDriverTest` at 150 steps; not traced to the end).
-- An undo past a curve added beside the same series of another file can keep that file's curve and drop the first
-  (seen by `OperationDriverTest`; not traced to the end).
-- A topic first seen during a pause, with a file loaded, can take a topic id the file's topic already holds: the
-  pause buffer's engine mints it from its own counter, its mirror into the main store fails, and every resume then
-  merges nothing until "Remove all" (`StreamingPauseBufferTest`; the pause-buffer audit reports it).
-- An agent removing a series (history-exempt) that an undo or redo state plots leaves that state unrestorable: the
-  restore refuses its curve with no data, the status bar says only "Unable to restore undo state", and the user's
-  undo stops there (seen by `OperationDriverTest` at 150 steps).
 - The title-bar ingest strip is wired but hidden (`kShowTitleBarIngestStrip`); its keep/discard prompt path is
   exercised only when the flag is turned on.
 - `StreamingSourceManager` supports several sessions, but the left panel drives one active stream at a time.

@@ -12,7 +12,6 @@
 #include <QString>
 #include <QStringList>
 #include <QWidget>
-#include <algorithm>
 #include <optional>
 #include <vector>
 
@@ -106,12 +105,6 @@ class PresetTestPeer {
   }
   [[nodiscard]] static std::size_t redoStates(const MainWindow& window) {
     return window.redo_states_.size();
-  }
-  // Whether an undo or redo state's layout holds `text`.
-  [[nodiscard]] static bool historyMentions(const MainWindow& window, const QString& text) {
-    const QByteArray needle = text.toUtf8();
-    const auto holds = [&needle](const Workspace& state) { return state.xml.contains(needle); };
-    return std::ranges::any_of(window.undo_states_, holds) || std::ranges::any_of(window.redo_states_, holds);
   }
   // How many undo states the history keeps: a step past it drops the oldest.
   [[nodiscard]] static constexpr std::size_t undoCapacity() {

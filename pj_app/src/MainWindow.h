@@ -1266,6 +1266,11 @@ class MainWindow : public QMainWindow {
   // The raw storage identities that keep the history safe to replay; processor outputs are workspace state and
   // excluded.
   [[nodiscard]] QSet<QString> captureHistoryDataUniverse() const;
+  // The series topics of history-exempt transforms and on-demand nodes (an agent's series), by name as a history state
+  // names them. An undo never recreates them, so a state that plots one is restorable only while it lives.
+  [[nodiscard]] QSet<QString> historyExemptOutputs() const;
+  // Clears the history when an exempt series that a history state plots is gone, as an unloaded file does.
+  void forgetRemovedExemptOutputs();
 
   void updateUndoRedoActions();
 
@@ -1609,6 +1614,8 @@ class MainWindow : public QMainWindow {
   std::deque<CapturedWorkspace> undo_states_;
   std::deque<CapturedWorkspace> redo_states_;
   QSet<QString> history_data_universe_;
+  // Every historyExemptOutputs() entry seen since the last removal check (forgetRemovedExemptOutputs).
+  QSet<QString> history_exempt_outputs_;
   QElapsedTimer undo_timer_;
   bool applying_state_ = false;
   bool progressive_layout_in_flight_ = false;

@@ -59,7 +59,7 @@ transform or an object script can show one dataset at a time.
 
 Undo and redo (keyboard only: Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y) cover the user's workspace edits. Whatever an agent
 creates (its tabs, derived series, objects, marker sets) is outside the user's undo history, so the user's undo never
-removes it.
+removes it. Removing an agent's series that an undo step plots clears the user's undo history, as unloading a file does.
 
 ## Derived series, derived objects, markers
 
