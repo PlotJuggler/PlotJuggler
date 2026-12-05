@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QAbstractButton>
 #include <QDomDocument>
 #include <QDomElement>
 #include <QStringList>
@@ -37,6 +38,8 @@ inline void expectWhatARestartLeaves(MainWindow& window) {
   EXPECT_TRUE(streams.secondaryStoreForTests().listTopics().empty()) << "paused object entries";
   EXPECT_FALSE(streams.hasActiveSession()) << "a stream still runs";
   EXPECT_FALSE(streams.hasPendingStart()) << "a stream start waits at its dialog";
+  const auto* pause = window.findChild<QAbstractButton*>(QStringLiteral("buttonStreamingPause"));
+  EXPECT_TRUE(pause == nullptr || !pause->isChecked()) << "streaming stays paused";
   EXPECT_EQ(PresetTestPeer::pendingBindings(window), 0) << "curve drops or wires wait in the binder";
   EXPECT_FALSE(PresetTestPeer::keepsDerivedEntries(window)) << "derived entries a layout kept wait for their input";
   EXPECT_EQ(PresetTestPeer::undoStates(window), 1U) << "undo steps from before";
