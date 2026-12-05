@@ -160,7 +160,9 @@ globals are the VM's own and persist for the instance.
   series started at the same instant.
 - `pj.time_origin` = that first sample's absolute time in nanoseconds on the dataset clock, exact: a read-only
   `pj.int64` in Luau, an `int` in Python; `nil` / `None` in `create()` and at the module's top level. It moves with
-  `t`'s origin after a reset, so `pj.time_origin + t` is always the sample's own time.
+  `t`'s origin after a reset, so the sample's own time is always `pj.time_origin` (ns) plus `t` (s): in Luau
+  `pj.time_origin:to_number() * 1e-9 + t` seconds (`pj.int64` has no arithmetic), in Python
+  `pj.time_origin + round(t * 1e9)` nanoseconds.
 - The host rebases time on the **int64 nanosecond spine** (`raw_ns − first_sample_ns`)
   **before** the double cast, and reconstructs the absolute spine on output. This
   is mandatory: an absolute epoch timestamp in a `double` quantizes to ~256 ns

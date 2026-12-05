@@ -120,7 +120,8 @@ end }
 
 The host wraps `global` and `body` into a filter class, so an agent writes only statements:
 
-- `global` runs once per instance; its locals persist across samples.
+- `global` runs once per instance; its locals persist across samples. It runs before the first sample, where
+  `pj.time_origin` is still `nil`: read the origin in `body`.
 - `body` runs per sample with `time` (seconds since the node's first sample; `pj.time_origin` above), `value` (first
   input) and `v1`, `v2`, ... (further inputs, joined on equal timestamps, or by `join: "hold"` at their newest sample
   at or before the first input's time). It ends in `return`; returning nothing drops the sample; returning M values
@@ -183,7 +184,8 @@ class T:
 ```
 
 - Same time, return, join and sticky-error rules as Luau. `pj.time_origin` is an `int` (`None` in `create`), so
-  `pj.time_origin + round(time * 1e9)` is the sample's time in exact nanoseconds. Optional `name`, `description`,
+  `pj.time_origin + round(time * 1e9)` is the sample's time in nanoseconds, exact while `time` is under about
+  11 days (past that the double `time` no longer carries every nanosecond). Optional `name`, `description`,
   `version`, `output`, `reset`.
 - No parameter schema: a Python filter gets no generated form; `create` reads the dict.
 - Imports: `math`, `cmath`, `statistics` only. No `open`, `os`, `subprocess`.

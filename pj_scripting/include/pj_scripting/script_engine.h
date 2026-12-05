@@ -61,7 +61,8 @@ class FilterInstance {
 
   /// Publishes the absolute time `t` is counted from, in nanoseconds on the dataset clock, as the script's
   /// `pj.time_origin` (a `pj.int64` in Luau, an `int` in Python; nil / None until called). The node calls it once,
-  /// with its first sample and before that sample's `calculate`, so `pj.time_origin + t` is the sample's own time.
+  /// with its first sample and before that sample's `calculate`, so the origin (ns) plus `t` (s) is the sample's own
+  /// time.
   virtual void setTimeOrigin(std::int64_t origin_ns) = 0;
 
   /// Clears per-instance state (optional in the script). The host rebuilds the instance instead of calling it.
