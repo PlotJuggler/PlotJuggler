@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -578,6 +579,8 @@ std::vector<DataProcessorService::FilterRecipe> DataProcessorService::recipes() 
     (void)out_tid;
     out.push_back(recipe);
   }
+  std::ranges::sort(
+      out, {}, [](const FilterRecipe& recipe) { return std::tie(recipe.output_name, recipe.dataset_id); });
   return out;
 }
 
@@ -1791,6 +1794,7 @@ std::vector<DataProcessorService::TransformRecipe> DataProcessorService::transfo
     }
     out.push_back(recipe);
   }
+  std::ranges::sort(out, {}, &TransformRecipe::key);
   return out;
 }
 
