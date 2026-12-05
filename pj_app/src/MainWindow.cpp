@@ -7287,11 +7287,12 @@ void MainWindow::applyRestoredLayout(
       resolveLayoutTimelineTracks(layout_xml::extractDataSource(doc, origin.folder()), stream_tracks);
   // A restore that refuses (below, reported as a failure) is not rolled back, so the offsets stay put for it.
   if (!restoreRefuses(doc)) {
-    static_cast<void>(applyLayoutTimelineOffsets(timeline_plan));
-    // Before the restore builds and fits the plots, so each copy's view opens on its run's aligned data.
+    // Before the restore builds and fits the plots, so each copy's view opens on its run's aligned data. The saved
+    // offsets go after it: a layout's saved offset wins over the alignment, as on the browser path.
     if (source_timeline_controller_ != nullptr) {
       source_timeline_controller_->alignStartsOf(compared);
     }
+    static_cast<void>(applyLayoutTimelineOffsets(timeline_plan));
   }
   // The restore path shared with undo/redo. Processors are recreated before the curve rebind, so derived outputs
   // are in the catalog.
