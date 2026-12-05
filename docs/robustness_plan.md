@@ -16,12 +16,13 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
   alternatives without seeing it, and a judge compared both against the code. Stage 1 then built and ran everything it
   changed: one test-first PR per confirmed defect, each test shown to fail on its base, each branch reviewed by a fresh
   agent, the sanitizer lanes dispatched by hand.
-- **Where to start.** [Next batch of fixes](#next-batch-of-fixes) holds defects 19 to 22, which the operation driver
-  avoids by tag. Then [Stage 3](#stage-3-put-the-process-at-the-agents-finish-line).
+- **Where to start.** Defects 19 to 22 are fixed (#1795), and the driver carries no tag for them. [Stage
+  3](#stage-3-put-the-process-at-the-agents-finish-line) is under way: the fail-on-base step (#1796) and the playhead
+  table (#1797), then the five playhead behaviour changes the maintainer decided.
 - **What to distrust.** Every claim carries a label, explained under [How to read this](#how-to-read-this). Only three
   of thirteen seams were challenged by a skeptic. Re-check a **Reported** claim against the code before acting on it.
-- **What needs a decision.** [Open questions](#open-questions) lists them, with the decisions already made. Stage 3
-  needs the maintainer to confirm the rows of the playhead and time-origin table.
+- **What needs a decision.** [Open questions](#open-questions) lists them, with the decisions already made. The
+  playhead and time-origin rows are decided.
 - **Open PRs in the same seams.** #1770 and #1766 merged. #1771 (`pj.time_origin`) is open. The producer table under
   [Publication of committed data](#publication-of-committed-data) has its resume row updated; re-check the other rows
   against #1770's live step before Stage 2's oracles rely on them.
@@ -461,6 +462,9 @@ The skeptic also cleared one suspicion: scene layers, Log panels, custom widgets
 a reused object id, and three existing tests assert that.
 
 ### Found by running the tests
+
+Defects 19 to 22 are fixed by #1795 (one commit each, each test failing on its base, run by `fail_on_base.sh`). The
+entries below keep how each was found.
 
 - **19. A topic first seen during a pause can take a topic id the main store already uses, and then every resume
   fails.** A Stage 1 test reproduced it (`StreamingPauseBufferTest` in #1787), and the code confirms the cause.
@@ -1048,13 +1052,17 @@ fresh start; each "Remove all" test checks what a restart leaves through `restar
 
 ### Next batch of fixes
 
-- Defects 19 to 22, one PR with a commit per defect, each test first. Each fix removes its tag in the driver and its
-  "Known gaps" line.
-- Defect 19: the pause buffer's engine picks the id of a topic first seen mid-pause. Low priority, since it needs a
-  file and a stream in one session, unless a derived output on a stream reaches it too: trace that first. Fix it only
-  with a change that is safe and has no side effects outside the pause path.
-- One unit test per undo-audit allowance, with the normaliser moved into `RuntimeAudit.cpp`.
-- **Exit:** as for Stage 1, and the driver's tag count goes down.
+Done in #1795 (merged 2026-12-05):
+
+- Defects 19 to 22, one commit each, each test first; each removed its driver tag and its "Known gaps" line. The
+  driver keeps one tag, the Source Timeline scroll after a layout load.
+- Defect 20, as the maintainer decided: removing an agent's series that an undo or redo state plots clears the history,
+  as unloading a file does; a removal no state plots keeps it.
+- One unit test per undo-audit allowance (`HistoryComparable.*`), the normaliser moved into `RuntimeAudit.cpp`.
+- The review found five more defects in the change (filters of two files tied in the save order, agent on-demand
+  series not counted, every agent removal clearing the history, the reset running before every widget pruned the
+  series, a stale comment); all fixed in the PR, each with a test that failed first where one could.
+- Not done: the source object write host's missing pause twin (defect 15) stays a "Known gap" in `pj_datastore`.
 
 ### Stage 2. The operation driver and runtime auditors
 
@@ -1074,10 +1082,18 @@ Done: see [Stage 2 record](#stage-2-record).
 
 ### Stage 3. Put the process at the agents' finish line
 
-- Documentation: a red-first fix skill that takes its neighbouring cases from `ship-check`'s obligations table. The
-  `ship-check` part has landed on `main`.
-- Code: the fail-on-base script in CI; the playhead and time-origin decision table with its table-driven test, rows
-  confirmed by the maintainer.
+- Documentation: a red-first fix skill (`fix-red-first`) that takes its neighbouring cases from `ship-check`'s
+  obligations table; in #1796.
+- Code: the fail-on-base script in CI (`scripts/ci/fail_on_base.sh`, a Linux CI step on every PR titled `fix…`); in
+  #1796. Its first run, on #1795, matched the hand-run red results for all four defects.
+- Code: the playhead and time-origin decision table, `pj_runtime/tests/playhead_policy_test.cpp`, in #1797: 12 rows
+  pinning the behaviour the maintainer confirmed.
+- The maintainer's decisions on the six rows the code contradicted itself on: a paused stream keeps a stream-only
+  range; trashing curves pauses playback as removing a dataset does; a layout's saved offsets win over alignment; a
+  seek from an agent or plugin while following a live stream is refused with an error; an import keeps the full range
+  and only moves the playhead; undo and layout restore keep the playhead's display time (today's rule). The first five
+  are fix PRs, each moving its rule from a `MainWindow` lambda into `AppSession` and adding its row to the table, as
+  the time-origin shift will.
 - **Exit:** the next five fix PRs show a fail-on-base result and an answered obligations table.
 
 ### Stage 4. Conformance suites and the restore legs
@@ -1154,8 +1170,8 @@ These are product and ownership decisions the code cannot answer; each one block
    workflow gives for running them nightly.
 7. **Is the raster canvas a supported path or a fallback?** If supported, it needs the same family conformance run as
    the GPU canvas.
-8. **Which rows go in the playhead and time-origin decision table?** About 12 fixes re-decided this policy. The table
-   needs the maintainer's answers, not an agent's.
+8. **Which rows go in the playhead and time-origin decision table?** Answered 2026-12-05: see Stage 3. The rules
+   move into `AppSession` so one table covers every row.
 
 ### What is still unverified
 
