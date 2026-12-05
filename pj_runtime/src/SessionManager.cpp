@@ -1801,6 +1801,7 @@ bool SessionManager::removeDataset(DatasetId dataset_id, bool remove_dependent_p
   invalidateDatasetMinTimestamp(dataset_id);
   // A pure origin shift reaches no per-topic signal: emit the global reframe.
   notifyGlobalTimeReferenceIfChanged();
+  emit datasetRemoved(dataset_id);
   return removed_processors;
 }
 

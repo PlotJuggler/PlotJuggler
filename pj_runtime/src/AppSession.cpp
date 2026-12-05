@@ -67,6 +67,11 @@ AppSession::AppSession(QString extensions_dir, DiagnosticSink sink, StaticPlugin
     session_manager_->curveColorRegistry().clear();
     resetPlaybackToEmpty();
   });
+  QObject::connect(session_manager_.get(), &SessionManager::datasetRemoved, this, [this](DatasetId dataset_id) {
+    if (dataset_id == active_streaming_dataset_id_) {
+      active_streaming_dataset_id_ = 0;
+    }
+  });
   // Marker generators read their inputs through the catalog: session state, not panel state (a layout restores
   // generators before any toolbox exists). A key names a series the way the producer and the overlay do
   // (markerSeriesKey), so a generator yields the same markers in the GUI and headless.

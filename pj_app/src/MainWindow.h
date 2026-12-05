@@ -1515,8 +1515,6 @@ class MainWindow : public QMainWindow {
   Timeline* source_timeline_ = nullptr;
   // The user's name-column width in px; 0 uses the playback-aligned floor.
   int timeline_name_column_width_ = 0;
-  // 0 = none. Scopes the playback range to the stream's data, so unrelated file timestamps do not stretch it.
-  DatasetId active_streaming_dataset_id_ = 0;
   // The running streams in launch order, the order live-follow is handed back in when the followed one stops. Not
   // DatasetId order: an interactive start owns its dataset from the moment its dialog opens.
   std::vector<DatasetId> streams_in_launch_order_;

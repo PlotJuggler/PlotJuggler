@@ -124,7 +124,8 @@ class AppSession : public QObject {
   // is not clamped to the other datasets; SessionManager::refillClosed drops it and recomputes.
   std::optional<PJ::DisplaySeconds> recomputeRange();
 
-  // Sets the active live-stream dataset (0 = none). While set AND playing, recomputeRange() scopes the range to this
+  // Sets the active live-stream dataset (0 = none); removing its dataset (SessionManager::datasetRemoved) sets none, so
+  // every reader asks here instead of keeping a copy. While set AND playing, recomputeRange() scopes the range to this
   // dataset's tip, so a far-away file dataset cannot widen range_max past the live edge and jolt the tip-pinned cursor.
   // A followed stream joins the playhead's seeding (live-follow drives the playhead, and the shell does not re-seed on
   // a removal while following), so removing the data seeded before it does not re-snap; a stream-only session stays

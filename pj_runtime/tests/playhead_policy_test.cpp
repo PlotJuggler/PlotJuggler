@@ -51,7 +51,11 @@ struct Drag {
   std::string file;
   double offset_seconds;
 };
-using Step = std::variant<Load, Seek, Play, Remove, ClearAll, Merge, Drag>;
+// The transport follows the file as a live stream, as the shell does when a stream starts.
+struct Follow {
+  std::string file;
+};
+using Step = std::variant<Load, Seek, Play, Remove, ClearAll, Merge, Drag, Follow>;
 
 struct Expected {
   double playhead;
@@ -103,6 +107,9 @@ const std::vector<Row> kPolicy = {
     {"seek before the start: clamped to the range",  //
      {Load{"A", 10, 20}, Seek{1}},
      {.playhead = 10, .range_min = 10, .range_max = 20, .playing = false}},
+    {"remove the followed stream: the transport follows nothing",  //
+     {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Play{}, Remove{"S"}, Play{}, Drag{"A", 2}},
+     {.playhead = 10, .range_min = 8, .range_max = 18, .playing = true}},
 };
 
 class Driver {
@@ -144,6 +151,9 @@ class Driver {
   void operator()(const Merge& step) {
     session_.catalogModel().rebuildFromDatastore();
     ASSERT_EQ(session_.mergeDatasets({datasets_.at(step.file), datasets_.at(step.anchor)}), datasets_.at(step.anchor));
+  }
+  void operator()(const Follow& step) {
+    session_.setActiveStreamingDataset(datasets_.at(step.file));
   }
   void operator()(const Drag& step) {
     session_.sessionManager().setDisplayOffset(
