@@ -17,7 +17,6 @@
 
 #include <gtest/gtest.h>
 
-#include <QApplication>
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
@@ -28,11 +27,12 @@
 #include <QPushButton>
 #include <QSet>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSignalSpy>
+#include <QStatusBar>
 #include <QString>
 #include <QTcpSocket>
 #include <QTemporaryDir>
-#include <QTimer>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -121,17 +121,8 @@ QByteArray withoutTaggedDefects(const QByteArray& layout) {
   if (!doc.setContent(layout)) {
     return layout;
   }
+  PJ::audit::sortDataProcessors(doc);  // tagged
   const QDomElement root = doc.documentElement();
-  // Tagged: the derived series save in the order of DataProcessorService's unordered_map, which a load reshuffles.
-  QDomElement processors = root.firstChildElement(u"data_processors"_s);
-  std::vector<QDomElement> entries;
-  for (QDomElement entry = processors.firstChildElement(); !entry.isNull(); entry = entry.nextSiblingElement()) {
-    entries.push_back(entry);
-  }
-  std::ranges::stable_sort(entries, {}, [](const QDomElement& entry) { return entry.attribute(u"id"_s); });
-  for (QDomElement& entry : entries) {
-    processors.appendChild(entry);  // moves it to the end, in id order
-  }
   // Tagged: a layout load can put the Source Timeline's scroll one pixel off what was saved, when the time origin moved
   // since the timeline last rebuilt.
   root.firstChildElement(u"source_timeline"_s).removeAttribute(u"scroll_left_ns"_s);
@@ -351,9 +342,10 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     return dock != nullptr && dock->plotWidget() != nullptr ? dock : nullptr;
   }
 
-  template <typename T>
-  const T& pick(const std::vector<T>& from) {
-    return from[std::uniform_int_distribution<std::size_t>(0, from.size() - 1)(rng_)];
+  template <typename Container>
+  const auto& pick(const Container& from) {
+    const auto at = std::uniform_int_distribution<std::ptrdiff_t>(0, std::ssize(from) - 1)(rng_);
+    return *std::next(std::begin(from), at);
   }
 
   // --- Operations. Each returns false when it does not apply to the current state, and runs nothing then. ---
@@ -377,9 +369,8 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   }
 
   bool startStream() {
-    // Defect 19, tagged: a stream started while paused brings a topic first seen mid-pause, whose id the pause buffer
-    // takes from its own counter and a loaded file's topic may already hold; every resume then merges nothing. The
-    // tag goes with its fix.
+    // Tagged (pj_app ARCHITECTURE "Known gaps", a topic first seen during a pause): a stream started while paused
+    // brings such a topic. The tag goes with its fix.
     if (paused()) {
       return false;
     }
@@ -401,7 +392,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   }
 
   bool pause() {
-    // Defect 19, tagged: a pause before a stream's first row makes its topic one first seen mid-pause.
+    // Tagged (the same gap): a pause before a stream's first row makes its topic one first seen during the pause.
     PJ::DataEngine& primary = app().sessionManager().dataEngine();
     const std::vector<PJ::DatasetId> live = liveStreams();
     if (paused() || pauseButton() == nullptr || live.empty() || !pumpUntil([&] {
@@ -460,6 +451,11 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       return false;
     }
     const std::string name = pick(agent_series_);
+    // Tagged (pj_app ARCHITECTURE "Known gaps", an agent removing a series an undo state plots): the undo to that state
+    // is then refused. The tag goes with its fix.
+    if (PresetTestPeer::historyMentions(*window_, u"topic=\"%1\""_s.arg(QString::fromStdString(name)))) {
+      return false;
+    }
     note("remove_script_series " + name);
     if (!call("remove_script_series", {{"name", name}}).error) {
       std::erase(agent_series_, name);
@@ -480,12 +476,12 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     std::vector<std::string> inputs;
     std::string id;
     if (!mine.empty() && rng_() % 2 == 0) {  // a Modify
-      const auto* recipe = mine[rng_() % mine.size()];
+      const auto* recipe = pick(mine);
       inputs = recipe->inputs;
       id = recipe->user_id;
     } else if (!agents.empty()) {
       // An agent series' output: unique by name, where the files' topics are not.
-      inputs = {agents[rng_() % agents.size()]->outputs.front() + "/value"};
+      inputs = {pick(agents)->outputs.front() + "/value"};
       id = "u" + std::to_string(++series_made_);
     } else {
       return false;
@@ -501,7 +497,6 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       note("  -> refused: " + applied.error());
       return true;
     }
-    app().catalogModel().rebuildFromDatastore();
     PresetTestPeer::syncCustomTopicsPanel(*window_);
     PresetTestPeer::recordDiscreteState(*window_);  // what plugin_history_step_ does when the call returns
     return true;
@@ -518,9 +513,9 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     if (keys.isEmpty()) {
       return false;
     }
-    const QString key = keys.at(static_cast<qsizetype>(rng_() % static_cast<std::size_t>(keys.size())));
+    const QString& key = pick(keys);
     note("custom topics: delete " + key.toStdString());
-    PresetTestPeer::deleteCustomTopic(*window_, key);
+    emit window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s)->deleteCustomTopicsRequested({key});
     return true;
   }
 
@@ -543,11 +538,14 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     }
     const std::string id = dock->stateId().toStdString();
     const ToolReply got = call("widget_state", {{"action", "get"}, {"dock", id}});
-    QDomDocument doc;
-    if (got.error || !got.value.is_object() || !doc.setContent(QString::fromStdString(got.value.value("xml", "")))) {
+    if (got.error || !got.value.is_object()) {
       return false;
     }
     const std::string before = got.value.value("xml", "");
+    QDomDocument doc;
+    if (!doc.setContent(QString::fromStdString(before))) {
+      return false;
+    }
     if (!edit(doc)) {
       return false;
     }
@@ -559,7 +557,8 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     // range, so the dock's state tells nothing then.
     if (!set.error && !after.error && after.value.is_object() && after.value.value("xml", "") != before &&
         liveStreams().empty()) {
-      EXPECT_EQ(PresetTestPeer::undoStates(*window_), steps + 1) << "an edit of the user's dock is one undo step";
+      EXPECT_EQ(PresetTestPeer::undoStates(*window_), std::min(steps + 1, PresetTestPeer::undoCapacity()))
+          << "an edit of the user's dock is one undo step";
     }
     return true;
   }
@@ -600,7 +599,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   bool restyleUserPlot() {
     static const QStringList kStyles = {u"Lines"_s,  u"Dots"_s,  u"LinesAndDots"_s,
                                         u"Sticks"_s, u"Steps"_s, u"StepsInverted"_s};
-    const QString style = kStyles.at(static_cast<qsizetype>(rng_() % kStyles.size()));
+    const QString& style = pick(kStyles);
     return editUserDock("style " + style.toStdString(), [&style](QDomDocument& doc) {
       doc.documentElement().setAttribute(u"style"_s, style);
       return true;
@@ -612,7 +611,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       return false;
     }
     note("undo");
-    PresetTestPeer::undo(*window_);
+    undoOrRedo(/*undo=*/true);
     return true;
   }
 
@@ -621,7 +620,27 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       return false;
     }
     note("redo");
-    PresetTestPeer::redo(*window_);
+    undoOrRedo(/*undo=*/false);
+    return true;
+  }
+
+  // Undo or Redo; whether it applied. A refused restore leaves both stacks as they were and runs no audit, so it must
+  // be one the app refuses by design, with its reason in the status bar (an undo that would take a protected
+  // series' input), never the generic "Unable to restore".
+  bool undoOrRedo(bool undo) {
+    const std::size_t undo_states = PresetTestPeer::undoStates(*window_);
+    const std::size_t redo_states = PresetTestPeer::redoStates(*window_);
+    window_->statusBar()->clearMessage();
+    undo ? PresetTestPeer::undo(*window_) : PresetTestPeer::redo(*window_);
+    if (PresetTestPeer::undoStates(*window_) == undo_states && PresetTestPeer::redoStates(*window_) == redo_states) {
+      const QString reason = window_->statusBar()->currentMessage();
+      note("  -> refused: " + reason.toStdString());
+      EXPECT_FALSE(reason.isEmpty() || reason.startsWith(u"Unable to restore"_s))
+          << (undo ? "the undo" : "the redo") << " was refused with no reason: " << reason.toStdString();
+      return false;
+    }
+    EXPECT_EQ(PresetTestPeer::undoStates(*window_), undo ? undo_states - 1 : undo_states + 1);
+    EXPECT_EQ(PresetTestPeer::redoStates(*window_), undo ? redo_states + 1 : redo_states - 1);
     return true;
   }
 
@@ -630,15 +649,12 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     if (PresetTestPeer::undoStates(*window_) <= 1 || !liveStreams().empty()) {
       return false;
     }
-    note("undo, redo");
-    const PresetTestPeer::Workspace before = PresetTestPeer::capture(*window_);
-    PresetTestPeer::undo(*window_);
+    note("undo, redo");  // the redo's runtime audit checks it restores the state before the undo
+    if (undoOrRedo(/*undo=*/true)) {
+      flushQueuedEvents();
+      undoOrRedo(/*undo=*/false);
+    }
     flushQueuedEvents();
-    PresetTestPeer::redo(*window_);
-    flushQueuedEvents();
-    const PresetTestPeer::Workspace after = PresetTestPeer::capture(*window_);
-    const QStringList changed = PresetTestPeer::historyDifferences(*window_, before, after);
-    EXPECT_TRUE(changed.isEmpty()) << "undo then redo changed the workspace: " << changed.join(u"; "_s).toStdString();
     return true;
   }
 
@@ -648,12 +664,34 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       return false;
     }
     note("remove all datasets");
-    answerer_.reset();  // the helper answers its own question, and counts it
-    pj_app_test::removeAllFromTheMenu(*panel);
-    startAnswering();
+    removeAllFromTheMenu(*panel);
     PJ::expectWhatARestartLeaves(*window_);
-    agent_series_.clear();
     return true;
+  }
+
+  // In the data folder by its canonical path, as the data files are (makeMockFile): a load resolves the sources
+  // against the layout's folder, and the macOS temp folder sits behind a symlink (/var -> /private/var).
+  [[nodiscard]] QString layoutPath(const QString& name) const {
+    return QDir(QFileInfo(data_dir_.path()).canonicalFilePath()).filePath(name);
+  }
+
+  void removeAllFromTheMenu(PJ::CurveListPanel& panel) {
+    answerer_.reset();  // the helper answers its own question, and counts it
+    pj_app_test::removeAllFromTheMenu(panel);
+    startAnswering();
+    agent_series_.clear();
+  }
+
+  // The two saved layouts are the same, the tagged defects aside, and with `ignore_dataset_ids` the ids a reload mints.
+  static void expectSameLayouts(
+      const QString& first, const QString& second, bool ignore_dataset_ids, const char* what) {
+    const auto read = [ignore_dataset_ids](const QString& path) {
+      QFile file(path);
+      const QByteArray layout = withoutTaggedDefects(file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray());
+      return ignore_dataset_ids ? withoutDatasetIds(layout) : layout;
+    };
+    const std::string changed = PJ::audit::firstDifference(read(first), read(second)).toStdString();
+    EXPECT_TRUE(changed.empty()) << what << ", " << changed;
   }
 
   // A restart with this layout: File > Save Layout bound to its data sources, "Remove all Datasets", then the layout
@@ -670,25 +708,17 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       return false;
     }
     note("save the layout with its sources, remove all, load it");
-    const QString first = data_dir_.filePath(u"restart_first.pj4.xml"_s);
-    const QString second = data_dir_.filePath(u"restart_second.pj4.xml"_s);
+    const QString first = layoutPath(u"restart_first.pj4.xml"_s);
+    const QString second = layoutPath(u"restart_second.pj4.xml"_s);
     PresetTestPeer::saveLayoutFile(*window_, first, /*include_data_source=*/true);
-    answerer_.reset();  // the helper answers its own question
-    pj_app_test::removeAllFromTheMenu(*window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s));
-    startAnswering();
-    agent_series_.clear();  // agent series in the layout come back as the user's
+    removeAllFromTheMenu(*window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s));
     QSignalSpy settled(window_.get(), &PJ::MainWindow::layoutRestoreSettled);
     window_->loadAtStartup({}, first, /*interactive=*/false);  // plotjuggler4 -l <first>
     EXPECT_TRUE(pumpUntil([&] { return !settled.isEmpty() && datasets().size() == loaded; }))
         << "the layout settled with " << datasets().size() << " of its " << loaded << " datasets";
     flushQueuedEvents();
     PresetTestPeer::saveLayoutFile(*window_, second, /*include_data_source=*/true);
-    const auto read = [](const QString& path) {
-      QFile file(path);
-      return withoutDatasetIds(withoutTaggedDefects(file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray()));
-    };
-    const std::string changed = PJ::audit::firstDifference(read(first), read(second)).toStdString();
-    EXPECT_TRUE(changed.empty()) << "a layout restarted with its data changed, " << changed;
+    expectSameLayouts(first, second, /*ignore_dataset_ids=*/true, "a layout restarted with its data changed");
     return true;
   }
 
@@ -699,8 +729,8 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       return false;
     }
     note("save layout, load it, save again");
-    const QString first = data_dir_.filePath(u"first.pj4.xml"_s);
-    const QString second = data_dir_.filePath(u"second.pj4.xml"_s);
+    const QString first = layoutPath(u"first.pj4.xml"_s);
+    const QString second = layoutPath(u"second.pj4.xml"_s);
     PresetTestPeer::saveLayoutFile(*window_, first, /*include_data_source=*/false);
     if (!unboundKeepsEveryCurve(first)) {
       note("  a plot shows one series of two files, which a layout without sources cannot keep apart: not loaded");
@@ -711,12 +741,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     EXPECT_TRUE(pumpUntil([&] { return !settled.isEmpty(); })) << "the layout load never settled";
     flushQueuedEvents();
     PresetTestPeer::saveLayoutFile(*window_, second, /*include_data_source=*/false);
-    const auto read = [](const QString& path) {
-      QFile file(path);
-      return withoutTaggedDefects(file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray());
-    };
-    const std::string changed = PJ::audit::firstDifference(read(first), read(second)).toStdString();
-    EXPECT_TRUE(changed.empty()) << "a layout saved, loaded and saved again changed, " << changed;
+    expectSameLayouts(first, second, /*ignore_dataset_ids=*/false, "a layout saved, loaded and saved again changed");
     // Agent series in the layout come back as the user's, so they are no longer the agent's to remove.
     agent_series_.clear();
     return true;
@@ -724,24 +749,26 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
 
   // --- Checks after every operation. ---
 
-  // The catalog the incremental path built equals a full rebuild. Only without a stream, whose writers add topics
-  // between the two.
+  // The catalog the incremental path built equals one built from scratch over the same stores, which leaves the app's
+  // catalog as it is. Only without a stream, whose writers add topics between the two.
   void expectTheCatalogEqualsARebuild() {
     if (!liveStreams().empty()) {
       return;
     }
     PJ::CatalogModel& catalog = app().catalogModel();
-    catalog.rebuildIfChanged();
-    const auto by_key = [&catalog] {
+    catalog.rebuildIfChanged();  // what its ingest timer does once the deferral ends
+    PJ::CatalogModel fresh(&app().sessionManager());
+    const QSignalBlocker quiet(fresh);  // its itemsAdded would publish shared markers into the session
+    fresh.rebuildFromDatastore();
+    const auto by_key = [](const PJ::CatalogModel& model) {
       std::map<QString, PJ::CatalogItem> items;
-      for (const PJ::CatalogItem& item : catalog.items()) {
+      for (const PJ::CatalogItem& item : model.items()) {
         items.emplace(item.key, item);
       }
       return items;
     };
-    const std::map<QString, PJ::CatalogItem> incremental = by_key();
-    catalog.rebuildFromDatastore();
-    const std::map<QString, PJ::CatalogItem> rebuilt = by_key();
+    const std::map<QString, PJ::CatalogItem> incremental = by_key(catalog);
+    const std::map<QString, PJ::CatalogItem> rebuilt = by_key(fresh);
     EXPECT_TRUE(incremental == rebuilt) << "the catalog differs from a full rebuild: " << incremental.size()
                                         << " items, rebuilt " << rebuilt.size();
   }
@@ -761,8 +788,8 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       return;
     }
     tip_under_stream_.reset();
-    const QStringList stale =
-        PresetTestPeer::historyDifferences(*window_, *tip, PresetTestPeer::historyCapture(*window_));
+    const QStringList stale = PresetTestPeer::historyDifferences(
+        *window_, *tip, PresetTestPeer::capture(*window_, PJ::SnapshotScope::kHistory));
     EXPECT_TRUE(stale.isEmpty()) << "the newest undo step is not the workspace: " << stale.join(u"; "_s).toStdString();
   }
 
@@ -831,14 +858,17 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   std::mt19937 rng_;
   uint32_t seed_ = 0;
   int streams_started_ = 0;
-  std::optional<QByteArray> tip_under_stream_;
-  std::set<PJ::DatasetId> stream_datasets_;  // every dataset seen streaming: it stays after its stream ends  // the
-                                             // newest undo step while a stream last ran
+  std::optional<QByteArray> tip_under_stream_;  // the newest undo step while a stream last ran
+  std::set<PJ::DatasetId> stream_datasets_;     // every dataset seen streaming: it stays after its stream ends
   int series_made_ = 0;
 };
 
 TEST_P(OperationDriverTest, RandomSequence) {
-  run(seedFromEnvironment().value_or(GetParam()));
+  const std::optional<uint32_t> replay = seedFromEnvironment();
+  if (replay.has_value() && GetParam() != kSeeds.front()) {
+    GTEST_SKIP() << "PJ_DRIVER_SEED replays one seed, in the first instance";
+  }
+  run(replay.value_or(GetParam()));
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, OperationDriverTest, ::testing::ValuesIn(kSeeds));

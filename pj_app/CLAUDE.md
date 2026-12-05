@@ -79,10 +79,10 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   (`PJ::kAgentIdPrefix`); a plugin token acts as its plugin whatever the client claims. App work left for later asks
   `McpServer::stillAuthorized` before applying anything; every request gets exactly one response. Jobs, revocation
   and the user-first rules: [`../docs/MCP_SERVER.md`](../docs/MCP_SERVER.md).
-- Runtime audits (`RuntimeAudit.h`) run only when `PJ_AUDIT=1`, which the GUI test main and `pjqa.py` set: each owner
-  states its own invariant as a method (`StreamingSourceManager::pauseBufferViolations`,
-  `CatalogModel::consistencyViolations`, `MainWindow::historyRestoreDifferences`) and `MainWindow::auditInvariants`
-  runs them at the points where they must hold (teardown, "Remove all", a stream's end, pause and resume, every MCP
+- Runtime audits (`RuntimeAudit.h`) run only when `PJ_AUDIT=1`, which every test main (`pj_test_audit.h`) and
+  `pjqa.py` set: each owner states its own invariant as a method (`StreamingSourceManager::pauseBufferViolations`,
+  `CatalogModel::consistencyViolations`, `MainWindow::historyRestoreDifferences`) and `MainWindow::auditInvariants` runs
+  them at the points where they must hold (teardown, "Remove all", a stream's end, pause and resume, every MCP
   reply; the undo check inside `restoreHistoryState`). A report is a `pj.audit` critical line, which fails the running
   test and the QA script: renaming the category breaks both silently.
 - GUI tests: the shell leaks process-global widget state across `MainWindow` instances, so each `pj_app_gui_tests`

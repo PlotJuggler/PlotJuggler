@@ -39,8 +39,9 @@ arguments, paths relative to the checkout) and `# needs: plugins` when it loads 
 (skipped without --plugin-dir). In a step, `$CHECKOUT` stands for the checkout's absolute path (open_file
 takes only absolute paths). A failed script keeps its instance's home (app.log, screenshots).
 
-The app runs with the runtime audits on (PJ_AUDIT=1): `run` and `regress` also fail a script when the
-instance logged a "pj.audit" line, an invariant the app found broken.
+The desktop app runs with the runtime audits on (PJ_AUDIT=1): `run` and `regress` also fail a script when the
+instance logged a "pj.audit" line, an invariant the app found broken. Not audited: the app's teardown (`stop` ends it
+with SIGTERM, before its destructor runs) and browser instances.
 """
 
 import argparse
@@ -123,7 +124,11 @@ def start(args):
         "XDG_CACHE_HOME": str(home / ".cache"),
         "PJ_DISABLE_TELEMETRY": "1",
         "PJ_AUDIT": "1",  # the runtime audits: a violation is a "pj.audit" line in app.log, which fails run and regress
+        # Each audit line on stderr (app.log), starting with its category, whatever the caller's logging setup.
+        "QT_FORCE_STDERR_LOGGING": "1",
+        "QT_LOGGING_RULES": ";".join(filter(None, [os.environ.get("QT_LOGGING_RULES"), "pj.audit.critical=true"])),
     }
+    env.pop("QT_MESSAGE_PATTERN", None)
     command = [str(ROOT / "run.sh"), "--nosplash", "--mcp-ui-tools"]
     if args.plugin_dir:
         command += ["--plugin-dir", str(Path(args.plugin_dir).resolve())]
@@ -439,17 +444,11 @@ def replay(state, script):
     return True
 
 
-def audit_violations(home):
-    """The runtime audit reports (pj_app's RuntimeAudit.h) in the instance's app.log."""
-    log = Path(home) / "app.log"
-    if not log.exists():
-        return []
-    return [line for line in log.read_text(errors="replace").splitlines() if line.startswith("pj.audit")]
-
-
 def audited(home):
-    """Prints each audit report; whether there was none."""
-    violations = audit_violations(home)
+    """Prints each runtime audit report (pj_app's RuntimeAudit.h) in the instance's app.log; whether there was none."""
+    log = Path(home) / "app.log"
+    text = log.read_text(errors="replace") if log.exists() else ""
+    violations = [line for line in text.splitlines() if line.startswith("pj.audit")]
     for line in violations:
         print(f"FAIL runtime audit: {line}")
     return not violations

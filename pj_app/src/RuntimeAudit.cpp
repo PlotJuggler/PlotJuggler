@@ -5,6 +5,7 @@
 
 #include <QLoggingCategory>
 #include <algorithm>
+#include <vector>
 
 using namespace Qt::StringLiterals;
 
@@ -40,6 +41,23 @@ QString firstDifference(const QByteArray& expected, const QByteArray& actual) {
     }
   }
   return {};
+}
+
+QString processorIdentity(const QDomElement& entry) {
+  return entry.tagName() + u'/' + entry.attribute(u"owner_plugin"_s) + u'/' + entry.attribute(u"id"_s) + u'/' +
+         entry.attribute(u"output_name"_s);
+}
+
+void sortDataProcessors(QDomDocument& layout) {
+  QDomElement processors = layout.documentElement().firstChildElement(u"data_processors"_s);
+  std::vector<QDomElement> entries;
+  for (QDomElement entry = processors.firstChildElement(); !entry.isNull(); entry = entry.nextSiblingElement()) {
+    entries.push_back(entry);
+  }
+  std::ranges::stable_sort(entries, {}, processorIdentity);
+  for (QDomElement& entry : entries) {
+    processors.appendChild(entry);  // moves it to the end, in identity order
+  }
 }
 
 }  // namespace PJ::audit

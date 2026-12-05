@@ -81,6 +81,7 @@
 #include <optional>
 #include <ranges>
 #include <set>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 
@@ -524,7 +525,6 @@ constexpr int kMaxRecentEntries = 8;
 constexpr auto kRecentLayoutsKey = "Layout/recent";
 constexpr auto kLayoutFilter = "PlotJuggler 4 Layout (*.pj4.xml)";
 // The filter pattern must match layout_xml::kLayoutExtension.
-constexpr int kMaxUndoStates = 100;
 constexpr qint64 kUndoCoalesceMs = 100;
 constexpr auto kIconSizeKey = "ui/icon_size";
 constexpr auto kIconPaddingKey = "ui/icon_padding";
@@ -9184,9 +9184,7 @@ void MainWindow::restoreHistoryState(const CapturedWorkspace& target, bool undo)
     // Before hydrateCurrentUndoState, which makes the tip the live capture and so would hide a difference.
     if (audit::enabled()) {
       audit::report(
-          undo ? u"undo"_s : u"redo"_s,
-          historyRestoreDifferences(
-              target, captureWorkspace(SnapshotScope::kHistory), captureWorkspace(SnapshotScope::kFull).xml));
+          undo ? u"undo"_s : u"redo"_s, historyRestoreDifferences(target, captureWorkspace(SnapshotScope::kHistory)));
     }
     if (undo) {
       redo_states_.push_back(current_state);
@@ -9204,15 +9202,20 @@ void MainWindow::restoreHistoryState(const CapturedWorkspace& target, bool undo)
 
 namespace {
 
-// Where the history state saved `want` bare (no children) and the restore wrote its defaults into `got`: a plot whose
-// requested view was degenerate saves no <range>, a scene whose view was never built no camera. The same meaning, as
-// long as every saved attribute holds and the defaults bring back no curve. Walks the two trees in step while they
-// match.
+// Where the restore wrote into `got` defaults the history state left out of `want`: a plot whose requested view was
+// degenerate saves no <range> and writes the one it computes once restored; a scene whose view was never built saves
+// a bare element and writes its camera. The same meaning, as long as every saved attribute holds and the defaults
+// bring back no curve. Walks the two trees in step while they match.
 void acceptWrittenDefaults(const QDomElement& want, QDomElement got) {
   if (want.tagName() != got.tagName()) {
     return;
   }
-  if (want.firstChildElement().isNull() && !got.firstChildElement().isNull()) {
+  if (want.tagName() == u"plot"_s && want.firstChildElement(u"range"_s).isNull()) {
+    if (const QDomElement range = got.firstChildElement(u"range"_s); !range.isNull()) {
+      got.removeChild(range);
+    }
+  }
+  if (want.tagName() == u"scene3d"_s && want.firstChildElement().isNull() && !got.firstChildElement().isNull()) {
     const QDomNamedNodeMap attributes = want.attributes();
     for (int i = 0; i < attributes.size(); ++i) {
       const QDomAttr attribute = attributes.item(i).toAttr();
@@ -9239,6 +9242,16 @@ void acceptWrittenDefaults(const QDomElement& want, QDomElement got) {
 // history-exempt is kept over the snapshot's (DataProcessorService's history restore); a curve the snapshot holds
 // pending binds once its data is there, since undo leaves data alone; and defaults a bare element left out are written
 // once restored (acceptWrittenDefaults).
+std::vector<QDomElement> processorEntries(const QDomDocument& doc) {
+  std::vector<QDomElement> entries;
+  for (QDomElement entry = doc.documentElement().firstChildElement(u"data_processors"_s).firstChildElement();
+       !entry.isNull(); entry = entry.nextSiblingElement()) {
+    entries.push_back(entry);
+  }
+  return entries;
+}
+
+// `live_full_xml`, the full capture after the restore, names the history-exempt entries the restore keeps.
 std::pair<QByteArray, QByteArray> historyComparable(
     const QByteArray& target_xml, const QByteArray& restored_xml, const QByteArray& live_full_xml) {
   QDomDocument target;
@@ -9260,29 +9273,27 @@ std::pair<QByteArray, QByteArray> historyComparable(
     }
   }
   QDomDocument live;
-  if (!live_full_xml.isEmpty() && live.setContent(live_full_xml)) {
+  if (live.setContent(live_full_xml)) {
     QSet<QString> exempt;
-    const auto identity = [](const QDomElement& entry) {
-      return entry.tagName() + u'/' + entry.attribute(u"owner_plugin"_s) + u'/' + entry.attribute(u"id"_s);
-    };
-    for (QDomElement entry = live.documentElement().firstChildElement(u"data_processors"_s).firstChildElement();
-         !entry.isNull(); entry = entry.nextSiblingElement()) {
+    for (const QDomElement& entry : processorEntries(live)) {
       if (entry.attribute(u"history_exempt"_s) == u"1"_s) {
-        exempt.insert(identity(entry));
+        exempt.insert(audit::processorIdentity(entry));
       }
     }
-    QDomElement processors = target.documentElement().firstChildElement(u"data_processors"_s);
-    for (QDomElement entry = processors.firstChildElement(); !entry.isNull();) {
-      const QDomElement next = entry.nextSiblingElement();
-      if (exempt.contains(identity(entry))) {
-        processors.removeChild(entry);
+    for (QDomElement& entry : processorEntries(target)) {
+      if (exempt.contains(audit::processorIdentity(entry))) {
+        entry.parentNode().removeChild(entry);
       }
-      entry = next;
     }
   }
-  const auto same_series = [](const QDomElement& a, const QDomElement& b) {
-    return a.attribute(u"dataset_id"_s) == b.attribute(u"dataset_id"_s) &&
-           a.attribute(u"topic"_s) == b.attribute(u"topic"_s) && a.attribute(u"field"_s) == b.attribute(u"field"_s);
+  // The binder adds the source qualifiers once the curve binds: the same series by topic, field and dataset.
+  const auto series = [](const std::optional<layout_xml::SeriesPath>& path) {
+    return path ? std::optional(std::tuple(path->topic, path->field, path->dataset_id)) : std::nullopt;
+  };
+  const auto same_series = [&series](const QDomElement& a, const QDomElement& b) {
+    return series(layout_xml::readTimeSeriesPath(a)) == series(layout_xml::readTimeSeriesPath(b)) &&
+           series(layout_xml::readXyXPath(a)) == series(layout_xml::readXyXPath(b)) &&
+           series(layout_xml::readXyYPath(a)) == series(layout_xml::readXyYPath(b));
   };
   const std::vector<QDomElement> bound = elements(restored, u"curve"_s);
   for (const QDomElement& pending : elements(target, u"curve"_s)) {
@@ -9297,31 +9308,19 @@ std::pair<QByteArray, QByteArray> historyComparable(
     }
   }
   acceptWrittenDefaults(target.documentElement(), restored.documentElement());
-  // Plugin-created transforms save in an order a restore can change (pj_runtime ARCHITECTURE, "Known gaps"): compared
-  // by identity. Goes with that gap's fix.
-  for (QDomDocument* doc : {&target, &restored}) {
-    QDomElement processors = doc->documentElement().firstChildElement(u"data_processors"_s);
-    std::vector<QDomElement> entries;
-    for (QDomElement entry = processors.firstChildElement(); !entry.isNull(); entry = entry.nextSiblingElement()) {
-      entries.push_back(entry);
-    }
-    std::ranges::stable_sort(entries, {}, [](const QDomElement& entry) {
-      return entry.tagName() + u'/' + entry.attribute(u"owner_plugin"_s) + u'/' + entry.attribute(u"id"_s);
-    });
-    for (QDomElement& entry : entries) {
-      processors.appendChild(entry);
-    }
-  }
+  audit::sortDataProcessors(target);
+  audit::sortDataProcessors(restored);
   return {target.toByteArray(2), restored.toByteArray(2)};
 }
 
 }  // namespace
 
 QStringList MainWindow::historyRestoreDifferences(
-    const CapturedWorkspace& target, const CapturedWorkspace& restored, const QByteArray& live_full_xml) {
+    const CapturedWorkspace& target, const CapturedWorkspace& restored) const {
   QStringList differences;
   if (restored.xml != target.xml) {
-    const auto [want_xml, got_xml] = historyComparable(target.xml, restored.xml, live_full_xml);
+    const auto [want_xml, got_xml] =
+        historyComparable(target.xml, restored.xml, captureWorkspace(SnapshotScope::kFull).xml);
     if (want_xml != got_xml) {
       differences << u"the layout it restored differs from the history state at "_s +
                          audit::firstDifference(want_xml, got_xml);

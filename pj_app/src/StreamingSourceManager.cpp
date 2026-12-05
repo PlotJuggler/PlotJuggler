@@ -369,18 +369,25 @@ std::vector<DatasetId> StreamingSourceManager::endedDatasetsWithPausedRows() con
 
 QStringList StreamingSourceManager::pauseBufferViolations() const {
   // Only topics holding rows or entries: a stream worker registers a paused topic before its primary twin, so an
-  // empty one can be caught between the two; rows come after both.
+  // empty one can be caught between the two; rows come after both. A twin is what the resume's flushTo merges into:
+  // the main store's topic of the same dataset and name.
   QStringList violations;
   const DataReader paused(*secondary_data_engine_);
-  const DataReader primary(session_manager_.dataEngine());
+  const DataEngine& primary_engine = session_manager_.dataEngine();
+  const DataReader primary(primary_engine);
+  const auto has_twin = [&](const TopicMetadata& meta) {
+    return std::ranges::any_of(primary_engine.listTopics(meta.dataset_id), [&](TopicId id) {
+      const auto twin = primary.getMetadata(id);
+      return twin.has_value() && twin->name == meta.name;
+    });
+  };
   for (const DatasetId dataset_id : secondary_data_engine_->listDatasets()) {
     for (const TopicId topic_id : secondary_data_engine_->listTopics(dataset_id)) {
       const auto meta = paused.getMetadata(topic_id);
       if (!meta.has_value() || meta->total_row_count == 0) {
         continue;
       }
-      const auto twin = primary.getMetadata(topic_id);
-      if (!twin.has_value() || twin->dataset_id != meta->dataset_id || twin->name != meta->name) {
+      if (!has_twin(*meta)) {
         violations.push_back(QStringLiteral("paused topic %1 '%2' of dataset %3 has no twin in the main store")
                                  .arg(topic_id)
                                  .arg(QString::fromStdString(meta->name))
@@ -393,8 +400,7 @@ QStringList StreamingSourceManager::pauseBufferViolations() const {
       continue;
     }
     const ObjectTopicDescriptor paused_topic = secondary_object_store_->descriptor(topic_id);
-    const ObjectTopicDescriptor twin = session_manager_.objectStore().descriptor(topic_id);  // empty when unknown
-    if (twin.dataset_id != paused_topic.dataset_id || twin.topic_name != paused_topic.topic_name) {
+    if (!session_manager_.objectStore().findTopic(paused_topic.dataset_id, paused_topic.topic_name).has_value()) {
       violations.push_back(QStringLiteral("paused object topic %1 '%2' of dataset %3 has no twin in the main store")
                                .arg(topic_id.id)
                                .arg(QString::fromStdString(paused_topic.topic_name))

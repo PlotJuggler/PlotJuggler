@@ -137,7 +137,7 @@ class StreamingSourceManager : public QObject {
   void applyWriteTargetsForCurrentPauseState(DataSourceRuntimeHost& host);
 
   // The runtime audit of the pause buffer (RuntimeAudit.h): each paused topic holding rows or entries needs a topic of
-  // the same dataset, name and id in the primary store, or the next resume merges nothing, for every stream. One line
+  // the same dataset and name in the primary store, or the next resume merges nothing, for every stream. One line
   // per topic that has none; empty when the buffer is consistent. GUI thread only.
   [[nodiscard]] QStringList pauseBufferViolations() const;
 

@@ -1259,10 +1259,8 @@ class MainWindow : public QMainWindow {
   // The runtime audit of an undo or redo: where the workspace it restored differs from `target`, the history state it
   // restored. Undo leaves data alone, so tracks of datasets loaded or removed since the capture are no difference,
   // and the timeline's zoom and scroll, which clamp to the data's extent, are compared only over the same datasets.
-  // `live_full_xml`, the full capture after the restore, names the history-exempt entries the restore keeps over the
-  // snapshot's; empty, none are.
-  [[nodiscard]] static QStringList historyRestoreDifferences(
-      const CapturedWorkspace& target, const CapturedWorkspace& restored, const QByteArray& live_full_xml = {});
+  [[nodiscard]] QStringList historyRestoreDifferences(
+      const CapturedWorkspace& target, const CapturedWorkspace& restored) const;
   void reconcileHistoryWithDataUniverse();
 
   // The raw storage identities that keep the history safe to replay; processor outputs are workspace state and
@@ -1607,6 +1605,7 @@ class MainWindow : public QMainWindow {
   // Empty on the desktop, where a configuration naming a deployment variable fails with "missing deployment
   // context".
   QUrl deployment_page_url_;
+  static constexpr std::size_t kMaxUndoStates = 100;
   std::deque<CapturedWorkspace> undo_states_;
   std::deque<CapturedWorkspace> redo_states_;
   QSet<QString> history_data_universe_;
