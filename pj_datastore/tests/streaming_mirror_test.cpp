@@ -125,6 +125,31 @@ TEST(StreamingMirrorTest, SecondaryEngineWiredAfterFirstEnsureStillMirrors) {
   EXPECT_EQ(sec_storage->columnDescriptors()[0].field_id, field.id);
 }
 
+// A topic first seen while paused takes its id from the primary, which also holds topics the pause buffer never saw
+// (a loaded file's, a derived output's): an id from the pause buffer's own counter would name one of those, the
+// stream's column would land on it, and the resume would find no twin to flush into.
+TEST(StreamingMirrorTest, TopicFirstSeenWhilePausedTakesItsIdFromThePrimary) {
+  TwoEngineFixture f;
+  const DatasetId file = *f.primary.createDataset(DatasetDescriptor{.source_name = "file.csv"});
+  const TopicId file_topic = *f.primary.createTopic(file, TopicDescriptor{.name = "gps"});
+  const auto source = f.bootstrapSourceWithLockstepDataset("stream");
+  DatastoreSourceWriteHost source_impl(f.primary, source);
+  source_impl.setSecondaryEngine(&f.secondary);
+  SourceWriteHostView writer(source_impl.raw());
+  source_impl.setTarget(&f.secondary);  // paused before the stream's first row
+
+  const auto topic = *writer.ensureTopic("imu");
+  const auto field = *writer.ensureField(topic, "ax", PrimitiveType::kFloat32);
+  const std::vector<BoundFieldValue> row = {{.field = field, .value = 1.0F}};
+  ASSERT_TRUE(writer.appendBoundRecord(topic, 10, row).has_value());
+  source_impl.flushPending();
+
+  EXPECT_NE(topic.id, file_topic);
+  EXPECT_TRUE(f.primary.getTopicStorage(file_topic)->columnDescriptors().empty()) << "the stream's column on the file";
+  source_impl.setTarget(&f.primary);  // resume
+  EXPECT_TRUE(f.secondary.flushTo(f.primary).has_value());
+}
+
 // DataEngine::createTopicField directly: optional id sentinel, idempotency, type mismatch, non-dense id rejection.
 TEST(StreamingMirrorTest, CreateTopicFieldOptionalSentinelHandlesIdZero) {
   DataEngine engine;

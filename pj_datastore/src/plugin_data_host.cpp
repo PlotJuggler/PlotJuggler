@@ -684,6 +684,10 @@ struct WriteCore {
   // there with the same id (appendRecord() and appendArrowStream() create columns through ensureField() too), so a
   // plugin's cached handles still resolve after setTarget() swaps engines.
   DataEngine* secondary_engine = nullptr;
+  // Whether `secondary_engine` is the primary, as while paused. A new topic then takes its id from the primary, which
+  // also holds topics the pause buffer never saw (a loaded file's, a derived output's): an id from the pause buffer's
+  // own counter could name one of those.
+  bool mirror_is_primary = false;
   std::string last_error;
 
   struct DatasetTopicKey {
@@ -810,7 +814,11 @@ struct WriteCore {
     if (secondary_engine == nullptr) {
       return true;
     }
-    if (secondary_engine->getTopicStorage(topic_id) != nullptr) {
+    if (const TopicStorage* twin = secondary_engine->getTopicStorage(topic_id); twin != nullptr) {
+      if (twin->descriptor().dataset_id != dataset_id || twin->descriptor().name != topic_name) {
+        setError(fmt::format("topic id {} names another topic in the mirror", topic_id));
+        return false;
+      }
       return true;  // already mirrored
     }
     TopicDescriptor desc;
@@ -865,7 +873,15 @@ struct WriteCore {
     TopicDescriptor desc;
     desc.name = std::string(topic_name);
     desc.schema_id = 0;
-    auto tid_or = writer.registerTopic(source.id, std::move(desc));
+    Expected<TopicId> tid_or = PJ::unexpected(std::string());
+    if (mirror_is_primary && secondary_engine != nullptr) {
+      tid_or = secondary_engine->createTopic(source.id, desc);
+      if (tid_or.has_value()) {
+        tid_or = engine.createTopic(source.id, std::move(desc), *tid_or);
+      }
+    } else {
+      tid_or = writer.registerTopic(source.id, std::move(desc));
+    }
     if (!tid_or.has_value()) {
       setError(tid_or.error());
       return false;
@@ -2728,6 +2744,7 @@ void DatastoreSourceWriteHost::setTarget(DataEngine* target) {
     next->secondary_engine = state_->secondary_engine;
   } else if (target == state_->secondary_engine) {
     next->secondary_engine = state_->primary_engine;
+    next->mirror_is_primary = true;
   } else {
     // Unknown target (an in-place dataset replace): no mirror.
     next->secondary_engine = nullptr;
@@ -2741,7 +2758,8 @@ void DatastoreSourceWriteHost::setSecondaryEngine(DataEngine* secondary) {
   // mirrors to whichever engine it does not write; nullptr disables mirroring.
   state_->secondary_engine = secondary;
   if (auto core = state_->core.load(std::memory_order_acquire)) {
-    core->secondary_engine = (&core->engine == state_->primary_engine) ? secondary : state_->primary_engine;
+    core->mirror_is_primary = &core->engine != state_->primary_engine;
+    core->secondary_engine = core->mirror_is_primary ? state_->primary_engine : secondary;
   }
 }
 
@@ -2772,6 +2790,7 @@ void DatastoreParserWriteHost::setTarget(DataEngine* target) {
     next->secondary_engine = state_->secondary_engine;
   } else if (target == state_->secondary_engine) {
     next->secondary_engine = state_->primary_engine;
+    next->mirror_is_primary = true;
   } else {
     next->secondary_engine = nullptr;
     state_->primary_engine = target;
@@ -2783,7 +2802,8 @@ void DatastoreParserWriteHost::setSecondaryEngine(DataEngine* secondary) {
   // As DatastoreSourceWriteHost::setSecondaryEngine().
   state_->secondary_engine = secondary;
   if (auto core = state_->core.load(std::memory_order_acquire)) {
-    core->secondary_engine = (&core->engine == state_->primary_engine) ? secondary : state_->primary_engine;
+    core->mirror_is_primary = &core->engine != state_->primary_engine;
+    core->secondary_engine = core->mirror_is_primary ? state_->primary_engine : secondary;
   }
 }
 
