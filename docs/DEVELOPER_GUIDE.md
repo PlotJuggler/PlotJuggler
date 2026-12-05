@@ -23,7 +23,7 @@ ready.
 
 | Workflow | What it checks | Skipped when the PR touches only |
 |---|---|---|
-| Linux CI | Build, every test, QRhi display tests (OpenGL 3.3 floor, Vulkan), floating docks across pixel ratios | docs, Markdown, packaging |
+| Linux CI | Build, every test, QRhi display tests (OpenGL 3.3 floor, Vulkan), floating docks across pixel ratios; on a PR titled `fix…`, that its new tests fail on the base (`scripts/ci/fail_on_base.sh`) | docs, Markdown, packaging |
 | Windows CI | Build, every test, QRhi display tests on D3D11 (WARP) | docs, Markdown, packaging |
 | WASM CI | Browser build and its smoke specs in Chromium; the full Chromium suite when the PR touches the browser build | docs, Markdown, `.claude/` |
 | pre-commit | Formatting, forbidden patterns, file hygiene | never skipped |
