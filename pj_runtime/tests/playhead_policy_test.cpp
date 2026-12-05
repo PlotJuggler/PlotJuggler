@@ -1,0 +1,178 @@
+// Copyright 2026 Davide Faconti
+// SPDX-License-Identifier: MPL-2.0
+
+// The playhead and time-origin policy, as a table the maintainer owns: where the playhead goes, what the playback range
+// becomes and whether the transport runs, after each event. A changed row is a policy change and needs the maintainer.
+// Each step does what the shell does for that event (a file load seeds the playback, a removal reseeds it). The shell's
+// own rules (pausing on removal, following a stream, the time-origin shift) are not rows here.
+
+#include <gtest/gtest.h>
+
+#include <map>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include "pj_datastore/engine.hpp"
+#include "pj_datastore/writer.hpp"
+#include "pj_runtime/AppSession.h"
+#include "pj_runtime/CatalogModel.h"
+#include "pj_runtime/PlaybackEngine.h"
+#include "pj_runtime/SessionManager.h"
+#include "pj_test_store_dir.h"
+
+namespace {
+
+constexpr PJ::Timestamp kSecond = 1'000'000'000LL;
+
+// A file holding one series from `first` to `last` seconds, on its own time domain, then the seeding a load ends with.
+struct Load {
+  std::string file;
+  double first;
+  double last;
+};
+struct Seek {
+  double seconds;
+};
+struct Play {};
+// A dataset removed through the catalog and the session, then the reseeding the shell does after a removal.
+struct Remove {
+  std::string file;
+};
+// "Remove all".
+struct ClearAll {};
+// The datasets merged into `anchor`.
+struct Merge {
+  std::string file;
+  std::string anchor;
+};
+// A Source Timeline drag: the file's display offset, then the range recompute the drag triggers.
+struct Drag {
+  std::string file;
+  double offset_seconds;
+};
+using Step = std::variant<Load, Seek, Play, Remove, ClearAll, Merge, Drag>;
+
+struct Expected {
+  double playhead;
+  double range_min;
+  double range_max;
+  bool playing;
+};
+
+struct Row {
+  const char* id;
+  std::vector<Step> steps;
+  Expected then;
+};
+
+const std::vector<Row> kPolicy = {
+    {"first file: playhead at its start",  //
+     {Load{"A", 10, 20}},
+     {.playhead = 10, .range_min = 10, .range_max = 20, .playing = false}},
+    {"second file later: playhead kept",  //
+     {Load{"A", 10, 20}, Seek{15}, Load{"B", 30, 40}},
+     {.playhead = 15, .range_min = 10, .range_max = 40, .playing = false}},
+    {"second file earlier: playhead kept",  //
+     {Load{"A", 10, 20}, Seek{15}, Load{"B", 1, 5}},
+     {.playhead = 15, .range_min = 1, .range_max = 20, .playing = false}},
+    {"remove a file, the seeding one remains: playhead kept",  //
+     {Load{"A", 10, 20}, Seek{15}, Load{"B", 30, 40}, Remove{"B"}},
+     {.playhead = 15, .range_min = 10, .range_max = 20, .playing = false}},
+    {"remove the seeding file, another remains: playhead to the new start",  //
+     {Load{"A", 10, 20}, Seek{15}, Load{"B", 30, 40}, Remove{"A"}},
+     {.playhead = 30, .range_min = 30, .range_max = 40, .playing = false}},
+    {"remove the last file: empty and stopped",  //
+     {Load{"A", 10, 20}, Seek{15}, Play{}, Remove{"A"}},
+     {.playhead = 0, .range_min = 0, .range_max = 0, .playing = false}},
+    {"remove all: empty and stopped",  //
+     {Load{"A", 10, 20}, Load{"B", 30, 40}, Seek{15}, Play{}, ClearAll{}},
+     {.playhead = 0, .range_min = 0, .range_max = 0, .playing = false}},
+    {"load after remove all: playhead at the new start",  //
+     {Load{"A", 10, 20}, Seek{15}, ClearAll{}, Load{"B", 30, 40}},
+     {.playhead = 30, .range_min = 30, .range_max = 40, .playing = false}},
+    {"merge into another file: the anchor keeps the seeding",  //
+     {Load{"A", 1, 10}, Seek{5}, Load{"B", 0, 2}, Merge{"A", "B"}, Load{"C", 20, 30}},
+     {.playhead = 5, .range_min = 0, .range_max = 30, .playing = false}},
+    {"drag a file's offset: the data slides under the playhead",  //
+     {Load{"A", 0, 10}, Seek{4}, Drag{"A", 2}},
+     {.playhead = 4, .range_min = -2, .range_max = 8, .playing = false}},
+    {"seek past the end: clamped to the range",  //
+     {Load{"A", 10, 20}, Seek{100}},
+     {.playhead = 20, .range_min = 10, .range_max = 20, .playing = false}},
+    {"seek before the start: clamped to the range",  //
+     {Load{"A", 10, 20}, Seek{1}},
+     {.playhead = 10, .range_min = 10, .range_max = 20, .playing = false}},
+};
+
+class Driver {
+ public:
+  explicit Driver(PJ::AppSession& session) : session_(session) {}
+
+  void operator()(const Load& step) {
+    PJ::DataEngine& engine = session_.sessionManager().dataEngine();
+    auto domain = engine.createTimeDomain(step.file + "_domain");
+    ASSERT_TRUE(domain.has_value());
+    auto dataset = engine.createDataset(PJ::DatasetDescriptor{.source_name = step.file, .time_domain_id = *domain});
+    ASSERT_TRUE(dataset.has_value());
+    PJ::DataWriter writer = engine.createWriter();
+    auto handle = writer.registerScalarSeries(*dataset, "/" + step.file, PJ::NumericType::kFloat64);
+    ASSERT_TRUE(handle.has_value());
+    writer.appendScalar(*handle, static_cast<PJ::Timestamp>(step.first * kSecond), 1.0);
+    writer.appendScalar(*handle, static_cast<PJ::Timestamp>(step.last * kSecond), 2.0);
+    ASSERT_FALSE(session_.sessionManager().commitChunks(writer.flushAll()).empty());
+    datasets_[step.file] = *dataset;
+    session_.catalogModel().rebuildFromDatastore();
+    (void)session_.seedPlaybackFromSession();
+  }
+  void operator()(const Seek& step) {
+    session_.playbackEngine().setCurrentTime(PJ::DisplaySeconds{step.seconds});
+  }
+  void operator()(const Play&) {
+    session_.playbackEngine().play();
+  }
+  void operator()(const Remove& step) {
+    const PJ::DatasetId dataset = datasets_.at(step.file);
+    ASSERT_TRUE(session_.catalogModel().removeDataset(dataset));
+    session_.sessionManager().removeDataset(dataset);
+    session_.catalogModel().rebuildFromDatastore();
+    (void)session_.seedPlaybackFromSession();
+  }
+  void operator()(const ClearAll&) {
+    session_.catalogModel().clearAll();
+  }
+  void operator()(const Merge& step) {
+    session_.catalogModel().rebuildFromDatastore();
+    ASSERT_EQ(session_.mergeDatasets({datasets_.at(step.file), datasets_.at(step.anchor)}), datasets_.at(step.anchor));
+  }
+  void operator()(const Drag& step) {
+    session_.sessionManager().setDisplayOffset(
+        datasets_.at(step.file),
+        PJ::DisplayOffset{PJ::Duration{static_cast<PJ::Timestamp>(step.offset_seconds * kSecond)}});
+    (void)session_.recomputeRange();
+  }
+
+ private:
+  PJ::AppSession& session_;
+  std::map<std::string, PJ::DatasetId> datasets_;
+};
+
+TEST(PlayheadPolicy, EveryRowHolds) {
+  for (const Row& row : kPolicy) {
+    SCOPED_TRACE(row.id);
+    PJ::test::StoreTempDir dir;
+    ASSERT_TRUE(dir.isValid());
+    PJ::AppSession session(dir.path());
+    Driver driver(session);
+    for (const Step& step : row.steps) {
+      std::visit(driver, step);
+    }
+    const PJ::PlaybackEngine& engine = session.playbackEngine();
+    EXPECT_DOUBLE_EQ(engine.currentTime().value, row.then.playhead);
+    EXPECT_DOUBLE_EQ(engine.rangeMin().value, row.then.range_min);
+    EXPECT_DOUBLE_EQ(engine.rangeMax().value, row.then.range_max);
+    EXPECT_EQ(engine.isPlaying(), row.then.playing);
+  }
+}
+
+}  // namespace

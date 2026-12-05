@@ -297,6 +297,8 @@ if(PJ_BUILD_TESTS)
         tests/usage_counters_test.cpp
         tests/usage_reporter_test.cpp
         tests/app_session_test.cpp
+        # The playhead and time-origin policy table.
+        tests/playhead_policy_test.cpp
         tests/playback_engine_test.cpp
         # Qt6::Test supplies QSignalSpy for the displayOffsetChanged emission test.
         tests/session_manager_test.cpp
