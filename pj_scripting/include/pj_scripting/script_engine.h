@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -57,6 +58,11 @@ class FilterInstance {
   [[nodiscard]] virtual MimoResult calculateMimo(double /*t*/, PJ::Span<const InputValue> /*inputs*/) {
     return MimoResult{true, {}, {}};
   }
+
+  /// Publishes the absolute time `t` is counted from, in nanoseconds on the dataset clock, as the script's
+  /// `pj.time_origin` (a `pj.int64` in Luau, an `int` in Python; nil / None until called). The node calls it once,
+  /// with its first sample and before that sample's `calculate`, so `pj.time_origin + t` is the sample's own time.
+  virtual void setTimeOrigin(std::int64_t origin_ns) = 0;
 
   /// Clears per-instance state (optional in the script). The host rebuilds the instance instead of calling it.
   virtual void reset() = 0;

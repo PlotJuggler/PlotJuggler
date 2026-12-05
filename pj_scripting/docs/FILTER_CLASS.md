@@ -158,6 +158,9 @@ globals are the VM's own and persist for the instance.
   is captured again after a reset.
   Do not assume `t` is wall-clock or epoch time, or that two filters on the same
   series started at the same instant.
+- `pj.time_origin` = that first sample's absolute time in nanoseconds on the dataset clock, exact: a read-only
+  `pj.int64` in Luau, an `int` in Python; `nil` / `None` in `create()` and at the module's top level. It moves with
+  `t`'s origin after a reset, so `pj.time_origin + t` is always the sample's own time.
 - The host rebases time on the **int64 nanosecond spine** (`raw_ns − first_sample_ns`)
   **before** the double cast, and reconstructs the absolute spine on output. This
   is mandatory: an absolute epoch timestamp in a `double` quantizes to ~256 ns
@@ -320,7 +323,8 @@ class T:
 ```
 
 - **Same contracts as Luau.** The instance contract and the time/value contract
-  hold unchanged: `time` is seconds since the first sample, a number is emitted at the
+  hold unchanged: `time` is seconds since the first sample (`pj.time_origin`, an `int`, is its origin), a number is
+  emitted at the
   input time, a two-element `(out_time, value)` at an explicit time, `None` suppresses, a
   runtime error fails the node (sticky).
 - **MIMO.** The secondary inputs arrive in `*args`, and `calculate` returns a tuple or list

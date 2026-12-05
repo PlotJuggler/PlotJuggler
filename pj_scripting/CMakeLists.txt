@@ -123,6 +123,7 @@ endif()
 # Depends only on pj_base, Luau and pocketfft (bandPower), never pj_datastore: the shareable unit.
 add_library(pj_scripting_core STATIC
   src/luau_engine.cpp
+  src/luau_int64.cpp
   src/marker_engine.cpp
 )
 target_include_directories(pj_scripting_core PUBLIC

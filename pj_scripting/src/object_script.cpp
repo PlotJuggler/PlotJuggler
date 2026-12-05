@@ -20,6 +20,7 @@
 #include "lua.h"
 #include "luacode.h"
 #include "lualib.h"
+#include "luau_int64.h"
 #include "luau_sandbox_state.h"
 #include "object_binder.h"
 #include "pj_base/builtin/field_table_registry.hpp"

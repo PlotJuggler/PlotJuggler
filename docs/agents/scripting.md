@@ -103,6 +103,9 @@ return Lowpass
   as a string (`if v == "walking" then ...`); arithmetic on it fails the node ("Text inputs" below).
 - **`t` is relative:** seconds since the first sample this node processed, not epoch time. Two filters on the same
   series may start at different instants.
+- **`pj.time_origin`** is that first sample's time, a `pj.int64` of nanoseconds on the dataset clock (`nil` in
+  `create`, read-only), so `pj.time_origin:to_number() * 1e-9 + t` is the sample's own time in seconds (a double:
+  steps of about 0.24 µs at epoch magnitudes). It is captured again when the node recomputes.
 
 A plain table with `calculate`/`reset` function fields and no metatable also works; its functions are called without
 `self`. `add_script_series` accepts that shorter form:
@@ -118,9 +121,10 @@ end }
 The host wraps `global` and `body` into a filter class, so an agent writes only statements:
 
 - `global` runs once per instance; its locals persist across samples.
-- `body` runs per sample with `time` (seconds since the node's first sample), `value` (first input) and `v1`, `v2`,
-  ... (further inputs, joined on equal timestamps, or by `join: "hold"` at their newest sample at or before the first
-  input's time). It ends in `return`; returning nothing drops the sample; returning M values feeds M `outputs`.
+- `body` runs per sample with `time` (seconds since the node's first sample; `pj.time_origin` above), `value` (first
+  input) and `v1`, `v2`, ... (further inputs, joined on equal timestamps, or by `join: "hold"` at their newest sample
+  at or before the first input's time). It ends in `return`; returning nothing drops the sample; returning M values
+  feeds M `outputs`.
 - `expression` is shorthand for a `body` of `return <expression>`.
 
 ```text
@@ -178,8 +182,9 @@ class T:
         return math.hypot(vx, vy)     # a number, (out_time, value), a tuple of M numbers, or None
 ```
 
-- Same time, return, join and sticky-error rules as Luau. Optional `name`, `description`, `version`, `output`,
-  `reset`.
+- Same time, return, join and sticky-error rules as Luau. `pj.time_origin` is an `int` (`None` in `create`), so
+  `pj.time_origin + round(time * 1e9)` is the sample's time in exact nanoseconds. Optional `name`, `description`,
+  `version`, `output`, `reset`.
 - No parameter schema: a Python filter gets no generated form; `create` reads the dict.
 - Imports: `math`, `cmath`, `statistics` only. No `open`, `os`, `subprocess`.
 - Each `calculate` runs on the GUI thread under a wall-clock watchdog: keep it cheap.

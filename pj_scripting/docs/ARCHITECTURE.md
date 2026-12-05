@@ -43,7 +43,8 @@ recomputes from the start.
 - **Time.** The script sees `t` in seconds since the first sample the node processed. The node subtracts that origin
   on the absolute int64 spine before the double cast (an epoch-magnitude double quantizes to about 256 ns, which
   wrecks every dt-based filter) and rebuilds output timestamps on the absolute spine. The origin is captured again
-  after `reset()`.
+  after `reset()` and published before the first `calculate` (`FilterInstance::setTimeOrigin`), which the script reads
+  as `pj.time_origin` (`pj.int64` from `luau_int64.h`, shared with the object binder).
 - **Failure is sticky.** A script runtime error fails the node (`failed()`) and suppresses its output; it never
   corrupts a stateful accumulator. `reset()` rebuilds the instance (a fresh VM is the only guaranteed-clean reset).
 - **Output kind.** `output` is `"double"`, `"int64"`, `"same"` (mirror: the input column's kind; float64 for text) or
