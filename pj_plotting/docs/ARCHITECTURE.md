@@ -248,7 +248,10 @@ depth-stencil; 4 B per device pixel).
   does.
 - Horizontal and vertical `addLine()` lines (grid, marker lines, sticks, symbol strokes) and the Rect/Cross/HLine/VLine
   symbols sit on whole pixels like Qwt's (`snapToPixels()`: the logical coordinate rounded, then centred on its device
-  pixel for an odd device width, on a pixel edge for an even one); curves keep exact coordinates.
+  pixel for an odd device width, on a pixel edge for an even one); curves keep exact coordinates. Each axis snaps with
+  its own scale (render-target pixels over logical pixels): at a fractional dpr the target rounds each side to whole
+  pixels, so the two scales differ, and a snap with the other axis's scale drifts off the pixel centres across the
+  canvas.
 - `setSampleCount(n > 1)` still works (an MSAA colour buffer and its resolve, still no depth-stencil), for comparisons
   only.
 

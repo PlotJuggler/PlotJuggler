@@ -118,14 +118,14 @@ struct PlotGeometry {
 // The grid, the curves and the frame. `pixel_columns` is the render target's width in device pixels: the reducer keeps
 // up to 4 extrema per column.
 [[nodiscard]] PlotGeometry buildCurveLayer(
-    QByteArray& sink, QByteArray& index_sink, const QwtPlot* plot, QSize logical_size, qreal device_pixel_ratio,
+    QByteArray& sink, QByteArray& index_sink, const QwtPlot* plot, QSize logical_size, QSize target_size,
     std::size_t pixel_columns, const QTransform& to_clip, std::vector<QPointF>* mapped_scratch,
     const QColor& frame_color);
 
 // The markers' lines and symbols (the tracker, hover and ride-along markers): one index span per marker that drew
 // anything.
 [[nodiscard]] std::vector<ItemSpan> buildOverlayLayer(
-    QByteArray& sink, QByteArray& index_sink, const QwtPlot* plot, QSize logical_size, qreal device_pixel_ratio,
+    QByteArray& sink, QByteArray& index_sink, const QwtPlot* plot, QSize logical_size, QSize target_size,
     const QTransform& to_clip);
 
 // Slim environment key: the view state that changes the rendered image without a QwtPlot::replot() (so without a dirty

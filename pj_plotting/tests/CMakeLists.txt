@@ -16,6 +16,7 @@ pj_add_test_runner(pj_plotting_widget_tests
     MAIN gui
     SOURCES
         plot_sample_reducer_test.cpp
+        plot_rhi_geometry_test.cpp
         # GUI test: the controller drives a real StateTransitionsView (QApplication).
         state_transitions_controller_test.cpp
         # GUI test: dock-widget persistence + drop seeding (QApplication).
@@ -59,6 +60,8 @@ pj_add_test_runner(pj_plotting_widget_tests
         Qt6::Test
 )
 set_target_properties(pj_plotting_widget_tests PROPERTIES AUTOMOC ON)
+# plot_rhi_geometry_test reaches the canvas's private geometry builder.
+target_include_directories(pj_plotting_widget_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../widget/src)
 
 # PlotRhiCanvas against Qwt's own rendering, on every QRhi backend of the
 # platform plus OpenGL at device-pixel ratio 2 (RHI_BACKENDS, see

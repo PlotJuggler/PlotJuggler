@@ -73,7 +73,7 @@ void warnUnsupportedOnce(const QString& what) {
 class GeometryBuilder {
  public:
   GeometryBuilder(
-      QByteArray& sink, QByteArray& index_sink, QSize logical_size, qreal device_pixel_ratio, const QTransform& to_clip)
+      QByteArray& sink, QByteArray& index_sink, QSize logical_size, QSize target_size, const QTransform& to_clip)
       : sink_(sink),
         index_sink_(index_sink),
         logical_size_(logical_size),
@@ -83,7 +83,9 @@ class GeometryBuilder {
         clip_yx_(to_clip.m12()),
         clip_yy_(to_clip.m22()),
         clip_dy_(to_clip.dy()),
-        dpr_(std::max<qreal>(std::numeric_limits<qreal>::epsilon(), device_pixel_ratio)),
+        scale_x_(axisScale(target_size.width(), logical_size.width())),
+        scale_y_(axisScale(target_size.height(), logical_size.height())),
+        dpr_(std::max(scale_x_, scale_y_)),
         fringe_(0.5 / dpr_) {
     sink_.resize(std::max<qsizetype>(sink_.capacity(), 4096 * static_cast<qsizetype>(sizeof(Vertex))));
     capacity_ = static_cast<std::size_t>(sink_.size()) / sizeof(Vertex);
@@ -96,6 +98,10 @@ class GeometryBuilder {
   ~GeometryBuilder() {
     sink_.resize(static_cast<qsizetype>(count_ * sizeof(Vertex)));
     index_sink_.resize(static_cast<qsizetype>(index_count_ * sizeof(quint32)));
+  }
+
+  [[nodiscard]] static qreal axisScale(int device, int logical) noexcept {
+    return device > 0 && logical > 0 ? static_cast<qreal>(device) / logical : 1.0;
   }
 
   GeometryBuilder(const GeometryBuilder&) = delete;
@@ -151,10 +157,10 @@ class GeometryBuilder {
       return;
     }
     if (from.x() == to.x()) {
-      from.setX(snapToPixels(from.x(), width));
+      from.setX(snapToPixels(from.x(), width, Qt::Horizontal));
       to.setX(from.x());
     } else if (from.y() == to.y()) {
-      from.setY(snapToPixels(from.y(), width));
+      from.setY(snapToPixels(from.y(), width, Qt::Vertical));
       to.setY(from.y());
     }
     if (QLineF(from, to).length() <= std::numeric_limits<qreal>::epsilon()) {
@@ -345,12 +351,16 @@ class GeometryBuilder {
   // Qwt's placement of an axis-aligned line (QwtPainter rounding alignment): the
   // coordinate rounds to a whole logical pixel, then an odd device width centres
   // on the device pixel holding it and an even one on the nearest pixel edge, so
-  // a 1 px line covers exactly one pixel row or column at any dpr.
-  [[nodiscard]] qreal snapToPixels(qreal coordinate, qreal width) const {
-    const qreal device_width = std::max<qreal>(1.0, effectivePenWidth(width) * dpr_);
+  // a 1 px line covers exactly one pixel row or column at any dpr. `axis` is the
+  // coordinate's own: a render target rounded to whole device pixels scales x and
+  // y differently at a fractional dpr, and a snap with the other axis's scale
+  // drifts off the pixel centres across the canvas.
+  [[nodiscard]] qreal snapToPixels(qreal coordinate, qreal width, Qt::Orientation axis) const {
+    const qreal scale = axis == Qt::Horizontal ? scale_x_ : scale_y_;
+    const qreal device_width = std::max<qreal>(1.0, effectivePenWidth(width) * scale);
     const bool odd = (std::llround(device_width) % 2) == 1;
-    const qreal device = std::round(coordinate) * dpr_;
-    return (odd ? std::floor(device) + 0.5 : std::round(device)) / dpr_;
+    const qreal device = std::round(coordinate) * scale;
+    return (odd ? std::floor(device) + 0.5 : std::round(device)) / scale;
   }
 
   // Qt's predefined patterns in pen widths (on, off, ...); empty for a solid or
@@ -713,6 +723,9 @@ class GeometryBuilder {
   qreal clip_yx_ = 0.0;
   qreal clip_yy_ = 0.0;
   qreal clip_dy_ = 0.0;
+  // Device pixels per logical pixel along each axis, and the larger of the two for widths and antialiasing.
+  qreal scale_x_ = 1.0;
+  qreal scale_y_ = 1.0;
   qreal dpr_ = 1.0;
   // Half a device pixel in logical pixels: how far geometry reaches past a true edge.
   qreal fringe_ = 0.5;
@@ -892,10 +905,13 @@ void appendSymbol(GeometryBuilder& geometry, QPointF point, const QwtSymbol* sym
       // The outline on pixel centres or edges, as an aliased QPainter::drawRect.
       const qreal pen_width = symbol_pen.widthF();
       outline = {
-          {geometry.snapToPixels(left, pen_width), geometry.snapToPixels(top, pen_width)},
-          {geometry.snapToPixels(right, pen_width), geometry.snapToPixels(top, pen_width)},
-          {geometry.snapToPixels(right, pen_width), geometry.snapToPixels(bottom, pen_width)},
-          {geometry.snapToPixels(left, pen_width), geometry.snapToPixels(bottom, pen_width)}};
+          {geometry.snapToPixels(left, pen_width, Qt::Horizontal), geometry.snapToPixels(top, pen_width, Qt::Vertical)},
+          {geometry.snapToPixels(right, pen_width, Qt::Horizontal),
+           geometry.snapToPixels(top, pen_width, Qt::Vertical)},
+          {geometry.snapToPixels(right, pen_width, Qt::Horizontal),
+           geometry.snapToPixels(bottom, pen_width, Qt::Vertical)},
+          {geometry.snapToPixels(left, pen_width, Qt::Horizontal),
+           geometry.snapToPixels(bottom, pen_width, Qt::Vertical)}};
       break;
     }
     case QwtSymbol::Diamond:
@@ -1188,10 +1204,10 @@ void appendFrame(GeometryBuilder& geometry, QSize logical_size, const QColor& co
 }  // namespace
 
 [[nodiscard]] PlotGeometry buildCurveLayer(
-    QByteArray& sink, QByteArray& index_sink, const QwtPlot* plot, QSize logical_size, qreal device_pixel_ratio,
+    QByteArray& sink, QByteArray& index_sink, const QwtPlot* plot, QSize logical_size, QSize target_size,
     std::size_t pixel_columns, const QTransform& to_clip, std::vector<QPointF>* mapped_scratch,
     const QColor& frame_color) {
-  GeometryBuilder geometry(sink, index_sink, logical_size, device_pixel_ratio, to_clip);
+  GeometryBuilder geometry(sink, index_sink, logical_size, target_size, to_clip);
   PlotGeometry geometry_stats;
   std::size_t curve_vertices = 0;
   const QwtPlotItemList items = plot->itemList();
@@ -1292,9 +1308,9 @@ void appendFrame(GeometryBuilder& geometry, QSize logical_size, const QColor& co
 }
 
 [[nodiscard]] std::vector<ItemSpan> buildOverlayLayer(
-    QByteArray& sink, QByteArray& index_sink, const QwtPlot* plot, QSize logical_size, qreal device_pixel_ratio,
+    QByteArray& sink, QByteArray& index_sink, const QwtPlot* plot, QSize logical_size, QSize target_size,
     const QTransform& to_clip) {
-  GeometryBuilder geometry(sink, index_sink, logical_size, device_pixel_ratio, to_clip);
+  GeometryBuilder geometry(sink, index_sink, logical_size, target_size, to_clip);
   std::vector<ItemSpan> spans;
   for (const QwtPlotItem* item : plot->itemList()) {
     if (const auto* marker = dynamic_cast<const QwtPlotMarker*>(item)) {
