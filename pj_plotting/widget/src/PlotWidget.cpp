@@ -1168,8 +1168,9 @@ bool PlotWidget::xmlLoadState(const QDomElement& plot_element, bool autozoom) {
   }
   const std::set<QString> desired_keys(desired_order.begin(), desired_order.end());
 
-  QStringList remove_titles;
-  QStringList kept_titles;
+  // By source name, the identity: two files' same series share a title.
+  QStringList remove_names;
+  QStringList kept_names;
   std::vector<QString> kept_keys;
   for (const CurveInfo& info : curveList()) {
     if (info.curve == nullptr) {
@@ -1180,9 +1181,9 @@ bool PlotWidget::xmlLoadState(const QDomElement& plot_element, bool autozoom) {
       existing_key = curveKey(info.source_name, xy_series->xSource().name, xy_series->ySource().name);
     }
     if (desired_keys.find(existing_key) == desired_keys.end()) {
-      remove_titles.push_back(info.curve->title().text());
+      remove_names.push_back(info.source_name);
     } else {
-      kept_titles.push_back(info.curve->title().text());
+      kept_names.push_back(info.source_name);
       kept_keys.push_back(existing_key);
     }
   }
@@ -1190,13 +1191,13 @@ bool PlotWidget::xmlLoadState(const QDomElement& plot_element, bool autozoom) {
   // when the kept curves are its leading entries; otherwise rebuild this plot's curves from the XML.
   if (kept_keys.size() > desired_order.size() ||
       !std::equal(kept_keys.begin(), kept_keys.end(), desired_order.begin())) {
-    remove_titles += kept_titles;
+    remove_names += kept_names;
   }
   {
     // Each recompute reads every sample of every curve: once per plot, not once per curve change.
     const QScopedValueRollback defer(restoring_curves_, true);
-    for (const QString& title : remove_titles) {
-      removeCurve(title);
+    for (const QString& name : remove_names) {
+      removeCurve(name);
     }
     for (const ParsedCurve& curve : parsed.curves) {
       applyParsedCurve(curve, /*preserve_viewport=*/false);
