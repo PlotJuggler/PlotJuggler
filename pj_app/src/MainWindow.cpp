@@ -10139,7 +10139,7 @@ void MainWindow::buildGlobalToolbar() {
       legendCornerIcon(legend_status_ == LegendStatus::kHidden ? previous_legend_corner_ : legend_status_).toLatin1();
   button_legend_ = add_button(
       "buttonLegendPosition", initial_icon.constData(),
-      "Legend position — left-click walks TR → TL → BL → BR, then unchecks at TR before the next "
+      "Legend position: left-click walks TR → TL → BL → BR, then unchecks at TR before the next "
       "cycle. Right-click toggles show/hide at the current corner.");
   button_legend_->setCheckable(true);
   button_legend_->setChecked(legend_status_ != LegendStatus::kHidden);
