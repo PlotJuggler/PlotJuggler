@@ -18,6 +18,7 @@
 
 #include "FileLoader.h"
 #include "MainWindow.h"
+#include "PendingDisplayBinder.h"
 #include "SourceTimelineController.h"
 #include "StreamingSourceManager.h"
 #include "pj_plotting/PlotWidget.h"
@@ -75,6 +76,20 @@ class PresetTestPeer {
   }
   static void redo(MainWindow& window) {
     window.onRedo();
+  }
+  // The curve drops and wires the binder holds for data that has not arrived.
+  [[nodiscard]] static int pendingBindings(const MainWindow& window) {
+    return window.pending_binder_ != nullptr ? window.pending_binder_->size() : 0;
+  }
+  // Whether derived entries a layout kept wait for their input.
+  [[nodiscard]] static bool keepsDerivedEntries(const MainWindow& window) {
+    return !window.kept_derived_.documentElement().firstChildElement().isNull();
+  }
+  [[nodiscard]] static std::size_t undoStates(const MainWindow& window) {
+    return window.undo_states_.size();
+  }
+  [[nodiscard]] static std::size_t redoStates(const MainWindow& window) {
+    return window.redo_states_.size();
   }
   // The stream the playback transport follows (0 = none).
   [[nodiscard]] static DatasetId followedStream(const MainWindow& window) {

@@ -1,7 +1,7 @@
 # "Remove all Datasets" removes the derived series an agent built on the data: list_created no longer lists it,
 # and its name is free again (with no data left the create still fails, but on the missing input, not the name).
 # The datasets menu (kebab) is opened with the mouse and its last item, "Remove all Datasets", reached with the
-# keyboard.
+# keyboard; its question is answered "Remove all".
 # app: -d tests/wasm/fixtures/signals/data.csv
 # needs: plugins
 until get_status {} "name":"data.csv"
@@ -11,6 +11,8 @@ ui_click {"name":"buttonDatasetsMenu"}
 ui_key {"keys":"Down"}
 ui_key {"keys":"Down"}
 ui_key {"keys":"Down"}
+ui_key {"keys":"Space","wait_ms":800}
+until ui_tree {} "Remove all datasets"
 ui_key {"keys":"Space","wait_ms":800}
 until get_status {} "datasets":[]
 list_topics {}

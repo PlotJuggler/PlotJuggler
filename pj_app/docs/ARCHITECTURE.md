@@ -209,12 +209,32 @@ prompt while `FileLoader` is busy; otherwise it routes by the strip's displayed 
 `cancelActiveImportJob()` (that job ends cancelled, the batch continues), interactive toolbox imports take
 `stopAllToolboxImports()`.
 
+## Removing datasets
+
+`MainWindow::removeDatasetData` erases one dataset, for the "Remove" prompt and MCP `unload_file` (through
+`removeDatasets`) and for a preset or layout-import rollback. It discards the dataset's Log panel topics and scene
+restores before the data goes, and drops its paused rows (`StreamingSourceManager::removeSecondaryDataset`). A removal
+keeps each plot's curve drops and the derived entries a layout kept, even when it removes the last dataset: they wait
+for a later file or stream.
+
+`MainWindow::removeAllDatasets` erases every dataset, for "Remove all Datasets" and for trash covering every curve
+(every curve selected, or none), once the user confirms the question `onRemoveAllDatasetsRequested` asks. It is a
+restart: nothing that waited for the removed data survives it, because it would bind when the same file is loaded or the
+same stream starts again, where a fresh start binds nothing. It stops every stream and clears what waits for data: the
+binder's curve drops, then each dock's own through `IDataWidget::discardAllDataReferences`, which `DockWidget` forwards
+to its plot or object widget. That drops a plot's retained curve drops and its hidden marker scopes for files not
+loaded, a scene's pending restores, every Log panel topic, every Custom Widget wire (a resolved one too, since a wire
+whose data goes turns pending) and the series a State Transitions strip waits for; a widget family that keeps another
+such reference drops it there. Every dataset's paused rows, the derived entries a layout kept and the undo history go
+too, and the Pause button is released; the layout stays.
+
 ## Streaming sources
 
 `StreamingSourceManager` owns the live sessions (one `DatasetId` each) and the secondary tail buffers used while
 paused. Those buffers can hold rows of a stream that already ended (they merge at resume), and a merge moves nothing
 for a topic with no destination: whoever erases a dataset also drops its secondary copy
-(`StreamingSourceManager::removeSecondaryDataset`).
+(`StreamingSourceManager::removeSecondaryDataset`). `MainWindow`'s `AppSession::datasetsMerged` handler does it for
+every dataset a merge consumes, after stopping a stream still running into one.
 
 **Followed stream.** While streaming, the timeline follows one stream's live edge (`MainWindow` scopes it with
 `AppSession::setActiveStreamingDataset`). Each launch hands live-follow to the stream just launched. When the followed
@@ -689,8 +709,9 @@ it, so a log topic dropped on an empty area opens a Log panel (the drop factory 
 (`TopicDemandController::handleLogDockPlaceholderDrop`) while `PendingDisplayBinder::addPendingLogTopic` holds its
 demand; a restored layout's unresolved topics are collected the same way. Deleting a topic or a dataset from the
 Datasets panel calls `discardTopic` / `discardDataset` first, next to the scene docks' `discardPendingRestoresFor*`,
-so the panel drops it instead of waiting for it. `applyTimeLabelFormat` reaches every panel
-through `forEachLogPanel`. The curve list badges a log row with the Log glyph (`objectTypeBadgeIcon`).
+and "Remove all Datasets" calls `discardAllDataReferences`, so the panel drops them instead of waiting for them.
+`applyTimeLabelFormat` reaches every panel through `forEachLogPanel`. The curve list badges a log row with the Log
+glyph (`objectTypeBadgeIcon`).
 
 ## Browser (WebAssembly) boundary
 
@@ -840,6 +861,8 @@ Suites with their own executable and ctest entry, and why:
 
 ## Known gaps
 
+- "Remove all" stops every stream, but a file load, a toolbox import, a layout-import batch or a progressive layout
+  restore in flight runs on: what it adds afterwards lands in the emptied session.
 - Startup with `-d` and `-l`: the batch question leaves out every file the layout configures, on the prediction that
   its preset is used. A plugin that refuses the preset, or a named plugin that is not installed, then opens one
   dialog per file with no "ask once" choice. Unattended, a preset the plugin refuses fails that file.
@@ -858,6 +881,8 @@ Suites with their own executable and ctest entry, and why:
   or scene views embedded in a toolbox panel as displayed.
 - Removing curves rebuilds the whole curve tree (`CurveListPanel::onCatalogItemsRemoved`); expansion and scroll are
   restored, the selection is not.
+- Removing one dataset leaves its Custom Widget wires pending, so they bind again when the same source returns; the
+  Log panels and scene docks drop theirs (`removeDatasetData`), and "Remove all" drops every wire.
 - In-band embedded assets are not routed to Scene3D docks on load.
 - The Source Timeline's "Align starts", "Align ends" and "Reset" keep every plot's view, as a drag does, so a plot
   showing only a dataset they move is left on its old window, empty, until zoomed out (from the code, not

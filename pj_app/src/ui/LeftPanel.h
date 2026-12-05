@@ -60,6 +60,8 @@ class LeftPanel : public QWidget {
 
   // Reflects RecordingService's state without emitting streamingRecordToggled.
   void setRecordingActive(bool active);
+  // Sets the Pause button as a click does: streamingPauseToggled follows when the state changes.
+  void setStreamingPaused(bool paused);
   // Elided to the label's width (re-elided on resize and font change), full text in the tooltip.
   void setRecordingStatusText(const QString& text);
 

@@ -75,6 +75,7 @@
 #include "pj_plotting/DockWidget.h"
 #include "pj_plotting/PlotDocker.h"
 #include "pj_plotting/PlotWidget.h"
+#include "pj_plotting/StateTransitionsDockWidget.h"
 #include "pj_plotting/TabbedPlotWidget.h"
 #include "pj_plugins/host_qt/widget_binding.hpp"
 #include "pj_runtime/AppSession.h"
@@ -90,6 +91,7 @@
 #include "pj_widgets/ToggleSwitch.h"
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
+#include "support/remove_all.h"
 #include "support/route_server.h"
 #include "ui/McpJobsDialog.h"
 
@@ -466,6 +468,28 @@ TEST_F(McpServerTest, UnloadWithDependentSeriesRepliesOnceAfterTheUserConfirms) 
   const auto [text, error] = result(answer);
   EXPECT_FALSE(error) << text;
   EXPECT_EQ(json::parse(text, nullptr, false).value("unloaded", 0), dataset);
+}
+
+// An agent unloading the last dataset removes that dataset only, as "Remove" on its row does: a series a layout
+// restored for a file that is not loaded keeps waiting for it.
+TEST_F(McpServerTest, UnloadingTheLastDatasetKeepsASeriesWaitingForAnotherFile) {
+  PJ::AppSession& session = window_->appSession();
+  PJ::PlotDocker* docker = window_->findChild<PJ::TabbedPlotWidget*>(u"tabbedPlotWidget"_s)->currentTab();
+  ASSERT_NE(docker, nullptr);
+  PJ::DockWidget* dock = docker->plotAt(0);
+  ASSERT_NE(dock, nullptr);
+  const QPointer<PJ::StateTransitionsDockWidget> strip = pj_app_test::stripWaitingForRobotCsv(*docker, *dock);
+  ASSERT_FALSE(strip.isNull());
+  const PJ::DatasetId other = pj_test::createDataset(session, "other.csv");
+  ASSERT_NE(other, 0U);
+  ASSERT_NE(pj_test::addScalarTopic(session, other, "/speed"), 0U);
+
+  const auto [text, error] = result(call("unload_file", {{"dataset", other}}));
+  ASSERT_FALSE(error) << text;
+  ASSERT_TRUE(session.sessionManager().dataEngine().listDatasets().empty());
+  ASSERT_FALSE(strip.isNull());
+  EXPECT_EQ(strip->unresolvedRestores(), QStringList{u"/mode/value"_s})
+      << "unloading the last dataset dropped a series waiting for robot.csv";
 }
 
 TEST_F(McpServerTest, UnloadWithDependentSeriesRepliesOnceAfterTheUserCancels) {

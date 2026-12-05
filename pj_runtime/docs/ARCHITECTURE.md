@@ -263,6 +263,8 @@ does not link it.
 - `IDataWidget::finishRestore()` is called once the data a just-loaded `xmlLoadState`
   refers to is final: by `pj_app` after a layout load, by `pj_plotting`'s `DockWidget`
   after a paste or family switch into loaded data.
+- `IDataWidget::discardAllDataReferences()` is called by `pj_app` on every dock for "Remove all Datasets", through
+  `DockWidget`: a widget drops what waits for data that is not loaded, so nothing binds when the same data loads again.
 - `IObjectViewer` pairs with `CatalogModel`'s `cleared()` / `itemsRemoved()` signals.
 
 ## Plugin hosts

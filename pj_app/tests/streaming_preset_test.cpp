@@ -18,6 +18,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QList>
+#include <QPushButton>
 #include <QSet>
 #include <QSettings>
 #include <QSignalSpy>
@@ -38,6 +39,7 @@
 #include "MainWindow.h"
 #include "SourceTimelineController.h"
 #include "StreamingSourceManager.h"
+#include "dataset_test_helpers.h"
 #include "pj_datastore/engine.hpp"
 #include "pj_datastore/reader.hpp"
 #include "pj_marketplace/qt_diagnostic_bridge.hpp"
@@ -53,7 +55,10 @@
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
 #include "support/preset_test_support.h"
+#include "support/remove_all.h"
+#include "support/restart_check.h"
 #include "support/route_server.h"
+#include "ui/CurveListPanel.h"
 
 #ifndef PJ_MOCK_FILE_SOURCE_PLUGIN_PATH
 #error "PJ_MOCK_FILE_SOURCE_PLUGIN_PATH must be defined"
@@ -616,6 +621,84 @@ PJ::DatasetId startStream(PJ::StreamingSourceManager& streams, const QString& id
 }
 
 }  // namespace
+
+// A stream that ends on its own while paused leaves its paused rows in the pause buffer, under its dataset's id, until
+// the resume merges them. Whatever removes that dataset drops them too: kept, the resume's merge finds no destination
+// for them and fails as a whole, for every stream. "Remove all" also releases the Pause button, as a restart would.
+class StreamingPauseBufferTest : public StreamingPresetTest {
+ protected:
+  [[nodiscard]] QPushButton* pauseButton() const {
+    return window_->findChild<QPushButton*>(u"buttonStreamingPause"_s);
+  }
+
+  // Starts the stream "robot", pauses with the Pause button, and ends the stream once it has paused rows.
+  void endAStreamWhilePaused() {
+    const QString end_file = probe_dir_.filePath(u"end"_s);
+    ASSERT_EQ(
+        loadPreset(
+            u"live"_s, streamLayout(
+                           {{u"plot1"_s, streamCurve(u"robot/data"_s, u"robot"_s)}},
+                           {{u"robot"_s, uR"({"topic":"robot/data","end_file":"%1"})"_s.arg(end_file)}})),
+        u"ok"_s);
+    PJ::StreamingSourceManager& streams = PresetTestPeer::streams(*window_);
+    ended_ = streamSessions().value(u"robot"_s);
+    ASSERT_NE(ended_, 0U);
+    ASSERT_NE(pauseButton(), nullptr);
+    pauseButton()->click();
+    ASSERT_TRUE(pauseButton()->isChecked());
+    PJ::DataEngine& paused = streams.secondaryEngineForTests();
+    ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(paused, ended_) > 0; }));
+    QSignalSpy stopped(&streams, &PJ::StreamingSourceManager::streamStopped);
+    {
+      QFile end(end_file);
+      ASSERT_TRUE(end.open(QIODevice::WriteOnly));
+    }
+    ASSERT_TRUE(pumpUntil([&] { return !stopped.isEmpty(); }));
+  }
+
+  // Starts the stream "next" while not paused, pauses once it has data, and resumes once it has paused rows: they must
+  // merge.
+  void expectTheNextPauseResumes() {
+    ASSERT_FALSE(pauseButton()->isChecked()) << "streaming is still paused";
+    PJ::StreamingSourceManager& streams = PresetTestPeer::streams(*window_);
+    const PJ::DatasetId next = startStream(streams, u"next"_s);
+    ASSERT_NE(next, 0U);
+    PJ::DataEngine& primary = PresetTestPeer::session(*window_).sessionManager().dataEngine();
+    ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(primary, next) > 0; }));
+    pauseButton()->click();
+    PJ::DataEngine& paused = streams.secondaryEngineForTests();
+    ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(paused, next) > 0; }));
+    pauseButton()->click();
+    EXPECT_EQ(datasetRowCount(paused, next), 0U) << "the resume merged nothing";
+  }
+
+  PJ::DatasetId ended_ = 0;
+};
+
+TEST_F(StreamingPauseBufferTest, RemoveAllDatasetsDropsThePausedRowsOfAnEndedStream) {
+  ASSERT_NO_FATAL_FAILURE(endAStreamWhilePaused());
+  auto* panel = window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s);
+  ASSERT_NE(panel, nullptr);
+
+  pj_app_test::removeAllFromTheMenu(*panel);
+  PJ::expectWhatARestartLeaves(*window_);
+  expectTheNextPauseResumes();
+}
+
+// The file starts before the stream, so it anchors the merge and the stream's dataset id goes.
+TEST_F(StreamingPauseBufferTest, AMergeThatConsumesAStreamEndedWhilePausedDropsItsPausedRows) {
+  ASSERT_NO_FATAL_FAILURE(endAStreamWhilePaused());
+  PJ::AppSession& app = PresetTestPeer::session(*window_);
+  const PJ::DatasetId file = pj_test::createDataset(app, "early.csv");
+  ASSERT_NE(file, 0U);
+  ASSERT_NE(pj_test::addScalarTopic(app, file, "/speed"), 0U);
+
+  ASSERT_EQ(app.mergeDatasets({file, ended_}), file);
+  const std::vector<PJ::DatasetId> paused = PresetTestPeer::streams(*window_).secondaryEngineForTests().listDatasets();
+  EXPECT_EQ(std::ranges::find(paused, ended_), paused.end()) << "the merged stream's paused rows outlived its dataset";
+  pauseButton()->click();
+  expectTheNextPauseResumes();
+}
 
 // The newest stream is the one followed live. When it stops while an older one still runs,
 // the older one is followed: playback keeps playing and the cursor jumps to its tip.

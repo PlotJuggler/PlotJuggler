@@ -54,10 +54,10 @@ Most regressions here are one copy of a protocol missing a step its sibling has.
 | Protocol | Where its copies live |
 |---|---|
 | What happens after rows land (advance filters, marker rules, trim, TF, catalog, announce) | `StreamingSourceManager` (ingest tick, resume after pause), `FileLoader` (progress flush, load finish), `HeadlessDescriptorProviderSession`, `SessionManager` (`commitChunks`, stream end and others), the toolbox panel session built in `MainWindow` |
-| Removing data | `MainWindow`: the menu's "Remove all" handler, the trash with everything selected (`onCatalogTrashRequested`), one dataset (`removeDatasetData`); `FileLoader::removeCreatedDataset`; `StreamingSourceManager::discardDataset` and the stream-end paths |
-| The pause buffer | `StreamingSourceManager`'s paused stores: every creation primitive of the write hosts needs a twin there, and every removal must drop its paused rows |
+| Removing data | `MainWindow`: every dataset (`removeAllDatasets`, after the question `onRemoveAllDatasetsRequested` asks for the menu's "Remove all" and the trash with everything selected), one dataset (`removeDatasetData`, through `removeDatasets` for the rows and `unload_file`, the last dataset included), the datasets a merge consumes (the `datasetsMerged` handler); `FileLoader::removeCreatedDataset`; `StreamingSourceManager::discardDataset` and the stream-end paths |
+| The pause buffer | `StreamingSourceManager`'s paused stores: every creation primitive of the write hosts needs a twin there, and every removal, a merge's consumed datasets included, must drop its paused rows |
 | Layout restore | the synchronous leg (`applyRestoredLayout`), the progressive leg (`beginProgressiveLayoutRestore` to `maybeSettleProgressiveRestore`), the browser leg (`restoreBrowserChromeAndPanels`), undo and redo (`restoreHistoryState`); each load emits `layoutRestoreSettled` exactly once |
-| References that bind when data arrives | `PendingDisplayBinder` (curves), the pending scene restores in `MainWindow` |
+| References that bind when data arrives | `PendingDisplayBinder` (curves) and each plot's retained intents (`PlotWidget::rememberPendingCurveIntent`, saved with the layout and staged again by the next binding rebuild) and its hidden marker scopes for datasets not loaded, the pending scene restores in `MainWindow`, a Log panel's pending topics, a Custom Widget panel's unresolved wires, a State Transitions strip's unresolved series |
 | Fan-out to widget families | the `MainWindow::forEach*` walkers, one per family: a new event or a new family is wired into each |
 | Plugin dialogs | `pj_dialog_host`'s dialog engine and panel engine |
 
@@ -71,7 +71,7 @@ A change that adds a widget kind, a user edit, a data path or user-visible state
 | Layout save and restore | adds state a user sets, a widget kind or a derived object | save then load round-trips it; a layout from the previous release still loads; an absent attribute keeps the old default |
 | Restore legs | changes restore code | the synchronous, progressive and browser legs and undo/redo end in the same state |
 | Reload | changes how a dataset's data or derived state is built | reload gives the same state as a fresh load |
-| Remove one, Remove all | adds state tied to a dataset or a topic | removing the dataset drops it; "Remove all" leaves the app as a restart would |
+| Remove one, Remove all | adds state tied to a dataset or a topic | removing the dataset drops it; "Remove all" leaves the app as a restart would (`pj_app/tests/support/restart_check.h`) |
 | Merge and same-name datasets | keys anything by dataset or topic name | a merge and a second dataset with the same name behave |
 | Pause and live streaming | adds a data path or a consumer of data | paused then resumed gives the same state as never paused, including a stream that ends while paused |
 | Browser build | adds UI, file access, a dialog or a blocking prompt | it is reachable in the browser build, with no nested event loop |

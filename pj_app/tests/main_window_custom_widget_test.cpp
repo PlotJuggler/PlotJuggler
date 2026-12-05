@@ -3,10 +3,12 @@
 
 // A Custom Widget panel through the real shell: the layout element restores into a
 // CustomWidgetDockWidget, survives a save, and is kept verbatim when its plugin is not installed.
-// Also the startup review of the active-widgets record a run that died leaves behind.
+// Its wires go with "Remove all Datasets". Also the startup review of the active-widgets record a
+// run that died leaves behind.
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QDomDocument>
 #include <QFile>
@@ -17,6 +19,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "MainWindow.h"
@@ -27,11 +30,15 @@
 #include "pj_marketplace/qt_diagnostic_bridge.hpp"
 #include "pj_runtime/ActiveWidgetsMarker.h"
 #include "pj_runtime/AppSession.h"
+#include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/ExtensionCatalogService.h"
 #include "support/gui_test_env.h"
 #include "support/layout_import_gui_support.h"
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
+#include "support/remove_all.h"
+#include "support/restart_check.h"
+#include "ui/CurveListPanel.h"
 
 using namespace Qt::StringLiterals;
 
@@ -85,9 +92,10 @@ class MainWindowCustomWidgetTest : public ::testing::Test {
           diagnostics_.emplace_back(level, message);
         });
     // A layout only applies onto loaded data; this dataset holds nothing the layout names.
-    const PJ::DatasetId dataset = pj_test::createDataset(session(), "other.csv", /*own_time_domain=*/true);
-    ASSERT_NE(dataset, 0U);
-    ASSERT_NE(pj_test::addScalarTopic(session(), dataset, "/other", 1'000, 2'000), 0U);
+    other_dataset_ = pj_test::createDataset(session(), "other.csv", /*own_time_domain=*/true);
+    ASSERT_NE(other_dataset_, 0U);
+    other_topic_ = pj_test::addScalarTopic(session(), other_dataset_, "/other", 1'000, 2'000);
+    ASSERT_NE(other_topic_, 0U);
     session().catalogModel().rebuildFromDatastore();
   }
 
@@ -148,6 +156,8 @@ class MainWindowCustomWidgetTest : public ::testing::Test {
   QString marker_dir_;
   QString marker_path_;  ///< this process's record
   std::vector<std::pair<int, QString>> diagnostics_;
+  PJ::DatasetId other_dataset_ = 0;
+  PJ::TopicId other_topic_ = 0;
   std::unique_ptr<PJ::MainWindow> window_;
 };
 
@@ -236,6 +246,31 @@ TEST_F(MainWindowCustomWidgetTest, AWireThatStartsWaitingLaterStillDemandsItsTop
   ASSERT_TRUE(dock->xmlLoadState(saved));
   ASSERT_TRUE(dock->hasPendingWires());
   EXPECT_TRUE(pumpUntil([&]() { return !Peer::binderEmpty(*window_); }));
+}
+
+// "Remove all Datasets" is a restart: a wire whose file went would wait and bind again when the
+// same file loads, which no wire does after a fresh start.
+TEST_F(MainWindowCustomWidgetTest, RemoveAllDatasetsDropsEveryWire) {
+  ASSERT_TRUE(session().extensionCatalog().pluginCatalog().registerStaticWidget(pj_cw_test::goodVtable()));
+  const QPointer<PJ::CustomWidgetDockWidget> dock = loadWith(u"test_widgets"_s);
+  ASSERT_NE(dock, nullptr);
+  const std::optional<QString> other = session().catalogModel().scalarColumnKey(other_dataset_, other_topic_, 0);
+  ASSERT_TRUE(other.has_value());
+  ASSERT_TRUE(dock->setBinding(u"value"_s, 0, *other));
+  ASSERT_EQ(dock->displayedTopics().size(), 1U);
+  auto* datasets = window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s);
+  ASSERT_NE(datasets, nullptr);
+
+  pj_app_test::removeAllFromTheMenu(*datasets);
+  ASSERT_NE(dock, nullptr) << "a Custom Widget panel stays, as every panel does";
+  EXPECT_TRUE(dock->bindings().empty()) << "a wire outlived Remove all";
+  PJ::expectWhatARestartLeaves(*window_);
+
+  const PJ::DatasetId reloaded = pj_test::createDataset(session(), "other.csv", /*own_time_domain=*/true);
+  ASSERT_NE(reloaded, 0U);
+  ASSERT_NE(pj_test::addScalarTopic(session(), reloaded, "/other", 1'000, 2'000), 0U);
+  QCoreApplication::processEvents();
+  EXPECT_TRUE(dock->displayedTopics().empty()) << "the wire made before Remove all bound to the reloaded other.csv";
 }
 
 TEST_F(MainWindowCustomWidgetTest, TheRecordFollowsLivePanelsAndAWindowCloseClearsIt) {

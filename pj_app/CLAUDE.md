@@ -30,6 +30,14 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   the plugin reaches the host's registry and services, its settings store included, up to its destructor, so a host
   destroyed first is a use-after-free. Both toolbox owners take their store from `makeToolboxSettings`
   (`ToolboxHostWiring.h`). Who gets which store: `pj_runtime` ARCHITECTURE "Plugin settings".
+- `MainWindow::removeAllDatasets` is the one wipe of every dataset and a restart. "Remove all Datasets" and trash
+  covering every curve run it once the user confirms `onRemoveAllDatasetsRequested`'s question. A waiting intent it
+  leaves behind (a curve drop, a plot's hidden marker scope, a scene restore, a Log panel topic, a Custom Widget wire, a
+  State Transitions series, paused rows) binds or merges when the same file or stream returns. A panel drops its own
+  in `IDataWidget::discardAllDataReferences`, which the wipe calls on every dock: a new kind of waiting intent is
+  dropped there too, and checked in `tests/support/restart_check.h`. Removing datasets one at a time stays
+  `removeDatasets`, the last one included ("Remove" on rows, `unload_file`): sent to the wipe, it would drop a layout's
+  references to sources that are not loaded, such as curves waiting for a stream that has not started.
 - Recording is a runtime capability: Record affordances follow `RecordingService::isSupported()`, never a build flag.
   A stream ending mid-capture finalizes only its own file (`RecordingService::onSourceEnded`); stopping the capture
   there would cut every other source's file short.
@@ -112,9 +120,9 @@ exceptions are listed in ARCHITECTURE "Tests". `benchmarks/` holds the mixed-lay
 
 ## Docs
 
-- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): threads and teardown, startup, file loading and progress, streaming,
-  recording, layouts, cloud import, owned views, toolbox presentation, Custom Topics, Custom Widgets, Log panels,
-  browser boundary and presets, MCP, tests, known gaps.
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): threads and teardown, startup, file loading and progress, dataset
+  removal, streaming, recording, layouts, cloud import, owned views, toolbox presentation, Custom Topics, Custom
+  Widgets, Log panels, browser boundary and presets, MCP, tests, known gaps.
 - [docs/TECHNICAL_NOTES.md](./docs/TECHNICAL_NOTES.md): the measurements and incidents behind browser, linking, export
   and packaging choices.
 - Cross-module: [derived objects](../docs/derived_objects/ARCHITECTURE.md),

@@ -188,6 +188,16 @@ bool StateTransitionsDockWidget::tryResolveSeries(const PendingSeries& saved) {
   return true;
 }
 
+void StateTransitionsDockWidget::discardAllDataReferences() {
+  const bool had_pending = !pending_series_.empty();
+  pending_series_.clear();
+  if (controller_->rowCount() > 0) {
+    controller_->removeAllSeries();  // seriesListChanged is forwarded as workspaceChanged
+  } else if (had_pending) {
+    emit workspaceChanged();
+  }
+}
+
 void StateTransitionsDockWidget::retryPendingSeries() {
   std::erase_if(pending_series_, [this](const PendingSeries& saved) { return tryResolveSeries(saved); });
 }
