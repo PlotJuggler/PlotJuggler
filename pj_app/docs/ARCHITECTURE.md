@@ -928,8 +928,6 @@ Suites with their own executable and ctest entry, and why:
 - A layout saved on Linux or macOS with data outside its folder, opened on Windows: the element qualifiers
   (`QDir::cleanPath`) and the `<fileInfo>` paths (`QFileInfo::absoluteFilePath`) may normalise a drive-less absolute
   path differently, so a `-d` file can miss its saved configuration (reasoning from the code, not run on Windows).
-- A layout load can leave the Source Timeline's scroll one pixel off the saved position when the time origin moved
-  since the timeline last rebuilt (seen by `OperationDriverTest` at 150 steps; not traced to the end).
 - The title-bar ingest strip is wired but hidden (`kShowTitleBarIngestStrip`); its keep/discard prompt path is
   exercised only when the flag is turned on.
 - `StreamingSourceManager` supports several sessions, but the left panel drives one active stream at a time.
