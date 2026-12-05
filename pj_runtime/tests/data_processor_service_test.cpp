@@ -1230,5 +1230,118 @@ TEST(DataProcessorServiceTest, LiveNonExemptOutputNamesIncludeCascadedDependents
   EXPECT_TRUE(removed_names({head->output_topic_id, tail->output_topic_id}).empty());
 }
 
+// A join = "hold" transform on a live dataset writes a row only once its other input has a sample at or after it; the
+// end of the stream writes the rows still waiting, and returns their output for the caller to announce.
+TEST(DataProcessorServiceTest, HoldJoinWaitsWhileTheDatasetIsLiveAndReleasesAtTheEnd) {
+  constexpr const char* kHoldSumSrc = R"LUAU(-- pj-script: luau
+return { id="sum", name="Sum", join="hold",
+  create = function(p) return { calculate = function(t, a, b) return a + b end } end }
+)LUAU";
+  constexpr Timestamp kSec = 1'000'000'000LL;
+  DataEngine engine;
+  DataProcessorService service(engine);
+  const DatasetId ds = *engine.createDataset(DatasetDescriptor{.source_name = "t", .time_domain_id = 0});
+  DataWriter writer = engine.createWriter();
+  const auto fast = *writer.registerScalarSeries(ds, "fast", NumericType::kFloat64);
+  const auto slow = *writer.registerScalarSeries(ds, "slow", NumericType::kFloat64);
+  for (int i = 0; i < 5; ++i) {
+    writer.appendScalar(fast, i * kSec, static_cast<double>(i));
+  }
+  writer.appendScalar(slow, kSec / 2, 100.0);
+  writer.appendScalar(slow, 5 * kSec / 2, 200.0);
+  engine.commitChunks(writer.flushAll());
+  EXPECT_TRUE(service.setDatasetLive(ds, true).empty());
+
+  const auto rec = service.upsertTransform("pluginA", "sum", {"fast", "slow"}, {"held"}, kHoldSumSrc, "{}");
+  ASSERT_TRUE(rec.has_value()) << rec.error();
+  const TopicId out = rec->output_topic_ids[0];
+  EXPECT_EQ(readValues(engine, out), (std::vector<double>{101.0, 102.0})) << "3 s and 4 s wait for `slow`";
+
+  const std::vector<TopicId> released = service.setDatasetLive(ds, false);
+  EXPECT_EQ(released, (std::vector<TopicId>{out}));
+  EXPECT_EQ(readValues(engine, out), (std::vector<double>{101.0, 102.0, 203.0, 204.0}));
+  EXPECT_TRUE(service.setDatasetLive(ds, false).empty()) << "nothing waits any more";
+}
+
+// A preview's caller reads its output right back: installed or replaced while its dataset is live, a hold join writes
+// every row, and its later runs wait again.
+TEST(DataProcessorServiceTest, AHoldJoinPreviewWritesEveryRowWhileTheDatasetIsLive) {
+  constexpr const char* kHoldSumSrc = R"LUAU(-- pj-script: luau
+return { id="sum", name="Sum", join="hold",
+  create = function(p) return { calculate = function(t, a, b) return a + b end } end }
+)LUAU";
+  constexpr const char* kHoldDiffSrc = R"LUAU(-- pj-script: luau
+return { id="sum", name="Sum", join="hold",
+  create = function(p) return { calculate = function(t, a, b) return a - b end } end }
+)LUAU";
+  constexpr Timestamp kSec = 1'000'000'000LL;
+  DataEngine engine;
+  DataProcessorService service(engine);
+  const DatasetId ds = *engine.createDataset(DatasetDescriptor{.source_name = "t", .time_domain_id = 0});
+  DataWriter writer = engine.createWriter();
+  const auto fast = *writer.registerScalarSeries(ds, "fast", NumericType::kFloat64);
+  const auto slow = *writer.registerScalarSeries(ds, "slow", NumericType::kFloat64);
+  for (int i = 0; i < 5; ++i) {
+    writer.appendScalar(fast, i * kSec, static_cast<double>(i));
+  }
+  writer.appendScalar(slow, kSec / 2, 100.0);
+  writer.appendScalar(slow, 5 * kSec / 2, 200.0);
+  engine.commitChunks(writer.flushAll());
+  (void)service.setDatasetLive(ds, true);
+
+  const auto preview =
+      service.upsertTransform("pluginA", "sum", {"fast", "slow"}, {"held"}, kHoldSumSrc, "{}", /*ephemeral=*/true);
+  ASSERT_TRUE(preview.has_value()) << preview.error();
+  const TopicId out = preview->output_topic_ids[0];
+  EXPECT_EQ(readValues(engine, out), (std::vector<double>{101.0, 102.0, 203.0, 204.0}));
+
+  const auto replaced =
+      service.upsertTransform("pluginA", "sum", {"fast", "slow"}, {"held"}, kHoldDiffSrc, "{}", /*ephemeral=*/true);
+  ASSERT_TRUE(replaced.has_value()) << replaced.error();
+  EXPECT_EQ(readValues(engine, out), (std::vector<double>{-99.0, -98.0, -197.0, -196.0}));
+
+  // 2.8 s lands before rows already written: the replay waits for `slow` again, known up to 2.8 s.
+  writer.appendScalar(slow, 28 * kSec / 10, 250.0);
+  engine.commitChunks(writer.flushAll());
+  (void)service.advanceOnCommit({slow.topic_id});
+  EXPECT_EQ(readValues(engine, out), (std::vector<double>{-99.0, -98.0})) << "3 s and 4 s wait for `slow`";
+}
+
+// The pass that installs a preview also runs every other node of its inputs: one of them failing leaves the preview's
+// rows written all the same.
+TEST(DataProcessorServiceTest, AHoldJoinPreviewWritesEveryRowBesideAFailedTransform) {
+  constexpr const char* kHoldSumSrc = R"LUAU(-- pj-script: luau
+return { id="sum", name="Sum", join="hold",
+  create = function(p) return { calculate = function(t, a, b) return a + b end } end }
+)LUAU";
+  constexpr const char* kFailsAtFiveSrc = R"LUAU(-- pj-script: luau
+return { id="boom", name="Boom",
+  create = function(p) return { calculate = function(t, v) if v >= 5 then error("boom") end return v end } end }
+)LUAU";
+  constexpr Timestamp kSec = 1'000'000'000LL;
+  DataEngine engine;
+  DataProcessorService service(engine);
+  const DatasetId ds = *engine.createDataset(DatasetDescriptor{.source_name = "t", .time_domain_id = 0});
+  DataWriter writer = engine.createWriter();
+  const auto fast = *writer.registerScalarSeries(ds, "fast", NumericType::kFloat64);
+  const auto slow = *writer.registerScalarSeries(ds, "slow", NumericType::kFloat64);
+  for (int i = 0; i < 5; ++i) {
+    writer.appendScalar(fast, i * kSec, static_cast<double>(i));
+  }
+  writer.appendScalar(slow, kSec / 2, 100.0);
+  engine.commitChunks(writer.flushAll());
+  (void)service.setDatasetLive(ds, true);
+  ASSERT_TRUE(service.upsertTransform("pluginA", "boom", {"fast"}, {"boomed"}, kFailsAtFiveSrc, "{}").has_value());
+  ASSERT_FALSE(service.materializationPending());
+  writer.appendScalar(fast, 5 * kSec, 5.0);
+  engine.commitChunks(writer.flushAll());
+  (void)service.advanceOnCommit({fast.topic_id});
+
+  const auto preview =
+      service.upsertTransform("pluginA", "sum", {"fast", "slow"}, {"held"}, kHoldSumSrc, "{}", /*ephemeral=*/true);
+  ASSERT_TRUE(preview.has_value()) << preview.error();
+  EXPECT_EQ(readValues(engine, preview->output_topic_ids[0]), (std::vector<double>{101.0, 102.0, 103.0, 104.0, 105.0}));
+}
+
 }  // namespace
 }  // namespace PJ

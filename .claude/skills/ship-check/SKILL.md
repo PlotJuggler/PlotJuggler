@@ -7,7 +7,7 @@ description: Use when a PJ4 change is believed complete and it's time to prepare
 
 ## Overview
 
-Recorded failure modes at the finish line: shipping with a stalled recompile, misreading a pre-existing red as a regression (or vice versa), hook-dirty commits after rebases, stale docs, acting without a go-ahead, a fix whose test passes without it, a sibling path left without the change, and a feature that forgot a concern such as undo or layout restore. Run the gates **in order**; each exists because skipping it has cost real time.
+Recorded failure modes at the finish line: shipping with a stalled recompile, misreading a pre-existing red as a regression (or vice versa), hook-dirty commits after rebases, stale docs, acting without a go-ahead, a fix whose test passes without it, a sibling path left without the change, a feature that forgot a concern such as undo or layout restore, and a defect the checklist pass read past. Run the gates **in order**; each exists because skipping it has cost real time.
 
 **Gate 0 — the go-ahead.** Root `CLAUDE.md` "Commit policy" lists the actions that need the user's explicit go-ahead (PRs and issues, releases and uploads, deletions, force-pushing another's branch); it comes after the user has seen the diff. `git commit` and `git push` to your own branch need none.
 
@@ -54,10 +54,10 @@ Most regressions here are one copy of a protocol missing a step its sibling has.
 | Protocol | Where its copies live |
 |---|---|
 | What happens after rows land (advance filters, marker rules, trim, TF, catalog, announce) | `StreamingSourceManager` (ingest tick, resume after pause), `FileLoader` (progress flush, load finish), `HeadlessDescriptorProviderSession`, `SessionManager` (`commitChunks`, stream end and others), the toolbox panel session built in `MainWindow` |
-| Removing data | `MainWindow`: the menu's "Remove all" handler, the trash with everything selected (`onCatalogTrashRequested`), one dataset (`removeDatasetData`); `FileLoader::removeCreatedDataset`; `StreamingSourceManager::discardDataset` and the stream-end paths |
-| The pause buffer | `StreamingSourceManager`'s paused stores: every creation primitive of the write hosts needs a twin there, and every removal must drop its paused rows |
+| Removing data | `MainWindow`: every dataset (`removeAllDatasets`, after the question `onRemoveAllDatasetsRequested` asks for the menu's "Remove all" and the trash with everything selected), one dataset (`removeDatasetData`, through `removeDatasets` for the rows and `unload_file`, the last dataset included), the datasets a merge consumes (the `datasetsMerged` handler); `FileLoader::removeCreatedDataset`; `StreamingSourceManager::discardDataset` and the stream-end paths |
+| The pause buffer | `StreamingSourceManager`'s paused stores: every creation primitive of the write hosts needs a twin there, and every removal, a merge's consumed datasets included, must drop its paused rows |
 | Layout restore | the synchronous leg (`applyRestoredLayout`), the progressive leg (`beginProgressiveLayoutRestore` to `maybeSettleProgressiveRestore`), the browser leg (`restoreBrowserChromeAndPanels`), undo and redo (`restoreHistoryState`); each load emits `layoutRestoreSettled` exactly once |
-| References that bind when data arrives | `PendingDisplayBinder` (curves), the pending scene restores in `MainWindow` |
+| References that bind when data arrives | `PendingDisplayBinder` (curves) and each plot's retained intents (`PlotWidget::rememberPendingCurveIntent`, saved with the layout and staged again by the next binding rebuild) and its hidden marker scopes for datasets not loaded, the pending scene restores in `MainWindow`, a Log panel's pending topics, a Custom Widget panel's unresolved wires, a State Transitions strip's unresolved series |
 | Fan-out to widget families | the `MainWindow::forEach*` walkers, one per family: a new event or a new family is wired into each |
 | Plugin dialogs | `pj_dialog_host`'s dialog engine and panel engine |
 
@@ -71,7 +71,7 @@ A change that adds a widget kind, a user edit, a data path or user-visible state
 | Layout save and restore | adds state a user sets, a widget kind or a derived object | save then load round-trips it; a layout from the previous release still loads; an absent attribute keeps the old default |
 | Restore legs | changes restore code | the synchronous, progressive and browser legs and undo/redo end in the same state |
 | Reload | changes how a dataset's data or derived state is built | reload gives the same state as a fresh load |
-| Remove one, Remove all | adds state tied to a dataset or a topic | removing the dataset drops it; "Remove all" leaves the app as a restart would |
+| Remove one, Remove all | adds state tied to a dataset or a topic | removing the dataset drops it; "Remove all" leaves the app as a restart would (`pj_app/tests/support/restart_check.h`) |
 | Merge and same-name datasets | keys anything by dataset or topic name | a merge and a second dataset with the same name behave |
 | Pause and live streaming | adds a data path or a consumer of data | paused then resumed gives the same state as never paused, including a stream that ends while paused |
 | Browser build | adds UI, file access, a dialog or a blocking prompt | it is reachable in the browser build, with no nested event loop |
@@ -94,9 +94,25 @@ A change that adds a widget kind, a user edit, a data path or user-visible state
   A test that passes on the base proves nothing: rewrite it. If the test cannot compile without the fix, say so instead.
 - Read every comment the diff adds or touches that states an assumption about another component ("whoever erases a dataset must also…"). Make it executable with a test or an assertion, or say why not.
 
+### Independent review
+
+Start it at Gate 1, so it reads while the build runs. A pass through this checklist reads the diff for what the checklist lists. On a 34-file feature, that pass missed four defects that a reviewer without the skill found in three minutes, with no false finding:
+
+- a one-shot tool that returned truncated results while a stream ran;
+- production wiring that no test reached;
+- engine branches that no test covered;
+- a new class field name that stopped existing scripts from loading.
+
+To run it:
+
+- Spawn one `general-purpose` agent with `model: "fable"` and `run_in_background: true`.
+- Give it the diff to review (`git diff <base>...HEAD` in a named checkout, or the PR number) and nothing of yours: not this skill, not your findings, not where you think the bugs are. A reviewer handed a hypothesis tends to confirm it.
+- Brief it to stay read-only (no edits, builds, tests, commits or GitHub posts) and to find real defects: logic errors, wrong edge cases, state that is not reset or kept consistent, lifetime and ownership problems, places that should have changed and did not, tests that would not catch a regression, docs or comments the code contradicts. For each finding it gives file:line, what is wrong, a concrete scenario, a severity (bug, design concern or nit) and its confidence, and it drops any finding it cannot support from the code. It also lists what it checked and found correct, in under 800 words.
+- Check every finding against the code yourself before acting on it. In your own change, fix a confirmed bug and run Gates 1 to 3 again; on someone else's PR, report it. Keep a rejected finding in the Gate 6 summary with the reason it does not hold.
+
 ## Gate 6 — Surface and ask
 
-Present: summary of the change, test results (including any pre-existing red), the fail-on-base result for a fix, the sibling paths checked, the answered obligation rows, the diff or `git diff --stat`, and the proposed commit message:
+Present: summary of the change, test results (including any pre-existing red), the fail-on-base result for a fix, the sibling paths checked, the answered obligation rows, the independent reviewer's findings with your verdict on each, the diff or `git diff --stat`, and the proposed commit message:
 
 ```
 type(scope): subject          # feat|fix|chore|ci|docs|refactor|perf|test; scope = module/feature
@@ -137,4 +153,5 @@ Then commit and push your own branch; **stop and ask** before any Gate 0 action 
 | "The other paths don't need this" | Open each copy in the sibling-path table and say why, one line per copy |
 | "I'll fix the docs in a follow-up PR" | Same change or an explicit question; stale docs don't ship |
 | "Skip pre-commit, CI will catch it" | CI catching it costs a full round-trip; the hook costs seconds |
+| "I already read the whole diff" | Your read follows this checklist; the independent reviewer reads for what the checklist does not list |
 | "The user said run to completion" | Run-to-completion stops **at** the Gate 0 actions, not through them |

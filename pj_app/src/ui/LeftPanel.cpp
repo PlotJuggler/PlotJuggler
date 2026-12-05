@@ -288,6 +288,10 @@ void LeftPanel::setRecordingSupported(bool supported) {
   }
 }
 
+void LeftPanel::setStreamingPaused(bool paused) {
+  ui_->buttonStreamingPause->setChecked(paused);
+}
+
 void LeftPanel::setRecordingActive(bool active) {
   const QSignalBlocker blocker(ui_->buttonStreamingRecord);  // reflecting state must not re-trigger start/stop
   ui_->buttonStreamingRecord->setChecked(active);

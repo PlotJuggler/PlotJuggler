@@ -354,6 +354,17 @@ std::vector<TopicId> DataProcessorService::advanceOnCommit(const std::vector<Top
   derived_->onSourceCommitted(changed_inputs);
   // Best-effort: a processor/script failure must not abort ingest. A failing
   // transform is reported below; we still notify whatever advanced.
+  return runDirtyNodes();
+}
+
+std::vector<TopicId> DataProcessorService::setDatasetLive(DatasetId dataset_id, bool live) {
+  if (!derived_->setDatasetLive(dataset_id, live)) {
+    return {};
+  }
+  return runDirtyNodes();
+}
+
+std::vector<TopicId> DataProcessorService::runDirtyNodes() {
   (void)derived_->scheduleAll();
   reportTransformFailures();
 
@@ -925,6 +936,26 @@ Status DataProcessorService::validateScript(
   return PJ::okStatus();
 }
 
+Expected<bool> DataProcessorService::transformJoinsOnHold(
+    const std::string& script, const std::string& class_id, const std::string& params_json) const {
+  const auto backend = inferTransformBackend(script);
+  if (!backend.has_value()) {
+    return PJ::unexpected(backend.error());
+  }
+  const auto compiled = *backend == "python" ? scripting::FilterCatalogue(scripting::makePythonEngine())
+                                                   .makeMimoFromSource(script, class_id, params_json, 1)
+                        : filter_catalogue_  ? filter_catalogue_->makeMimoFromSource(script, class_id, params_json, 1)
+                                             : scripting::FilterCatalogue(scripting::makeLuauEngine())
+                                                   .makeMimoFromSource(script, class_id, params_json, 1);
+  if (!compiled.has_value()) {
+    return PJ::unexpected(compiled.error());
+  }
+  if ((*compiled)->failed()) {
+    return PJ::unexpected((*compiled)->error());
+  }
+  return (*compiled)->joinPolicy() == JoinPolicy::kHold;
+}
+
 namespace {
 
 // A grouped MIMO output is requested EXPLICITLY as a single structured `outputs` entry "<topic>:<f1>,<f2>,...,<fN>":
@@ -1193,6 +1224,11 @@ Expected<DataProcessorService::TransformRecipe> DataProcessorService::installTra
     }
     recipe.node_id = old.node_id;
     recipe.output_topic_ids = old.output_topic_ids;
+    // As for a new preview below: the replaced preview is read right back.
+    if (recipe.ephemeral && derived_->releaseHeldRows(recipe.node_id)) {
+      (void)derived_->scheduleAll();
+      reportTransformFailures();
+    }
     existing->second = recipe;
     announceRewrittenOutputs(outputsWithDependents(recipe.node_id));
     return recipe;
@@ -1223,6 +1259,13 @@ Expected<DataProcessorService::TransformRecipe> DataProcessorService::installTra
   } else {
     derived_->onSourceCommitted(input_topic_ids);
     materialized = derived_->scheduleAll();
+    // A preview's caller reads the whole output right back: a hold join writes the rows it held for a live input.
+    // Whatever the pass reported, since the failure may be another node's.
+    if (recipe.ephemeral && derived_->releaseHeldRows(*node)) {
+      if (Status released = derived_->scheduleAll(); materialized.has_value()) {
+        materialized = std::move(released);
+      }
+    }
   }
   if (!materialized.has_value()) {
     reportTransformFailures();

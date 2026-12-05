@@ -625,16 +625,6 @@ QList<SeriesPath> rebindCurveKeys(QDomDocument& doc, const SeriesKeyResolver& re
 
 namespace {
 
-// An (id, source, path) attribute triple that carries a dataset qualifier, and the attributes naming the topic it
-// qualifies (`topic_name` is the scene spelling).
-struct DatasetIdentityAttributes {
-  QString id;
-  QString source;
-  QString path;
-  QString topic;
-  QString topic_name;
-};
-
 // Persisted attribute prefixes. kPlain: a time-series curve, a <transform> / <on_demand> / <CustomWidget> <input>,
 // a dataset-bound <generator> (an all_datasets one has no dataset_id), a marker scope, a scene <layer> /
 // <config_topic>. kX / kY: the XY curve axes. kInput: a <processor>'s input. kSource: a scene <robot_model> /
@@ -760,6 +750,28 @@ QList<DatasetIdentity> qualifierPairs(const QDomDocument& doc) {
 }
 
 }  // namespace
+
+void forEachQualifier(const QDomElement& element, const std::function<void(const ElementQualifier&)>& visit) {
+  for (const DatasetIdentityAttributes& shape : qualifierShapes()) {
+    const bool names_dataset = element.hasAttribute(shape.path) || element.hasAttribute(shape.source);
+    if (!names_dataset && !element.hasAttribute(shape.id)) {
+      continue;
+    }
+    QString topic = element.attribute(shape.topic);
+    if (topic.isEmpty()) {
+      topic = element.attribute(shape.topic_name);
+    }
+    visit(
+        ElementQualifier{
+            .names = shape,
+            .dataset_id =
+                element.hasAttribute(shape.id) ? std::optional(element.attribute(shape.id).toUInt()) : std::nullopt,
+            .names_dataset = names_dataset,
+            .path = element.attribute(shape.path),
+            .topic = std::move(topic),
+        });
+  }
+}
 
 bool DatasetIdentity::isOpaque() const {
   return isOpaqueSourceIdentity(path.isEmpty() ? source : path);

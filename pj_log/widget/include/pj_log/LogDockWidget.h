@@ -87,10 +87,12 @@ class LogDockWidget : public QWidget, public IDataWidget {
   void setTimeLabelFormat(TimeLabelFormat format);
   /// An advertised topic with no storage yet (a placeholder drop): kept as pending until it materializes.
   void addPendingTopic(DatasetId dataset_id, const QString& topic_name);
-  /// The user deleted a topic, or a whole dataset: shown or pending, it leaves the panel instead of waiting to return.
-  /// Called before the store drops it.
+  /// The user deleted a topic, a whole dataset or every dataset: shown or pending, it leaves the panel instead of
+  /// waiting to return. Called before the store drops it. discardAllDataReferences also drops a pending topic whose
+  /// dataset is not loaded, which no single deletion matches.
   void discardTopic(DatasetId dataset_id, const QString& topic_name);
   void discardDataset(DatasetId dataset_id);
+  void discardAllDataReferences() override;
 
   /// (dataset, topic name) of every topic shown, for demand tracking.
   [[nodiscard]] std::vector<std::pair<DatasetId, QString>> displayedTopics() const;

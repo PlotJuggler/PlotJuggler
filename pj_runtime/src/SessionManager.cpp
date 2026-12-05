@@ -961,7 +961,14 @@ void SessionManager::notifyIngest(QVector<TopicId> ids, bool live, std::optional
 }
 
 void SessionManager::notifyStreamEnded(DatasetId dataset_id) {
+  // The hold-join transforms emit the rows they held back for the stream's other inputs: before the dataset's
+  // on-demand series take their last pass, so they read those rows too.
+  const std::vector<TopicId> outputs = processor_service_->setDatasetLive(dataset_id, /*live=*/false);
   on_demand_->series().endLive(dataset_id);
+  if (!outputs.empty()) {
+    recomputeMarkersForChanged(outputs, /*scope=*/0);  // an output may belong to another dataset
+    notifyIngest(QVector<TopicId>(outputs.begin(), outputs.end()), /*live=*/false);
+  }
 }
 
 SessionManager::ActiveIngestEntry* SessionManager::liveEntry(IngestToken token) {
@@ -1762,6 +1769,12 @@ bool SessionManager::removeDataset(DatasetId dataset_id, bool remove_dependent_p
       qCWarning(lcSession).noquote() << "removeDataset: dependent processors:"
                                      << QString::fromStdString(removed.error());
     }
+  }
+  // Before the erase, as the release runs nodes that may still read it; a reminted id must not start out live.
+  if (const std::vector<TopicId> released = processor_service_->setDatasetLive(dataset_id, /*live=*/false);
+      !released.empty()) {
+    recomputeMarkersForChanged(released, /*scope=*/0);  // as at a stream's end
+    notifyIngest(QVector<TopicId>(released.begin(), released.end()), /*live=*/false);
   }
   data_engine_.removeDataset(dataset_id);
   dataset_source_paths_.erase(dataset_id);

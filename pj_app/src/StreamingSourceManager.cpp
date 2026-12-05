@@ -26,6 +26,7 @@
 #include "pj_base/span.hpp"
 #include "pj_datastore/engine.hpp"
 #include "pj_datastore/object_store.hpp"
+#include "pj_datastore/reader.hpp"
 #include "pj_datastore/topic_storage.hpp"
 #include "pj_plugins/host/data_source_handle.hpp"
 #include "pj_plugins/host/data_source_library.hpp"
@@ -293,30 +294,81 @@ void StreamingSourceManager::onPauseToggled(bool paused) {
   for (auto& [_id, sess] : sessions_) {
     applyWriteTargetsForCurrentPauseState(*sess->runtime_host);
   }
+  // Every dataset the flush merges into is caught up, including one whose stream ended during the pause: it left its
+  // paused rows but no session.
+  struct Merged {
+    DatasetId dataset_id;
+    bool ended;  ///< its stream ended during the pause
+  };
+  std::vector<Merged> merged;
+  for (const auto& [dataset_id, _sess] : sessions_) {
+    merged.push_back({.dataset_id = dataset_id, .ended = false});
+  }
+  for (const DatasetId dataset_id : endedDatasetsWithPausedRows()) {
+    merged.push_back({.dataset_id = dataset_id, .ended = true});
+  }
   flushSecondaryIntoPrimary();
   flushSecondaryDataEngineIntoPrimary();
   // Catch the eager filters up on the merged tail BEFORE re-trimming, so a stateful node (an integral) consumes the
   // interval about to be evicted.
-  for (const auto& [streaming_dataset_id, _catchup_sess] : sessions_) {
-    const auto filter_inputs = session_manager_.createReader().listTopics(streaming_dataset_id);
+  for (const Merged& dataset : merged) {
+    const auto filter_inputs = session_manager_.createReader().listTopics(dataset.dataset_id);
+    // Only a running stream is live: an ended one marked live again would hold its join rows back for good.
+    if (!dataset.ended) {
+      (void)session_manager_.dataProcessorService().setDatasetLive(dataset.dataset_id, /*live=*/true);
+    }
     (void)session_manager_.dataProcessorService().advanceOnCommit(filter_inputs);
     // A marker rule whose inputs changed only during the pause would keep drawing
     // pre-pause data: mark it stale, and the batch engine's brake re-runs it.
-    session_manager_.recomputeMarkersForChanged(filter_inputs, streaming_dataset_id);
+    session_manager_.recomputeMarkersForChanged(filter_inputs, dataset.dataset_id);
   }
   // DataEngine::flushTo does not trim (ObjectStore::flushTo does). Scoped to each streaming dataset, so a co-loaded
   // file keeps its history.
   {
     const auto window_ns = static_cast<int64_t>(retention_seconds_) * 1'000'000'000LL;
-    for (const auto& [streaming_dataset_id, _sess] : sessions_) {
-      session_manager_.dataEngine().enforceRetention(window_ns, streaming_dataset_id);
+    for (const Merged& dataset : merged) {
+      session_manager_.dataEngine().enforceRetention(window_ns, dataset.dataset_id);
     }
   }
-  // A live ingest, so follow-live consumers (plot auto-fit, Scene2D latest frame) land on the merged live edge.
-  for (const auto& [dataset_id, _] : sessions_) {
-    const auto topic_ids = session_manager_.createReader().listTopics(dataset_id);
-    session_manager_.notifyIngest(QVector<TopicId>(topic_ids.begin(), topic_ids.end()), /*live=*/true, dataset_id);
+  // A live ingest, as a running stream's tick: follow-live consumers (plot auto-fit, Scene2D latest frame, the 3D
+  // view's TF drain, on-demand recipes and series) land on the merged live edge. A stream that ended during the pause
+  // then ends again: its end ran before these rows reached the primary, and an on-demand series computes its tail only
+  // at an end.
+  for (const Merged& dataset : merged) {
+    const auto topic_ids = session_manager_.createReader().listTopics(dataset.dataset_id);
+    session_manager_.notifyIngest(
+        QVector<TopicId>(topic_ids.begin(), topic_ids.end()), /*live=*/true, dataset.dataset_id);
+    if (dataset.ended) {
+      session_manager_.notifyStreamEnded(dataset.dataset_id);
+    }
   }
+}
+
+std::vector<DatasetId> StreamingSourceManager::endedDatasetsWithPausedRows() const {
+  std::vector<DatasetId> ended;
+  const std::vector<DatasetId> listed = session_manager_.dataEngine().listDatasets();
+  const auto add = [this, &ended, &listed](DatasetId dataset_id) {
+    if (!sessions_.contains(dataset_id) && std::ranges::find(listed, dataset_id) != listed.end() &&
+        std::ranges::find(ended, dataset_id) == ended.end()) {
+      ended.push_back(dataset_id);
+    }
+  };
+  const DataReader reader(*secondary_data_engine_);
+  for (const DatasetId dataset_id : secondary_data_engine_->listDatasets()) {
+    for (const TopicId topic_id : secondary_data_engine_->listTopics(dataset_id)) {
+      const auto metadata = reader.getMetadata(topic_id);
+      if (metadata.has_value() && metadata->total_row_count > 0) {
+        add(dataset_id);
+        break;
+      }
+    }
+  }
+  for (const ObjectTopicId topic_id : secondary_object_store_->listTopics()) {
+    if (secondary_object_store_->entryCount(topic_id) > 0) {
+      add(secondary_object_store_->descriptor(topic_id).dataset_id);
+    }
+  }
+  return ended;
 }
 
 void StreamingSourceManager::flushSecondaryDataEngineIntoPrimary() {
@@ -787,7 +839,8 @@ void StreamingSourceManager::onIngestTick(DatasetId dataset_id) {
   const auto window_ns = static_cast<int64_t>(retention_seconds_) * 1'000'000'000LL;
   // Every tick, because the plugin creates object topics mid-stream and a one-time budget would miss them;
   // idempotent and cheap.
-  if (const auto session_it = sessions_.find(dataset_id); session_it != sessions_.end()) {
+  const auto session_it = sessions_.find(dataset_id);
+  if (session_it != sessions_.end()) {
     session_it->second->runtime_host->setObjectRetentionBudget(window_ns, kStreamingObjectMemoryBudget);
   }
   const auto topic_ids = session_manager_.createReader().listTopics(dataset_id);
@@ -797,6 +850,11 @@ void StreamingSourceManager::onIngestTick(DatasetId dataset_id) {
   // last tick, and a node with nothing new is cheap (docs/derived_objects/ARCHITECTURE.md "Streaming"). While
   // paused the writes land in the secondary engine (no IncrementalEngine); the resume catches up.
   if (!paused_) {
+    // Live first: a hold join then waits for its other inputs from this stream's first tick. Not for a tick queued
+    // before the stream stopped: marked live again, its hold joins would wait for samples that never come.
+    if (session_it != sessions_.end()) {
+      (void)session_manager_.dataProcessorService().setDatasetLive(dataset_id, /*live=*/true);
+    }
     (void)session_manager_.dataProcessorService().advanceOnCommit(topic_ids);
   }
 

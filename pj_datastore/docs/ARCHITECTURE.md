@@ -216,11 +216,12 @@ between.
 ## Derived series (IncrementalEngine)
 
 `IncrementalEngine` runs a graph of transforms over engine topics and writes their outputs as engine topics. A SISO
-node maps one single-column input to one output; a MIMO node maps N single-column inputs to M outputs and fires only
-where every input has a sample at exactly the same timestamp. Nodes run in topological order; a cycle is refused when
-the node is added. Each output column takes the kind its operator reports when the node is added (`outputKind(s)`),
-numbers or text (`kString`); a value of the other family is coerced (a string into a number column writes 0, a number
-into a text column leaves the cell empty).
+node maps one single-column input to one output; a MIMO node maps N single-column inputs to M outputs and fires by
+its operator's `JoinPolicy`: where every input has a sample at exactly the same timestamp (`kExact`, the default), or
+once per sample of the first input with every other input at its newest sample at or before it (`kHold`). Nodes run
+in topological order; a cycle is refused when the node is added. Each output column takes the kind its operator
+reports when the node is added (`outputKind(s)`), numbers or text (`kString`); a value of the other family is coerced
+(a string into a number column writes 0, a number into a text column leaves the cell empty).
 
 - **Sequential contract.** A transform sees its input in ascending timestamp order, its state carries across chunks,
   and only `reset()` clears it. Anything that would break the order (late input, input lost to retention, a failed
@@ -237,6 +238,15 @@ into a text column leaves the cell empty).
   (`TopicChunk::replaced_id` at or below the node's watermark id) also does when it starts exactly at that timestamp:
   it holds rows the node fed, under an id the node has not seen. A MIMO node tracks the newest chunk id it consumed per
   input, and its rows, because a chunk sealed before another input's can be committed after it.
+- **Hold join.** A `kHold` node keeps the last sample it read from each other input by value, with the watermark, so a
+  row can still read a sample whose chunk retention has dropped. It writes no row until every other input has had a
+  sample. A sample of any input at or before the watermark is late input, as above: the replay starts from the
+  retained input, so rows whose held sample was evicted are not written again. For an input in a dataset marked live
+  (`setDatasetLive()`, which `pj_runtime` sets while a stream runs), a row waits until that input has a sample at or
+  after its time; clearing the mark writes the rows still waiting, and `releaseHeldRows()` writes them in the
+  node's next run only, for a caller that reads the output once. A live input that stops publishing therefore
+  stops the node's output until it publishes again or the mark is cleared; there is no time-out. Rows that wait
+  longer than the retention window are lost with their chunk, without a recorded gap.
 - **Recompute is transactional.** The node's current output is set aside, not cleared, and the graph below it is
   replayed. A successful replay drops the old output; an error or an exception restores it, so a failed recompute never
   leaves an output emptier than before. A node whose replay failed is fully recomputed on its next run, because its
@@ -383,6 +393,13 @@ the Luau and Python filter classes on it ([FILTER_CLASS.md](../../pj_scripting/d
   writes and a derived series have no `finish()`: their last chunk stays unencoded until another follows it.
 - A chunk dropped whole by retention does not say how many rows it held: the rows it gained after a node last read
   it are not reported as a gap.
+- A `kHold` node re-reads and sorts, on every run, the rows of every input past its last written row. While a live
+  other input is quiet, the first input's rows pile up there until that input publishes again or the stream ends; while
+  the first input is quiet (on change, or stopped), the other inputs' rows do. The cost of a run grows with those rows,
+  up to the retention window, and rows that wait past it are lost without a recorded gap.
+- Hold moves a node's watermark to the end of its first input, so an input committed behind it (a file loader that
+  flushes one topic ahead of another) replays the node on each such commit, where an exact join would wait at its last
+  joined timestamp. The rows are right; the replays cost time.
 - A kLog topic pushed lazily (a plugin's `push_lazy`) is refused: the store decodes logs at push, and a lazy entry has
   no bytes yet. The plugin gets the store's error.
 - A row begun and never finished (an exception between `beginRow()` and `finishRow()`) keeps its topic's uncommitted

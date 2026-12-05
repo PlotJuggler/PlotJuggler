@@ -346,7 +346,8 @@ class SessionManager : public QObject {
   // announcement first requests the on-demand recipes of its datasets at their live edge: the datasets of `ids`,
   // and `dataset`, so a tick of object topics only (no scalar ids) still reaches them.
   void notifyIngest(QVector<PJ::TopicId> ids, bool live = false, std::optional<DatasetId> dataset = std::nullopt);
-  /// `dataset_id`'s stream ended: its on-demand series compute the tail past their live edge (`SeriesRunner::endLive`).
+  /// `dataset_id`'s stream ended: its on-demand series compute the tail past their live edge (`SeriesRunner::endLive`),
+  /// and the hold-join transforms emit the rows they held back (`DataProcessorService::setDatasetLive`).
   void notifyStreamEnded(DatasetId dataset_id);
   /// A live announcement within the TF brake period (`kTfSnapshotPeriod` on `setTfClock`'s clock).
   [[nodiscard]] bool isLive(DatasetId dataset_id) const;

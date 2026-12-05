@@ -63,6 +63,9 @@ class SceneDockWidget : public QWidget, public IDataWidget, public IObjectViewer
   }
   virtual void clearPendingRestores();
   void clearBlockingPendingRestores();
+  void discardAllDataReferences() override {
+    clearPendingRestores();
+  }
 
   /// Ends a restore: settles the dataset choice of a layout that mixed datasets, then makes the last
   /// retryPendingRestores. The dock shows one dataset; the winner is the dataset it already shows, else the first

@@ -30,8 +30,10 @@ Right-click a dataset's top row in the Datasets panel:
 | "Refresh derived" | re-runs the dataset's marker rules (needed when Derived markers is Manual) | UI only |
 | "Remove" | asks "Are you sure you want to remove '...' and its data?", then about dependent derived series | `unload_file` |
 
-The Datasets options button (`buttonDatasetsMenu`) holds "Show Values" (a Value column with the value at the
-cursor), "Preserve Topic Name" and "Remove all Datasets", which asks nothing and clears everything, streams included.
+The Datasets options button (`buttonDatasetsMenu`) holds "Show Values" (a Value column with the value at the cursor),
+"Preserve Topic Name" and "Remove all Datasets", which asks "Are you sure you want to remove all datasets and their
+data?" and then clears everything, streams included. Plots and panels stay, empty, and don't fill again when the same
+data returns. UI only: `unload_file` removes one dataset as "Remove" does, the last one included.
 
 ## Save a layout
 
@@ -61,7 +63,9 @@ cursor), "Preserve Topic Name" and "Remove all Datasets", which asks nothing and
   object script shows "This layout shows one dataset at a time: ... cannot be copied for a second dataset." and
   allows one check.
 - **Missing data:** curves the loaded data lacks prompt "Missing curves" / "Missing layout data" with "Remove from
-  plots", "Continue without them" or "Cancel".
+  plots", "Continue without them" or "Cancel". The second also lists the derived series whose input is missing. A
+  curve of one of the layout's streams, or a derived series that reads a topic such a stream has not sent yet, is not
+  listed: it appears when the topic arrives.
 - **MCP:** `load_layout` with `xml` (the text), `path` (desktop) or `url` (http/https, the layout alone). It loads as
   `--layout` does: the layout's data files and streams load without the reload question, missing curves are kept,
   several fitting datasets give the first one, and the call returns these warnings instead of dialogs. Text and a

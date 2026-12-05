@@ -996,6 +996,15 @@ void PlotWidget::forgetPendingCurveIntent(const QDomElement& curve_element, bool
   }
 }
 
+void PlotWidget::discardAllDataReferences() {
+  pending_marker_scopes_.clear();
+  if (pending_curve_intents_.empty()) {
+    return;
+  }
+  pending_curve_intents_.clear();
+  emit pendingCurveIntentsChanged();
+}
+
 bool PlotWidget::parseState(const QDomElement& plot_element, ParsedState& parsed) {
   if (plot_element.isNull() || plot_element.tagName() != "plot"_L1) {
     XmlOptionsRecorder::noteRejection(plot_element, {}, u"expected a <plot> element"_s);

@@ -209,12 +209,32 @@ prompt while `FileLoader` is busy; otherwise it routes by the strip's displayed 
 `cancelActiveImportJob()` (that job ends cancelled, the batch continues), interactive toolbox imports take
 `stopAllToolboxImports()`.
 
+## Removing datasets
+
+`MainWindow::removeDatasetData` erases one dataset, for the "Remove" prompt and MCP `unload_file` (through
+`removeDatasets`) and for a preset or layout-import rollback. It discards the dataset's Log panel topics and scene
+restores before the data goes, and drops its paused rows (`StreamingSourceManager::removeSecondaryDataset`). A removal
+keeps each plot's curve drops and the derived entries a layout kept, even when it removes the last dataset: they wait
+for a later file or stream.
+
+`MainWindow::removeAllDatasets` erases every dataset, for "Remove all Datasets" and for trash covering every curve
+(every curve selected, or none), once the user confirms the question `onRemoveAllDatasetsRequested` asks. It is a
+restart: nothing that waited for the removed data survives it, because it would bind when the same file is loaded or the
+same stream starts again, where a fresh start binds nothing. It stops every stream and clears what waits for data: the
+binder's curve drops, then each dock's own through `IDataWidget::discardAllDataReferences`, which `DockWidget` forwards
+to its plot or object widget. That drops a plot's retained curve drops and its hidden marker scopes for files not
+loaded, a scene's pending restores, every Log panel topic, every Custom Widget wire (a resolved one too, since a wire
+whose data goes turns pending) and the series a State Transitions strip waits for; a widget family that keeps another
+such reference drops it there. Every dataset's paused rows, the derived entries a layout kept and the undo history go
+too, and the Pause button is released; the layout stays.
+
 ## Streaming sources
 
 `StreamingSourceManager` owns the live sessions (one `DatasetId` each) and the secondary tail buffers used while
 paused. Those buffers can hold rows of a stream that already ended (they merge at resume), and a merge moves nothing
 for a topic with no destination: whoever erases a dataset also drops its secondary copy
-(`StreamingSourceManager::removeSecondaryDataset`).
+(`StreamingSourceManager::removeSecondaryDataset`). `MainWindow`'s `AppSession::datasetsMerged` handler does it for
+every dataset a merge consumes, after stopping a stream still running into one.
 
 **Followed stream.** While streaming, the timeline follows one stream's live edge (`MainWindow` scopes it with
 `AppSession::setActiveStreamingDataset`). Each launch hands live-follow to the stream just launched. When the followed
@@ -253,11 +273,16 @@ buffer smaller than the user's default would never apply. `MainWindow::restoreLe
 runs at `commitRestoredLayout`, so a progressive restore that aborts changes neither the streams nor the panel.
 Streams the layout starts itself run with the previous window until that commit.
 
-**Pause and resume.** While paused, each session writes to the secondary engine and object store. Resume swaps the
-write targets back first (a push already in flight finishes on the secondary, the next lands on the primary; flushing
-first would race new arrivals), then moves the secondary chunks and entries into the primary without copying,
-catches the eager processors and marker rules up on the merged tail, then re-trims each streaming dataset (the
-engine flush does not trim) and announces a live ingest so follow-live views land on the merged edge.
+**Pause and resume.** While paused, each session writes to the secondary engine and object store. Resume swaps the write
+targets back first (a push already in flight finishes on the secondary, the next lands on the primary; flushing first
+would race new arrivals), then moves the secondary chunks and entries into the primary without copying. Every dataset
+the move merged into is caught up: the eager processors and marker rules on the merged tail, then a re-trim (the engine
+flush does not trim), then a live ingest announcement, so follow-live consumers (plot auto-fit, the Scene2D latest
+frame, the 3D view's TF drain, on-demand recipes and series) land on the merged edge. That includes a stream that ended
+during the pause: it left its rows in the secondary stores and no session, so the datasets to catch up are read before
+the move. Its announcement is the last live tick it never got, and its end is replayed after it, because its first end
+came before these rows and an on-demand series computes its tail only at an end. With no stream left running,
+`MainWindow` widens the timeline over a live ingest as over a file's.
 
 `StreamingSourceManager::onIngestTick` is the GUI half of each poll cycle (`ingestTickForTests` drives it): eager
 processors advance over every topic of the dataset (skipped while paused), then retention trims the engine being
@@ -364,7 +389,11 @@ point (`commitRestoredLayout`) makes them `kept_derived_`; `layoutFileBytes` wri
 kept and saved. Identity is never guessed from the file: one filter or rule bound to two runs, one of them not loaded,
 keeps the other binding. Each copy loses its session dataset ids; a qualifier only an id named (a stream bound at load)
 gets back its `pj-stream://` identity. Under `kPrompt` the prompt asked instead: its Continue drops them, and its title
-and button name the layout's data, not curves, once a derived object is listed.
+and button name the layout's data, not curves, once a derived object is listed. An entry that reads a topic a running
+stream has not sent yet is the exception: a stream's topics arrive after the layout applied, so that is not missing
+data. `kPrompt` leaves it out of the prompt and stages it as kept, as `bindStreamQualifiers` makes a stream's curve a
+pending intent. Once the stream has sent the topic, the retry reports an entry that still cannot be restored (below);
+a later load lists it like any other.
 
 A kept entry is retired for good when a live recipe stands for it: same kind and name (a filter by its output, the
 other kinds by owner and id) and, for a filter or a generator, the same dataset (path, else source name). That check
@@ -373,6 +402,34 @@ before a save does not bring the old entry back. A kept transform or on-demand r
 is not saved: the next load would refuse it. Only layout files carry kept entries: an undo snapshot or a `kExact`
 rollback target would fail on the same missing input. The next layout load replaces them; removing every dataset, or
 trashing the last catalog row, drops them.
+
+**A kept entry is restored when its input arrives.** A stream's first message or a file loaded later adds catalog items;
+while any entry is kept, that schedules one retry per event-loop turn (`retryKeptDerived`). The retry restores the live
+recipes plus the kept entries through `DerivedObjects::restore` under `kReplace`, so the live ones, unchanged, stay as
+they are, and binds the entries' `pj-stream://` qualifiers to the running streams first, as the load did. What installs
+leaves the kept set, and the retry reports it in one "Layout" info diagnostic that counts the entries; what still cannot
+be restored stays kept without a second warning. The exception is an entry a `kPrompt` load left out of its prompt
+(`kept_derived_unasked_`): the load's warning named only a topic that had not arrived, and the prompt never listed it.
+Once each stream topic it reads has arrived (`waitsForStreamTopic` against the catalog now), the retry reports its
+restore warnings and drops it, as the prompt's Continue would have, which also releases its topic demand. While one of
+its streams does not run (stopped, or never started) it stays kept, unreported (`namesStoppedStream`): a stop shows
+nothing missing, the stream started again under the same id (reopening the layout) may still send the topic, and an
+unattended load keeps the entry the same way. A stream started under another id, such as from the toolbar, does not
+bind it, so the entry waits until the layout is opened again. A curve that plots a restored entry's output then binds
+as a pending curve does. Not mid-restore: an addition that lands while a layout
+load applies (its prompt open, its files still loading) retries nothing, so every end of a load (`layoutRestoreSettled`)
+schedules the retry too.
+
+A stream that subscribes per topic sends only what something demands, and the curve of a kept entry's output names the
+output, not the input. So while an entry is kept, the stream topics it reads are `TopicDemandTracker` references
+(`syncKeptDerivedDemand`, wherever `kept_derived_` changes); they are released when the entry is restored or dropped.
+
+A restored entry is not an edit: like the data that arrived with it, no undo removes it. The retry appends it to every
+undo and redo state (`addToHistoryStates`) and folds it into the current one, so undoing an edit made before the input
+arrived keeps it. What it appends is the live recipe as a `SnapshotScope::kHistory` capture writes it, not the kept
+entry: every history state is then one a capture could have produced, and an undo into one finds the transform
+unchanged (`unchangedTransformKeys` compares its bound dataset and column) instead of rebuilding it. A history-exempt
+entry is in no history state and is left out.
 
 **Restore order.** `applyWorkspace` parses once and restores: preflight (read-only, before anything mutates) ->
 per-source display offsets -> processors -> rebind every curve to a catalog key. Offsets come before processors so a
@@ -657,8 +714,9 @@ it, so a log topic dropped on an empty area opens a Log panel (the drop factory 
 (`TopicDemandController::handleLogDockPlaceholderDrop`) while `PendingDisplayBinder::addPendingLogTopic` holds its
 demand; a restored layout's unresolved topics are collected the same way. Deleting a topic or a dataset from the
 Datasets panel calls `discardTopic` / `discardDataset` first, next to the scene docks' `discardPendingRestoresFor*`,
-so the panel drops it instead of waiting for it. `applyTimeLabelFormat` reaches every panel
-through `forEachLogPanel`. The curve list badges a log row with the Log glyph (`objectTypeBadgeIcon`).
+and "Remove all Datasets" calls `discardAllDataReferences`, so the panel drops them instead of waiting for them.
+`applyTimeLabelFormat` reaches every panel through `forEachLogPanel`. The curve list badges a log row with the Log
+glyph (`objectTypeBadgeIcon`).
 
 ## Browser (WebAssembly) boundary
 
@@ -808,6 +866,8 @@ Suites with their own executable and ctest entry, and why:
 
 ## Known gaps
 
+- "Remove all" stops every stream, but a file load, a toolbox import, a layout-import batch or a progressive layout
+  restore in flight runs on: what it adds afterwards lands in the emptied session.
 - Startup with `-d` and `-l`: the batch question leaves out every file the layout configures, on the prediction that
   its preset is used. A plugin that refuses the preset, or a named plugin that is not installed, then opens one
   dialog per file with no "ask once" choice. Unattended, a preset the plugin refuses fails that file.
@@ -828,9 +888,8 @@ Suites with their own executable and ctest entry, and why:
   or scene views embedded in a toolbox panel as displayed.
 - Removing curves rebuilds the whole curve tree (`CurveListPanel::onCatalogItemsRemoved`); expansion and scroll are
   restored, the selection is not.
-- A derived object skipped at a `kRetainAndDiagnose` load (`--layout`, a cloud import) is not recreated when its
-  input arrives later (a late import, a stream), while a curve plotting its output stays a pending intent waiting for
-  it. The kept entries (`kept_derived_`) hold what a retry would need; nothing retries them yet.
+- Removing one dataset leaves its Custom Widget wires pending, so they bind again when the same source returns; the
+  Log panels and scene docks drop theirs (`removeDatasetData`), and "Remove all" drops every wire.
 - In-band embedded assets are not routed to Scene3D docks on load.
 - The Source Timeline's "Align starts", "Align ends" and "Reset" keep every plot's view, as a drag does, so a plot
   showing only a dataset they move is left on its old window, empty, until zoomed out (from the code, not

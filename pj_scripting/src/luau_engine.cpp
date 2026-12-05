@@ -52,6 +52,15 @@ std::string stringField(lua_State* L, int table_idx, const char* key, const std:
   return out;
 }
 
+// The class's `join` setting: only a string counts, so a class that keeps a number or a function under that name is
+// read as having none.
+std::string joinField(lua_State* L, int table_idx) {
+  lua_rawgetfield(L, table_idx, "join");
+  std::string out = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "exact";
+  lua_pop(L, 1);
+  return out;
+}
+
 std::optional<double> numberField(lua_State* L, int table_idx, const char* key) {
   lua_rawgetfield(L, table_idx, key);
   std::optional<double> out;
@@ -271,6 +280,7 @@ std::string readClassMetadata(lua_State* L, FilterClass& fc) {
   fc.description = stringField(L, idx, "description");
   fc.version = stringField(L, idx, "version");
   fc.output_kind = stringField(L, idx, "output", "double");
+  fc.join = joinField(L, idx);
   return readParameters(L, idx, fc.parameters);
 }
 

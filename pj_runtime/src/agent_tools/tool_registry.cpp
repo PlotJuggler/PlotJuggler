@@ -151,6 +151,7 @@ ToolRegistry::ToolRegistry() {
           {"body",
            {{"type", "string"}, {"description", "scalar: return ...; object: reads inputs[..], returns table"}}},
           {"global", {{"type", "string"}, {"description", "scalar only"}}},
+          {"join", {{"type", "string"}, {"description", "scalar only; as in create_derived_series"}}},
           {"buckets", {{"type", "integer"}, {"minimum", 1}, {"maximum", kMaxPoints}, {"description", "scalar only"}}},
           {"outputs", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "object only, required"}}},
           {"at_s", {{"type", "number"}, {"description", "object: instant, display seconds"}}},
@@ -195,7 +196,12 @@ ToolRegistry::ToolRegistry() {
           {"expression", {{"type", "string"}, {"description", "stateless Luau expression over value/v1../time"}}},
           {"body", {{"type", "string"}, {"description", "Luau statements ending in return (overrides expression)"}}},
           {"global", {{"type", "string"}, {"description", "Luau run once; its locals persist across samples"}}},
-          {"output_type", {{"type", "string"}, {"description", "'string': text labels (State Transitions)"}}}}},
+          {"output_type", {{"type", "string"}, {"description", "'string': text labels (State Transitions)"}}},
+          {"join",
+           {{"type", "string"},
+            {"description",
+             "'hold': one sample per sample of the first input, the others held at their newest value at or before "
+             "it"}}}}},
         {"required", json::array({"name", "inputs"})}},
        &createDerivedSeries});
 

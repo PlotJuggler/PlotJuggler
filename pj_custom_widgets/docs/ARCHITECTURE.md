@@ -146,6 +146,9 @@ One fixed tag, `CustomWidget`, with attributes `plugin`, `type`, `plugin_version
   `SessionManager::datasetSourcePathChanged` while any wire is pending: an object wire resolves its dataset by source
   path, which an asynchronous file load registers only at commit, after the topic and its entries exist, and no catalog
   change reports it.
+- A resolved wire whose data a removal takes turns pending too (`WidgetBindings::revalidate`), so it binds again when
+  the same source returns. "Remove all Datasets" drops every wire instead, resolved or pending (`discardAllDataReferences`): it is a
+  restart, and no wire binds after a fresh start.
 - A saved dataset id that no `DatasetId` can hold decays to an unqualified identity instead of wrapping into another
   dataset.
 - Loading a `<CustomWidget>` element always succeeds, including when the plugin is missing; the element is then written
@@ -212,8 +215,8 @@ browser).
 
 `CustomWidgetDockWidget`: `setActiveWidgetsMarker`, `setDiagnosticSink`, `setPlaybackTimeMappers`, `bindToWidget`,
 `inputs()`, `bindings()`, `setBinding` (`WidgetBindings::kNewSlot` appends), `canBind` (what the side panel's series
-chooser offers), `removeBinding`, `settingsDeclarations()`, `settingsJson()`, `applySettings`, `isMissing()` /
-`missingReason()`, `displayedTopics()`, `pendingDemands()`; signals `bindingsChanged`, `inputsChanged`,
+chooser offers), `removeBinding`, `discardAllDataReferences`, `settingsDeclarations()`, `settingsJson()`, `applySettings`,
+`isMissing()` / `missingReason()`, `displayedTopics()`, `pendingDemands()`; signals `bindingsChanged`, `inputsChanged`,
 `workspaceChanged`. The picker, the side panel (wire table, settings form) and the icon belong to `pj_app`.
 
 ## Tests

@@ -30,15 +30,33 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   the plugin reaches the host's registry and services, its settings store included, up to its destructor, so a host
   destroyed first is a use-after-free. Both toolbox owners take their store from `makeToolboxSettings`
   (`ToolboxHostWiring.h`). Who gets which store: `pj_runtime` ARCHITECTURE "Plugin settings".
+- `MainWindow::removeAllDatasets` is the one wipe of every dataset and a restart. "Remove all Datasets" and trash
+  covering every curve run it once the user confirms `onRemoveAllDatasetsRequested`'s question. A waiting intent it
+  leaves behind (a curve drop, a plot's hidden marker scope, a scene restore, a Log panel topic, a Custom Widget wire, a
+  State Transitions series, paused rows) binds or merges when the same file or stream returns. A panel drops its own
+  in `IDataWidget::discardAllDataReferences`, which the wipe calls on every dock: a new kind of waiting intent is
+  dropped there too, and checked in `tests/support/restart_check.h`. Removing datasets one at a time stays
+  `removeDatasets`, the last one included ("Remove" on rows, `unload_file`): sent to the wipe, it would drop a layout's
+  references to sources that are not loaded, such as curves waiting for a stream that has not started.
 - Recording is a runtime capability: Record affordances follow `RecordingService::isSupported()`, never a build flag.
   A stream ending mid-capture finalizes only its own file (`RecordingService::onSourceEnded`); stopping the capture
   there would cut every other source's file short.
 - `applyWorkspace` restores in order: read-only preflight, display offsets, processors, curve rebind. A processor
   restored before the offsets reads an unsettled display frame; a preflight after any mutation can no longer refuse
   cleanly. `syncCustomTopicsPanel` runs after every restore.
-- The `<data_processors>` entries a layout load skipped (`kept_derived_`, exactly the elements
-  `DerivedRestoreReport::skipped` names) are written back only by `layoutFileBytes`; in `xmlSaveState` they would
-  reach undo snapshots and `kExact` rollback targets, which then fail on the same missing input.
+- The `<data_processors>` entries a layout load skipped (`kept_derived_`: exactly the elements
+  `DerivedRestoreReport::skipped` names for an unattended load, of those only the ones waiting for a running stream's
+  topic for a load that prompts) are written back only by `layoutFileBytes`; in `xmlSaveState` they would
+  reach undo snapshots and `kExact` rollback targets, which then fail on the same missing input. `retryKeptDerived`
+  restores them together with the live recipes, never alone: `DerivedObjects::restore` makes the live set what the
+  snapshot wants, so a snapshot of only the kept entries would remove every live recipe. What it restores goes into
+  every undo and redo state (`addToHistoryStates`): only then is its input there, and an undo must not remove it.
+  It appends the entries as a `kHistory` capture writes them, never the kept form, or an undo rebuilds them.
+  Every change of `kept_derived_` is followed by `syncKeptDerivedDemand`: a kept entry holds its stream input topics
+  in `TopicDemandTracker`, or a stream that subscribes per topic never sends them and the entry waits forever.
+  The walkers over a kept entry's qualifiers (`keepSessionFreeQualifiers`, `waitsForStreamTopic`,
+  `namesStoppedStream`, `collectStreamInputTopics`) go through `layout_xml::forEachQualifier`: a second parser of the qualifier attributes
+  drifts from `LayoutXml`'s shapes, as the hand-written ones did by not reading the `*_topic_name` spelling.
 - Layout import (`LayoutImportBatch`, `HeadlessDescriptorProviderSession`, `SourcePromotionHost`, the
   rewrite-then-classify load path, the growing-import binder) implements host-side invariants defined in
   `docs/layout-import-architecture.md` of the `pj-mcap-server` repository; read it before changing them.
@@ -102,9 +120,9 @@ exceptions are listed in ARCHITECTURE "Tests". `benchmarks/` holds the mixed-lay
 
 ## Docs
 
-- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): threads and teardown, startup, file loading and progress, streaming,
-  recording, layouts, cloud import, owned views, toolbox presentation, Custom Topics, Custom Widgets, Log panels,
-  browser boundary and presets, MCP, tests, known gaps.
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): threads and teardown, startup, file loading and progress, dataset
+  removal, streaming, recording, layouts, cloud import, owned views, toolbox presentation, Custom Topics, Custom
+  Widgets, Log panels, browser boundary and presets, MCP, tests, known gaps.
 - [docs/TECHNICAL_NOTES.md](./docs/TECHNICAL_NOTES.md): the measurements and incidents behind browser, linking, export
   and packaging choices.
 - Cross-module: [derived objects](../docs/derived_objects/ARCHITECTURE.md),
