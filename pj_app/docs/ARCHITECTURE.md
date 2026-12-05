@@ -217,6 +217,10 @@ restores before the data goes, and drops its paused rows (`StreamingSourceManage
 keeps each plot's curve drops and the derived entries a layout kept, even when it removes the last dataset: they wait
 for a later file or stream.
 
+After `removeDatasets` and after trashing some curves, `AppSession::reseedPlaybackAfterRemoval` applies the playhead
+policy: playback pauses and re-seeds, unless a stream is followed, which keeps playing on a range scoped to its tip. The
+policy is the table in `pj_runtime/tests/playhead_policy_test.cpp`.
+
 `MainWindow::removeAllDatasets` erases every dataset, for "Remove all Datasets" and for trash covering every curve
 (every curve selected, or none), once the user confirms the question `onRemoveAllDatasetsRequested` asks. It is a
 restart: nothing that waited for the removed data survives it, because it would bind when the same file is loaded or the

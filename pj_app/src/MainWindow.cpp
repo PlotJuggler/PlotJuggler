@@ -3422,10 +3422,7 @@ void MainWindow::onCatalogTrashRequested(QStringList keys, bool covers_all) {
     if (pending_binder_ != nullptr) {
       static_cast<void>(pending_binder_->flush({}));
     }
-    // Not while streaming: the slider is scoped to the active stream, and a catalog-wide recompute would stomp it.
-    if (session_->activeStreamingDataset() == 0) {
-      session_->seedPlaybackFromSession();
-    }
+    session_->reseedPlaybackAfterRemoval();
     resetUndoHistory();
 #ifdef PJ_TARGET_WASM
     updateBrowserLayoutActions();
@@ -3526,11 +3523,7 @@ void MainWindow::removeDatasets(const QList<DatasetId>& dataset_ids) {
   for (const DatasetId id : dataset_ids) {
     removeDatasetData(id);
   }
-  // A live stream keeps its tip-scoped slider and keeps following live.
-  if (session_->activeStreamingDataset() == 0) {
-    session_->playbackEngine().pause();
-    session_->seedPlaybackFromSession();
-  }
+  session_->reseedPlaybackAfterRemoval();
   resetUndoHistory();
 }
 

@@ -302,6 +302,15 @@ void AppSession::forEachVisibleRawRange(
   }
 }
 
+void AppSession::reseedPlaybackAfterRemoval() {
+  if (active_streaming_dataset_id_ != 0) {
+    (void)recomputeRange();
+    return;
+  }
+  playback_engine_->pause();
+  (void)seedPlaybackFromSession();
+}
+
 std::optional<PJ::Range<PJ::Timestamp>> AppSession::datasetRawTimeRange(DatasetId dataset_id) const {
   // RAW (pre-offset) union over THIS dataset's catalog-visible topics; the caller applies the display offset.
   std::optional<Timestamp> raw_min;

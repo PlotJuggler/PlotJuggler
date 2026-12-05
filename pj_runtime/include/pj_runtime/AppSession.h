@@ -101,6 +101,10 @@ class AppSession : public QObject {
   // topic has data.
   bool seedPlaybackFromSession();
 
+  // After the user removed data (datasets, or curves trashed from the catalog): pauses and re-seeds. While following a
+  // stream it only recomputes the range: live-follow drives the playhead.
+  void reseedPlaybackAfterRemoval();
+
   // FOCUSES playback on specific datasets (a toolbox bulk import, e.g. a cloud fetch): sets the range to THEIR bounds.
   // currentTime goes to their start on the first focus and when datasets not yet focused find it outside that range;
   // re-focusing the same growing import keeps it, clamped into the range. Unlike seedPlaybackFromSession it REPLACES

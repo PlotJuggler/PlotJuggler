@@ -35,8 +35,12 @@ struct Seek {
   double seconds;
 };
 struct Play {};
-// A dataset removed through the catalog and the session, then the reseeding the shell does after a removal.
+// A dataset removed through the catalog and the session, then what the shell does after a removal.
 struct Remove {
+  std::string file;
+};
+// The file's curves trashed from the catalog (its dataset stays), then what the shell does after a removal.
+struct Trash {
   std::string file;
 };
 // "Remove all".
@@ -55,7 +59,7 @@ struct Drag {
 struct Follow {
   std::string file;
 };
-using Step = std::variant<Load, Seek, Play, Remove, ClearAll, Merge, Drag, Follow>;
+using Step = std::variant<Load, Seek, Play, Remove, Trash, ClearAll, Merge, Drag, Follow>;
 
 struct Expected {
   double playhead;
@@ -107,6 +111,15 @@ const std::vector<Row> kPolicy = {
     {"seek before the start: clamped to the range",  //
      {Load{"A", 10, 20}, Seek{1}},
      {.playhead = 10, .range_min = 10, .range_max = 20, .playing = false}},
+    {"remove a file while playing: paused",  //
+     {Load{"A", 10, 20}, Load{"B", 30, 40}, Seek{15}, Play{}, Remove{"B"}},
+     {.playhead = 15, .range_min = 10, .range_max = 20, .playing = false}},
+    {"trash a file's curves while playing: paused, as removing it",  //
+     {Load{"A", 10, 20}, Load{"B", 30, 40}, Seek{15}, Play{}, Trash{"B"}},
+     {.playhead = 15, .range_min = 10, .range_max = 20, .playing = false}},
+    {"remove a file while following a stream: still playing",  //
+     {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Play{}, Remove{"A"}},
+     {.playhead = 30, .range_min = 30, .range_max = 40, .playing = true}},
     {"remove the followed stream: the transport follows nothing",  //
      {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Play{}, Remove{"S"}, Play{}, Drag{"A", 2}},
      {.playhead = 10, .range_min = 8, .range_max = 18, .playing = true}},
@@ -143,7 +156,18 @@ class Driver {
     ASSERT_TRUE(session_.catalogModel().removeDataset(dataset));
     session_.sessionManager().removeDataset(dataset);
     session_.catalogModel().rebuildFromDatastore();
-    (void)session_.seedPlaybackFromSession();
+    session_.reseedPlaybackAfterRemoval();
+  }
+  void operator()(const Trash& step) {
+    std::vector<QString> keys;
+    for (const PJ::CatalogItem& item : session_.catalogModel().items()) {
+      if (item.dataset_id == datasets_.at(step.file)) {
+        keys.push_back(item.key);
+      }
+    }
+    ASSERT_FALSE(keys.empty());
+    session_.catalogModel().removeItems(keys);
+    session_.reseedPlaybackAfterRemoval();
   }
   void operator()(const ClearAll&) {
     session_.catalogModel().clearAll();
