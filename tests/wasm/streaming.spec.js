@@ -3,6 +3,7 @@ const { test, expect } = require('@playwright/test');
 const { bootApp, waitForQtApp } = require('./support/app');
 const { dragQtCanvas } = require('./support/canvas');
 const { count, latest } = require('./support/console');
+const { messageBox } = require('./support/dialogs');
 const { downloadLayoutFromFileMenu } = require('./support/layout_actions');
 const { requestMultiPlotState } = require('./support/plot_probes');
 const {
@@ -300,6 +301,15 @@ test('dummy stream runs, plots, pauses, resumes, stops, and shuts down cleanly',
   await clickQt(page, screen, state.controls.menu);
   state = await waitForStreamingState(page, consoleMessages, value => value.controls.remove.x >= 0);
   await clickQt(page, screen, state.controls.remove);
+  // "Remove all Datasets" asks first; the stream runs until the user confirms.
+  let box;
+  await expect.poll(async () => {
+    box = await messageBox(page, screen, consoleMessages);
+    return box.present;
+  }, { timeout: 10000 }).toBe(true);
+  expect(box.title).toBe('Remove all datasets');
+  expect(consoleMessages.filter(message => message.includes('Dummy streamer stopped')).length).toBe(stopsBefore);
+  await page.mouse.click(box.buttons.get('Remove all').x, box.buttons.get('Remove all').y);
   await expect.poll(
     () => consoleMessages.filter(message => message.includes('Dummy streamer stopped')).length,
     { timeout: 15000 },

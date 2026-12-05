@@ -3,7 +3,7 @@
 // browser build: each must open non-blocking and act once the user answers.
 const { test, expect } = require('@playwright/test');
 const { waitForQtApp } = require('./support/app');
-const { clickActiveDialogButton } = require('./support/dialogs');
+const { clickActiveDialogButton, messageBox } = require('./support/dialogs');
 const { curveRowCenter } = require('./support/geometry');
 const { loadOutcomeCount } = require('./support/load_outcomes');
 const { openFileChooser } = require('./support/pickers');
@@ -34,18 +34,6 @@ async function menuButtonCenter(page, screen, consoleMessages, label) {
   expect(match, `menu button not visible: ${label}`).toBeTruthy();
   expect(match[2]).toBe('1');
   return { x: screen.x + Number(match[3]), y: screen.y + Number(match[4]) };
-}
-
-async function messageBox(page, screen, consoleMessages) {
-  const lines = await probeLines(
-    page, consoleMessages, () => window.pjWasmReportMessageBoxProbe(), 'PJ_WASM_MESSAGE_BOX_DONE');
-  const done = lines.find(message => message.includes('PJ_WASM_MESSAGE_BOX_DONE'))
-    .match(/present=(\d) title=(.*) count=(\d+)/);
-  const buttons = new Map(lines
-    .map(message => message.match(/PJ_WASM_MESSAGE_BOX_BUTTON label=(.+) center=(-?\d+),(-?\d+)/))
-    .filter(Boolean)
-    .map(entry => [entry[1], { x: screen.x + Number(entry[2]), y: screen.y + Number(entry[3]) }]));
-  return { present: done[1] === '1', title: done[2], buttons };
 }
 
 async function loadCsv(page, screen, consoleMessages, name) {

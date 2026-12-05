@@ -34,4 +34,23 @@ async function clickActiveDialogButton(page, screen, consoleMessages, button) {
 }
 
 
-module.exports = { activeDialogButtonGeometry, clickActiveDialogButton };
+// The open MessageBox: whether one is shown, its title, and each button's page-space center by label.
+async function messageBox(page, screen, consoleMessages) {
+  const before = consoleMessages.length;
+  await page.evaluate(() => window.pjWasmReportMessageBoxProbe());
+  await expect.poll(
+    () => consoleMessages.slice(before).some(message => message.includes('PJ_WASM_MESSAGE_BOX_DONE')),
+    { timeout: 10000 },
+  ).toBe(true);
+  const lines = consoleMessages.slice(before);
+  const done = lines.find(message => message.includes('PJ_WASM_MESSAGE_BOX_DONE'))
+    .match(/present=(\d) title=(.*) count=(\d+)/);
+  const buttons = new Map(lines
+    .map(message => message.match(/PJ_WASM_MESSAGE_BOX_BUTTON label=(.+) center=(-?\d+),(-?\d+)/))
+    .filter(Boolean)
+    .map(entry => [entry[1], { x: screen.x + Number(entry[2]), y: screen.y + Number(entry[3]) }]));
+  return { present: done[1] === '1', title: done[2], buttons };
+}
+
+
+module.exports = { activeDialogButtonGeometry, clickActiveDialogButton, messageBox };
