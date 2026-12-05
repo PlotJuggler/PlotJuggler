@@ -481,8 +481,7 @@ a reused object id, and three existing tests assert that.
    - The driver avoids it by tag: no stream is paused before its first row while a file is loaded.
 - **20. An agent removing a series that an undo or redo state plots leaves that state unrestorable.**
    - Steps: plot a series an agent made (`add_script_series` or `add_filter`), edit the layout, let the agent remove
-     it (`remove_script_series`),
-     undo back to the state that plotted it.
+     it (`remove_script_series`), undo back to the state that plotted it.
    - Effect: the restore refuses the curve with no data, the status bar says only "Unable to restore undo state", and
      undo stops there for good.
    - Seen by the driver at 150 steps. Fix direction: an undo state is restorable by construction, so either the
