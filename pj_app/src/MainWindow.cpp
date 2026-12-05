@@ -4678,7 +4678,7 @@ void MainWindow::refreshStreamingSeekLock() {
   }
   // Live and playing: the cursor is held at the tip (PlaybackEngine::onTick and each live ingest). Pausing unlocks
   // scrubbing.
-  const bool lock = session_->activeStreamingDataset() != 0 && session_->playbackEngine().isPlaying();
+  const bool lock = session_->followsLiveStream();
   ui_->timelineWidget->setSeekLocked(lock);
   setSourceTimelineStreamingLock(lock);
 }

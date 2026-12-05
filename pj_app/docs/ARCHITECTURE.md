@@ -256,7 +256,9 @@ still while it reads as playing.
 
 Once the followed stream has data, the timeline's range is that stream's only, playing or paused
 (`AppSession::recomputeRange`): a file loaded next to a stream does not stretch it, and a paused scrub stays inside the
-stream's data.
+stream's data. While the followed stream plays (`AppSession::followsLiveStream`), the timeline's scrubbing is locked
+and a plugin's or an MCP agent's `pj.playback.v1` seek is refused with an error naming the stream
+(`PlaybackEngine::externalSeekRefusal`): the playhead stays on the newest sample, so a seek would land and be undone.
 
 An interactive start (`startSession`) never waits for the source's dialog: a browser cannot run a nested event loop,
 and one path on every platform lets desktop tests cover what the browser runs. The start is pending while its dialog

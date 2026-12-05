@@ -5,7 +5,10 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QTimer>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 
 #include "pj_runtime/PlaybackRate.h"
 #include "pj_runtime/Time.h"
@@ -62,6 +65,17 @@ class PlaybackEngine : public QObject {
   // glued to the tip even if the loop toggle is on. Returns the clamped time; sets
   // *reached_end true only when neither hold nor loop applies and the cursor ran past
   // range_max (the caller then pauses). `reached_end` may be null.
+  /// Why a seek a plugin or an agent asks for (`pj.playback.v1`) may not land now, or nullopt when it may. The
+  /// engine's owner states the rule (AppSession: not while the transport follows a live stream); the user's own
+  /// scrubbing is locked by the controls instead. [GUI thread]
+  using SeekRefusal = std::function<std::optional<std::string>()>;
+  void setExternalSeekRefusal(SeekRefusal refusal) {
+    external_seek_refusal_ = std::move(refusal);
+  }
+  [[nodiscard]] std::optional<std::string> externalSeekRefusal() const {
+    return external_seek_refusal_ ? external_seek_refusal_() : std::nullopt;
+  }
+
   [[nodiscard]] static double clampTickTime(
       double next, double range_min, double range_max, bool hold_at_max, bool looping, bool* reached_end);
 
@@ -112,6 +126,7 @@ class PlaybackEngine : public QObject {
   int ticks_since_coarse_ = 0;  // playback ticks sent as currentTimeChanged only since the last coarseTimeChanged
   bool looping_ = false;
   bool hold_at_range_max_ = false;
+  SeekRefusal external_seek_refusal_;
 
   QTimer timer_;
   QElapsedTimer elapsed_;

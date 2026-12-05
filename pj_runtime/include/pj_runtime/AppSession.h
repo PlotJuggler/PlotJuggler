@@ -127,12 +127,12 @@ class AppSession : public QObject {
   // is not clamped to the other datasets; SessionManager::refillClosed drops it and recomputes.
   std::optional<PJ::DisplaySeconds> recomputeRange();
 
-  // Sets the active live-stream dataset (0 = none); removing its dataset (SessionManager::datasetRemoved) sets none, so
-  // every reader asks here instead of keeping a copy. While set, playing or paused, recomputeRange() scopes the range
-  // to this dataset's tip, so a far-away file dataset cannot widen range_max past the live edge and jolt the tip-pinned
-  // cursor. A followed stream joins the playhead's seeding (live-follow drives the playhead, and the shell does not
-  // re-seed on a removal while following), so removing the data seeded before it does not re-snap; a stream-only
-  // session stays unseeded.
+  // Sets the active live-stream dataset (0 = none); removing its dataset (SessionManager::datasetRemoved) sets none and
+  // ends the engine's hold at range max, so every reader asks here instead of keeping a copy. While set, playing or
+  // paused, recomputeRange() scopes the range to this dataset's tip, so a far-away file dataset cannot widen range_max
+  // past the live edge and jolt the tip-pinned cursor. A followed stream joins the playhead's seeding (live-follow
+  // drives the playhead, and the shell does not re-seed on a removal while following), so removing the data seeded
+  // before it does not re-snap; a stream-only session stays unseeded.
   void setActiveStreamingDataset(PJ::DatasetId id) {
     active_streaming_dataset_id_ = id;
     if (id != 0 && !seeded_datasets_.empty()) {
@@ -142,6 +142,9 @@ class AppSession : public QObject {
   [[nodiscard]] PJ::DatasetId activeStreamingDataset() const {
     return active_streaming_dataset_id_;
   }
+  // Followed and playing: the playhead stays on the stream's newest sample, so the user's scrubbing is locked and a
+  // plugin's or an agent's seek is refused (PlaybackEngine::externalSeekRefusal).
+  [[nodiscard]] bool followsLiveStream() const;
 
   // DESTRUCTIVELY merges the selected datasets into one, honoring their Source-Timeline arrangement. The anchor is the
   // dataset whose displayed start is earliest (min(raw_min - displayOffset)); its raw clock is kept and the others are

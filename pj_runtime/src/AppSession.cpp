@@ -70,7 +70,16 @@ AppSession::AppSession(QString extensions_dir, DiagnosticSink sink, StaticPlugin
   QObject::connect(session_manager_.get(), &SessionManager::datasetRemoved, this, [this](DatasetId dataset_id) {
     if (dataset_id == active_streaming_dataset_id_) {
       active_streaming_dataset_id_ = 0;
+      playback_engine_->setHoldAtRangeMax(false);
     }
+  });
+  // Following a live stream pins the playhead to its newest sample on every tick: a seek would land and be undone.
+  playback_engine_->setExternalSeekRefusal([this]() -> std::optional<std::string> {
+    if (!followsLiveStream()) {
+      return std::nullopt;
+    }
+    return "the playhead follows the live stream '" +
+           session_manager_->dataEngine().datasetLabel(active_streaming_dataset_id_) + "': pause playback to seek";
   });
   // Marker generators read their inputs through the catalog: session state, not panel state (a layout restores
   // generators before any toolbox exists). A key names a series the way the producer and the overlay do
@@ -256,6 +265,7 @@ void AppSession::requestOnDemandAtPlayhead(const std::string& key) {
 }
 
 AppSession::~AppSession() {
+  playback_engine_->setExternalSeekRefusal({});  // it reads session_manager_, destroyed first
   topic_demand_tracker_.reset();
   catalog_model_.reset();
   session_manager_.reset();
@@ -300,6 +310,10 @@ void AppSession::forEachVisibleRawRange(
     const auto [raw_min, raw_max] = object_store.timeRange(object_topic_id);
     visit(dataset_id, raw_min, raw_max);
   }
+}
+
+bool AppSession::followsLiveStream() const {
+  return active_streaming_dataset_id_ != 0 && playback_engine_->isPlaying();
 }
 
 void AppSession::reseedPlaybackAfterRemoval() {

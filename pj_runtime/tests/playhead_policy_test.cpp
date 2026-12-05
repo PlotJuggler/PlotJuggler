@@ -3,8 +3,8 @@
 
 // The playhead and time-origin policy, as a table the maintainer owns: where the playhead goes, what the playback range
 // becomes and whether the transport runs, after each event. A changed row is a policy change and needs the maintainer.
-// Each step does what the shell does for that event (a file load seeds the playback, a removal reseeds it). The shell's
-// own rules (pausing on removal, following a stream, the time-origin shift) are not rows here.
+// Each step does what the shell does for that event (a file load seeds the playback, a removal reseeds it). The
+// time-origin shift is not a row here.
 
 #include <gtest/gtest.h>
 
@@ -13,10 +13,12 @@
 #include <variant>
 #include <vector>
 
+#include "pj_base/sdk/plugin_data_api.hpp"
 #include "pj_datastore/engine.hpp"
 #include "pj_datastore/writer.hpp"
 #include "pj_runtime/AppSession.h"
 #include "pj_runtime/CatalogModel.h"
+#include "pj_runtime/PlaybackControlHost.h"
 #include "pj_runtime/PlaybackEngine.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_test_store_dir.h"
@@ -38,6 +40,10 @@ struct Import {
   double last;
 };
 struct Seek {
+  double seconds;
+};
+// A seek by a plugin or an MCP agent, through pj.playback.v1.
+struct AgentSeek {
   double seconds;
 };
 struct Play {};
@@ -65,7 +71,7 @@ struct Drag {
 struct Follow {
   std::string file;
 };
-using Step = std::variant<Load, Import, Seek, Play, Remove, Trash, ClearAll, Merge, Drag, Follow>;
+using Step = std::variant<Load, Import, Seek, AgentSeek, Play, Remove, Trash, ClearAll, Merge, Drag, Follow>;
 
 struct Expected {
   double playhead;
@@ -135,6 +141,12 @@ const std::vector<Row> kPolicy = {
     {"remove the followed stream: the transport follows nothing",  //
      {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Play{}, Remove{"S"}, Play{}, Drag{"A", 2}},
      {.playhead = 10, .range_min = 8, .range_max = 18, .playing = true}},
+    {"agent seek while following a live stream: refused",  //
+     {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Play{}, Drag{"A", 0}, AgentSeek{35}},
+     {.playhead = 30, .range_min = 30, .range_max = 40, .playing = true}},
+    {"agent seek while a followed stream is paused: lands",  //
+     {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Drag{"A", 0}, AgentSeek{35}},
+     {.playhead = 35, .range_min = 30, .range_max = 40, .playing = false}},
 };
 
 class Driver {
@@ -166,6 +178,10 @@ class Driver {
   }
   void operator()(const Seek& step) {
     session_.playbackEngine().setCurrentTime(PJ::DisplaySeconds{step.seconds});
+  }
+  void operator()(const AgentSeek& step) {
+    PJ::PlaybackControlHost host(session_.playbackEngine(), {});
+    (void)PJ::sdk::PlaybackHostView(host.raw()).seek(step.seconds);
   }
   void operator()(const Play&) {
     session_.playbackEngine().play();
@@ -209,6 +225,21 @@ class Driver {
   PJ::AppSession& session_;
   std::map<std::string, PJ::DatasetId> datasets_;
 };
+
+// The refusal tells the agent why, naming the stream it follows.
+TEST(PlayheadPolicy, RefusedAgentSeekNamesTheStream) {
+  PJ::test::StoreTempDir dir;
+  ASSERT_TRUE(dir.isValid());
+  PJ::AppSession session(dir.path());
+  Driver driver(session);
+  for (const Step& step : std::vector<Step>{Load{"lidar_live", 30, 40}, Follow{"lidar_live"}, Play{}}) {
+    std::visit(driver, step);
+  }
+  PJ::PlaybackControlHost host(session.playbackEngine(), {});
+  const PJ::Status status = PJ::sdk::PlaybackHostView(host.raw()).seek(35);
+  ASSERT_FALSE(status);
+  EXPECT_NE(status.error().find("lidar_live"), std::string::npos) << status.error();
+}
 
 TEST(PlayheadPolicy, EveryRowHolds) {
   for (const Row& row : kPolicy) {
