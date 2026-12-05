@@ -739,8 +739,10 @@ Small picks (layouts, robot files) still take Qt's `getOpenFileContent` bytes.
 - **Fingerprint.** `content_sha256` is plain SHA-256 (layouts and presets compare it), and WebCrypto cannot hash
   incrementally, so a hasher Worker runs an incremental JS SHA-256. A normal open
   (`FileLoader::loadFromBrowserPicker`) hashes in the background (`Fingerprint::kInBackground`) and "Save Layout with
-  Sources" refuses to save while it runs; layout replay reselection and `DialogPresenter` picks wait for it
-  (`kBeforeSelection`), because they compare it. A dialog pick is recorded in `FileLoader`
+  Sources" refuses to save while it runs; layout replay reselection and the `DialogPresenter` picks a caller records
+  (`on_browser_file_staged`) wait for it (`kBeforeSelection`), because they compare it. A stream dialog records
+  nothing, so its picks skip the hash, and a pick unreadable since it was chosen shows up as the plugin's own read
+  error instead of at the pick. A file-source dialog pick is recorded in `FileLoader`
   (`rememberBrowserUpload`, by backing path), which is how the save names and fingerprints the side files a plugin
   configuration holds (`layout_xml::logicalBrowserSideFiles`; format in
   [`../../docs/WASM_DEPLOYMENT.md`](../../docs/WASM_DEPLOYMENT.md), "Browser-local state").
