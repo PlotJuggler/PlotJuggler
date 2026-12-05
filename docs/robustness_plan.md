@@ -3,24 +3,29 @@
 
 ## Hand-over
 
-This file hands a study and its plan to whoever continues the work. Nothing in it is implemented.
+This file hands a study, its plan and the record of Stage 1 to whoever continues the work.
 
-- **Base.** PlotJuggler `7187feb5`, `plotjuggler_sdk` 1.2.0 (`7f827f4`), `pj-official-plugins` `11ff266`. Line numbers,
-  counts and "today" refer to those commits.
-- **What was done.** Reading only: the fix history, the test and CI inventory, the code at the seams, and a partial
-  adversarial check. Then an independent review: one agent tried to refute this plan, three agents proposed alternatives
-  without seeing it, and a judge compared both against the code. Their accepted corrections are folded in. No product
-  code was changed, built or run.
-- **Where to start.** [Suggested order of work](#suggested-order-of-work). Stage 1 ships one fix PR per defect under
-  [Confirmed by trace](#confirmed-by-trace), each with a test shown to fail on the base commit. It is the first step
-  that needs a build, and it confirms or strikes each defect.
+- **Status.** Stage 1 is done. Defects 1, 3, 5, 13 and 16 are fixed on `main`, and issue #1782 was fixed by #1784.
+  [Stage 1 record](#stage-1-record) lists the PRs, the rulings made on the maintainer's behalf, and what was found and
+  deferred. Nothing from Stage 2 on has started.
+- **Base.** The study read PlotJuggler `7187feb5`, `plotjuggler_sdk` 1.2.0 (`7f827f4`) and `pj-official-plugins`
+  `11ff266`; counts and "today" in the study sections refer to those commits. The defect list and the sections on
+  publication, dataset removal and the streaming pause were brought up to date with `main` at `c12f17bc` plus #1787.
+- **What was done.** The study only read: the fix history, the test and CI inventory, the code at the seams, and a
+  partial adversarial check. An independent review followed: one agent tried to refute this plan, three agents proposed
+  alternatives without seeing it, and a judge compared both against the code. Stage 1 then built and ran everything it
+  changed: one test-first PR per confirmed defect, each test shown to fail on its base, each branch reviewed by a fresh
+  agent, the sanitizer lanes dispatched by hand.
+- **Where to start.** [Next batch of fixes](#next-batch-of-fixes) holds defect 19, at low priority. Then
+  [Stage 2](#stage-2-the-operation-driver-and-runtime-auditors). The worktree `.worktrees/operation-driver` (branch
+  `test/operation-driver`) was made for Stage 2 and holds no commits: fast-forward it to `origin/main`, or start fresh.
 - **What to distrust.** Every claim carries a label, explained under [How to read this](#how-to-read-this). Only three
   of thirteen seams were challenged by a skeptic. Re-check a **Reported** claim against the code before acting on it.
-- **What needs a decision.** [Open questions](#open-questions) lists them, with the decisions already made. Stage 1
+- **What needs a decision.** [Open questions](#open-questions) lists them, with the decisions already made. Stage 2
   needs none.
-- **Open PRs in the same seams.** #1770 adds a "dataset is live" step to the stream tick, the resume and the stream end;
-  #1766 adds a third pending-reference mechanism to `MainWindow`. Land or rebase onto them before Stage 2, so the new
-  oracles cover them.
+- **Open PRs in the same seams.** #1770 and #1766 merged. #1771 (`pj.time_origin`) is open. The producer table under
+  [Publication of committed data](#publication-of-committed-data) has its resume row updated; re-check the other rows
+  against #1770's live step before Stage 2's oracles rely on them.
 - **Keeping this file honest.** When an item lands, move what became true into the owning module's `CLAUDE.md` or
   `docs/` and delete it here. When a defect is struck or fixed, remove its entry.
 
@@ -42,8 +47,8 @@ little.
 
 Recommended moves, in priority order:
 
-1. Fix the defects this study traced, one PR per defect, each with a test that fails on the base commit. Five are
-   confirmed by two independent traces.
+1. Fix the defects this study traced, one PR per defect, each with a test that fails on the base commit. Five were
+   confirmed by two independent traces, and Stage 1 fixed them.
 2. Build one seeded operation driver over an offscreen app, with oracles that need no expected value: undo then redo
    restores the workspace, save-load-save is a fixpoint, the catalog equals a full rebuild, removal leaves no residue,
    the same operation through two entry points gives the same state. Pair it with runtime auditors behind a flag that is
@@ -187,8 +192,8 @@ sequences are the same.
 - `commitChunks` has one production caller, the `--test-data` generator (**Checked**). Its own comments in
   `StreamingSourceManager` and `FileLoader` say the write host bypasses it.
 - Four fixes in one month were each one missing step: #828, #1520, #1722, #1775.
-- Open PR #1770 adds one more step, marking a dataset live, at the tick, the resume and the stream end. The stream end
-  now runs its own markers-then-announce sequence.
+- #1770 added one more step, marking a dataset live for the multi-input joins (`DataProcessorService::setDatasetLive`),
+  at the tick, the resume and the stream end. The stream end now runs its own markers-then-announce sequence.
 
 What each producer runs today:
 
@@ -205,22 +210,29 @@ What each producer runs today:
 | `commitChunks` (test data) | yes | yes | no | no | no | yes |
 
 The stream rows skip filters and marker rules while paused, and the 3D dock drains TF itself on a live announcement. The
-resume row covers only streams that are still running.
+resume row covers running streams and every dataset whose stream ended during the pause and that the main store still
+lists; for those the resume also repeats the stream end.
 
 ### Dataset removal
 
-**Verified.** Removing a dataset is five hand-ordered sequences, plus merge as a sixth way for a dataset to disappear.
+**Verified** at the base, then updated for Stage 1. Removing a dataset is four hand-ordered sequences, plus merge as a
+fifth way for a dataset to disappear.
 
-- The five are the "Remove all" lambda in the `MainWindow` constructor, the trash-all branch of
-  `onCatalogTrashRequested`, `removeDatasetData`, `FileLoader::removeCreatedDataset` (three flags over eight call sites)
-  and `StreamingSourceManager::discardDataset`.
-- `SessionManager` and `AppSession` emit no removal signal. `MainWindow` calls each family by name.
-- The copies differ. Only single removal drops the paused buffers and the Log panels' pending topics. The pending binder
-  is flushed in one copy, cleared in another and untouched in the third.
+- The four are `MainWindow::removeAllDatasets` (the one wipe, run once the user confirms the question
+  `onRemoveAllDatasetsRequested` asks), `removeDatasetData`, `FileLoader::removeCreatedDataset` (three flags over eight
+  call sites) and `StreamingSourceManager::discardDataset`.
+- `SessionManager` and `AppSession` emit no removal signal. `MainWindow` calls each family by name, except in the wipe,
+  which reaches every dock through `IDataWidget::discardAllDataReferences`.
+- The wipe and single removal differ on purpose: the wipe drops every waiting reference, and single removal keeps the
+  ones that wait for sources not loaded. Single removal drops the removed dataset's paused rows, Log panel topics and
+  scene restores, but not the plot curve drops or Custom Widget wires that wait for it.
+- A merge stops a stream still running into a dataset it consumes and drops that dataset's paused rows, in the
+  `AppSession::datasetsMerged` handler.
 - The order is a memory-safety contract kept in comments: TF, then objects, then the catalog, then the engine.
-- Tests re-implement the sequence nine times in five files, in a different order. The trash-all branch has no test.
+- At the base, tests re-implemented the single-removal sequence nine times in five files. Every "Remove all" test now
+  ends in one shared check, `pj_app/tests/support/restart_check.h`.
 - History: #249 created the copies, #1625 moved one step into the shared function and still needed hand edits in three
-  callers, #1520 patched one copy of three.
+  callers, #1520 patched one copy of three, and #1787 folded the two "Remove all" copies into one.
 
 ### Streaming pause and the meaning of ids
 
@@ -234,8 +246,9 @@ resume row covers only streams that are still running.
   `pj.source_object_write.v1`, and a rebind onto an existing object topic.
 - The halves are not symmetric. `ObjectStore::flushTo` trims and `DataEngine::flushTo` does not. The tick and the resume
   run the same steps in different orders.
-- The resume catch-up loops over live sessions only, so a stream that ended during the pause is flushed with no filter,
-  marker, trim or announcement step.
+- The resume catch-up covers live sessions and every dataset whose stream ended during the pause, if the main store
+  still lists it. A paused topic with no destination still fails the whole `DataEngine::flushTo`, with only a log line.
+  Removal and merge drop a dataset's paused rows so that none is left; defect 19 is a way in that they do not cover.
 - `ObjectStore::clear()` restarts object topic ids at 1, while `DataEngine` ids are never reused.
 - Scalar topic names are normalised and object topic names are not, so one source topic can exist as `robot/imu` and
   `robot//imu`.
@@ -381,41 +394,10 @@ takes 16 of its 32 commits as fixes and `marketplace_window.cpp` 31 of 50, many 
 
 ## Defects found while reading
 
-Comparing the copies of three seams turned up 18 suspected defects. All come from traced code and none was executed, so
-the first step for each is a test that fails. The numbers are identifiers; they do not rank the defects.
-
-### Confirmed by trace
-
-Two independent traces, the study's and the plan review's, followed each of these end to end.
-
-- **1. Paused rows survive "Remove all" and block every later resume.** Two skeptics traced it and a direct re-read
-   confirmed it.
-   - Steps: start a stream that can end by itself (PJ Bridge), press Pause, let rows arrive, the stream ends, choose
-     "Remove all Datasets" or trash with everything selected, start a stream, resume. Nothing resets the pause button,
-     so the app stays paused through the end and the wipe.
-   - Effect: the first resume after the wipe already fails, and every later resume merges nothing for the rest of the
-     session, for every stream. Only a log warning says so.
-   - Cause: `onWorkerFinished` and both wipe copies never call `removeSecondaryDataset`, and `DataEngine::flushTo` fails
-     as a whole when one paused topic has no destination.
-   - Test: copy `StreamingPresetTest.RemovingADatasetDropsThePausedRowsOfItsEndedStream` and remove through
-     `clearAllCurvesRequested`, then through `onCatalogTrashRequested({}, true)`.
-- **3. A stream that ends while paused is merged at resume with no filter, marker or announcement step.**
-   - Steps: start a stream, plot a topic, add a filter, press Pause, the stream ends by itself, press Resume.
-   - Effect: the rows received between Pause and the end are stored, but plots keep the old curve until a zoom, and
-     filters and markers never see them.
-   - Test: extend `streaming_preset_test` with its `end_file` mock and expect a `samplesIngested` naming the ended
-     dataset's topics.
-- **5. Log panels keep a wiped dataset's topics pending after "Remove all".** Single removal discards them. Not a crash,
-  but a defect: "Remove all" is a restart (see [Decided](#decided)).
-- **13. The menu "Remove all" keeps pending curve drops and scene restores.** The trash-all copy clears them. Its
-  comment claims the "same order" as the trash-all branch.
-- **16. `parser_bindings_` is iterated on the GUI thread while the stream thread inserts, with no lock.** The plan
-  review promoted it from "unlikely".
-   - The GUI thread walks the map on every ingest tick, through `setObjectRetentionBudget`, and on every pause toggle.
-     The worker emplaces into it when a plugin binds a parser mid-stream. A rehash during the walk is undefined
-     behaviour.
-   - The header says the map is unsynchronised. ThreadSanitizer runs only nightly, so nothing reports it before merge.
-   - Test: a ThreadSanitizer test that binds a parser from the worker while the GUI thread runs ticks.
+Comparing the copies of three seams turned up 18 suspected defects, and running the Stage 1 tests found one more. The
+numbers are identifiers; they do not rank the defects. The five confirmed by two independent traces (1, 3, 5, 13 and
+16) are fixed: see [Stage 1 record](#stage-1-record). The others come from traced code and none was executed, so the
+first step for each is a test that fails.
 
 ### Plausible
 
@@ -443,6 +425,9 @@ The code path is real; whether a user reaches it was not traced.
    - Effect: "Failed to create parser ... object topic id already in use", and those topics receive no data until
      restart.
    - Cause: the wipe restarts primary object ids at 1 while the paused store still holds the dead stream's ids.
+   - Since Stage 1, "Remove all" drops the paused object topics of every dataset, and `restart_check.h` asserts that
+     the paused object store is empty after it. That removes the cause as stated; a test that restarts an object
+     stream after the wipe would strike the defect.
 - **7. Final rows are unannounced for fan-out loads and for a toolbox releasing parser ingest.** #828 fixed this for
    single-file loads only. A curve bound during the load ends early until the user zooms.
 - **8. Marker rules are not re-marked stale while a file load grows or when it finishes.** Markers cover only the part
@@ -460,6 +445,8 @@ The code path is real; whether a user reaches it was not traced.
   rebuild
     inside the loop.
 - **14. MCP `stop_stream` while paused discards the paused rows**, although the tool says the data stays loaded.
+   - Stage 1 kept it: every `stopAllAndWait` caller relies on the drop. A killed stream job keeps its paused rows, which
+     the resume merges, so the two ways to stop a paused stream differ.
 
 ### Rated unlikely or unknown
 
@@ -468,8 +455,7 @@ The code path is real; whether a user reaches it was not traced.
     plugin does this today.
 - **17.** A toolbox that appends to an already plotted topic and calls `notifyDataChanged` announces no ingest.
 - **18.** A toolbox import running across "Remove all" may push object entries into a topic of the next dataset. Not
-  traced to
-    the end.
+  traced to the end. `pj_app` ARCHITECTURE lists loads in flight across "Remove all" as a known gap.
 
 The skeptic also cleared one suspicion: scene layers, Log panels, custom widgets, TF sets and parser slots do not alias
 a reused object id, and three existing tests assert that.
@@ -493,6 +479,71 @@ a reused object id, and three existing tests assert that.
      safe and has no side effects outside the pause path.
    - Test: `StreamingPauseBufferTest`, with a file loaded and the next stream paused before its first row.
 
+## Stage 1 record
+
+Every Stage 1 PR was squash-merged with every check green.
+
+| PR | Defect | What it changed |
+| --- | --- | --- |
+| #1785 | 16 | `DataSourceRuntimeHost` locks `parser_bindings_`; a parser bound while a pause toggle lands gets the current target |
+| #1789 | 16 | the flushes walk the bindings under the same lock |
+| #1786 | 3 | the resume catches up a dataset whose stream ended while paused: filters, marker rules, trim, a live announcement, the stream end again |
+| #1790 | 3 | the catch-up skips paused rows whose dataset the main store no longer lists; the timeline widens on a live ingest only while no stream runs |
+| #1787 | 1, 5, 13 | "Remove all Datasets" asks, then `MainWindow::removeAllDatasets` wipes as a restart; every dock drops its waiting references in `IDataWidget::discardAllDataReferences`; a merge stops the streams of the datasets it consumes and drops their paused rows |
+| #1784 | issue #1782 | the Marketplace use-after-free |
+
+Later stages can reuse these tests. `pj_app/tests/support/restart_check.h` asserts what a restart leaves, the
+no-residue check for the wipe. `pj_app/tests/support/remove_all.h` answers the question on each route.
+`StreamingPauseBufferTest` presses the real Pause button. The parser-binding race tests in
+`DataSourceRuntimeHostObjectIngestTest` catch the race only under ThreadSanitizer.
+
+### Rulings made on the maintainer's behalf
+
+Each holds until the maintainer overturns it. The cost is what a user gets if the ruling is wrong.
+
+- A merge drops a consumed stream's paused rows instead of flushing them into the merged dataset, because no
+  per-dataset flush exists. Cost: merging the dataset of a stream that ended while paused loses its unseen paused tail.
+- A merge stops a stream still running into a consumed dataset, as single removal does. Cost: an agent that merges a
+  running stream it does not follow ends that stream.
+- The resume announces an ended stream's merged rows as live, so the 3D view's TF drain, on-demand series and
+  follow-live views see them, and the playhead stays where the user paused. Cost: a user who expects the cursor at the
+  stream's last sample drags it there.
+- The catch-up of an ended stream runs the retention trim, so paused then resumed matches never paused. Cost: history
+  beyond the window, if an ended stream should keep everything it merged.
+- The push path's lookup in the parser-binding map stays unlocked: the SDK calls a plugin on one thread at a time, so
+  the thread that inserts is the thread that looks up. Cost: a plugin calling from two threads at once races its own
+  lookup, as before Stage 1.
+- Space confirms the "Remove all" question, as it does the merge question. Cost: a stray Space wipes the session.
+- A plugin's embedded scene views re-attach topics by name after "Remove all", since the plugin stays open through the
+  wipe. Cost: such a view shows a reloaded file's topic of the same name.
+- The "Remove all" gtests emit the panel's signal. Only the QA script `remove_all_datasets_drops_agent_series.pjqa`
+  covers the menu wiring. Cost: a broken menu connection passes the gtest suite.
+
+### Found and deferred
+
+- File loads, toolbox imports, layout-import batches and progressive restores in flight run on through "Remove all",
+  and what they add lands in the emptied session. `pj_app` ARCHITECTURE lists it as a known gap; defect 18 is one case.
+- The browser build's own waiting state (a layout replay waiting for file picks, a preset's datasets) was not traced
+  against "Remove all".
+- `resetUndoHistory` leaves an armed scene undo debounce running, so a capture pending at a reset lands after it. It
+  adds no undo step today only because a capture equal to the last state is dropped.
+- `CurveListPanel::onTrashClicked` is connected to nothing, so `MainWindow::onCatalogTrashRequested` (trash of the
+  selected topics, or of every curve) has no production caller. Its topic branch also clears the kept derived entries
+  when it empties the catalog. Wire it to a control or delete it.
+- Single removal ("Remove" on a row, MCP `unload_file`) drops the removed dataset's paused rows, scene restores and Log
+  panel topics, but not the plot curve drops or Custom Widget wires waiting for it. Proposed: a per-dataset discard in
+  every family. Undecided: whether stream datasets are in it.
+- Waiting references are invisible, so a curve that binds later seems to come from nowhere. Proposed: show them, for
+  example as a dimmed legend entry.
+- A push in flight while a pause toggle lands can reach the store the toggle left and merge out of order (the TODO in
+  `DataSourceRuntimeHost::setObjectStoreTarget`).
+- Rows a plugin pushes during its own `stop()` are never announced when a stream that is not paused ends.
+- No test covers marker rules at a resume, or one resume merging a running and an ended stream.
+- `DataEngine::flushTo` could return the datasets it merged into, replacing the scan the resume runs before the flush.
+- PRs run no sanitizer, so Stage 1 dispatched `sanitizers.yml` by hand for each head. The nightly baseline on `main`:
+  ASan red only on `AppAcceptsGeometryOffXcb` (a leak), MSan red at configure (zstd), TSan green. The proposal to run
+  ASan and TSan on PRs was not made.
+
 ## What to change in the architecture
 
 These moves follow the oracles, not the other way round. Start with the two that remove whole classes of bug without a
@@ -512,8 +563,11 @@ Replace "whoever removes a dataset must also clean X" with owners that reconcile
   one line, three tests to rewrite, and by-name re-resolution for the robot layer in the same change.
 - `parser_bindings_` gets a lock.
 
-These close defects 1, 3, 6 and 16, and they need no new owner. The header comment that states the obligation in prose
-can then go.
+None needs a new owner. Stage 1 fixed defects 1, 3 and 16 at their sites: the bindings lock, a resume catch-up over
+every dataset with paused rows that the main store lists, and removal and merge dropping paused rows. Still to do: the
+paused stores reconciling against the primary themselves, the reported flush failure and the id counter. With them, a
+paused topic with no destination (defects 1 and 19) would cost its own rows instead of every later resume (reasoning,
+not tested), and the header comment that states the obligation in prose can go.
 
 ### 2. Level-triggered freshness, where it is safe
 
@@ -566,13 +620,13 @@ The target is one owner in `pj_runtime` that runs the order once and announces "
 - Writers must stop in an earlier phase than readers drop.
 - The subscriber order is part of the memory-safety contract, so the order of `connect` calls cannot carry it.
 - The subscribers are `pj_app` objects today, and 26 test calls use `SessionManager::removeDataset` directly.
-- The copies answered "what survives Remove all" differently. That is now decided: nothing tied to data survives, as
-  after a restart (see [Decided](#decided)).
+- The two "Remove all" copies are one function now, `MainWindow::removeAllDatasets`, and nothing tied to data survives
+  it (see [Decided](#decided)).
 - No removal path stops a load or ingest still running into the erased dataset. Under restart semantics, "Remove all"
   must stop file loads and toolbox imports in flight too, as it already stops streams.
 
-First step: the failing tests, a shared no-residue helper grown from `expectNothingLeftBehind()`, and the two "Remove
-all" copies folded into one function. Risk is high as one change and medium when staged.
+Stage 1 took the first step: the failing tests, `restart_check.h` as the no-residue check, and one wipe function. Next:
+stop loads in flight at the wipe, then grow the owner. Risk is high as one change and medium when staged.
 
 ### 5. Move protocol ownership from `MainWindow` to `AppSession`
 
@@ -921,21 +975,15 @@ has a checkable exit criterion. Fixes for confirmed defects come first and do no
 
 ### Before Stage 2: settle the open PRs in the same seams
 
-- #1770 (inputs joined across sample times), #1766 (derived series restored when their input arrives) and #1771
-  (`pj.time_origin`) change streaming, derived series and layout restore.
-- Land them or rebase onto them, then refresh the producer table and the line numbers in this file.
+- #1770 (inputs joined across sample times) and #1766 (derived series restored when their input arrives) merged.
+  #1771 (`pj.time_origin`) is open: land it or rebase onto it.
+- Refresh the producer table against #1770's live step before the driver's oracles rely on it.
 
 ### Stage 1. One fix PR per confirmed defect
 
-- One PR each for defects 1, 3, 5 with 13, and 16. Each holds a test that enters through the production path, the fix,
-  and proof that the test fails on the base commit.
-- Defects 5 and 13 become one shared "Remove all" function that behaves like a restart: it clears pending curve drops
-  and scene restores, the paused rows, the Log panels' pending topics, the derived entries a layout kept for later, and
-  the undo history. Its test compares the result with a fresh start.
-- Defect 16 gets a lock and a ThreadSanitizer test.
-- Fix issue #1782 (the Marketplace use-after-free) the same way.
-- Propose moving ASan and TSan onto the PR path in the same week.
-- **Exit:** each test fails on the base commit and passes with the fix, or the defect is struck from this file.
+Done: see [Stage 1 record](#stage-1-record). Defects 1, 5 and 13 shipped as one PR, since all three changed the same
+two "Remove all" copies. Not done: the proposal to run ASan and TSan on PRs, and a comparison of the whole state with a
+fresh start; each "Remove all" test checks what a restart leaves through `restart_check.h` instead.
 
 ### Next batch of fixes
 
@@ -949,6 +997,11 @@ has a checkable exit criterion. Fixes for confirmed defects come first and do no
 - One coarse PR: the production-path test producer, the seeded operation driver over an offscreen `MainWindow`, its
   first oracles (undo identity, save-load-save fixpoint, catalog equals rebuild, no residue, entry-point equivalence),
   and the auditors behind a runtime flag that is on in every test run and in `qa-session`.
+- Reuse what Stage 1 built: `restart_check.h` is the no-residue check for the wipe, `remove_all.h` drives both "Remove
+  all" routes, and `PresetTestPeer` (`preset_test_support.h`) reaches the session, the streams and the undo history of
+  an offscreen `MainWindow`.
+- A seed that loads a file and pauses a stream before its first row reaches defect 19: tag it, so it does not hide
+  other failures.
 - Negative controls: revert the product part of #1723, #1620 and #1724 and show the driver fails on each.
 - **Exit:** the driver runs in CI with fixed seeds; each failure on `main` is either fixed or tagged with a new defect
   entry here, and the tag count may only go down.
@@ -1003,11 +1056,19 @@ These are product and ownership decisions the code cannot answer; each one block
 
 ### Decided
 
-- **"Remove all" is like restarting the application.** The maintainer's answer. After it, nothing tied to the removed
-  data survives: no paused rows, pending curve drops, pending scene restores, Log panels' pending topics, derived
-  entries kept for later, undo history or in-flight load. Every entry point that removes everything (the menu, trash
-  with everything selected, MCP) behaves the same way. Whether the window's tabs and docks stay as they are is unchanged
-  by this decision.
+- **"Remove all Datasets" is a hard reset, like restarting the application.** The maintainer's answer. It asks first.
+  After it, nothing tied to the removed data survives: paused rows, pending curve drops, a plot's hidden marker scopes,
+  pending scene restores, Log panel topics, Custom Widget wires, a strip's waiting series, derived entries kept for
+  later and the undo history; the Pause button is released. The tabs, docks and panels stay. Only "Remove all
+  Datasets" and trash covering every curve run it; MCP has no such operation (`docs/agents/ui_tasks/layouts.md` says
+  "UI only"). Loads in flight should stop too, which is not built yet.
+- **Removing datasets one at a time stays an ordinary removal, the last one included.** "Remove" on rows and MCP
+  `unload_file` keep the references that wait for sources not loaded, such as a layout's curves for a stream that has
+  not started.
+- **Streams get their own "clear and keep watching" action**, the softer removal PJ3 had for long streaming sessions,
+  which keeps the fields (issues #31 and #104). Agreed, not built.
+- **Mixing file loads and streaming in one session is unusual**, since their timestamps rarely line up. Fix the bugs
+  it shows only with a change that is safe and has no side effects elsewhere.
 - **Process changes to the agents' skills go straight to `main`**, under the repository's documentation exception. The
   `ship-check` additions landed that way.
 
