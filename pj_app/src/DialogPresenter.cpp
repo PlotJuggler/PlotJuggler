@@ -51,6 +51,10 @@ DialogFileSelector makeBrowserFileSelector(
   return [store = std::move(store), on_staged = std::move(on_staged)](
              QWidget* parent, const std::string& name_filter, const std::string& /*title*/,
              DialogFileSelectionCompletion completion) {
+    // Only a recorded pick needs its content_sha256 (a source-bound save compares it); hashing reads the whole file
+    // before the plugin sees it, so a pick nobody records skips it.
+    const auto fingerprint = on_staged ? FileSelectionService::Fingerprint::kBeforeSelection
+                                       : FileSelectionService::Fingerprint::kInBackground;
     FileSelectionService::selectAndStageFile(
         parent, QString::fromStdString(name_filter), store,
         [guarded_parent = QPointer<QWidget>(parent), on_staged,
@@ -83,7 +87,8 @@ DialogFileSelector makeBrowserFileSelector(
                   .backing_path = staged.input->backing_path.toStdString(),
                   .lease = std::move(staged.input->lease),
               });
-        });
+        },
+        fingerprint);
   };
 }
 #endif
