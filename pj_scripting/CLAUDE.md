@@ -41,8 +41,9 @@ runtimes, and it never touches Qt. How it works: [docs/ARCHITECTURE.md](./docs/A
   the script-facing surface.
 - `memory_budget.h`, `image_decoder.h`, `video_frame_source.h`, `object_summary.h`: the native budget ledger, the codec
   seams the session injects, the evaluation report summary.
-- Private, in `src/`: `luau_sandbox_state.h`, `object_binder.h` / `python_object_binder.h`, `python_sandbox.h`,
-  `script_contract.h`, `script_media.h`, and `native/` (the Luau-free operations both binders share).
+- Private, in `src/`: `luau_sandbox_state.h`, `luau_int64.h` (`pj.int64`, in core), `object_binder.h` /
+  `python_object_binder.h`, `python_sandbox.h`, `script_contract.h`, `script_media.h`, and `native/` (the Luau-free
+  operations both binders share).
 
 ## Tests
 

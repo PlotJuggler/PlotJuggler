@@ -6,7 +6,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <limits>
 #include <new>
 #include <optional>
 #include <string>
@@ -16,6 +15,7 @@
 #include <vector>
 
 #include "lualib.h"
+#include "luau_int64.h"
 #include "luau_sandbox_state.h"
 #include "native/depth_ops.h"
 #include "native/image_annotations_ops.h"
@@ -32,11 +32,10 @@
 namespace PJ::scripting::detail {
 namespace {
 
-// Userdata tags: a tag both identifies a boxed value and selects its destructor.
+// Userdata tags: a tag both identifies a boxed value and selects its destructor. They follow `pj.int64`'s.
 enum Tag : int {
-  kObjectTag = 1,
+  kObjectTag = kInt64UserdataTag + 1,
   kViewTag,
-  kInt64Tag,
   kPointIteratorTag,
   kSceneBuilderTag,
   kAnnotationsBuilderTag,
@@ -280,46 +279,6 @@ int lObjectIndex(lua_State* L) {
     raise(L, "a " + std::string(sdk::name(box.anchor.object.type())) + " has no readable fields");
   }
   return pushNamedField(L, *box.table, box.data, box.anchor, 2);
-}
-
-// ---- pj.int64 ----------------------------------------------------------------
-
-int64_t checkInt64(lua_State* L, int index) {
-  return checkBox<int64_t>(L, index, kInt64Tag, "pj.int64");
-}
-
-int lInt64ToString(lua_State* L) {
-  const std::string text = std::to_string(checkInt64(L, 1));
-  lua_pushlstring(L, text.data(), text.size());
-  return 1;
-}
-int lInt64Eq(lua_State* L) {
-  lua_pushboolean(L, checkInt64(L, 1) == checkInt64(L, 2));
-  return 1;
-}
-int lInt64Lt(lua_State* L) {
-  lua_pushboolean(L, checkInt64(L, 1) < checkInt64(L, 2));
-  return 1;
-}
-int lInt64Le(lua_State* L) {
-  lua_pushboolean(L, checkInt64(L, 1) <= checkInt64(L, 2));
-  return 1;
-}
-/// `a:diff_s(b)`: (a - b) in seconds; exact in the subtraction unless it overflows int64.
-int lInt64DiffS(lua_State* L) {
-  constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
-  constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
-  const int64_t minuend = checkInt64(L, 1);
-  const int64_t subtrahend = checkInt64(L, 2);
-  const bool overflows = subtrahend < 0 ? minuend > kMax + subtrahend : minuend < kMin + subtrahend;
-  const double nanoseconds = overflows ? static_cast<double>(minuend) - static_cast<double>(subtrahend)
-                                       : static_cast<double>(minuend - subtrahend);
-  lua_pushnumber(L, nanoseconds / 1e9);
-  return 1;
-}
-int lInt64ToNumber(lua_State* L) {
-  lua_pushnumber(L, static_cast<double>(checkInt64(L, 1)));
-  return 1;
 }
 
 // ---- point-cloud methods -------------------------------------------------------
@@ -1212,12 +1171,7 @@ void registerBinder(lua_State* L) {
   setFunctions(L, {{"__index", lViewIndex}, {"__newindex", lReadOnly}, {"__len", lViewLen}, {"__iter", lViewIter}});
   lua_pop(L, 1);
 
-  newTagMetatable(L, "pj.int64", kInt64Tag);
-  lua_createtable(L, 0, 2);
-  setFunctions(L, {{"diff_s", lInt64DiffS}, {"to_number", lInt64ToNumber}});
-  lua_setfield(L, -2, "__index");
-  setFunctions(L, {{"__tostring", lInt64ToString}, {"__eq", lInt64Eq}, {"__lt", lInt64Lt}, {"__le", lInt64Le}});
-  lua_pop(L, 1);
+  registerInt64(L);
 
   newTagMetatable(L, "pj.point_iterator", kPointIteratorTag);
   lua_pop(L, 1);
@@ -1305,15 +1259,6 @@ std::shared_ptr<const void> toCharge(lua_State* L, int idx) {
 
 void pushStructView(lua_State* L, const sdk::FieldTableView& table, const void* owner, sdk::BuiltinObject keep) {
   newBox(L, kViewTag, View{Anchor{std::move(keep), nullptr}, &table, nullptr, owner});
-}
-
-void pushInt64(lua_State* L, int64_t value) {
-  newBox(L, kInt64Tag, value);
-}
-
-std::optional<int64_t> toInt64(lua_State* L, int idx) {
-  const auto* value = static_cast<const int64_t*>(lua_touserdatatagged(L, idx, kInt64Tag));
-  return value != nullptr ? std::optional<int64_t>(*value) : std::nullopt;
 }
 
 void pushUnavailable(lua_State* L, std::string_view reason) {

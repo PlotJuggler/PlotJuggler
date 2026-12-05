@@ -34,7 +34,8 @@ only be reloaded, replaced, merged or removed.
   only.
 - **Playhead / tracker:** the one time cursor shared by every plot, scene and panel. Playback moves it; so do clicking
   or dragging the time slider and the `playback` tool. Plots draw it as a vertical line with a value box.
-- **Script time** differs again: a filter's `t` is seconds since that filter's first sample; marker rules and object
+- **Script time** differs again: a filter's `t` is seconds since that filter's first sample (`pj.time_origin` holds
+  that sample's absolute time); marker rules and object
   scripts see nanoseconds on the dataset clock (see [scripting.md](./scripting.md)).
 
 ## Source Timeline and comparing runs

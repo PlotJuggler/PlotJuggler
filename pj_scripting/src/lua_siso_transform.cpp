@@ -136,6 +136,7 @@ std::optional<proc::Sample> LuaSisoTransform::calculateNextPoint(const proc::Sam
   if (!has_session_start_) {
     session_start_ns_ = in.raw_ts_ns;
     has_session_start_ = true;
+    instance_->setTimeOrigin(session_start_ns_);
   }
   const double t_sec = static_cast<double>(in.raw_ts_ns - session_start_ns_) * 1e-9;
   FilterInstance::Result r = instance_->calculate(t_sec, proc::detail::numberOrText(in.value()));
