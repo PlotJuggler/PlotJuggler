@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "BrowserFileStore.h"
 #include "DialogPresenter.h"
 #include "pj_base/data_source_protocol.h"
 #include "pj_base/dataset.hpp"
@@ -99,6 +100,7 @@ StreamingSourceManager::StreamingSourceManager(
       catalog_(catalog),
       topic_demand_tracker_(topic_demand_tracker),
       dialog_parent_(dialog_parent),
+      browser_file_store_(std::make_shared<BrowserFileStore>()),
       secondary_object_store_(std::make_unique<ObjectStore>()),
       secondary_data_engine_(std::make_unique<DataEngine>()) {
   retention_seconds_ = QSettings().value(kStreamingBufferKey, retention_seconds_).toInt();
@@ -602,6 +604,10 @@ void StreamingSourceManager::configureAndLaunch(
         }
       }
       if (configured) {
+        if (dlg.payload.has_value()) {
+          const std::vector<std::shared_ptr<void>>& picked = dlg.payload->selected_files;
+          dialog_files_.insert(dialog_files_.end(), picked.begin(), picked.end());
+        }
         QSettings().setValue(config_key, QString::fromStdString(chosen));
         pending->session->config_template = QString::fromStdString(chosen);
         launched = launchSession(std::move(pending->session), error);
@@ -627,6 +633,7 @@ void StreamingSourceManager::configureAndLaunch(
           .catalog = extensions_,
           .parent = dialog_parent_,
           .initial_parser_config = initial_parser_config,
+          .browser_file_store = browser_file_store_,
           .section_band_metrics =
               chrome_metrics_provider_ ? std::optional<ChromeMetrics>(chrome_metrics_provider_()) : std::nullopt,
           .title_prefix = dialog_title_prefix,

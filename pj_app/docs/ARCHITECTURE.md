@@ -252,6 +252,12 @@ so every start that does not launch (cancel, a plugin contract violation, a refu
 count in the catalog's duplicate-label ordinals and suffix the next start's name. `streamError` is emitted only after
 the dataset is gone (a cancel reports nothing), so its consumer cannot rely on that dataset existing.
 
+**Files picked in the dialog.** In the browser a stream's dialog stages its picks (a dictionary or schema file) in
+the manager's own `BrowserFileStore`, as `FileLoader` does for file sources. A staged file lives while a lease on it
+does, and the manager keeps the lease of every pick an accepted dialog returned for its own lifetime, never replacing
+one: the remembered configuration may name any earlier pick (one picker can fill an entry per interface), and a start
+without the dialog (a layout, an agent's `start_stream`) reuses that configuration with no picks of its own.
+
 **Source and buffer selection.** The manager keeps no copy of the selected source: Start carries the combo's text
 (`LeftPanel::streamingStartRequested`), so whatever set the combo (a user, a repopulation, a layout), Start starts
 what it shows. Only a user's pick (`QComboBox::textActivated`) becomes the remembered default. The retention window
@@ -877,6 +883,8 @@ Suites with their own executable and ctest entry, and why:
 - A stream started after Record is pressed is not recorded (taps attach at capture start).
 - Streaming sources do not report through the load diagnostic sink.
 - A stream's layout record stores the plugin's configuration verbatim, credentials included.
+- In the browser, "Save Layout with Sources" refuses, with the generic staged-path message, while a running stream's
+  configuration names a file picked in a stream dialog: stream picks are not saved as side files (from the code, not run).
 - The curve list does not mark pending items (an advertised placeholder before its first sample, an unresolved wire)
   or scene views embedded in a toolbox panel as displayed.
 - Removing curves rebuilds the whole curve tree (`CurveListPanel::onCatalogItemsRemoved`); expansion and scroll are

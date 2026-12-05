@@ -27,6 +27,7 @@ QT_END_NAMESPACE
 namespace PJ {
 
 struct AdvertisedTopic;
+class BrowserFileStore;
 class CatalogModel;
 class DataEngine;
 class DataSourceRuntimeHost;
@@ -292,6 +293,12 @@ class StreamingSourceManager : public QObject {
   TopicDemandTracker& topic_demand_tracker_;
   QWidget* dialog_parent_;
   ChromeMetricsProvider chrome_metrics_provider_;
+  std::shared_ptr<BrowserFileStore> browser_file_store_;
+  // Leases on every file picked in an accepted stream dialog. Never replaced: a remembered configuration may name
+  // any earlier pick (one picker per interface), and starts without the dialog (a layout, an agent) hold none of
+  // their own. Before `sessions_`, so a plugin can still read its files while it is destroyed.
+  // ponytail: superseded picks stay staged for the page session; a browser pick references the File, no copy.
+  std::vector<std::shared_ptr<void>> dialog_files_;
 
   int retention_seconds_ = 5;
   // GUI thread only (the worker reads it only inside its queued ingest tick), so not atomic.
