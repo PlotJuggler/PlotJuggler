@@ -890,12 +890,10 @@ void Timeline::setZoom(double px_per_ns) {
 }
 
 qint64 Timeline::viewportLeftDisplayNs() const {
-  // The horizontal scrollbar value is the scene-x of the visible left edge; map
-  // it back to display-ns under the current viewport (origin pinned at scene x=0).
   if (view_ == nullptr || view_->horizontalScrollBar() == nullptr) {
     return 0;
   }
-  return TimelineScene::pxToNs(static_cast<double>(view_->horizontalScrollBar()->value()), viewport_);
+  return scrolled_left_edge_.leftEdge(view_->horizontalScrollBar()->value(), viewport_);
 }
 
 int Timeline::viewportTopOffsetPx() const {
@@ -908,8 +906,9 @@ void Timeline::setViewportLeftDisplayNs(qint64 display_ns) {
   }
   // QScrollBar::setValue clamps to [min,max], so an out-of-range position (e.g.
   // a wider window than at save time) lands at the nearest reachable edge.
-  const double scene_x = TimelineScene::nsToPx(display_ns, viewport_);
-  view_->horizontalScrollBar()->setValue(static_cast<int>(std::llround(scene_x)));
+  const int wanted_px = static_cast<int>(std::llround(TimelineScene::nsToPx(display_ns, viewport_)));
+  view_->horizontalScrollBar()->setValue(wanted_px);
+  scrolled_left_edge_.scrolledTo(display_ns, wanted_px, view_->horizontalScrollBar()->value(), viewport_);
 }
 
 void Timeline::setViewportTopOffsetPx(int offset_px) {
