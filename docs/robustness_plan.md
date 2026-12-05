@@ -228,6 +228,8 @@ resume row covers only streams that are still running.
 
 - Pause re-points four write-host classes at a secondary `DataEngine` and `ObjectStore` whose dataset, topic and field
   ids must equal the primary's. Resume swaps back and flushes both.
+- Each engine counts topic ids on its own. A topic first seen mid-pause takes the secondary's next id, which a topic
+  only the primary holds can already use (defect 19).
 - Each creation primitive needs a twin on the secondary. Two have none: a topic registered through
   `pj.source_object_write.v1`, and a rebind onto an existing object topic.
 - The halves are not symmetric. `ObjectStore::flushTo` trims and `DataEngine::flushTo` does not. The tick and the resume
@@ -471,6 +473,25 @@ The code path is real; whether a user reaches it was not traced.
 
 The skeptic also cleared one suspicion: scene layers, Log panels, custom widgets, TF sets and parser slots do not alias
 a reused object id, and three existing tests assert that.
+
+### Found by running the tests
+
+- **19. A topic first seen during a pause can take a topic id the main store already uses, and then every resume
+  fails.** A Stage 1 test reproduced it (`StreamingPauseBufferTest` in #1787), and the code confirms the cause.
+   - Steps: load a file, start a stream, press Pause before the stream sends its first row (or while it starts a new
+     topic), press Resume.
+   - Effect: the resume merges nothing, for every stream, and logs "flushTo: destination has no topic". Every later
+     resume fails the same way until "Remove all".
+   - Cause: while paused, the source write host registers a new topic in the secondary `DataEngine`, which takes the
+     id from its own counter, then mirrors the topic into the primary with that id. A topic only the primary holds (a
+     loaded file's) can already have it, so the mirror fails ("Topic N already exists") and the secondary keeps a
+     topic with no destination.
+   - Priority: low. Loading files while streaming is unusual, since their timestamps rarely line up. A derived output
+     on a stream also takes an id in the primary alone, which would bring the defect to a streaming-only session; that
+     path was not traced.
+   - Fix direction: take every id the pause mirrors from one engine, the primary. Fix it only with a change that is
+     safe and has no side effects outside the pause path.
+   - Test: `StreamingPauseBufferTest`, with a file loaded and the next stream paused before its first row.
 
 ## What to change in the architecture
 
@@ -915,6 +936,13 @@ has a checkable exit criterion. Fixes for confirmed defects come first and do no
 - Fix issue #1782 (the Marketplace use-after-free) the same way.
 - Propose moving ASan and TSan onto the PR path in the same week.
 - **Exit:** each test fails on the base commit and passes with the fix, or the defect is struck from this file.
+
+### Next batch of fixes
+
+- Defect 19: the pause buffer's engine picks the id of a topic first seen mid-pause. Low priority, since it needs a
+  file and a stream in one session, unless a derived output on a stream reaches it too: trace that first. Fix it only
+  with a change that is safe and has no side effects outside the pause path.
+- **Exit:** as for Stage 1.
 
 ### Stage 2. The operation driver and runtime auditors
 
