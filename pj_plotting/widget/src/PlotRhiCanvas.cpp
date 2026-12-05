@@ -723,9 +723,8 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
     vertices_.resize(0);  // keeps the allocation
     indices_.resize(0);
     const PlotGeometry geometry = buildCurveLayer(
-        vertices_, indices_, plot, size(), device_pixel_ratio,
-        static_cast<std::size_t>(std::max(1, target_size.width())), to_clip,
-        kMapSamplesOnce ? &mapped_scratch_ : nullptr, frame_color);
+        vertices_, indices_, plot, size(), target_size, static_cast<std::size_t>(std::max(1, target_size.width())),
+        to_clip, kMapSamplesOnce ? &mapped_scratch_ : nullptr, frame_color);
     if (mapped_scratch_.capacity() > kRetainedMappedSamples) {
       mapped_scratch_.clear();
       mapped_scratch_.shrink_to_fit();
@@ -829,8 +828,7 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
   if (rebuild_overlay) {
     overlay_vertices_.resize(0);
     overlay_indices_.resize(0);
-    layers_->overlay_spans =
-        buildOverlayLayer(overlay_vertices_, overlay_indices_, plot, size(), device_pixel_ratio, to_clip);
+    layers_->overlay_spans = buildOverlayLayer(overlay_vertices_, overlay_indices_, plot, size(), target_size, to_clip);
     overlay_bytes = overlay_vertices_.size() + overlay_indices_.size();
     if (!growStaticBuffer(
             *rhi_, overlay_vertex_buffer_, overlay_vertex_buffer_capacity_, overlay_vertices_.size(),
