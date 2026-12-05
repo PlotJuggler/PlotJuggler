@@ -101,13 +101,16 @@ class AppSession : public QObject {
   // topic has data.
   bool seedPlaybackFromSession();
 
-  // FOCUSES playback on specific datasets (a toolbox bulk import, e.g. a cloud fetch): sets the range to THEIR bounds.
-  // currentTime goes to their start on the first focus and when datasets not yet focused find it outside that range;
-  // re-focusing the same growing import keeps it, clamped into the range. Unlike seedPlaybackFromSession it REPLACES
-  // the range, so a 10 s snippet shows
-  // a 10 s timeline even when older datasets span hours. Scalar series bound the range; object topics count only when
-  // the datasets have no scalar data (a 3D-only import), since latched/static objects (tf_static, stale markers) must
-  // not stretch it. Returns false when no data was found (callers fall back to seedPlaybackFromSession).
+  // After the user removed data (datasets, or curves trashed from the catalog): pauses and re-seeds. While following a
+  // stream it only recomputes the range: live-follow drives the playhead.
+  void reseedPlaybackAfterRemoval();
+
+  // FOCUSES the playhead on specific datasets (a toolbox bulk import, e.g. a cloud fetch). The range is the union of
+  // all data (recomputeRange; rebuild the catalog first). currentTime goes to the datasets' start on the first focus
+  // and when datasets not yet focused find it outside their span; re-focusing the same growing import keeps it. Scalar
+  // series bound the span; object topics count only when the datasets have no scalar data (a 3D-only import), since
+  // latched/static objects (tf_static, stale markers) predate the import. Returns false when no data was found
+  // (callers fall back to seedPlaybackFromSession).
   bool focusPlaybackOnDatasets(const std::vector<DatasetId>& datasets);
 
   // RAW absolute-ns [min,max] across a dataset's catalog-visible topics (scalar + object), nullopt when none has
@@ -124,20 +127,20 @@ class AppSession : public QObject {
   // is not clamped to the other datasets; SessionManager::refillClosed drops it and recomputes.
   std::optional<PJ::DisplaySeconds> recomputeRange();
 
-  // Sets the active live-stream dataset (0 = none). While set AND playing, recomputeRange() scopes the range to this
-  // dataset's tip, so a far-away file dataset cannot widen range_max past the live edge and jolt the tip-pinned cursor.
-  // A followed stream joins the playhead's seeding (live-follow drives the playhead, and the shell does not re-seed on
-  // a removal while following), so removing the data seeded before it does not re-snap; a stream-only session stays
+  // Sets the followed live-stream dataset (0 = none); removing its dataset (SessionManager::datasetRemoved) sets none.
+  // The engine holds the playhead at range max exactly while a stream is followed. While set, playing or paused,
+  // recomputeRange() scopes the range to this dataset's tip, so a far-away file dataset cannot widen range_max past the
+  // live edge and jolt the tip-pinned cursor; ending the follow recomputes the range over all data. A followed stream
+  // joins the playhead's seeding (live-follow drives the playhead, so neither reseedPlaybackAfterRemoval nor an import
+  // moves it while following), so removing the data seeded before it does not re-snap; a stream-only session stays
   // unseeded.
-  void setActiveStreamingDataset(PJ::DatasetId id) {
-    active_streaming_dataset_id_ = id;
-    if (id != 0 && !seeded_datasets_.empty()) {
-      seeded_datasets_.insert(id);
-    }
-  }
+  void setActiveStreamingDataset(PJ::DatasetId id);
   [[nodiscard]] PJ::DatasetId activeStreamingDataset() const {
     return active_streaming_dataset_id_;
   }
+  // Followed and playing: the playhead stays on the stream's newest sample, so the user's scrubbing is locked and a
+  // plugin's or an agent's seek is refused (PlaybackEngine::externalSeekRefusal).
+  [[nodiscard]] bool followsLiveStream() const;
 
   // DESTRUCTIVELY merges the selected datasets into one, honoring their Source-Timeline arrangement. The anchor is the
   // dataset whose displayed start is earliest (min(raw_min - displayOffset)); its raw clock is kept and the others are

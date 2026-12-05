@@ -62,7 +62,9 @@ does not link it.
   and its earliest-sample pin is held so the time origin does not move (a static
   reference's pin is dropped instead, as it never sets the origin). Otherwise the range
   shrinks to the other datasets and the playhead is clamped there, or the origin jumps and
-  the shell shifts the playhead with it. Commit and rollback re-pin the origin from the data
+  the playhead jumps with it. On every origin move (the no-arg `displayOffsetChanged`)
+  `AppSession` recomputes the range and shifts the playhead by the move, so it stays on the
+  same absolute instant. Commit and rollback re-pin the origin from the data
   left and emit `refillClosed`, on which `AppSession` recomputes the range (a rollback
   restoring only object topics notifies no ingest); `FileLoader` rebuilds the catalog before
   the commit, since its write host notifies nothing. Both scans

@@ -183,8 +183,8 @@ like the code). Whole module:
 ```
 
 - **Playhead policy**: `tests/playhead_policy_test.cpp` is the maintainer's table of where the playhead and the
-  playback range go after each event (load, remove, remove all, merge, offset drag, seek). A changed row is a policy
-  change: ask the maintainer before editing one.
+  playback range go after each event (load, import, remove, trash, remove all, merge, offset drag, seek, a plugin's or
+  an agent's seek, following a stream). A changed row is a policy change: ask the maintainer before editing one.
 - **Freeze bench**: `tests/engine_freeze_bench_test.cpp` (skipped unless `PJ_BENCH` is set) measures the GUI-thread
   stall of applying a transform or a marker rule over a long series, or re-running a rule after an input change
   (GUI-thread CPU time, a heartbeat's worst lateness; medians of five). Baselines:

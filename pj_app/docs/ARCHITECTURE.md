@@ -217,6 +217,10 @@ restores before the data goes, and drops its paused rows (`StreamingSourceManage
 keeps each plot's curve drops and the derived entries a layout kept, even when it removes the last dataset: they wait
 for a later file or stream.
 
+After `removeDatasets` and after trashing some curves, `AppSession::reseedPlaybackAfterRemoval` applies the playhead
+policy: playback pauses and re-seeds, unless a stream is followed, which keeps playing on a range scoped to its tip. The
+policy is the table in `pj_runtime/tests/playhead_policy_test.cpp`.
+
 `MainWindow::removeAllDatasets` erases every dataset, for "Remove all Datasets" and for trash covering every curve
 (every curve selected, or none), once the user confirms the question `onRemoveAllDatasetsRequested` asks. It is a
 restart: nothing that waited for the removed data survives it, because it would bind when the same file is loaded or the
@@ -249,6 +253,12 @@ stream stops, the last-launched stream still running that already has data takes
 order, since an interactive start creates its dataset when its dialog opens. With no such stream, live-follow ends:
 playback runs to the end of the range and pauses, because following a stream with no data would hold the cursor
 still while it reads as playing.
+
+Once the followed stream has data, the timeline's range is that stream's only, playing or paused
+(`AppSession::recomputeRange`): a file loaded next to a stream does not stretch it, and a paused scrub stays inside the
+stream's data. While the followed stream plays (`AppSession::followsLiveStream`), the timeline's scrubbing is locked
+and a plugin's or an MCP agent's `pj.playback.v1` seek is refused with an error naming the stream
+(`PlaybackEngine::externalSeekRefusal`): the playhead stays on the newest sample, so a seek would land and be undone.
 
 An interactive start (`startSession`) never waits for the source's dialog: a browser cannot run a nested event loop,
 and one path on every platform lets desktop tests cover what the browser runs. The start is pending while its dialog

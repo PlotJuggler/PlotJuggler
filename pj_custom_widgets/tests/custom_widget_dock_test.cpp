@@ -446,7 +446,8 @@ TEST_F(CustomWidgetDockTest, SeekingToTheLastSampleOfAnEpochRangeShowsThatSample
     ASSERT_TRUE(objects.pushOwned(*topic, last_ns - (2 - k) * 1'000'003, {k}).has_value());
   }
   PlaybackEngine& engine = app_->playbackEngine();
-  ASSERT_TRUE(app_->focusPlaybackOnDatasets({epoch}));  // the range a file load sets
+  app_->catalogModel().rebuildFromDatastore();
+  ASSERT_TRUE(app_->focusPlaybackOnDatasets({epoch}));  // an import of the file
   auto dock = makeBound(u"viewer"_s);
   QObject::connect(&engine, &PlaybackEngine::currentTimeChanged, dock.get(), &CustomWidgetDockWidget::onTrackerTime);
   ASSERT_TRUE(dock->tryAcceptObjectTopic(*topic, sdk::BuiltinObjectType::kImage, u"/epoch"_s));
@@ -459,8 +460,8 @@ TEST_F(CustomWidgetDockTest, SeekingToTheLastSampleOfAnEpochRangeShowsThatSample
 }
 
 TEST_F(CustomWidgetDockTest, SeekingToTheStartOfAnEpochRangeShowsTheFirstSample) {
-  // An epoch-scale stamp whose nearest display double converts back to an instant before it: the range
-  // starts there, and a seek to the range start (a rewind, playback starting) must still show it.
+  // An epoch-scale stamp whose nearest display double converts back to an instant before it: the dataset's range
+  // starts there, and a seek to that start (a rewind, playback starting) must still show it.
   int64_t first_ns = 1'731'234'567'000'000'005;
   while (displaySecondsToRaw(rawToDisplaySeconds(first_ns, DisplayOffset{}), DisplayOffset{}) >= first_ns) {
     ++first_ns;
@@ -474,12 +475,14 @@ TEST_F(CustomWidgetDockTest, SeekingToTheStartOfAnEpochRangeShowsTheFirstSample)
     ASSERT_TRUE(objects.pushOwned(*topic, first_ns + k * 1'000'003, {k}).has_value());
   }
   PlaybackEngine& engine = app_->playbackEngine();
-  ASSERT_TRUE(app_->focusPlaybackOnDatasets({epoch}));  // the range a file load sets
+  app_->catalogModel().rebuildFromDatastore();
+  ASSERT_TRUE(app_->focusPlaybackOnDatasets({epoch}));  // an import of the file
   auto dock = makeBound(u"viewer"_s);
   QObject::connect(&engine, &PlaybackEngine::currentTimeChanged, dock.get(), &CustomWidgetDockWidget::onTrackerTime);
   ASSERT_TRUE(dock->tryAcceptObjectTopic(*topic, sdk::BuiltinObjectType::kImage, u"/epoch"_s));
 
-  ASSERT_TRUE(g.playback.seek(engine.rangeMin().value).has_value());
+  const double start = rawToDisplaySecondsAtOrAfter(first_ns, app_->sessionManager().displayOffset(epoch)).value;
+  ASSERT_TRUE(g.playback.seek(start).has_value());
   QCoreApplication::processEvents();  // a widget's seek reaches the widgets once its code returned
   ASSERT_FALSE(g.last_values.empty());
   EXPECT_EQ(g.last_values.back().kind, PJ_WIDGET_VALUE_OBJECT) << "the range start came back before the first sample";

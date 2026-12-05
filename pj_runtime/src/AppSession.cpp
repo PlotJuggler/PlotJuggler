@@ -67,6 +67,35 @@ AppSession::AppSession(QString extensions_dir, DiagnosticSink sink, StaticPlugin
     session_manager_->curveColorRegistry().clear();
     resetPlaybackToEmpty();
   });
+  QObject::connect(session_manager_.get(), &SessionManager::datasetRemoved, this, [this](DatasetId dataset_id) {
+    if (dataset_id == active_streaming_dataset_id_) {
+      setActiveStreamingDataset(0);
+    }
+  });
+  // A moved time origin (a first load, a reload or removal that moves the earliest data) renames every display time:
+  // the range is recomputed and the playhead shifted by the origin's move, so it stays on the same absolute instant.
+  // The demanded on-demand recipes are requested after the shift, at the playhead's raw time.
+  QObject::connect(
+      session_manager_.get(), qOverload<>(&SessionManager::displayOffsetChanged), this,
+      [this, last_reference = session_manager_->globalTimeReference()]() mutable {
+        const Timestamp reference = session_manager_->globalTimeReference();
+        const DisplaySeconds old_time = playback_engine_->currentTime();
+        const double frame_delta = timestampDifferenceSeconds(last_reference, reference);
+        last_reference = reference;
+        (void)recomputeRange();
+        playback_engine_->setCurrentTime(DisplaySeconds{old_time.value + frame_delta});
+        for (const std::string& key : session_manager_->onDemandService().demandedKeys()) {
+          requestOnDemandAtPlayhead(key);
+        }
+      });
+  // Following a live stream pins the playhead to its newest sample on every tick: a seek would land and be undone.
+  playback_engine_->setExternalSeekRefusal([this]() -> std::optional<std::string> {
+    if (!followsLiveStream()) {
+      return std::nullopt;
+    }
+    return "the playhead follows the live stream '" +
+           session_manager_->dataEngine().datasetLabel(active_streaming_dataset_id_) + "': pause playback to seek";
+  });
   // Marker generators read their inputs through the catalog: session state, not panel state (a layout restores
   // generators before any toolbox exists). A key names a series the way the producer and the overlay do
   // (markerSeriesKey), so a generator yields the same markers in the GUI and headless.
@@ -171,11 +200,6 @@ AppSession::AppSession(QString extensions_dir, DiagnosticSink sink, StaticPlugin
           requestOnDemandAtPlayhead(key);
         }
       });
-  QObject::connect(session_manager_.get(), qOverload<>(&SessionManager::displayOffsetChanged), this, [this] {
-    for (const std::string& key : session_manager_->onDemandService().demandedKeys()) {
-      requestOnDemandAtPlayhead(key);
-    }
-  });
   QObject::connect(session_manager_.get(), &SessionManager::onDemandRecipeInstalled, this, [this](const QString& key) {
     const OnDemandService& service = session_manager_->onDemandService();
     const std::string name = key.toStdString();
@@ -251,6 +275,7 @@ void AppSession::requestOnDemandAtPlayhead(const std::string& key) {
 }
 
 AppSession::~AppSession() {
+  playback_engine_->setExternalSeekRefusal({});  // it reads session_manager_, destroyed first
   topic_demand_tracker_.reset();
   catalog_model_.reset();
   session_manager_.reset();
@@ -297,6 +322,31 @@ void AppSession::forEachVisibleRawRange(
   }
 }
 
+void AppSession::setActiveStreamingDataset(DatasetId id) {
+  const bool ended = active_streaming_dataset_id_ != 0 && id == 0;
+  active_streaming_dataset_id_ = id;
+  playback_engine_->setHoldAtRangeMax(id != 0);
+  if (id != 0 && !seeded_datasets_.empty()) {
+    seeded_datasets_.insert(id);
+  }
+  if (ended) {
+    (void)recomputeRange();
+  }
+}
+
+bool AppSession::followsLiveStream() const {
+  return active_streaming_dataset_id_ != 0 && playback_engine_->isPlaying();
+}
+
+void AppSession::reseedPlaybackAfterRemoval() {
+  if (active_streaming_dataset_id_ != 0) {
+    (void)recomputeRange();
+    return;
+  }
+  playback_engine_->pause();
+  (void)seedPlaybackFromSession();
+}
+
 std::optional<PJ::Range<PJ::Timestamp>> AppSession::datasetRawTimeRange(DatasetId dataset_id) const {
   // RAW (pre-offset) union over THIS dataset's catalog-visible topics; the caller applies the display offset.
   std::optional<Timestamp> raw_min;
@@ -315,18 +365,19 @@ std::optional<PJ::Range<PJ::Timestamp>> AppSession::datasetRawTimeRange(DatasetI
 }
 
 std::optional<DisplaySeconds> AppSession::recomputeRange() {
-  // While following a live stream (streaming + playing), scope the range to that dataset's tip ONLY, as the live-ingest
-  // path does: unioning in far-away file datasets would push range_max past the live edge and, the cursor being pinned
-  // to range_max (onTick), jolt the needle off the tip and back. When paused, fall through to the full union so the
-  // user can scrub against ALL loaded data.
-  if (active_streaming_dataset_id_ != 0 && playback_engine_->isPlaying()) {
+  // While following a live stream, playing or paused, the range is that dataset's only, as the live-ingest path sets
+  // it: unioning in far-away file datasets would push range_max past the live edge and, the cursor being pinned to
+  // range_max (onTick), jolt the needle off the tip and back.
+  if (active_streaming_dataset_id_ != 0) {
     if (const auto range = session_manager_->datasetDisplayRange(active_streaming_dataset_id_); range.has_value()) {
       playback_engine_->setRange(*range);
       return range->min;
     }
-    // Live-follow without a first sample yet: leave the transport alone rather than collapse a running stream to the
-    // empty state below.
-    return std::nullopt;
+    // A followed stream without a first sample yet: while playing, leave the transport alone rather than collapse a
+    // running stream to the empty state below; paused, the other data's range stands until the stream's first sample.
+    if (playback_engine_->isPlaying()) {
+      return std::nullopt;
+    }
   }
   // Union the bounds in DISPLAY-relative seconds, each item converted with its own dataset's offset, so the axis
   // matches what the plots render (display_time = raw_time - offset). Range only: never currentTime or
@@ -608,17 +659,20 @@ bool AppSession::focusPlaybackOnDatasets(const std::vector<DatasetId>& datasets)
   if (!t_min) {
     return false;
   }
-  // Snap the cursor to the start on the first focus, or when a focus on new datasets finds it outside their range. A
-  // progressive import re-focuses on every notify as it grows, and between notifies the range is the union of all data:
-  // a cursor scrubbed past the import's tip is then only clamped, never yanked back to the start. The cursor is read
-  // before setRange, which clamps it into the range.
+  // Snap the cursor to the import's start on the first focus, or when a focus on new datasets finds it outside their
+  // span. A progressive import re-focuses on every notify as it grows: a cursor the user moved stays where it is. A
+  // followed stream drives the playhead, so an import never moves it then. The cursor is read before recomputeRange,
+  // which clamps it into the range.
   const DisplaySeconds cursor = playback_engine_->currentTime();
   const bool refocus = std::ranges::all_of(bounded, [this](DatasetId id) { return seeded_datasets_.contains(id); });
-  if (seeded_datasets_.empty() || (!refocus && (cursor < *t_min || cursor > *t_max))) {
-    playback_engine_->setRangeAndCurrentTime(DisplayRange{*t_min, *t_max}, *t_min);
+  const bool snap = active_streaming_dataset_id_ == 0 &&
+                    (seeded_datasets_.empty() || (!refocus && (cursor < *t_min || cursor > *t_max)));
+  if (!recomputeRange().has_value()) {
+    return false;
+  }
+  if (snap) {
+    playback_engine_->setCurrentTime(*t_min);
     seeded_datasets_.clear();
-  } else {
-    playback_engine_->setRange(DisplayRange{*t_min, *t_max});
   }
   seeded_datasets_.insert(bounded.begin(), bounded.end());
   return true;

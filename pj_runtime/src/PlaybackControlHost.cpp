@@ -67,6 +67,9 @@ bool PlaybackControlHost::onSeek(void* ctx, double time_s, PJ_error_t* out_error
     if (!std::isfinite(time_s)) {
       return reject(out_error, kDomain, "seek time must be finite");
     }
+    if (const auto refusal = self.engine_.externalSeekRefusal()) {
+      return reject(out_error, kDomain, *refusal);
+    }
     // The engine clamps into [rangeMin, rangeMax]; callers read the clamped
     // cursor back via get_state.
     const CallScope scope;

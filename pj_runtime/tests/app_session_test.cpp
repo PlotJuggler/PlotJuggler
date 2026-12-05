@@ -561,10 +561,9 @@ std::size_t mergedSampleCount(PJ::AppSession& session, PJ::DatasetId dataset, co
 
 }  // namespace
 
-// A bulk import (cloud fetch) FOCUSES playback: the range snaps to the new
-// dataset's bounds even when an older dataset spans a much wider window — a
-// 10s snippet must present a 10s timeline, not drown in the union.
-TEST(AppSessionTest, FocusPlaybackSnapsRangeToTheGivenDatasets) {
+// A bulk import (cloud fetch) FOCUSES the playhead: it goes to the import's start, and the range stays the union of
+// all data.
+TEST(AppSessionTest, FocusPlaybackKeepsTheUnionAndStartsTheImport) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());
   PJ::AppSession session(dir.path());
@@ -581,12 +580,12 @@ TEST(AppSessionTest, FocusPlaybackSnapsRangeToTheGivenDatasets) {
   addScalarSamples(session, *snippet, "/odom/x", {500'000, 600'000});
 
   EXPECT_TRUE(session.focusPlaybackOnDatasets({*snippet}));
-  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMin().value, 500'000.0e-9);
-  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMax().value, 600'000.0e-9);
+  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMin().value, 1'000.0e-9);
+  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMax().value, 1.0);
   EXPECT_DOUBLE_EQ(session.playbackEngine().currentTime().value, 500'000.0e-9);
 }
 
-// A playhead past the import's end is outside the new range: it goes to the import's start, not to its end.
+// A playhead past the import's end is outside its span: it goes to the import's start, not to its end.
 TEST(AppSessionTest, FocusPlaybackStartsAnImportThatEndsBeforeThePlayhead) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());
@@ -603,11 +602,11 @@ TEST(AppSessionTest, FocusPlaybackStartsAnImportThatEndsBeforeThePlayhead) {
   addScalarSamples(session, *early, "/odom/x", {500'000'000, 600'000'000});
 
   EXPECT_TRUE(session.focusPlaybackOnDatasets({*early}));
-  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMax().value, 0.6);
+  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMax().value, 3.0);
   EXPECT_DOUBLE_EQ(session.playbackEngine().currentTime().value, 0.5);
 }
 
-// A playhead inside the range a growing import re-focuses on stays where the user put it.
+// A playhead inside a growing import stays where the user put it when the import re-focuses.
 TEST(AppSessionTest, FocusPlaybackKeepsAPlayheadInsideTheGrowingRange) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());
@@ -625,9 +624,9 @@ TEST(AppSessionTest, FocusPlaybackKeepsAPlayheadInsideTheGrowingRange) {
   EXPECT_DOUBLE_EQ(session.playbackEngine().currentTime().value, 1.5);
 }
 
-// Between two notifies of a growing import the range is the union of all data (recomputeRange), so the user can scrub
-// past the import's tip. The next focus clamps the playhead to the tip instead of yanking it back to the start.
-TEST(AppSessionTest, FocusPlaybackClampsAPlayheadScrubbedPastAGrowingImport) {
+// The range is the union of all data, so the user can scrub past a growing import's tip. The next focus leaves the
+// playhead there instead of yanking it back to the import's start.
+TEST(AppSessionTest, FocusPlaybackKeepsAPlayheadScrubbedPastAGrowingImport) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());
   PJ::AppSession session(dir.path());
@@ -650,13 +649,12 @@ TEST(AppSessionTest, FocusPlaybackClampsAPlayheadScrubbedPastAGrowingImport) {
 
   addScalarSamples(session, *growing, "/odom/y", {1'000'000'000, 2'200'000'000});
   EXPECT_TRUE(session.focusPlaybackOnDatasets({*growing}));
-  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMax().value, 2.2);
-  EXPECT_DOUBLE_EQ(session.playbackEngine().currentTime().value, 2.2);
+  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMax().value, 9.0);
+  EXPECT_DOUBLE_EQ(session.playbackEngine().currentTime().value, 2.5);
 }
 
-// Latched/static objects (tf_static, stale markers) carry payload-embedded
-// stamps far OUTSIDE an import's window: scalar series alone bound the focused
-// range; objects define it only when the import has no scalar data at all.
+// Latched/static objects (tf_static, stale markers) carry payload-embedded stamps far OUTSIDE an import's window: the
+// playhead goes to the scalar series' start; objects place it only when the import has no scalar data at all.
 TEST(AppSessionTest, FocusPlaybackPrefersScalarBoundsOverObjectStamps) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());
@@ -676,10 +674,10 @@ TEST(AppSessionTest, FocusPlaybackPrefersScalarBoundsOverObjectStamps) {
       });
   ASSERT_TRUE(object_topic.has_value()) << object_topic.error();
   ASSERT_TRUE(session.sessionManager().objectStore().pushOwned(*object_topic, 7, std::vector<uint8_t>{1}).has_value());
+  session.catalogModel().rebuildFromDatastore();
 
   EXPECT_TRUE(session.focusPlaybackOnDatasets({*dataset}));
-  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMin().value, 500'000.0e-9);
-  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMax().value, 600'000.0e-9);
+  EXPECT_DOUBLE_EQ(session.playbackEngine().currentTime().value, 500'000.0e-9);
 
   // Objects still seed when the import carries ONLY objects (a 3D-only fetch).
   auto objects_only =
@@ -694,13 +692,13 @@ TEST(AppSessionTest, FocusPlaybackPrefersScalarBoundsOverObjectStamps) {
   ASSERT_TRUE(cloud_topic.has_value()) << cloud_topic.error();
   ASSERT_TRUE(
       session.sessionManager().objectStore().pushOwned(*cloud_topic, 42'000, std::vector<uint8_t>{1}).has_value());
+  session.catalogModel().rebuildFromDatastore();
 
   EXPECT_TRUE(session.focusPlaybackOnDatasets({*objects_only}));
-  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMin().value, 42'000.0e-9);
-  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMax().value, 42'000.0e-9);
+  EXPECT_DOUBLE_EQ(session.playbackEngine().currentTime().value, 42'000.0e-9);
 }
 
-// A finding's entry sits at kFindingTimestamp, off the data clock: it never stretches the focused range.
+// A finding's entry sits at kFindingTimestamp, off the data clock: it never stretches the range.
 TEST(AppSessionTest, FocusPlaybackSkipsDerivedFindings) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());
@@ -725,6 +723,7 @@ TEST(AppSessionTest, FocusPlaybackSkipsDerivedFindings) {
   ASSERT_TRUE(cloud.has_value() && finding.has_value());
   ASSERT_TRUE(store.pushOwned(*cloud, 42'000, std::vector<uint8_t>{1}).has_value());
   ASSERT_TRUE(store.pushOwned(*finding, PJ::kFindingTimestamp, std::vector<uint8_t>{2}).has_value());
+  session.catalogModel().rebuildFromDatastore();
 
   EXPECT_TRUE(session.focusPlaybackOnDatasets({*dataset}));
   EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMin().value, 42'000.0e-9);
@@ -1196,22 +1195,11 @@ void removeDatasetEverywhere(PJ::AppSession& session, PJ::DatasetId dataset_id) 
   session.catalogModel().rebuildFromDatastore();
 }
 
-// MainWindow's displayOffsetChanged handler: on every origin move, recompute the range and shift the playhead so it
-// stays on the same absolute instant. Counts the moves.
-void followOriginLikeTheShell(PJ::AppSession& session, int* reframes) {
-  PJ::SessionManager& manager = session.sessionManager();
+// Counts the origin moves; AppSession shifts the playhead on each.
+void countOriginMoves(PJ::AppSession& session, int* reframes) {
   QObject::connect(
-      &manager, qOverload<>(&PJ::SessionManager::displayOffsetChanged), &session,
-      [&session, &manager, reframes, last_reference = manager.globalTimeReference()]() mutable {
-        PJ::PlaybackEngine& engine = session.playbackEngine();
-        const PJ::Timestamp reference = manager.globalTimeReference();
-        const PJ::DisplaySeconds old_time = engine.currentTime();
-        const double frame_delta = PJ::timestampDifferenceSeconds(last_reference, reference);
-        last_reference = reference;
-        session.recomputeRange();
-        engine.setCurrentTime(PJ::DisplaySeconds{old_time.value + frame_delta});
-        ++*reframes;
-      });
+      &session.sessionManager(), qOverload<>(&PJ::SessionManager::displayOffsetChanged), &session,
+      [reframes]() { ++*reframes; });
 }
 
 constexpr PJ::Timestamp kEpoch = 1'700'000'000LL * kSecond;
@@ -1358,7 +1346,7 @@ TEST(AppSessionTest, RefillDoesNotHoldARemovedDatasetsExtent) {
 }
 
 // With "Use time offset" on, emptying the earliest dataset must not move the time origin to another dataset's start:
-// the shell shifts the playhead by every origin move (MainWindow's displayOffsetChanged handler, mirrored here).
+// AppSession shifts the playhead by every origin move.
 TEST(AppSessionTest, RefillKeepsTheTimeOriginAndThePlayhead) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());
@@ -1375,7 +1363,7 @@ TEST(AppSessionTest, RefillKeepsTheTimeOriginAndThePlayhead) {
   engine.setCurrentTime(PJ::DisplaySeconds{500.0});
 
   int reframes = 0;
-  followOriginLikeTheShell(session, &reframes);
+  countOriginMoves(session, &reframes);
 
   {
     PJ::RefillGuard refill = manager.beginRefill(reloaded);
@@ -1407,7 +1395,7 @@ TEST(AppSessionTest, RefillCommitThatMovesTheOriginReframesOnce) {
   ASSERT_TRUE(session.seedPlaybackFromSession());
   engine.setCurrentTime(PJ::DisplaySeconds{500.0});
   int reframes = 0;
-  followOriginLikeTheShell(session, &reframes);
+  countOriginMoves(session, &reframes);
 
   {
     PJ::RefillGuard refill = manager.beginRefill(reloaded);
@@ -1447,7 +1435,7 @@ TEST(AppSessionTest, RefillRollbackDoesNotReframe) {
   ASSERT_EQ(manager.globalTimeReference(), kEpoch);
   engine.setCurrentTime(PJ::DisplaySeconds{500.0});
   int reframes = 0;
-  followOriginLikeTheShell(session, &reframes);
+  countOriginMoves(session, &reframes);
 
   {
     PJ::RefillGuard refill = manager.beginRefill(reloaded);

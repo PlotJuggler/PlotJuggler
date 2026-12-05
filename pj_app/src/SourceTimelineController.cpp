@@ -87,8 +87,8 @@ SourceTimelineController::SourceTimelineController(Timeline* widget, AppSession*
     scheduleRangeRecompute();
   });
   connect(&sessions, qOverload<>(&SessionManager::displayOffsetChanged), this, [this, &sessions]() {
-    // The global frame ("Use time offset") moves the labels, playhead and range, never the bars; MainWindow
-    // re-seeds the playhead and range.
+    // The global frame ("Use time offset") moves the labels, playhead and range, never the bars; AppSession
+    // shifts the playhead and recomputes the range.
     widget_->setTimeFrameOffsetNs(sessions.globalTimeReference());
     widget_->setAbsoluteTimeLabels(!sessions.useTimeOffset());
     updateTrackOffsets();

@@ -537,6 +537,9 @@ class SessionManager : public QObject {
   // synchronously; the DatasetId and TopicIds stay valid.
   void datasetAboutToBeReplaced(PJ::DatasetId dataset_id);
 
+  // removeDataset erased the dataset, after re-basing the time origin.
+  void datasetRemoved(PJ::DatasetId dataset_id);
+
   // A refill of the dataset begins: emitted before datasetAboutToBeReplaced, while the dataset still holds its prior
   // data and before refillOpen turns true. A listener reads now what it must keep for the refill's duration.
   void refillStarting(PJ::DatasetId dataset_id);
