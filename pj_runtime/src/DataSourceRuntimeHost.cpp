@@ -311,6 +311,7 @@ void DataSourceRuntimeHost::flushAll() {
   source_write_host_.finish();
   // Each parser binding has its own writer with independent open chunks: unflushed, the catalog sees the columns but
   // every curve is empty.
+  std::lock_guard lock(bindings_mu_);
   for (auto& [binding_id, binding] : parser_bindings_) {
     if (binding.write_host != nullptr) {
       binding.write_host->finish();
@@ -320,6 +321,7 @@ void DataSourceRuntimeHost::flushAll() {
 
 void DataSourceRuntimeHost::flushPending() {
   source_write_host_.flushPending();
+  std::lock_guard lock(bindings_mu_);
   for (auto& [binding_id, binding] : parser_bindings_) {
     if (binding.write_host != nullptr) {
       binding.write_host->flushPending();

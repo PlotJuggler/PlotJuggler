@@ -404,8 +404,9 @@ class DataSourceRuntimeHost {
   std::atomic<bool> stop_requested_{false};
   uint32_t next_binding_id_ = 1;
   // parser_bindings_ grows only on the push thread, inside a plugin's ensure_parser_binding, and only under
-  // bindings_mu_. Any other thread walks it under bindings_mu_ (the GUI thread on every ingest tick and pause toggle),
-  // or an insert's rehash runs under the walk. The push thread reads it without the lock: it is the only writer.
+  // bindings_mu_. Every walk takes bindings_mu_ (the GUI thread on every ingest tick and pause toggle; the flushes,
+  // which a stream worker runs while a push-model plugin binds on a thread of its own), or an insert's rehash runs
+  // under the walk. The push thread's lookups go without the lock: it is the only writer.
   // A target swap stores its target before its walk, and a new binding reads the targets again under the lock before
   // it joins: a store after the walk would leave a binding minted in between on the old target.
   // Taken before a store's or an engine's lock, never while holding one.
