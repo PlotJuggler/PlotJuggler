@@ -519,9 +519,10 @@ TEST(OnDemandCursorFollowTest, ADisplayOffsetChangeRequestsTheNewRawTime) {
   fx.manager.setDisplayOffset(fx.ds, DisplayOffset{std::chrono::seconds(5)});
   fx.settle();
   EXPECT_EQ(fx.state("owner/crop")->requested_t, 15 * kSec);
-  fx.manager.setUseTimeOffset(true);  // the global frame: display time relative to the earliest sample, 5 s
+  // The global frame moves the origin to the earliest sample: the playhead moves with it and stays on its instant.
+  fx.manager.setUseTimeOffset(true);
   fx.settle();
-  EXPECT_EQ(fx.state("owner/crop")->requested_t, 20 * kSec);
+  EXPECT_EQ(fx.state("owner/crop")->requested_t, 15 * kSec);
 }
 
 // A scene layer's display reference (the AppSession tracker) reaches the on-demand demand set.

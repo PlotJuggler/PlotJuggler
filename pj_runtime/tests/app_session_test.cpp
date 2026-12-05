@@ -1195,22 +1195,11 @@ void removeDatasetEverywhere(PJ::AppSession& session, PJ::DatasetId dataset_id) 
   session.catalogModel().rebuildFromDatastore();
 }
 
-// MainWindow's displayOffsetChanged handler: on every origin move, recompute the range and shift the playhead so it
-// stays on the same absolute instant. Counts the moves.
-void followOriginLikeTheShell(PJ::AppSession& session, int* reframes) {
-  PJ::SessionManager& manager = session.sessionManager();
+// Counts the origin moves; AppSession shifts the playhead on each.
+void countOriginMoves(PJ::AppSession& session, int* reframes) {
   QObject::connect(
-      &manager, qOverload<>(&PJ::SessionManager::displayOffsetChanged), &session,
-      [&session, &manager, reframes, last_reference = manager.globalTimeReference()]() mutable {
-        PJ::PlaybackEngine& engine = session.playbackEngine();
-        const PJ::Timestamp reference = manager.globalTimeReference();
-        const PJ::DisplaySeconds old_time = engine.currentTime();
-        const double frame_delta = PJ::timestampDifferenceSeconds(last_reference, reference);
-        last_reference = reference;
-        session.recomputeRange();
-        engine.setCurrentTime(PJ::DisplaySeconds{old_time.value + frame_delta});
-        ++*reframes;
-      });
+      &session.sessionManager(), qOverload<>(&PJ::SessionManager::displayOffsetChanged), &session,
+      [reframes]() { ++*reframes; });
 }
 
 constexpr PJ::Timestamp kEpoch = 1'700'000'000LL * kSecond;
@@ -1374,7 +1363,7 @@ TEST(AppSessionTest, RefillKeepsTheTimeOriginAndThePlayhead) {
   engine.setCurrentTime(PJ::DisplaySeconds{500.0});
 
   int reframes = 0;
-  followOriginLikeTheShell(session, &reframes);
+  countOriginMoves(session, &reframes);
 
   {
     PJ::RefillGuard refill = manager.beginRefill(reloaded);
@@ -1406,7 +1395,7 @@ TEST(AppSessionTest, RefillCommitThatMovesTheOriginReframesOnce) {
   ASSERT_TRUE(session.seedPlaybackFromSession());
   engine.setCurrentTime(PJ::DisplaySeconds{500.0});
   int reframes = 0;
-  followOriginLikeTheShell(session, &reframes);
+  countOriginMoves(session, &reframes);
 
   {
     PJ::RefillGuard refill = manager.beginRefill(reloaded);
@@ -1446,7 +1435,7 @@ TEST(AppSessionTest, RefillRollbackDoesNotReframe) {
   ASSERT_EQ(manager.globalTimeReference(), kEpoch);
   engine.setCurrentTime(PJ::DisplaySeconds{500.0});
   int reframes = 0;
-  followOriginLikeTheShell(session, &reframes);
+  countOriginMoves(session, &reframes);
 
   {
     PJ::RefillGuard refill = manager.beginRefill(reloaded);

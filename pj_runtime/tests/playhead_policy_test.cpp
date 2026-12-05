@@ -4,7 +4,7 @@
 // The playhead and time-origin policy, as a table the maintainer owns: where the playhead goes, what the playback range
 // becomes and whether the transport runs, after each event. A changed row is a policy change and needs the maintainer.
 // Each step does what the shell does for that event (a file load seeds the playback, a removal reseeds it). The
-// time-origin shift is not a row here.
+// time-origin shift (AppSession keeps the playhead on its instant) is not a row here.
 
 #include <gtest/gtest.h>
 

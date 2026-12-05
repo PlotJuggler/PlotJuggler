@@ -73,6 +73,18 @@ AppSession::AppSession(QString extensions_dir, DiagnosticSink sink, StaticPlugin
       playback_engine_->setHoldAtRangeMax(false);
     }
   });
+  // A moved time origin (a first load, a reload or removal that moves the earliest data) renames every display time:
+  // the range is recomputed and the playhead shifted by the origin's move, so it stays on the same absolute instant.
+  QObject::connect(
+      session_manager_.get(), qOverload<>(&SessionManager::displayOffsetChanged), this,
+      [this, last_reference = session_manager_->globalTimeReference()]() mutable {
+        const Timestamp reference = session_manager_->globalTimeReference();
+        const DisplaySeconds old_time = playback_engine_->currentTime();
+        const double frame_delta = timestampDifferenceSeconds(last_reference, reference);
+        last_reference = reference;
+        (void)recomputeRange();
+        playback_engine_->setCurrentTime(DisplaySeconds{old_time.value + frame_delta});
+      });
   // Following a live stream pins the playhead to its newest sample on every tick: a seek would land and be undone.
   playback_engine_->setExternalSeekRefusal([this]() -> std::optional<std::string> {
     if (!followsLiveStream()) {

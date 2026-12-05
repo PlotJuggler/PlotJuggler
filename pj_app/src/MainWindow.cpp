@@ -1417,35 +1417,16 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
     pending_tracker_time_ = time;
     tracker_broadcast_trigger_->request();
   });
-  Timestamp last_global_reference = session_->sessionManager().globalTimeReference();
-  connect(
-      &session_->sessionManager(), qOverload<>(&SessionManager::displayOffsetChanged), this,
-      [this, last_global_reference]() mutable {
-        SessionManager& manager = session_->sessionManager();
-        PlaybackEngine& engine = session_->playbackEngine();
-        const Timestamp new_global_reference = manager.globalTimeReference();
-        const DisplaySeconds old_time = engine.currentTime();
-        const double frame_delta = timestampDifferenceSeconds(last_global_reference, new_global_reference);
-        last_global_reference = new_global_reference;
-        if (session_->activeStreamingDataset() != 0) {
-          if (const auto range = manager.datasetDisplayRange(session_->activeStreamingDataset()); range.has_value()) {
-            engine.setRange(*range);
-          }
-        } else {
-          session_->recomputeRange();
-        }
-        engine.setCurrentTime(DisplaySeconds{old_time.value + frame_delta});
-        broadcastReferenceLine();
-        pending_tracker_time_ = toAxisDouble(engine.currentTime());
-        tracker_broadcast_trigger_->request();
-      });
+  // AppSession, connected first, has already recomputed the range and shifted the playhead for a moved origin.
+  const auto rebroadcast_time = [this]() {
+    broadcastReferenceLine();
+    pending_tracker_time_ = toAxisDouble(session_->playbackEngine().currentTime());
+    tracker_broadcast_trigger_->request();
+  };
+  connect(&session_->sessionManager(), qOverload<>(&SessionManager::displayOffsetChanged), this, rebroadcast_time);
   connect(
       &session_->sessionManager(), qOverload<DatasetId>(&SessionManager::displayOffsetChanged), this,
-      [this](DatasetId) {
-        broadcastReferenceLine();
-        pending_tracker_time_ = toAxisDouble(session_->playbackEngine().currentTime());
-        tracker_broadcast_trigger_->request();
-      });
+      [rebroadcast_time](DatasetId) { rebroadcast_time(); });
 
   // timelineStrip is empty in the .ui; the bottom-panel toggle and splitter already act on it.
   auto* source_timeline = new PJ::Timeline(ui_->timelineStrip);
