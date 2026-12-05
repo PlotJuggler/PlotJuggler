@@ -82,8 +82,6 @@ struct StreamingSourceManager::StreamingSession {
   /// once the source runs, so every later gate (per-topic pause, recordability) reads this copy.
   uint64_t capabilities = 0;
   std::unique_ptr<QThread> worker;
-  /// Browser builds: the staged copies of files picked in its dialog, kept while the plugin may read them.
-  std::vector<std::shared_ptr<void>> dialog_files;
 
   explicit StreamingSession(DataSourceHandle&& h) : handle(std::move(h)) {}
 };
@@ -606,12 +604,10 @@ void StreamingSourceManager::configureAndLaunch(
         }
       }
       if (configured) {
-        // A dialog accepted without a new pick keeps the earlier one: the remembered configuration still names it.
-        std::vector<std::shared_ptr<void>>& files = dialog_files_[config_key.toStdString()];
-        if (dlg.payload.has_value() && !dlg.payload->selected_files.empty()) {
-          files = dlg.payload->selected_files;
+        if (dlg.payload.has_value()) {
+          const std::vector<std::shared_ptr<void>>& picked = dlg.payload->selected_files;
+          dialog_files_.insert(dialog_files_.end(), picked.begin(), picked.end());
         }
-        pending->session->dialog_files = files;
         QSettings().setValue(config_key, QString::fromStdString(chosen));
         pending->session->config_template = QString::fromStdString(chosen);
         launched = launchSession(std::move(pending->session), error);
