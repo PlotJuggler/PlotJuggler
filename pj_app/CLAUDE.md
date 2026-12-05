@@ -79,6 +79,12 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   (`PJ::kAgentIdPrefix`); a plugin token acts as its plugin whatever the client claims. App work left for later asks
   `McpServer::stillAuthorized` before applying anything; every request gets exactly one response. Jobs, revocation
   and the user-first rules: [`../docs/MCP_SERVER.md`](../docs/MCP_SERVER.md).
+- Runtime audits (`RuntimeAudit.h`) run only when `PJ_AUDIT=1`, which the GUI test main and `pjqa.py` set: each owner
+  states its own invariant as a method (`StreamingSourceManager::pauseBufferViolations`,
+  `CatalogModel::consistencyViolations`, `MainWindow::historyRestoreDifferences`) and `MainWindow::auditInvariants`
+  runs them at the points where they must hold (teardown, "Remove all", a stream's end, pause and resume, every MCP
+  reply; the undo check inside `restoreHistoryState`). A report is a `pj.audit` critical line, which fails the running
+  test and the QA script: renaming the category breaks both silently.
 - GUI tests: the shell leaks process-global widget state across `MainWindow` instances, so each `pj_app_gui_tests`
   case runs in its own process; run them through ctest, not the bare binary.
 
@@ -102,6 +108,7 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
 - `mcp/`: `McpProtocol`, `McpBridge.cpp` (`--mcp-bridge`), `McpServer` (+ `McpEndpointHost`), `McpServerTools.cpp`,
   `McpWidgetState.cpp` (`widget_state`, `set_widget_state`), `McpUiTools` (`--mcp-ui-tools`), `McpBrowserLink`,
   `McpSkills` (the agent guide, `docs/agents/`, served as an MCP skill).
+- `RuntimeAudit`: the runtime audit switch (`PJ_AUDIT=1`) and its report.
 - `Theme`, `WidgetTuner`, `DebugMode`/`DebugUi`, `Splashscreen`, `DiagnosticDump`, `BuiltinPlugins`,
   `scene_object_classification`, `SceneImageDecoder`, `SceneVideoFrameSource`, `KeySequence`, `RasterKeyMap`: app
   services and helpers.
@@ -116,7 +123,8 @@ so settings and data folders are never shared between tests. Suites with their o
 layout import, loader suites, MCP bridge) and why: ARCHITECTURE "Tests". Test binaries that touch shell icons link
 `pj_resources`, an OBJECT library, because the shell makes no `Q_INIT_RESOURCE` calls. `tests/wasm_*probe*` are
 acceptance-build-only browser probes. Tests answer modal dialogs through `tests/support/modal_answerer.h`; the
-exceptions are listed in ARCHITECTURE "Tests". `benchmarks/` holds the mixed-layout benchmark (`PJ_BUILD_DEMOS`).
+exceptions are listed in ARCHITECTURE "Tests". `tests/operation_driver_test.cpp` is the seeded operation driver
+(ARCHITECTURE "Tests"). `benchmarks/` holds the mixed-layout benchmark (`PJ_BUILD_DEMOS`).
 
 ## Docs
 

@@ -38,6 +38,9 @@ For `regress`, a script names how its instance starts in header comments: `# app
 arguments, paths relative to the checkout) and `# needs: plugins` when it loads data through a plugin
 (skipped without --plugin-dir). In a step, `$CHECKOUT` stands for the checkout's absolute path (open_file
 takes only absolute paths). A failed script keeps its instance's home (app.log, screenshots).
+
+The app runs with the runtime audits on (PJ_AUDIT=1): `run` and `regress` also fail a script when the
+instance logged a "pj.audit" line, an invariant the app found broken.
 """
 
 import argparse
@@ -119,6 +122,7 @@ def start(args):
         "XDG_DATA_HOME": str(home / ".local/share"),
         "XDG_CACHE_HOME": str(home / ".cache"),
         "PJ_DISABLE_TELEMETRY": "1",
+        "PJ_AUDIT": "1",  # the runtime audits: a violation is a "pj.audit" line in app.log, which fails run and regress
     }
     command = [str(ROOT / "run.sh"), "--nosplash", "--mcp-ui-tools"]
     if args.plugin_dir:
@@ -435,8 +439,24 @@ def replay(state, script):
     return True
 
 
+def audit_violations(home):
+    """The runtime audit reports (pj_app's RuntimeAudit.h) in the instance's app.log."""
+    log = Path(home) / "app.log"
+    if not log.exists():
+        return []
+    return [line for line in log.read_text(errors="replace").splitlines() if line.startswith("pj.audit")]
+
+
+def audited(home):
+    """Prints each audit report; whether there was none."""
+    violations = audit_violations(home)
+    for line in violations:
+        print(f"FAIL runtime audit: {line}")
+    return not violations
+
+
 def run(args):
-    if not replay(state_of(args), args.script):
+    if not replay(state_of(args), args.script) or not audited(home_dir(args)):
         sys.exit(1)
     print("pjqa: script passed")
 
@@ -471,6 +491,7 @@ def regress(args):
             instance.app_args = shlex.split(header(script, "app") or "")
             start(instance)
             passed = replay(state_of(instance), script)
+            passed = audited(home) and passed
         except (SystemExit, Exception) as error:  # a failed launch, a crashed app, a bad script: this script fails
             print(f"pjqa: {error!r}")
             passed = False

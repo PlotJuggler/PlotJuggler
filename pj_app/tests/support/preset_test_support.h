@@ -68,6 +68,29 @@ class PresetTestPeer {
   [[nodiscard]] static QByteArray liveState(const MainWindow& window) {
     return window.xmlSaveState().toByteArray(2);
   }
+  // Where `restored` differs from the history state `target`, as the runtime audit of an undo judges it.
+  [[nodiscard]] static QStringList historyDifferences(
+      const MainWindow& window, const Workspace& target, const Workspace& restored) {
+    return MainWindow::historyRestoreDifferences(target, restored, window.captureWorkspace(SnapshotScope::kFull).xml);
+  }
+  // The newest undo state: once a change is recorded, the workspace as it is now.
+  [[nodiscard]] static std::optional<Workspace> historyTip(const MainWindow& window) {
+    return window.undo_states_.empty() ? std::nullopt : std::optional<Workspace>(window.undo_states_.back());
+  }
+  [[nodiscard]] static Workspace historyCapture(const MainWindow& window) {
+    return window.captureWorkspace(SnapshotScope::kHistory);
+  }
+  // No undo step waits on the scene debounce or a plugin's history step.
+  [[nodiscard]] static bool historySettled(const MainWindow& window) {
+    return !window.scene_undo_debounce_.isActive() && !window.plugin_history_step_.isActive();
+  }
+  // The Custom Topics panel's Delete on the row `catalog_key`.
+  static void deleteCustomTopic(MainWindow& window, const QString& catalog_key) {
+    window.deleteCustomTopic(catalog_key);
+  }
+  static void syncCustomTopicsPanel(MainWindow& window) {
+    window.syncCustomTopicsPanel();
+  }
   static void recordDiscreteState(MainWindow& window) {
     window.onUndoableChange(/*force_new_state=*/true);
   }

@@ -10,12 +10,15 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QMessageLogContext>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSurfaceFormat>
 #include <QWidget>
 #include <QWindow>
 #include <clocale>
+#include <cstdio>
+#include <cstring>
 
 namespace {
 
@@ -59,6 +62,21 @@ void removeProcessFolders() {
   }
 }
 
+// A runtime audit's report (pj_app's RuntimeAudit.h, category "pj.audit") fails the running test; every other message
+// goes to the handler Qt had.
+QtMessageHandler previous_handler = nullptr;
+
+void failOnAuditReport(QtMsgType type, const QMessageLogContext& context, const QString& message) {
+  if (context.category != nullptr && std::strcmp(context.category, "pj.audit") == 0) {
+    ADD_FAILURE() << "runtime audit: " << message.toStdString();
+  }
+  if (previous_handler != nullptr) {
+    previous_handler(type, context, message);
+  } else {
+    std::fprintf(stderr, "%s\n", qPrintable(qFormatLogMessage(type, context, message)));
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -71,6 +89,11 @@ int main(int argc, char** argv) {
     qputenv("PJ_SCENE3D_SOFTWARE_HDR", "1");
   }
   QStandardPaths::setTestModeEnabled(true);
+  // Runtime audits on in every test run, unless the caller chose otherwise.
+  if (!qEnvironmentVariableIsSet("PJ_AUDIT")) {
+    qputenv("PJ_AUDIT", "1");
+  }
+  previous_handler = qInstallMessageHandler(failOnAuditReport);
   ::testing::InitGoogleTest(&argc, argv);
   // ctest discovery (--gtest_list_tests) only needs the case names: answer it
   // before Qt starts, because a cold fontconfig cache can push QApplication

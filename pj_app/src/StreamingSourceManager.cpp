@@ -367,6 +367,43 @@ std::vector<DatasetId> StreamingSourceManager::endedDatasetsWithPausedRows() con
   return ended;
 }
 
+QStringList StreamingSourceManager::pauseBufferViolations() const {
+  // Only topics holding rows or entries: a stream worker registers a paused topic before its primary twin, so an
+  // empty one can be caught between the two; rows come after both.
+  QStringList violations;
+  const DataReader paused(*secondary_data_engine_);
+  const DataReader primary(session_manager_.dataEngine());
+  for (const DatasetId dataset_id : secondary_data_engine_->listDatasets()) {
+    for (const TopicId topic_id : secondary_data_engine_->listTopics(dataset_id)) {
+      const auto meta = paused.getMetadata(topic_id);
+      if (!meta.has_value() || meta->total_row_count == 0) {
+        continue;
+      }
+      const auto twin = primary.getMetadata(topic_id);
+      if (!twin.has_value() || twin->dataset_id != meta->dataset_id || twin->name != meta->name) {
+        violations.push_back(QStringLiteral("paused topic %1 '%2' of dataset %3 has no twin in the main store")
+                                 .arg(topic_id)
+                                 .arg(QString::fromStdString(meta->name))
+                                 .arg(meta->dataset_id));
+      }
+    }
+  }
+  for (const ObjectTopicId topic_id : secondary_object_store_->listTopics()) {
+    if (secondary_object_store_->entryCount(topic_id) == 0) {
+      continue;
+    }
+    const ObjectTopicDescriptor paused_topic = secondary_object_store_->descriptor(topic_id);
+    const ObjectTopicDescriptor twin = session_manager_.objectStore().descriptor(topic_id);  // empty when unknown
+    if (twin.dataset_id != paused_topic.dataset_id || twin.topic_name != paused_topic.topic_name) {
+      violations.push_back(QStringLiteral("paused object topic %1 '%2' of dataset %3 has no twin in the main store")
+                               .arg(topic_id.id)
+                               .arg(QString::fromStdString(paused_topic.topic_name))
+                               .arg(paused_topic.dataset_id));
+    }
+  }
+  return violations;
+}
+
 void StreamingSourceManager::flushSecondaryDataEngineIntoPrimary() {
   // Moves chunk deques, copies no buffer. Topics match by dataset id and name (the ids are mirrored at session
   // creation); the secondary keeps its topics registered, so the next pause does not re-mirror. Fails as a whole

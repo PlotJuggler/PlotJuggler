@@ -432,6 +432,11 @@ void McpServer::handleRelayed(
 void McpServer::dispatch(
     Caller caller, const QByteArray& body, const QString& header_client,
     std::function<void(int status, QByteArray body)> respond) {
+  // Every reply, on either transport, goes through here: the runtime audits run on the state it reports.
+  respond = [this, inner = std::move(respond)](int status, QByteArray response) {
+    window_.auditInvariants(QStringLiteral("mcp reply"));
+    inner(status, std::move(response));
+  };
   const auto send = [respond](const json& response) {
     respond(200, QByteArray::fromStdString(mcp::dumpJson(response)));
   };

@@ -83,6 +83,8 @@ add_library(pj_app_shell OBJECT
     src/KeySequence.h
     src/DebugMode.cpp
     src/DebugMode.h
+    src/RuntimeAudit.cpp
+    src/RuntimeAudit.h
     src/PreferencesDialog.cpp
     src/PreferencesDialog.h
     src/PreferencesDialog.ui
@@ -546,6 +548,13 @@ if(PJ_BUILD_TESTS)
     list(APPEND PJ_APP_GUI_TEST_SOURCES
         tests/streaming_preset_test.cpp)
     set_source_files_properties(tests/streaming_preset_test.cpp PROPERTIES
+        COMPILE_DEFINITIONS
+        "PJ_MOCK_FILE_SOURCE_PLUGIN_PATH=\"$<TARGET_FILE:mock_file_source_plugin>\";PJ_MOCK_LAYOUT_STREAM_PLUGIN_PATH=\"$<TARGET_FILE:mock_layout_stream_plugin>\"")
+
+    # The seeded operation driver: random sequences of agent (MCP) and user operations, with the runtime audits on
+    # and checks that need no expected value.
+    list(APPEND PJ_APP_GUI_TEST_SOURCES tests/operation_driver_test.cpp)
+    set_source_files_properties(tests/operation_driver_test.cpp PROPERTIES
         COMPILE_DEFINITIONS
         "PJ_MOCK_FILE_SOURCE_PLUGIN_PATH=\"$<TARGET_FILE:mock_file_source_plugin>\";PJ_MOCK_LAYOUT_STREAM_PLUGIN_PATH=\"$<TARGET_FILE:mock_layout_stream_plugin>\"")
 

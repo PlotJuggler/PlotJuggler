@@ -299,6 +299,10 @@ class CatalogModel : public QObject {
   };
   [[nodiscard]] const ShownTopics& shownTopics() const;
   [[nodiscard]] std::vector<DatasetId> datasetIds() const;
+  /// The runtime audit (pj_app's RuntimeAudit.h): a dataset the tree lists that the datastore no longer has, or under
+  /// a label other than the datastore's (the qualifiers agents and layouts send back resolve by it). One line per
+  /// mismatch; empty when consistent. The tree may lag new data, so a dataset not listed yet is no mismatch.
+  [[nodiscard]] QStringList consistencyViolations() const;
 
   // The datastore's raw DatasetInfo::source_name: no display name, no "name (2)" ordinal. Layout identity
   // resolution falls back to it when a saved DatasetId was reminted.

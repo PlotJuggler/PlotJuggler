@@ -66,6 +66,7 @@
 #include <QToolTip>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QVariant>
 #include <QWindow>
 #include <algorithm>
 #include <array>
@@ -122,6 +123,7 @@
 #include "PreferencesDialog.h"
 #include "PresetController.h"
 #include "RasterKeyMap.h"
+#include "RuntimeAudit.h"
 #include "SeriesProgressController.h"
 #include "SourcePromotionHost.h"
 #include "SourceTimelineController.h"
@@ -1495,6 +1497,10 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   connect(
       ui_->leftPanel, &LeftPanel::streamingPauseToggled, streaming_manager_.get(),
       &StreamingSourceManager::onPauseToggled);
+  // Connected after the manager's slot, so it audits the state the toggle left.
+  connect(ui_->leftPanel, &LeftPanel::streamingPauseToggled, this, [this](bool paused) {
+    auditInvariants(paused ? u"pause"_s : u"resume"_s);
+  });
 
   // Wired on every platform; only the Record affordances follow isSupported().
   ui_->leftPanel->setRecordingSupported(RecordingService::isSupported());
@@ -1581,6 +1587,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
         if (recording_service_ != nullptr && recording_service_->isRecording()) {
           recording_service_->onSourceEnded(static_cast<quint64>(id), reason);
         }
+        auditInvariants(u"stream ended"_s);
       });
   connect(&playback, &PlaybackEngine::playingChanged, this, [this, snap_streaming_playback_to_live_edge](bool playing) {
     if (active_streaming_dataset_id_ != 0 && playing) {
@@ -2310,6 +2317,7 @@ void MainWindow::onPlaceholderTopicDropped(
 }
 
 MainWindow::~MainWindow() {
+  auditInvariants(u"teardown"_s);  // at every test's end too: each GUI test destroys its window
   QDesktopServices::unsetUrlHandler(u"pj-update"_s);
   // Before `delete ui_`: stop() emits stopped(), whose slot touches the left panel, and a quit that never ran
   // closeEvent (--screenshot, --exit-after-layout) reaches here with recording live.
@@ -3523,6 +3531,7 @@ void MainWindow::removeAllDatasets() {
 #ifdef PJ_TARGET_WASM
   updateBrowserLayoutActions();
 #endif
+  auditInvariants(u"remove all datasets"_s);
 }
 
 void MainWindow::onMergeDatasetsRequested(const QList<DatasetId>& dataset_ids) {
@@ -9171,18 +9180,203 @@ void MainWindow::restoreHistoryState(const CapturedWorkspace& target, bool undo)
     statusBar()->showMessage(
         !reason.isEmpty() ? reason : (undo ? tr("Unable to restore undo state") : tr("Unable to restore redo state")),
         3000);
-  } else if (undo) {
-    redo_states_.push_back(current_state);
-    undo_states_.pop_back();
-    hydrateCurrentUndoState(/*refresh_data_universe=*/false);
   } else {
-    undo_states_.back() = current_state;
-    undo_states_.push_back(target);
-    redo_states_.pop_back();
+    // Before hydrateCurrentUndoState, which makes the tip the live capture and so would hide a difference.
+    if (audit::enabled()) {
+      audit::report(
+          undo ? u"undo"_s : u"redo"_s,
+          historyRestoreDifferences(
+              target, captureWorkspace(SnapshotScope::kHistory), captureWorkspace(SnapshotScope::kFull).xml));
+    }
+    if (undo) {
+      redo_states_.push_back(current_state);
+      undo_states_.pop_back();
+    } else {
+      undo_states_.back() = current_state;
+      undo_states_.push_back(target);
+      redo_states_.pop_back();
+    }
     hydrateCurrentUndoState(/*refresh_data_universe=*/false);
   }
   undo_timer_.invalidate();
   updateUndoRedoActions();
+}
+
+namespace {
+
+// Where the history state saved `want` bare (no children) and the restore wrote its defaults into `got`: a plot whose
+// requested view was degenerate saves no <range>, a scene whose view was never built no camera. The same meaning, as
+// long as every saved attribute holds and the defaults bring back no curve. Walks the two trees in step while they
+// match.
+void acceptWrittenDefaults(const QDomElement& want, QDomElement got) {
+  if (want.tagName() != got.tagName()) {
+    return;
+  }
+  if (want.firstChildElement().isNull() && !got.firstChildElement().isNull()) {
+    const QDomNamedNodeMap attributes = want.attributes();
+    for (int i = 0; i < attributes.size(); ++i) {
+      const QDomAttr attribute = attributes.item(i).toAttr();
+      if (got.attribute(attribute.name()) != attribute.value()) {
+        return;
+      }
+    }
+    if (got.elementsByTagName(u"curve"_s).isEmpty()) {
+      got.parentNode().replaceChild(want.cloneNode(true), got);
+    }
+    return;
+  }
+  QDomElement got_child = got.firstChildElement();
+  for (QDomElement want_child = want.firstChildElement(); !want_child.isNull() && !got_child.isNull();
+       want_child = want_child.nextSiblingElement()) {
+    const QDomElement next = got_child.nextSiblingElement();
+    acceptWrittenDefaults(want_child, got_child);
+    got_child = next;
+  }
+}
+
+// The two layouts as an undo is meant to make them equal, for the audit. These differences are by design: the tab
+// selected is not undo state (TabbedPlotWidget keeps the page the user is on); a derived entry whose live twin is
+// history-exempt is kept over the snapshot's (DataProcessorService's history restore); a curve the snapshot holds
+// pending binds once its data is there, since undo leaves data alone; and defaults a bare element left out are written
+// once restored (acceptWrittenDefaults).
+std::pair<QByteArray, QByteArray> historyComparable(
+    const QByteArray& target_xml, const QByteArray& restored_xml, const QByteArray& live_full_xml) {
+  QDomDocument target;
+  QDomDocument restored;
+  if (!target.setContent(target_xml) || !restored.setContent(restored_xml)) {
+    return {target_xml, restored_xml};
+  }
+  const auto elements = [](const QDomDocument& doc, const QString& tag) {
+    std::vector<QDomElement> found;
+    const QDomNodeList nodes = doc.elementsByTagName(tag);
+    for (int i = 0; i < nodes.size(); ++i) {
+      found.push_back(nodes.at(i).toElement());
+    }
+    return found;
+  };
+  for (QDomDocument* doc : {&target, &restored}) {
+    for (QDomElement& index : elements(*doc, u"currentTabIndex"_s)) {
+      index.parentNode().removeChild(index);
+    }
+  }
+  QDomDocument live;
+  if (!live_full_xml.isEmpty() && live.setContent(live_full_xml)) {
+    QSet<QString> exempt;
+    const auto identity = [](const QDomElement& entry) {
+      return entry.tagName() + u'/' + entry.attribute(u"owner_plugin"_s) + u'/' + entry.attribute(u"id"_s);
+    };
+    for (QDomElement entry = live.documentElement().firstChildElement(u"data_processors"_s).firstChildElement();
+         !entry.isNull(); entry = entry.nextSiblingElement()) {
+      if (entry.attribute(u"history_exempt"_s) == u"1"_s) {
+        exempt.insert(identity(entry));
+      }
+    }
+    QDomElement processors = target.documentElement().firstChildElement(u"data_processors"_s);
+    for (QDomElement entry = processors.firstChildElement(); !entry.isNull();) {
+      const QDomElement next = entry.nextSiblingElement();
+      if (exempt.contains(identity(entry))) {
+        processors.removeChild(entry);
+      }
+      entry = next;
+    }
+  }
+  const auto same_series = [](const QDomElement& a, const QDomElement& b) {
+    return a.attribute(u"dataset_id"_s) == b.attribute(u"dataset_id"_s) &&
+           a.attribute(u"topic"_s) == b.attribute(u"topic"_s) && a.attribute(u"field"_s) == b.attribute(u"field"_s);
+  };
+  const std::vector<QDomElement> bound = elements(restored, u"curve"_s);
+  for (const QDomElement& pending : elements(target, u"curve"_s)) {
+    if (pending.attribute(u"pending_intent"_s) != u"true"_s) {
+      continue;
+    }
+    for (const QDomElement& curve : bound) {
+      if (same_series(pending, curve) && !curve.hasAttribute(u"pending_intent"_s)) {
+        curve.parentNode().replaceChild(pending.cloneNode(true), curve);
+        break;
+      }
+    }
+  }
+  acceptWrittenDefaults(target.documentElement(), restored.documentElement());
+  // Plugin-created transforms save in an order a restore can change (pj_runtime ARCHITECTURE, "Known gaps"): compared
+  // by identity. Goes with that gap's fix.
+  for (QDomDocument* doc : {&target, &restored}) {
+    QDomElement processors = doc->documentElement().firstChildElement(u"data_processors"_s);
+    std::vector<QDomElement> entries;
+    for (QDomElement entry = processors.firstChildElement(); !entry.isNull(); entry = entry.nextSiblingElement()) {
+      entries.push_back(entry);
+    }
+    std::ranges::stable_sort(entries, {}, [](const QDomElement& entry) {
+      return entry.tagName() + u'/' + entry.attribute(u"owner_plugin"_s) + u'/' + entry.attribute(u"id"_s);
+    });
+    for (QDomElement& entry : entries) {
+      processors.appendChild(entry);
+    }
+  }
+  return {target.toByteArray(2), restored.toByteArray(2)};
+}
+
+}  // namespace
+
+QStringList MainWindow::historyRestoreDifferences(
+    const CapturedWorkspace& target, const CapturedWorkspace& restored, const QByteArray& live_full_xml) {
+  QStringList differences;
+  if (restored.xml != target.xml) {
+    const auto [want_xml, got_xml] = historyComparable(target.xml, restored.xml, live_full_xml);
+    if (want_xml != got_xml) {
+      differences << u"the layout it restored differs from the history state at "_s +
+                         audit::firstDifference(want_xml, got_xml);
+    }
+  }
+  const TimelineState& want = target.timeline;
+  const TimelineState& got = restored.timeline;
+  const auto chrome = [&differences](const char* name, const auto& was, const auto& now) {
+    if (was != now) {
+      differences << u"the timeline's %1 is %2, the history state's %3"_s.arg(QLatin1StringView(name))
+                         .arg(QVariant::fromValue(now).toString(), QVariant::fromValue(was).toString());
+    }
+  };
+  // Undo leaves data alone: a dataset loaded or removed since the capture has a track on one side only. The view
+  // chrome comes back exactly only over the same data, since the scroll and the zoom clamp to the data's extent.
+  const auto datasets = [](const TimelineState& state) {
+    QList<DatasetId> ids;
+    for (const TimelineTrackState& track : state.tracks) {
+      ids << track.dataset_id;
+    }
+    std::ranges::sort(ids);
+    return ids;
+  };
+  if (datasets(want) == datasets(got)) {
+    chrome("zoom", want.zoom, got.zoom);
+    chrome("scroll_left_ns", want.scroll_left_ns, got.scroll_left_ns);
+    chrome("scroll_top_px", want.scroll_top_px, got.scroll_top_px);
+  }
+  chrome("name_column_width", want.name_column_width, got.name_column_width);
+  chrome("snap", want.snap, got.snap);
+  // A history order of -1 is a dataset the timeline had no track for yet (its data came later).
+  for (const TimelineTrackState& track : want.tracks) {
+    const auto live = std::ranges::find(got.tracks, track.dataset_id, &TimelineTrackState::dataset_id);
+    if (live != got.tracks.end() && (live->display_offset_ns != track.display_offset_ns ||
+                                     (track.timeline_order >= 0 && live->timeline_order != track.timeline_order))) {
+      differences << u"dataset %1's track has offset %2 ns and order %3, the history state's %4 ns and %5"_s
+                         .arg(track.dataset_id)
+                         .arg(live->display_offset_ns)
+                         .arg(live->timeline_order)
+                         .arg(track.display_offset_ns)
+                         .arg(track.timeline_order);
+    }
+  }
+  return differences;
+}
+
+void MainWindow::auditInvariants(const QString& where) const {
+  if (!audit::enabled()) {
+    return;
+  }
+  QStringList violations = session_->catalogModel().consistencyViolations();
+  if (streaming_manager_ != nullptr) {
+    violations += streaming_manager_->pauseBufferViolations();
+  }
+  audit::report(where, violations);
 }
 
 QDomElement MainWindow::appendDataSourceElement(QDomDocument& doc, const std::optional<QDir>& layout_dir) const {
