@@ -26,7 +26,7 @@ class SessionManager;
 /// plot-curve passes) and is rebound on load through `CatalogModel::resolveCurveKey`. A `<series>` that cannot resolve
 /// (its dataset is not loaded) is kept and re-serialized on the next save, so a layout round trip without the data
 /// loses nothing; it is not rendered, and re-resolves as soon as the catalog surfaces its dataset (`itemsAdded`), the
-/// strip's analog of PendingDisplayBinder's flush. Removing every dataset drops it (`discardAll`).
+/// strip's analog of PendingDisplayBinder's flush. Removing every dataset drops it (`discardAllDataReferences`).
 class StateTransitionsDockWidget : public QWidget, public IDataWidget {
   Q_OBJECT
  public:
@@ -48,7 +48,7 @@ class StateTransitionsDockWidget : public QWidget, public IDataWidget {
   [[nodiscard]] QStringList unresolvedRestores() const override;
   /// Every dataset was removed ("Remove all"): every series leaves the strip, shown or waiting for its data. A waiting
   /// one would otherwise bind when its file loads again.
-  void discardAll();
+  void discardAllDataReferences() override;
 
   [[nodiscard]] StateTransitionsView* view() noexcept {
     return view_;

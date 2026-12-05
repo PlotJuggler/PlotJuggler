@@ -221,19 +221,20 @@ for a later file or stream.
 (every curve selected, or none), once the user confirms the question `onRemoveAllDatasetsRequested` asks. It is a
 restart: nothing that waited for the removed data survives it, because it would bind when the same file is loaded or the
 same stream starts again, where a fresh start binds nothing. It stops every stream and clears what waits for data: the
-binder's curve drops, each plot's retained ones and its hidden marker scopes for files not loaded
-(`PlotWidget::forgetAllPendingCurveIntents`, `forgetPendingMarkerScopes`), the scene restores, and through each family's
-`discardAll` every Log panel topic, every Custom Widget wire (a resolved one too, since a wire whose data goes turns
-pending) and the series a State Transitions strip waits for. The derived entries a layout kept, the whole pause buffer
-(`StreamingSourceManager::clearPauseBuffer`, which also holds rows of an ended stream whose id a merge consumed) and the
-undo history go too; the layout stays.
+binder's curve drops, then each dock's own through `IDataWidget::discardAllDataReferences`, which `DockWidget` forwards
+to its plot or object widget. That drops a plot's retained curve drops and its hidden marker scopes for files not
+loaded, a scene's pending restores, every Log panel topic, every Custom Widget wire (a resolved one too, since a wire
+whose data goes turns pending) and the series a State Transitions strip waits for; a widget family that keeps another
+such reference drops it there. Every dataset's paused rows, the derived entries a layout kept and the undo history go
+too, and the Pause button is released; the layout stays.
 
 ## Streaming sources
 
 `StreamingSourceManager` owns the live sessions (one `DatasetId` each) and the secondary tail buffers used while
 paused. Those buffers can hold rows of a stream that already ended (they merge at resume), and a merge moves nothing
 for a topic with no destination: whoever erases a dataset also drops its secondary copy
-(`StreamingSourceManager::removeSecondaryDataset`).
+(`StreamingSourceManager::removeSecondaryDataset`). `MainWindow`'s `AppSession::datasetsMerged` handler does it for
+every dataset a merge consumes, after stopping a stream still running into one.
 
 **Followed stream.** While streaming, the timeline follows one stream's live edge (`MainWindow` scopes it with
 `AppSession::setActiveStreamingDataset`). Each launch hands live-follow to the stream just launched. When the followed
@@ -708,7 +709,7 @@ it, so a log topic dropped on an empty area opens a Log panel (the drop factory 
 (`TopicDemandController::handleLogDockPlaceholderDrop`) while `PendingDisplayBinder::addPendingLogTopic` holds its
 demand; a restored layout's unresolved topics are collected the same way. Deleting a topic or a dataset from the
 Datasets panel calls `discardTopic` / `discardDataset` first, next to the scene docks' `discardPendingRestoresFor*`,
-and "Remove all Datasets" calls `discardAll`, so the panel drops them instead of waiting for them.
+and "Remove all Datasets" calls `discardAllDataReferences`, so the panel drops them instead of waiting for them.
 `applyTimeLabelFormat` reaches every panel through `forEachLogPanel`. The curve list badges a log row with the Log
 glyph (`objectTypeBadgeIcon`).
 

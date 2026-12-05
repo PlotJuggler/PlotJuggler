@@ -158,7 +158,7 @@ class CustomWidgetDockWidget : public QWidget, public IDataWidget {
   /// Every dataset was removed ("Remove all"): every wire goes, resolved or pending, as if each input were unwired by
   /// hand. A wire whose data goes otherwise turns pending and binds again when the same source returns. The inputs and
   /// the settings stay.
-  void discardAll();
+  void discardAllDataReferences() override;
   /// Stores the full settings JSON and hands it whole to the widget (load_config), then
   /// reconciles the inputs it may have changed. False when the widget rejected it; the JSON is
   /// stored either way, so the layout keeps what the user wrote.

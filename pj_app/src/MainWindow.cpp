@@ -1170,6 +1170,14 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
         return dataset_id == anchor || consumed.contains(dataset_id);
       });
     }
+    // A consumed dataset is erased as removeDatasetData erases one: its stream stops, and the rows it paused, which
+    // the resume's merge can no longer place, go. Kept, they fail every later resume's merge, for every stream.
+    if (streaming_manager_ != nullptr) {
+      for (const DatasetId id : consumed) {
+        static_cast<void>(streaming_manager_->stopDatasetAndWait(id, tr("dataset merged")));
+        streaming_manager_->removeSecondaryDataset(id);
+      }
+    }
     syncWidgetsToCatalog();
     resetUndoHistory();
   });
@@ -3478,20 +3486,12 @@ void MainWindow::removeAllDatasets() {
     active_streaming_dataset_id_ = 0;
     streaming_playback_seeded_ = false;
   }
-  // Every waiting intent goes before the data, as in removeDatasetData. A plot keeps its curve drops apart from the
-  // binder's entries, as workspace state: a saved layout writes them and the next binding rebuild stages them again.
-  // A resolved Custom Widget wire goes too: once its data goes it turns pending, and binds when the source returns.
+  // Every waiting intent goes before the data, as in removeDatasetData: the binder's, and each panel's own. A plot
+  // keeps its curve drops apart from the binder's entries, as workspace state the next binding rebuild stages again.
   if (pending_binder_ != nullptr) {
     pending_binder_->clear();
   }
-  forEachPlot([](PlotWidget* plot) {
-    plot->forgetAllPendingCurveIntents();
-    plot->forgetPendingMarkerScopes();
-  });
-  clearPendingSceneRestores();
-  forEachLogPanel([](LogDockWidget* log) { log->discardAll(); });
-  forEachCustomWidgetDock([](CustomWidgetDockWidget* panel) { panel->discardAll(); });
-  forEachStateStrip([](StateTransitionsDockWidget* strip) { strip->discardAll(); });
+  forEachDock([](DockWidget* dock) { dock->discardAllDataReferences(); });
   kept_derived_ = QDomDocument();
   syncKeptDerivedDemand();
   // Objects go before the catalog changes, so cleared() subscribers see the topics gone. Eviction stays out of
@@ -3510,14 +3510,15 @@ void MainWindow::removeAllDatasets() {
   // emptied shells. AppSession's cleared() hook also resets the transport to empty.
   session_->catalogModel().clearAll(/*tombstone=*/false);
   SessionManager& session_manager = session_->sessionManager();
-  // A stream that ended on its own while paused had no session to stop and left its paused rows, under an id the
-  // primary may no longer list (a merge consumed it): kept, they fail every later resume's merge.
-  if (streaming_manager_ != nullptr) {
-    streaming_manager_->clearPauseBuffer();
-  }
   for (const DatasetId id : session_manager.dataEngine().listDatasets()) {
+    // A stream that ended on its own while paused had no session to stop, and left its paused rows.
+    if (streaming_manager_ != nullptr) {
+      streaming_manager_->removeSecondaryDataset(id);
+    }
     session_manager.removeDataset(id);
   }
+  // A restart is not paused. The pause buffer is empty by now, so the resume this toggles merges nothing.
+  ui_->leftPanel->setStreamingPaused(false);
   resetUndoHistory();
 #ifdef PJ_TARGET_WASM
   updateBrowserLayoutActions();

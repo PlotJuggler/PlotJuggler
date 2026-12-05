@@ -37,12 +37,12 @@ TEST(PlotWidgetPendingIntents, ForgettingAllLeavesNothingToSave) {
   ASSERT_EQ(plot.pendingCurveIntentCount(), 2U);
   QSignalSpy changed(&plot, &PJ::PlotWidget::pendingCurveIntentsChanged);
 
-  plot.forgetAllPendingCurveIntents();
+  plot.discardAllDataReferences();
   EXPECT_EQ(plot.pendingCurveIntentCount(), 0U);
   EXPECT_EQ(changed.count(), 1);
   QDomDocument saved_doc;
   EXPECT_TRUE(plot.xmlSaveState(saved_doc).firstChildElement(u"curve"_s).isNull());
 
-  plot.forgetAllPendingCurveIntents();
+  plot.discardAllDataReferences();
   EXPECT_EQ(changed.count(), 1) << "nothing left to forget, nothing to announce";
 }

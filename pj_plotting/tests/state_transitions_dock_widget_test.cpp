@@ -245,13 +245,13 @@ TEST_F(StateTransitionsDockWidgetTest, DiscardingAllDropsShownAndWaitingSeries) 
   ASSERT_EQ(dock->unresolvedRestores(), QStringList{u"/late/state"_s});
   QSignalSpy changed(dock.get(), &StateTransitionsDockWidget::workspaceChanged);
 
-  dock->discardAll();
+  dock->discardAllDataReferences();
   EXPECT_EQ(dock->controller()->rowCount(), 0);
   EXPECT_TRUE(dock->unresolvedRestores().isEmpty());
   QDomDocument resaved;
   EXPECT_TRUE(dock->xmlSaveState(resaved).firstChildElement(u"series"_s).isNull());
   EXPECT_EQ(changed.count(), 1);
-  dock->discardAll();
+  dock->discardAllDataReferences();
   EXPECT_EQ(changed.count(), 1) << "nothing left to discard";
 }
 

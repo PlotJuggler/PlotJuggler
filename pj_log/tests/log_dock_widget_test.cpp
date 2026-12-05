@@ -589,7 +589,7 @@ TEST_F(LogDockWidgetTest, RemovingEveryDatasetDropsEveryTopic) {
   ASSERT_EQ(savedTopics(*dock), 3);
   QSignalSpy changed(dock.get(), &LogDockWidget::topicsChanged);
 
-  dock->discardAll();
+  dock->discardAllDataReferences();
   EXPECT_TRUE(dock->displayedTopics().empty());
   EXPECT_TRUE(dock->unresolvedRestores().isEmpty());
   EXPECT_EQ(savedTopics(*dock), 0);

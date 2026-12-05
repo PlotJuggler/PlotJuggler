@@ -884,6 +884,15 @@ QStringList DockWidget::unresolvedRestores() const {
   return object_widget_ != nullptr ? object_widget_->unresolvedRestores() : QStringList();
 }
 
+void DockWidget::discardAllDataReferences() {
+  if (plot_widget_ != nullptr) {
+    plot_widget_->discardAllDataReferences();
+  }
+  if (object_widget_ != nullptr) {
+    object_widget_->discardAllDataReferences();
+  }
+}
+
 QString DockWidget::takeRefusalReason() {
   return object_widget_ != nullptr ? object_widget_->takeRefusalReason() : QString();
 }

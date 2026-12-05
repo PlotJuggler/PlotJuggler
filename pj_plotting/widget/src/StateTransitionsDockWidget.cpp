@@ -188,7 +188,7 @@ bool StateTransitionsDockWidget::tryResolveSeries(const PendingSeries& saved) {
   return true;
 }
 
-void StateTransitionsDockWidget::discardAll() {
+void StateTransitionsDockWidget::discardAllDataReferences() {
   const bool had_pending = !pending_series_.empty();
   pending_series_.clear();
   if (controller_->rowCount() > 0) {

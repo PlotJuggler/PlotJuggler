@@ -604,7 +604,7 @@ void CustomWidgetDockWidget::removeBinding(const QString& input, std::uint32_t s
   }
 }
 
-void CustomWidgetDockWidget::discardAll() {
+void CustomWidgetDockWidget::discardAllDataReferences() {
   if (bindings_.wires().empty()) {
     return;
   }

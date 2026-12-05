@@ -1281,7 +1281,7 @@ TEST_F(CustomWidgetDockTest, DiscardingAllDropsEveryWireAndKeepsTheInputs) {
   int bindings_changed = 0;
   QObject::connect(dock.get(), &CustomWidgetDockWidget::bindingsChanged, [&] { ++bindings_changed; });
 
-  dock->discardAll();
+  dock->discardAllDataReferences();
   EXPECT_TRUE(dock->bindings().empty());
   EXPECT_TRUE(dock->displayedTopics().empty());
   EXPECT_TRUE(dock->pendingDemands().empty());
@@ -1292,7 +1292,7 @@ TEST_F(CustomWidgetDockTest, DiscardingAllDropsEveryWireAndKeepsTheInputs) {
   QDomDocument saved;
   EXPECT_TRUE(dock->xmlSaveState(saved).firstChildElement(u"input"_s).isNull());
 
-  dock->discardAll();
+  dock->discardAllDataReferences();
   EXPECT_EQ(bindings_changed, 1) << "nothing left to discard";
   pj_cw_test::addNumberTopic(*app_, dataset_, "/late", {{1.0, 5.0}});
   EXPECT_TRUE(dock->bindings().empty()) << "a discarded wire came back with its data";

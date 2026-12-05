@@ -996,7 +996,8 @@ void PlotWidget::forgetPendingCurveIntent(const QDomElement& curve_element, bool
   }
 }
 
-void PlotWidget::forgetAllPendingCurveIntents() {
+void PlotWidget::discardAllDataReferences() {
+  pending_marker_scopes_.clear();
   if (pending_curve_intents_.empty()) {
     return;
   }
@@ -1578,10 +1579,6 @@ void PlotWidget::loadHiddenMarkerScopes(const QDomElement& plot_element) {
     emit markerTargetsChanged();
     emit datasetMarkerScopesChanged();
   }
-}
-
-void PlotWidget::forgetPendingMarkerScopes() {
-  pending_marker_scopes_.clear();
 }
 
 void PlotWidget::resolvePendingMarkerScopes() {

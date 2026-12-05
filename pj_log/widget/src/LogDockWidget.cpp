@@ -421,7 +421,7 @@ void LogDockWidget::discardDataset(DatasetId dataset_id) {
   discardIf([dataset_id](const SavedSeriesPath& saved) { return saved.dataset_id == dataset_id; });
 }
 
-void LogDockWidget::discardAll() {
+void LogDockWidget::discardAllDataReferences() {
   discardIf([](const SavedSeriesPath&) { return true; });
 }
 

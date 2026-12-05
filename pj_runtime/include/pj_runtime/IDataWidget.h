@@ -107,6 +107,12 @@ class IDataWidget {
   /// settles whatever is still undecided and makes its last attempt here. Default no-op.
   virtual void finishRestore() {}
 
+  /// Every dataset is gone ("Remove all Datasets", a restart of the data). Drops what waits for data that is not
+  /// loaded (an element a load kept aside, a drop waiting for its topic's first data), and whatever the widget shows
+  /// that the catalog's clear does not take, so nothing binds when the same data loads again. Settings stay.
+  /// Default: nothing to drop.
+  virtual void discardAllDataReferences() {}
+
   /// Called once, right before the host schedules this widget for deferred deletion (never when it
   /// moves to another dock): release here, synchronously, what must not wait for the event loop.
   virtual void aboutToBeDiscarded() {}
