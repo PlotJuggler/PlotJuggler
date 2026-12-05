@@ -7,7 +7,7 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
 
 - **Status.** Stage 1 is done. Defects 1, 3, 5, 13 and 16 are fixed on `main`, and issue #1782 was fixed by #1784.
   [Stage 1 record](#stage-1-record) lists the PRs, the rulings made on the maintainer's behalf, and what was found and
-  deferred. Nothing from Stage 2 on has started.
+  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Nothing from Stage 3 on has started.
 - **Base.** The study read PlotJuggler `7187feb5`, `plotjuggler_sdk` 1.2.0 (`7f827f4`) and `pj-official-plugins`
   `11ff266`; counts and "today" in the study sections refer to those commits. The defect list and the sections on
   publication, dataset removal and the streaming pause were brought up to date with `main` at `c12f17bc` plus #1787.
@@ -16,13 +16,12 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
   alternatives without seeing it, and a judge compared both against the code. Stage 1 then built and ran everything it
   changed: one test-first PR per confirmed defect, each test shown to fail on its base, each branch reviewed by a fresh
   agent, the sanitizer lanes dispatched by hand.
-- **Where to start.** [Next batch of fixes](#next-batch-of-fixes) holds defect 19, at low priority. Then
-  [Stage 2](#stage-2-the-operation-driver-and-runtime-auditors). The worktree `.worktrees/operation-driver` (branch
-  `test/operation-driver`) was made for Stage 2 and holds no commits: fast-forward it to `origin/main`, or start fresh.
+- **Where to start.** [Next batch of fixes](#next-batch-of-fixes) holds defects 19 to 22, which the operation driver
+  avoids by tag. Then [Stage 3](#stage-3-put-the-process-at-the-agents-finish-line).
 - **What to distrust.** Every claim carries a label, explained under [How to read this](#how-to-read-this). Only three
   of thirteen seams were challenged by a skeptic. Re-check a **Reported** claim against the code before acting on it.
-- **What needs a decision.** [Open questions](#open-questions) lists them, with the decisions already made. Stage 2
-  needs none.
+- **What needs a decision.** [Open questions](#open-questions) lists them, with the decisions already made. Stage 3
+  needs the maintainer to confirm the rows of the playhead and time-origin table.
 - **Open PRs in the same seams.** #1770 and #1766 merged. #1771 (`pj.time_origin`) is open. The producer table under
   [Publication of committed data](#publication-of-committed-data) has its resume row updated; re-check the other rows
   against #1770's live step before Stage 2's oracles rely on them.
@@ -394,7 +393,8 @@ takes 16 of its 32 commits as fixes and `marketplace_window.cpp` 31 of 50, many 
 
 ## Defects found while reading
 
-Comparing the copies of three seams turned up 18 suspected defects, and running the Stage 1 tests found one more. The
+Comparing the copies of three seams turned up 18 suspected defects; running the Stage 1 tests found one more, and the
+Stage 2 driver three more. The
 numbers are identifiers; they do not rank the defects. The five confirmed by two independent traces (1, 3, 5, 13 and
 16) are fixed: see [Stage 1 record](#stage-1-record). The others come from traced code and none was executed, so the
 first step for each is a test that fails.
@@ -478,6 +478,21 @@ a reused object id, and three existing tests assert that.
    - Fix direction: take every id the pause mirrors from one engine, the primary. Fix it only with a change that is
      safe and has no side effects outside the pause path.
    - Test: `StreamingPauseBufferTest`, with a file loaded and the next stream paused before its first row.
+   - The driver avoids it by tag: no stream is paused before its first row while a file is loaded.
+- **20. An agent removing a series that an undo or redo state plots leaves that state unrestorable.**
+   - Steps: plot a series an agent made (`add_script_series` or `add_filter`), edit the layout, let the agent remove
+     it (`remove_script_series`),
+     undo back to the state that plotted it.
+   - Effect: the restore refuses the curve with no data, the status bar says only "Unable to restore undo state", and
+     undo stops there for good.
+   - Seen by the driver at 150 steps. Fix direction: an undo state is restorable by construction, so either the
+     removal drops the curve from the states that plot it, or the restore keeps a curve whose series is gone as a
+     waiting reference. Decide which with the maintainer before coding.
+- **21. An undo past a curve added beside the same series of another file can keep that file's curve.** The undo
+   drops the first curve instead. Seen by the driver, not traced to the end.
+- **22. Plugin-created transforms save in `DataProcessorService`'s hash-map order.** Save, load and save reorders
+   `<data_processors>`: the same workspace, different bytes. The driver and the undo audit compare those entries by
+   identity (`audit::sortDataProcessors`) until the save order is fixed where it is written.
 
 ## Stage 1 record
 
@@ -543,6 +558,53 @@ Each holds until the maintainer overturns it. The cost is what a user gets if th
 - PRs run no sanitizer, so Stage 1 dispatched `sanitizers.yml` by hand for each head. The nightly baseline on `main`:
   ASan red only on `AppAcceptsGeometryOffXcb` (a leak), MSan red at configure (zstd), TSan green. The proposal to run
   ASan and TSan on PRs was not made.
+
+## Stage 2 record
+
+#1791 was squash-merged with every check green. It added:
+
+- **Runtime audits behind `PJ_AUDIT=1`.** Every test main that can build a window sets the flag
+  (`cmake/test_mains/pj_test_audit.h`), and so does `pjqa.py`; a report on the `pj.audit` category fails the test or
+  the QA script. Each owner checks its own invariant: `StreamingSourceManager::pauseBufferViolations` (every paused
+  topic holding rows has a twin in the main store), `CatalogModel::consistencyViolations` (every listed dataset is in
+  the datastore, under the same label), and `MainWindow::historyRestoreDifferences` (an undo or redo restores its
+  history state, checked before `hydrateCurrentUndoState` overwrites the tip). `MainWindow::auditInvariants` runs the
+  first two at teardown, after "Remove all", at a stream's end, at pause and resume, and before every MCP reply.
+- **`OperationDriverTest`.** Seeded sequences against a shown, offscreen `MainWindow`: agent operations through the MCP
+  tools on loopback, user operations through the window. Its oracles: the audits after each step; the catalog equals a
+  scratch catalog built over the same stores; the newest undo step is the live workspace; an undo or redo applies, or
+  the app gives its reason; save, load, save and a restart give the same layout; "Remove all" leaves what a restart
+  leaves (`restart_check.h`). CI runs twelve seeds of 40 steps.
+
+The undo audit allows what a restore changes by design; `pj_app` ARCHITECTURE "Tests" lists each allowance. They have
+no unit test each, so an allowance that is too wide is caught only by the negative controls.
+
+| Negative control (product part reverted) | Result |
+| --- | --- |
+| #1723, a Custom Topics transform delete is an undo step | caught: 6 of 12 seeds at 150 steps |
+| #1620, Lines and Dots survives undo | caught: 3 of 12 seeds at 40 steps |
+| #1724, curves that bind late keep their order | not caught: the mock files load in one event-loop turn, so curves never bind late |
+
+The controls ran before the review changes and were not re-run after them.
+
+The audits also caught two existing tests that changed state behind the app's back
+(`ChosenDatasetsRemovedMeanwhile*`, `UndoAndRedoCountAScenePanelOncePerSession`); both now go through the production
+paths. The driver found defects 20, 21 and 22, and reaches 19; each is tagged in the generator, listed in the owning
+module's "Known gaps", and its tag goes with its fix. A Source Timeline scroll one pixel off after a layout load is
+left out of the fixpoint checks and listed in `pj_app` "Known gaps".
+
+### Not done in Stage 2
+
+- Operations: reload, duplicate a tab, a layout loaded before its stream. Oracles: path, leg, cadence and pause
+  invariance, and derived series equal a from-scratch computation (Stages 4 and 5 take them).
+- Data enters through mock file and stream plugins, not a production-path test producer of its own.
+- No shrinking: a failure prints its seed and step, and `PJ_DRIVER_SEED` with `PJ_DRIVER_STEPS` replays it.
+- Auditors not written: data stamps ahead of announcements, nested event loops on desktop, the log allow-list.
+- No nightly long run. 150 steps found defects 20 and 22 that 40 did not.
+- Teardown (SIGTERM) and browser instances of `pjqa.py` are not audited.
+- Review findings not applied: a false audit when a merge consumes several paused streams that hold object entries
+  (improbable, test-only); one MCP test client shared with `mcp_server_test`; a mock toolbox plugin in place of the
+  driver's direct transform calls.
 
 ## What to change in the architecture
 
@@ -987,12 +1049,17 @@ fresh start; each "Remove all" test checks what a restart leaves through `restar
 
 ### Next batch of fixes
 
+- Defects 19 to 22, one PR with a commit per defect, each test first. Each fix removes its tag in the driver and its
+  "Known gaps" line.
 - Defect 19: the pause buffer's engine picks the id of a topic first seen mid-pause. Low priority, since it needs a
   file and a stream in one session, unless a derived output on a stream reaches it too: trace that first. Fix it only
   with a change that is safe and has no side effects outside the pause path.
-- **Exit:** as for Stage 1.
+- One unit test per undo-audit allowance, with the normaliser moved into `RuntimeAudit.cpp`.
+- **Exit:** as for Stage 1, and the driver's tag count goes down.
 
 ### Stage 2. The operation driver and runtime auditors
+
+Done: see [Stage 2 record](#stage-2-record).
 
 - One coarse PR: the production-path test producer, the seeded operation driver over an offscreen `MainWindow`, its
   first oracles (undo identity, save-load-save fixpoint, catalog equals rebuild, no residue, entry-point equivalence),
