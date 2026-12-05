@@ -31,6 +31,12 @@ struct Load {
   double first;
   double last;
 };
+// The same file brought by a toolbox import, which focuses the playhead on it.
+struct Import {
+  std::string file;
+  double first;
+  double last;
+};
 struct Seek {
   double seconds;
 };
@@ -59,7 +65,7 @@ struct Drag {
 struct Follow {
   std::string file;
 };
-using Step = std::variant<Load, Seek, Play, Remove, Trash, ClearAll, Merge, Drag, Follow>;
+using Step = std::variant<Load, Import, Seek, Play, Remove, Trash, ClearAll, Merge, Drag, Follow>;
 
 struct Expected {
   double playhead;
@@ -123,6 +129,9 @@ const std::vector<Row> kPolicy = {
     {"followed stream paused: the range is the stream's only",  //
      {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Drag{"A", 2}, Seek{15}},
      {.playhead = 30, .range_min = 30, .range_max = 40, .playing = false}},
+    {"import: the range stays the union, the playhead goes to the import's start",  //
+     {Load{"A", 10, 20}, Seek{15}, Import{"B", 30, 40}},
+     {.playhead = 30, .range_min = 10, .range_max = 40, .playing = false}},
     {"remove the followed stream: the transport follows nothing",  //
      {Load{"A", 10, 20}, Load{"S", 30, 40}, Follow{"S"}, Play{}, Remove{"S"}, Play{}, Drag{"A", 2}},
      {.playhead = 10, .range_min = 8, .range_max = 18, .playing = true}},
@@ -133,20 +142,27 @@ class Driver {
   explicit Driver(PJ::AppSession& session) : session_(session) {}
 
   void operator()(const Load& step) {
+    commit(step.file, step.first, step.last);
+    (void)session_.seedPlaybackFromSession();
+  }
+  void operator()(const Import& step) {
+    commit(step.file, step.first, step.last);
+    ASSERT_TRUE(session_.focusPlaybackOnDatasets({datasets_.at(step.file)}));
+  }
+  void commit(const std::string& file, double first, double last) {
     PJ::DataEngine& engine = session_.sessionManager().dataEngine();
-    auto domain = engine.createTimeDomain(step.file + "_domain");
+    auto domain = engine.createTimeDomain(file + "_domain");
     ASSERT_TRUE(domain.has_value());
-    auto dataset = engine.createDataset(PJ::DatasetDescriptor{.source_name = step.file, .time_domain_id = *domain});
+    auto dataset = engine.createDataset(PJ::DatasetDescriptor{.source_name = file, .time_domain_id = *domain});
     ASSERT_TRUE(dataset.has_value());
     PJ::DataWriter writer = engine.createWriter();
-    auto handle = writer.registerScalarSeries(*dataset, "/" + step.file, PJ::NumericType::kFloat64);
+    auto handle = writer.registerScalarSeries(*dataset, "/" + file, PJ::NumericType::kFloat64);
     ASSERT_TRUE(handle.has_value());
-    writer.appendScalar(*handle, static_cast<PJ::Timestamp>(step.first * kSecond), 1.0);
-    writer.appendScalar(*handle, static_cast<PJ::Timestamp>(step.last * kSecond), 2.0);
+    writer.appendScalar(*handle, static_cast<PJ::Timestamp>(first * kSecond), 1.0);
+    writer.appendScalar(*handle, static_cast<PJ::Timestamp>(last * kSecond), 2.0);
     ASSERT_FALSE(session_.sessionManager().commitChunks(writer.flushAll()).empty());
-    datasets_[step.file] = *dataset;
+    datasets_[file] = *dataset;
     session_.catalogModel().rebuildFromDatastore();
-    (void)session_.seedPlaybackFromSession();
   }
   void operator()(const Seek& step) {
     session_.playbackEngine().setCurrentTime(PJ::DisplaySeconds{step.seconds});

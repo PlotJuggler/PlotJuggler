@@ -623,17 +623,18 @@ bool AppSession::focusPlaybackOnDatasets(const std::vector<DatasetId>& datasets)
   if (!t_min) {
     return false;
   }
-  // Snap the cursor to the start on the first focus, or when a focus on new datasets finds it outside their range. A
-  // progressive import re-focuses on every notify as it grows, and between notifies the range is the union of all data:
-  // a cursor scrubbed past the import's tip is then only clamped, never yanked back to the start. The cursor is read
-  // before setRange, which clamps it into the range.
+  // Snap the cursor to the import's start on the first focus, or when a focus on new datasets finds it outside their
+  // span. A progressive import re-focuses on every notify as it grows: a cursor the user moved stays where it is. The
+  // cursor is read before recomputeRange, which clamps it into the range.
   const DisplaySeconds cursor = playback_engine_->currentTime();
   const bool refocus = std::ranges::all_of(bounded, [this](DatasetId id) { return seeded_datasets_.contains(id); });
-  if (seeded_datasets_.empty() || (!refocus && (cursor < *t_min || cursor > *t_max))) {
-    playback_engine_->setRangeAndCurrentTime(DisplayRange{*t_min, *t_max}, *t_min);
+  const bool snap = seeded_datasets_.empty() || (!refocus && (cursor < *t_min || cursor > *t_max));
+  if (!recomputeRange().has_value()) {
+    return false;
+  }
+  if (snap) {
+    playback_engine_->setCurrentTime(*t_min);
     seeded_datasets_.clear();
-  } else {
-    playback_engine_->setRange(DisplayRange{*t_min, *t_max});
   }
   seeded_datasets_.insert(bounded.begin(), bounded.end());
   return true;

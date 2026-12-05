@@ -10872,8 +10872,8 @@ std::shared_ptr<ToolboxPanelSession> MainWindow::buildToolboxPanelSession(
 #else
     Q_UNUSED(ingested_datasets);
 #endif
-    // A parser-ingest import focuses the timeline on its data, which the union of earlier loads would bury; plain
-    // write-API toolboxes (empty list) keep the union.
+    // A parser-ingest import moves the playhead to its data, which the union of earlier loads would bury; plain
+    // write-API toolboxes (empty list) seed as a file load does.
     if (ingested_datasets.empty() || !session_->focusPlaybackOnDatasets(ingested_datasets)) {
       session_->seedPlaybackFromSession();
     }

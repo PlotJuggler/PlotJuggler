@@ -105,13 +105,12 @@ class AppSession : public QObject {
   // stream it only recomputes the range: live-follow drives the playhead.
   void reseedPlaybackAfterRemoval();
 
-  // FOCUSES playback on specific datasets (a toolbox bulk import, e.g. a cloud fetch): sets the range to THEIR bounds.
-  // currentTime goes to their start on the first focus and when datasets not yet focused find it outside that range;
-  // re-focusing the same growing import keeps it, clamped into the range. Unlike seedPlaybackFromSession it REPLACES
-  // the range, so a 10 s snippet shows
-  // a 10 s timeline even when older datasets span hours. Scalar series bound the range; object topics count only when
-  // the datasets have no scalar data (a 3D-only import), since latched/static objects (tf_static, stale markers) must
-  // not stretch it. Returns false when no data was found (callers fall back to seedPlaybackFromSession).
+  // FOCUSES the playhead on specific datasets (a toolbox bulk import, e.g. a cloud fetch). The range is the union of
+  // all data (recomputeRange; rebuild the catalog first). currentTime goes to the datasets' start on the first focus
+  // and when datasets not yet focused find it outside their span; re-focusing the same growing import keeps it. Scalar
+  // series bound the span; object topics count only when the datasets have no scalar data (a 3D-only import), since
+  // latched/static objects (tf_static, stale markers) predate the import. Returns false when no data was found
+  // (callers fall back to seedPlaybackFromSession).
   bool focusPlaybackOnDatasets(const std::vector<DatasetId>& datasets);
 
   // RAW absolute-ns [min,max] across a dataset's catalog-visible topics (scalar + object), nullopt when none has
