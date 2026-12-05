@@ -398,7 +398,7 @@ TEST(MainWindowOnDemandRestoreTest, RemoveAllDatasetsEndsTheOpenPanelsPreviews) 
   auto* panel = fx.window.findChild<PJ::CurveListPanel*>(u"curveListPanel"_s);
   ASSERT_NE(panel, nullptr);
 
-  pj_app_test::answerRemoveAll([panel] { emit panel->clearAllCurvesRequested(); });
+  pj_app_test::removeAllFromTheMenu(*panel);
 
   EXPECT_FALSE(fx.installed(preview.key()));
   EXPECT_FALSE(fx.installed(orphan.key()));

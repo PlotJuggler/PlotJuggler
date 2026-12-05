@@ -89,9 +89,9 @@
 #include "pj_widgets/Dialog.h"
 #include "pj_widgets/MessageBox.h"
 #include "pj_widgets/ToggleSwitch.h"
-#include "pj_widgets/VisualizationKind.h"
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
+#include "support/remove_all.h"
 #include "support/route_server.h"
 #include "ui/McpJobsDialog.h"
 
@@ -478,16 +478,8 @@ TEST_F(McpServerTest, UnloadingTheLastDatasetKeepsASeriesWaitingForAnotherFile) 
   ASSERT_NE(docker, nullptr);
   PJ::DockWidget* dock = docker->plotAt(0);
   ASSERT_NE(dock, nullptr);
-  emit docker->objectFamilyRequested(dock, PJ::VisualizationKind::kStateTransitions);
-  PJ::IDataWidget* widget = dock->objectWidget();
-  QPointer<PJ::StateTransitionsDockWidget> strip =
-      widget != nullptr ? qobject_cast<PJ::StateTransitionsDockWidget*>(widget->widget()) : nullptr;
+  const QPointer<PJ::StateTransitionsDockWidget> strip = pj_app_test::stripWaitingForRobotCsv(*docker, *dock);
   ASSERT_FALSE(strip.isNull());
-  QDomDocument doc;
-  ASSERT_TRUE(doc.setContent(
-      u"<state_transitions><series dataset_id=\"999\" dataset_source=\"robot.csv\" topic=\"/mode\" field=\"value\"/>"
-      u"</state_transitions>"_s));
-  ASSERT_TRUE(strip->xmlLoadState(doc.documentElement()));
   const PJ::DatasetId other = pj_test::createDataset(session, "other.csv");
   ASSERT_NE(other, 0U);
   ASSERT_NE(pj_test::addScalarTopic(session, other, "/speed"), 0U);

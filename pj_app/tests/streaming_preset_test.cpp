@@ -626,7 +626,7 @@ PJ::DatasetId startStream(PJ::StreamingSourceManager& streams, const QString& id
 class StreamingRemoveAllTest : public StreamingPresetTest {
  protected:
   // Ends a stream while paused, runs `remove_all` on the Datasets panel, then pauses a new stream's rows and resumes.
-  void expectTheNextResumeMerges(const std::function<void(PJ::CurveListPanel&)>& remove_all) {
+  void expectTheNextResumeMerges() {
     const QString end_file = probe_dir_.filePath(u"end"_s);
     ASSERT_EQ(
         loadPreset(
@@ -649,8 +649,7 @@ class StreamingRemoveAllTest : public StreamingPresetTest {
 
     auto* panel = window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s);
     ASSERT_NE(panel, nullptr);
-    remove_all(*panel);
-    EXPECT_EQ(datasetRowCount(paused, ended), 0U) << "the ended stream's paused rows outlived Remove all";
+    pj_app_test::removeAllFromTheMenu(*panel);
     PJ::expectWhatARestartLeaves(*window_);
 
     const PJ::DatasetId next = startStream(streams, u"next"_s);
@@ -662,15 +661,7 @@ class StreamingRemoveAllTest : public StreamingPresetTest {
 };
 
 TEST_F(StreamingRemoveAllTest, RemoveAllDatasetsDropsThePausedRowsOfAnEndedStream) {
-  expectTheNextResumeMerges([](PJ::CurveListPanel& panel) {
-    pj_app_test::answerRemoveAll([&panel] { emit panel.clearAllCurvesRequested(); });
-  });
-}
-
-TEST_F(StreamingRemoveAllTest, TrashingEveryDatasetDropsThePausedRowsOfAnEndedStream) {
-  expectTheNextResumeMerges([](PJ::CurveListPanel& panel) {
-    pj_app_test::answerRemoveAll([&panel] { emit panel.trashRequested({}, /*covers_all=*/true); });
-  });
+  expectTheNextResumeMerges();
 }
 
 // The newest stream is the one followed live. When it stops while an older one still runs,

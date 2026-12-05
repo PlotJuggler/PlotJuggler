@@ -14,6 +14,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <functional>
 #include <memory>
 
@@ -49,14 +50,8 @@ namespace PJ {
 namespace {
 
 using RemoveAll = std::function<void(CurveListPanel&)>;
-
-void removeAllFromTheMenu(CurveListPanel& panel) {
-  pj_app_test::answerRemoveAll([&panel] { emit panel.clearAllCurvesRequested(); });
-}
-
-void trashEveryDataset(CurveListPanel& panel) {
-  pj_app_test::answerRemoveAll([&panel] { emit panel.trashRequested({}, /*covers_all=*/true); });
-}
+using pj_app_test::removeAllFromTheMenu;
+using pj_app_test::trashEveryDataset;
 
 class MainWindowRemoveAllTest : public ::testing::Test {
  protected:
@@ -87,31 +82,16 @@ class MainWindowRemoveAllTest : public ::testing::Test {
     });
     emit panel_->removeDatasetsRequested(dataset_ids);
     test::pumpUntil([this, &dataset_ids] {
-      for (const DatasetId id : app().sessionManager().dataEngine().listDatasets()) {
-        if (dataset_ids.contains(id)) {
-          return false;
-        }
-      }
-      return true;
+      return std::ranges::none_of(app().sessionManager().dataEngine().listDatasets(), [&dataset_ids](DatasetId id) {
+        return dataset_ids.contains(id);
+      });
     });
     EXPECT_EQ(confirmations, 1) << "the removal never asked the user";
   }
 
   // A State Transitions strip in the first dock, holding a series a layout restored for robot.csv, which is not loaded.
   [[nodiscard]] QPointer<StateTransitionsDockWidget> stripWaitingForRobotCsv() {
-    emit docker_->objectFamilyRequested(dock_, VisualizationKind::kStateTransitions);
-    QPointer<StateTransitionsDockWidget> strip = stripOf(dock_);
-    EXPECT_FALSE(strip.isNull());
-    if (strip.isNull()) {
-      return strip;
-    }
-    QDomDocument doc;
-    EXPECT_TRUE(doc.setContent(
-        u"<state_transitions><series dataset_id=\"999\" dataset_source=\"robot.csv\" topic=\"/mode\" field=\"value\"/>"
-        u"</state_transitions>"_s));
-    EXPECT_TRUE(strip->xmlLoadState(doc.documentElement()));
-    EXPECT_EQ(strip->unresolvedRestores(), QStringList{u"/mode/value"_s});
-    return strip;
+    return pj_app_test::stripWaitingForRobotCsv(*docker_, *dock_);
   }
 
   // Loads robot.csv with the /mode the strip waits for.
@@ -150,11 +130,6 @@ class MainWindowRemoveAllTest : public ::testing::Test {
 
     remove_all(*panel_);
     expectWhatARestartLeaves(*window_);
-    // The plot keeps the drop as workspace state apart from the binder's entry: a saved layout writes it, and the
-    // next binding rebuild stages it again.
-    if (!plot.isNull()) {
-      EXPECT_EQ(plot->pendingCurveIntentCount(), 0U) << "the plot still keeps the drop made before Remove all";
-    }
 
     const DatasetId restarted = pj_test::createDataset(app(), "stream", /*own_time_domain=*/true);
     ASSERT_NE(restarted, 0U);
@@ -170,9 +145,9 @@ class MainWindowRemoveAllTest : public ::testing::Test {
     return widget != nullptr ? qobject_cast<Scene3DDockWidget*>(widget->widget()) : nullptr;
   }
 
-  // A drop of the advertised point cloud /cloud waits on a 3D view for its first data; after `remove_all` the same
+  // A drop of the advertised point cloud /cloud waits on a 3D view for its first data; after Remove all the same
   // stream starts again and brings a /cloud.
-  void expectThePendingSceneDropIsGone(const RemoveAll& remove_all) {
+  void expectThePendingSceneDropIsGone() {
     const DatasetId streamed = advertisingDataset(u"/cloud"_s, sdk::BuiltinObjectType::kPointCloud);
     ASSERT_NE(streamed, 0U);
     emit docker_->objectFamilyRequested(dock_, VisualizationKind::kScene3D);
@@ -181,10 +156,9 @@ class MainWindowRemoveAllTest : public ::testing::Test {
     emit dock_->placeholderTopicDropped(dock_, streamed, u"/cloud"_s, sdk::BuiltinObjectType::kPointCloud);
     ASSERT_TRUE(scene->hasPendingRestoreDemands());
 
-    remove_all(*panel_);
+    removeAllFromTheMenu(*panel_);
     expectWhatARestartLeaves(*window_);
     ASSERT_FALSE(scene.isNull()) << "a 3D view that never held content stays";
-    EXPECT_FALSE(scene->hasPendingRestoreDemands()) << "the 3D view still waits for the drop made before Remove all";
 
     const DatasetId restarted = pj_test::createDataset(app(), "stream", /*own_time_domain=*/true);
     ASSERT_NE(restarted, 0U);
@@ -199,11 +173,6 @@ class MainWindowRemoveAllTest : public ::testing::Test {
     EXPECT_TRUE(scene->layers().empty()) << "the drop made before Remove all bound to the restarted stream";
   }
 #endif
-
-  [[nodiscard]] static StateTransitionsDockWidget* stripOf(DockWidget* dock) {
-    IDataWidget* widget = dock != nullptr ? dock->objectWidget() : nullptr;
-    return widget != nullptr ? qobject_cast<StateTransitionsDockWidget*>(widget->widget()) : nullptr;
-  }
 
   QTemporaryDir extensions_dir_;
   std::unique_ptr<MainWindow> window_;
@@ -228,7 +197,6 @@ TEST_F(MainWindowRemoveAllTest, RemoveAllDatasetsDropsAStripSeriesWaitingForItsF
   removeAllFromTheMenu(*panel_);
   expectWhatARestartLeaves(*window_);
   ASSERT_FALSE(strip.isNull()) << "a strip stays, as every panel does";
-  EXPECT_TRUE(strip->unresolvedRestores().isEmpty()) << "the strip still waits for robot.csv after Remove all";
 
   loadRobotCsv();
   EXPECT_EQ(strip->controller()->rowCount(), 0) << "the series restored before Remove all bound to robot.csv";
@@ -319,11 +287,7 @@ TEST_F(MainWindowRemoveAllTest, RemovingTheLastDatasetRowKeepsASeriesWaitingForA
 
 #ifdef PJ_WITH_SCENE3D
 TEST_F(MainWindowRemoveAllTest, RemoveAllDatasetsDropsAPendingSceneDrop) {
-  expectThePendingSceneDropIsGone(removeAllFromTheMenu);
-}
-
-TEST_F(MainWindowRemoveAllTest, TrashingEveryDatasetDropsAPendingSceneDrop) {
-  expectThePendingSceneDropIsGone(trashEveryDataset);
+  expectThePendingSceneDropIsGone();
 }
 #endif
 

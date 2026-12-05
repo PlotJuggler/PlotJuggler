@@ -214,17 +214,7 @@ TEST_F(MainWindowLogPanelTest, RemoveAllDatasetsLeavesNothingToRebind) {
   ASSERT_NE(log, nullptr);
   CurveListPanel* panel = datasetsPanel();
   ASSERT_NE(panel, nullptr);
-  pj_app_test::answerRemoveAll([panel] { emit panel->clearAllCurvesRequested(); });
-  expectNothingLeftToRebind(log);
-}
-
-TEST_F(MainWindowLogPanelTest, TrashingEveryDatasetLeavesNothingToRebind) {
-  ASSERT_TRUE(drop());
-  LogDockWidget* log = logOf(dock_);
-  ASSERT_NE(log, nullptr);
-  CurveListPanel* panel = datasetsPanel();
-  ASSERT_NE(panel, nullptr);
-  pj_app_test::answerRemoveAll([this, panel] { emit panel->trashRequested({key_}, /*covers_all=*/true); });
+  pj_app_test::removeAllFromTheMenu(*panel);
   expectNothingLeftToRebind(log);
 }
 

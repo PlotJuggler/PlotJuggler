@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "MainWindow.h"
@@ -91,9 +92,10 @@ class MainWindowCustomWidgetTest : public ::testing::Test {
           diagnostics_.emplace_back(level, message);
         });
     // A layout only applies onto loaded data; this dataset holds nothing the layout names.
-    const PJ::DatasetId dataset = pj_test::createDataset(session(), "other.csv", /*own_time_domain=*/true);
-    ASSERT_NE(dataset, 0U);
-    ASSERT_NE(pj_test::addScalarTopic(session(), dataset, "/other", 1'000, 2'000), 0U);
+    other_dataset_ = pj_test::createDataset(session(), "other.csv", /*own_time_domain=*/true);
+    ASSERT_NE(other_dataset_, 0U);
+    other_topic_ = pj_test::addScalarTopic(session(), other_dataset_, "/other", 1'000, 2'000);
+    ASSERT_NE(other_topic_, 0U);
     session().catalogModel().rebuildFromDatastore();
   }
 
@@ -120,16 +122,6 @@ class MainWindowCustomWidgetTest : public ::testing::Test {
       return dock != nullptr;
     }));
     return dock;
-  }
-
-  /// Catalog key of the scalar series `topic` ("" when absent).
-  QString scalarKey(const QString& topic) {
-    for (const PJ::CatalogItem& item : session().catalogModel().items()) {
-      if (item.topic_name == topic && PJ::asScalarField(item) != nullptr) {
-        return item.key;
-      }
-    }
-    return {};
   }
 
   QDomElement savedElement(QDomDocument& doc) {
@@ -164,6 +156,8 @@ class MainWindowCustomWidgetTest : public ::testing::Test {
   QString marker_dir_;
   QString marker_path_;  ///< this process's record
   std::vector<std::pair<int, QString>> diagnostics_;
+  PJ::DatasetId other_dataset_ = 0;
+  PJ::TopicId other_topic_ = 0;
   std::unique_ptr<PJ::MainWindow> window_;
 };
 
@@ -260,14 +254,14 @@ TEST_F(MainWindowCustomWidgetTest, RemoveAllDatasetsDropsEveryWire) {
   ASSERT_TRUE(session().extensionCatalog().pluginCatalog().registerStaticWidget(pj_cw_test::goodVtable()));
   const QPointer<PJ::CustomWidgetDockWidget> dock = loadWith(u"test_widgets"_s);
   ASSERT_NE(dock, nullptr);
-  const QString other = scalarKey(u"/other"_s);
-  ASSERT_FALSE(other.isEmpty());
-  ASSERT_TRUE(dock->setBinding(u"value"_s, 0, other));
+  const std::optional<QString> other = session().catalogModel().scalarColumnKey(other_dataset_, other_topic_, 0);
+  ASSERT_TRUE(other.has_value());
+  ASSERT_TRUE(dock->setBinding(u"value"_s, 0, *other));
   ASSERT_EQ(dock->displayedTopics().size(), 1U);
   auto* datasets = window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s);
   ASSERT_NE(datasets, nullptr);
 
-  pj_app_test::answerRemoveAll([datasets] { emit datasets->clearAllCurvesRequested(); });
+  pj_app_test::removeAllFromTheMenu(*datasets);
   ASSERT_NE(dock, nullptr) << "a Custom Widget panel stays, as every panel does";
   EXPECT_TRUE(dock->bindings().empty()) << "a wire outlived Remove all";
   PJ::expectWhatARestartLeaves(*window_);
