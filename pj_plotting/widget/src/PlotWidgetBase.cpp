@@ -413,9 +413,16 @@ PlotWidgetBase::CurveInfo* PlotWidgetBase::addCurve(
 }
 
 void PlotWidgetBase::removeCurve(const QString& title) {
+  // The source_name is the curve's identity, so it wins over another curve's title spelled the same, as in
+  // curveFromTitle.
   auto it = std::find_if(plot_->curve_list.begin(), plot_->curve_list.end(), [&title](const CurveInfo& info) {
-    return info.curve != nullptr && (info.curve->title().text() == title || info.source_name == title);
+    return info.curve != nullptr && info.source_name == title;
   });
+  if (it == plot_->curve_list.end()) {
+    it = std::find_if(plot_->curve_list.begin(), plot_->curve_list.end(), [&title](const CurveInfo& info) {
+      return info.curve != nullptr && info.curve->title().text() == title;
+    });
+  }
   if (it == plot_->curve_list.end()) {
     return;
   }

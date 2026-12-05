@@ -348,6 +348,76 @@ TEST_F(MainWindowHistoryExemptFixture, RedoDoesNotResurrectRemovedExemptSeries) 
   })) << "redo must not resurrect a processor no history document ever carried";
 }
 
+// An agent removing its series while an undo state plots it clears the history, as unloading a file does: undo cannot
+// bring the series back, so that state could never be restored.
+TEST_F(MainWindowHistoryExemptFixture, RemovingAnExemptSeriesAnUndoStatePlotsClearsTheHistory) {
+  PJ::MainWindow& window = mainWindow();
+  PJ::AppSession& app_session = PJ::MainWindowHistoryExemptTestPeer::appSession(window);
+  PJ::DataProcessorService& service = PJ::MainWindowHistoryExemptTestPeer::processors(window);
+
+  const PJ::DatasetId dataset = pj_test::createDataset(app_session, "exempt-removed-plotted", /*own_time_domain=*/true);
+  ASSERT_NE(dataset, 0U);
+  ASSERT_NE(pj_test::addScalarTopic(app_session, dataset, "/x"), 0U);
+  ASSERT_TRUE(service
+                  .upsertTransform(
+                      "assistant-test", "negate", {"/x"}, {"E_out"}, kNegateScript, "{}", /*ephemeral=*/false,
+                      /*input_column_index=*/0, /*history_exempt=*/true)
+                  .has_value());
+  app_session.catalogModel().rebuildFromDatastore();
+  PJ::MainWindowHistoryExemptTestPeer::resetHistory(window);
+
+  PJ::PlotWidget* plot = ensureBoundPlot(app_session, PJ::MainWindowHistoryExemptTestPeer::tabs(window).dockerAt(0));
+  ASSERT_NE(plot, nullptr);
+  ASSERT_NE(plot->addCurve(catalogKeyForTopic(app_session.catalogModel(), u"E_out"_s)), nullptr);
+  PJ::MainWindowHistoryExemptTestPeer::pushUndoState(window, /*force_new_state=*/true);
+  plot->setStateId(u"exempt-removed-plotted-edit"_s);
+  PJ::MainWindowHistoryExemptTestPeer::pushUndoState(window, /*force_new_state=*/true);
+  ASSERT_GE(PJ::MainWindowHistoryExemptTestPeer::undoSize(window), 3U);
+
+  // As MCP remove_script_series does.
+  ASSERT_TRUE(service.removeOwnTransform("assistant-test/negate").has_value());
+  app_session.catalogModel().rebuildFromDatastore();
+  QCoreApplication::processEvents();
+
+  EXPECT_LE(PJ::MainWindowHistoryExemptTestPeer::undoSize(window), 1U) << "a state plots a series undo cannot restore";
+  EXPECT_EQ(PJ::MainWindowHistoryExemptTestPeer::redoSize(window), 0U);
+}
+
+// An agent removing a scratch series no undo state plots leaves the user's history alone.
+TEST_F(MainWindowHistoryExemptFixture, RemovingAnExemptSeriesNoUndoStatePlotsKeepsTheHistory) {
+  PJ::MainWindow& window = mainWindow();
+  PJ::AppSession& app_session = PJ::MainWindowHistoryExemptTestPeer::appSession(window);
+  PJ::DataProcessorService& service = PJ::MainWindowHistoryExemptTestPeer::processors(window);
+
+  const PJ::DatasetId dataset =
+      pj_test::createDataset(app_session, "exempt-removed-unplotted", /*own_time_domain=*/true);
+  ASSERT_NE(dataset, 0U);
+  ASSERT_NE(pj_test::addScalarTopic(app_session, dataset, "/x"), 0U);
+  app_session.catalogModel().rebuildFromDatastore();
+  PJ::MainWindowHistoryExemptTestPeer::resetHistory(window);
+
+  PJ::PlotWidget* plot = ensureBoundPlot(app_session, PJ::MainWindowHistoryExemptTestPeer::tabs(window).dockerAt(0));
+  ASSERT_NE(plot, nullptr);
+  ASSERT_NE(plot->addCurve(catalogKeyForTopic(app_session.catalogModel(), u"/x"_s)), nullptr);
+  PJ::MainWindowHistoryExemptTestPeer::pushUndoState(window, /*force_new_state=*/true);
+  ASSERT_TRUE(service
+                  .upsertTransform(
+                      "assistant-test", "negate", {"/x"}, {"E_out"}, kNegateScript, "{}", /*ephemeral=*/false,
+                      /*input_column_index=*/0, /*history_exempt=*/true)
+                  .has_value());
+  app_session.catalogModel().rebuildFromDatastore();
+  plot->setStateId(u"exempt-removed-unplotted-edit"_s);
+  PJ::MainWindowHistoryExemptTestPeer::pushUndoState(window, /*force_new_state=*/true);
+  const std::size_t undo_before = PJ::MainWindowHistoryExemptTestPeer::undoSize(window);
+  ASSERT_GE(undo_before, 3U);
+
+  ASSERT_TRUE(service.removeOwnTransform("assistant-test/negate").has_value());
+  app_session.catalogModel().rebuildFromDatastore();
+  QCoreApplication::processEvents();
+
+  EXPECT_EQ(PJ::MainWindowHistoryExemptTestPeer::undoSize(window), undo_before);
+}
+
 // An exempt transform round-trips through a kFull layout document (history_exempt="1" written and restored) but is
 // entirely absent from a kHistory document.
 TEST_F(MainWindowHistoryExemptFixture, ExemptTransformRoundTripsThroughFullNotHistoryScope) {

@@ -413,6 +413,7 @@ if(PJ_BUILD_TESTS)
             tests/key_sequence_watcher_test.cpp
             tests/raster_ipc_protocol_test.cpp
             tests/raster_key_map_test.cpp
+            tests/runtime_audit_test.cpp
             src/BrowserFileStore.cpp
             src/BrowserFileStore.h
             src/BundledFont.cpp
@@ -425,6 +426,8 @@ if(PJ_BUILD_TESTS)
             src/FanoutConfig.cpp
             src/LayoutXml.cpp
             src/LayoutXml.h
+            src/RuntimeAudit.cpp
+            src/RuntimeAudit.h
             src/KeySequence.cpp
             src/RasterKeyMap.cpp
         LIBS Qt6::Widgets Qt6::Xml

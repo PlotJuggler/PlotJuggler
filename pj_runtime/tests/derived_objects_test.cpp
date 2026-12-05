@@ -294,6 +294,45 @@ TEST(DerivedObjectsTest, RoundTripKeepsTheLayoutFormat) {
   EXPECT_EQ(savedBlock(target.derived()), first_save);
 }
 
+// The same filters and transforms save the same bytes whatever order they were created in, so save, load and save is a
+// fixpoint: a load creates them in the saved order.
+TEST(DerivedObjectsTest, SaveOrderDoesNotDependOnCreationOrder) {
+  const auto saved = [](bool reversed) {
+    Session fixture;
+    DataProcessorService& processors = fixture.session().dataProcessorService();
+    std::vector<std::string> names = {"first", "second", "third"};
+    if (reversed) {
+      std::ranges::reverse(names);
+    }
+    for (const std::string& name : names) {
+      EXPECT_TRUE(processors.applyFilter(fixture.imu(), fixture.dataset(), "absolute", name + "_abs").has_value());
+      EXPECT_TRUE(
+          processors.upsertTransform("tool", name, {"/imu"}, {name + "_scaled"}, times10(name), "{}").has_value());
+    }
+    // A second file with the same series: the same filter on both shares its output name.
+    DataEngine& engine = fixture.session().dataEngine();
+    const DatasetId other = *engine.createDataset(DatasetDescriptor{.source_name = "other.mcap"});
+    DataWriter writer = engine.createWriter();
+    auto other_imu = writer.registerScalarSeries(other, "/imu", NumericType::kFloat64);
+    EXPECT_TRUE(other_imu.has_value());
+    writer.appendScalar(*other_imu, kSecond, 1.0);
+    EXPECT_FALSE(fixture.session().commitChunks(writer.flushAll()).empty());
+    fixture.session().setDatasetSourcePath(other, u"/data/other.mcap"_s);
+    fixture.rebuildCatalog();
+
+    std::vector<std::pair<TopicId, DatasetId>> inputs = {
+        {fixture.imu(), fixture.dataset()}, {other_imu->topic_id, other}};
+    if (reversed) {
+      std::ranges::reverse(inputs);
+    }
+    for (const auto& [topic, dataset] : inputs) {
+      EXPECT_TRUE(processors.applyFilter(topic, dataset, "absolute", "imu_abs").has_value());
+    }
+    return savedBlock(fixture.derived());
+  };
+  EXPECT_EQ(saved(false), saved(true));
+}
+
 // The join policy travels in the class source: a transform that declares join = "hold" joins that way again after a
 // layout, and one without the field (every layout written before the field existed) still joins on equal timestamps.
 TEST(DerivedObjectsTest, JoinPolicySurvivesTheLayout) {

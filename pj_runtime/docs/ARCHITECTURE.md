@@ -933,8 +933,6 @@ of the module: its files keep their own SPDX and copyright lines.
 - Only a new single-input transform's first replay is time-sliced; restores, edits, reload recomputes and multi-input
   replays run to completion inside the call.
 - Transform inputs bind whole scalar topics: no binding to one column of a multi-column input.
-- Plugin-created transforms save in `DataProcessorService`'s hash-map order (dependencies first), so saving, loading
-  and saving again can reorder `<data_processors>`: the same workspace, different bytes.
 - Streaming pause: an in-flight push can strand a frame in the secondary store across the resume flush, and the
   resume's catch-up `notifyIngest` lists scalar topics only, so an object-only flush gets no nudge.
 - A lazy object fetch returning zero bytes counts as a failure (the SDK's push glue has no failure signal), so a

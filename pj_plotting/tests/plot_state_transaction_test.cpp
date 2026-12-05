@@ -286,6 +286,30 @@ TEST(PlotDockerXmlValidation, ToleratesUnknownAttributesAtEveryLayoutLevel) {
   EXPECT_EQ(docker.plotCount(), 2);
 }
 
+// Two files with the same series show the same curve title: restoring a state that plots one of them removes the
+// other file's curve, not the first curve with that title.
+TEST(PlotDockerUndo, RestoreKeepsTheSameSeriesOfTheRightDataset) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  PJ::PlotWidget plot(&session, &catalog);
+  const auto first = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "a.mcap"});
+  const auto second = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "b.mcap"});
+  ASSERT_TRUE(first.has_value() && second.has_value());
+  const QString kept = keyForTopic(catalog, addScalarTopic(session, *second, "/value"));
+  const QString added = keyForTopic(catalog, addScalarTopic(session, *first, "/value"));
+  ASSERT_NE(plot.addCurve(kept), nullptr);
+  QDomDocument doc;
+  QDomElement before = plot.xmlSaveState(doc);
+  // The shell names each saved curve by its catalog key before a restore (layout_xml::rebindCurveKeys).
+  before.firstChildElement(u"curve"_s).setAttribute(u"name"_s, kept);
+  ASSERT_NE(plot.addCurve(added), nullptr);
+
+  ASSERT_TRUE(plot.xmlLoadState(before));
+
+  ASSERT_EQ(plot.curveList().size(), 1u);
+  EXPECT_EQ(plot.curveList().front().source_name, kept);
+}
+
 TEST(PlotDockerUndo, SplitterMovesPublishOutsideRestoreAndStaySuppressedDuringRestore) {
   PJ::SessionManager session;
   PJ::CatalogModel catalog(&session);

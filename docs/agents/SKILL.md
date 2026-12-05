@@ -59,7 +59,8 @@ In the browser, `open_file` still takes a path on the agent's computer (the rela
 All of these appear under **Custom Topics** (bottom-left), are saved with the layout, are untouched by the user's
 undo, and are yours to remove (`list_created`, `remove_derived_series`, `remove_markers`, `remove_script_series`). A
 removal is refused while the user (or a plugin) has built a series on yours, since it would go too: tell the user
-instead of working around it.
+instead of working around it. Removing a series the user has plotted also clears their undo history: ask before
+removing one they use.
 
 - `create_derived_series`: a live Luau transform over one or more inputs. Several inputs join on equal timestamps,
   so inputs that share none (different messages at different rates) are refused; fields of one message always share

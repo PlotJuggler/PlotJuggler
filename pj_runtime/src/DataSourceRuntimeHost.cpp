@@ -694,8 +694,8 @@ bool DataSourceRuntimeHost::cbEnsureParserBinding(
 
       // Mirror into the secondary with the same TopicId: the engines' counters drift whenever the primary gets topics
       // the secondary does not (a file loaded between streams), and a push uses one id against whichever engine is
-      // active. On reuse the secondary may already hold the id: mirror only when absent (name-blind, as the
-      // direct-write mirror).
+      // active. On reuse the secondary may already hold the id: mirror only when absent. The id comes from the
+      // primary, which hands out every topic id, so a twin under it is this topic's.
       if (self->secondary_data_engine_ != nullptr &&
           self->secondary_data_engine_->getTopicStorage(topic_id) == nullptr) {
         auto mirrored = self->secondary_data_engine_->createTopic(

@@ -194,7 +194,7 @@ class DataProcessorService {
   [[nodiscard]] Expected<std::vector<TopicId>> rebindAndRecomputeForReplacedSources(
       const std::vector<TopicId>& replaced_inputs);
 
-  /// Every live filter, unordered, for layout persistence.
+  /// Every live filter, by output name: a layout saves them in this order, so save, load and save is a fixpoint.
   [[nodiscard]] std::vector<FilterRecipe> recipes() const;
 
   /// (id, label) of every catalogued filter, in catalogue order; empty without a catalogue.
@@ -342,7 +342,7 @@ class DataProcessorService {
   /// it had consumed nothing). nullopt for an unknown key.
   [[nodiscard]] std::optional<std::string> transformRecipeJson(std::string_view namespaced_key) const;
 
-  /// Every live transform, unordered, for layout save.
+  /// Every live transform, by key, so save, load and save is a fixpoint (a layout then puts dependencies first).
   [[nodiscard]] std::vector<TransformRecipe> transformRecipes() const;
 
   /// Previews excluded.

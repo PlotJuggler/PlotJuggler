@@ -108,7 +108,8 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
 - `mcp/`: `McpProtocol`, `McpBridge.cpp` (`--mcp-bridge`), `McpServer` (+ `McpEndpointHost`), `McpServerTools.cpp`,
   `McpWidgetState.cpp` (`widget_state`, `set_widget_state`), `McpUiTools` (`--mcp-ui-tools`), `McpBrowserLink`,
   `McpSkills` (the agent guide, `docs/agents/`, served as an MCP skill).
-- `RuntimeAudit`: the runtime audit switch (`PJ_AUDIT=1`) and its report.
+- `RuntimeAudit`: the runtime audit switch (`PJ_AUDIT=1`), its report, and the undo audit's comparison
+  (`historyComparable`, unit-tested in `tests/runtime_audit_test.cpp`).
 - `Theme`, `WidgetTuner`, `DebugMode`/`DebugUi`, `Splashscreen`, `DiagnosticDump`, `BuiltinPlugins`,
   `scene_object_classification`, `SceneImageDecoder`, `SceneVideoFrameSource`, `KeySequence`, `RasterKeyMap`: app
   services and helpers.

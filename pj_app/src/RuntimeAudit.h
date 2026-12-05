@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <QByteArray>
-#include <QDomDocument>
 #include <QString>
 #include <QStringList>
+#include <utility>
 
 namespace PJ::audit {
 
@@ -22,11 +22,14 @@ void report(const QString& where, const QStringList& violations);
 // Where two texts first differ, by line: the line number, the line before, and both versions. Empty when equal.
 [[nodiscard]] QString firstDifference(const QByteArray& expected, const QByteArray& actual);
 
-// A <data_processors> entry's identity: a filter by its output, the other kinds by owner and id.
-[[nodiscard]] QString processorIdentity(const QDomElement& entry);
-
-// Sorts the layout's <data_processors> entries by identity. Plugin-created transforms save in an order a load or a
-// restore can change (pj_runtime ARCHITECTURE, "Known gaps"); goes with that gap's fix.
-void sortDataProcessors(QDomDocument& layout);
+// The two layouts of an undo audit, `target_xml` the history state and `restored_xml` the capture after the restore,
+// with what a restore changes by design made equal: the tab selected is not undo state (TabbedPlotWidget keeps the page
+// the user is on); a derived entry whose live twin is history-exempt is kept over the snapshot's
+// (DataProcessorService's history restore), and `live_full_xml`, the full capture after the restore, names those; a
+// curve the snapshot holds pending binds once its data is there, since undo leaves data alone; a plot saved without a
+// <range> (its view was degenerate) and a bare <scene3d> get theirs written once restored. An unparsable layout comes
+// back as it was.
+[[nodiscard]] std::pair<QByteArray, QByteArray> historyComparable(
+    const QByteArray& target_xml, const QByteArray& restored_xml, const QByteArray& live_full_xml);
 
 }  // namespace PJ::audit

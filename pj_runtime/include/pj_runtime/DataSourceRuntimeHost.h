@@ -233,8 +233,9 @@ class DataSourceRuntimeHost {
   // bounds the paused tail and leaves the frozen primary alone.
   void setObjectRetentionBudget(int64_t time_window_ns, size_t max_memory_bytes);
 
-  // Atomically retargets every object write host (source and bindings) on pause/resume. Bound ids stay valid: every
-  // registerTopic is mirrored at registration.
+  // Atomically retargets every object write host (source and bindings) on pause/resume. A parser binding's ids stay
+  // valid: its topic is registered on both stores. The source object write host registers on the active store only
+  // (pj_datastore ARCHITECTURE "Known gaps").
   void setObjectStoreTarget(ObjectStore* target);
 
   void setDataEngineTarget(DataEngine* target);
