@@ -928,6 +928,8 @@ Suites with their own executable and ctest entry, and why:
 - A layout saved on Linux or macOS with data outside its folder, opened on Windows: the element qualifiers
   (`QDir::cleanPath`) and the `<fileInfo>` paths (`QFileInfo::absoluteFilePath`) may normalise a drive-less absolute
   path differently, so a `-d` file can miss its saved configuration (reasoning from the code, not run on Windows).
+- On Windows, a layout saved, loaded and saved again can change the line ends of a Luau filter's script (seen by
+  `OperationDriverTest` on Windows CI; not traced).
 - The title-bar ingest strip is wired but hidden (`kShowTitleBarIngestStrip`); its keep/discard prompt path is
   exercised only when the flag is turned on.
 - `StreamingSourceManager` supports several sessions, but the left panel drives one active stream at a time.
