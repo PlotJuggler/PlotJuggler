@@ -5,8 +5,8 @@
 #
 #   scripts/ci/fail_on_base.sh [<base-ref>] [-- <build.sh args>...]
 #
-# Puts back the base version of every product file the change modifies (tests, docs and
-# added files stay), rebuilds, runs the gtest cases the change adds, then restores the files.
+# Puts back the base version of every product file the change modifies (tests, docs, build
+# files and added files stay: a CMakeLists registers the new tests, it holds no behaviour), rebuilds, runs the gtest cases the change adds, then restores the files.
 # <base-ref> defaults to the merge-base with origin/main; CI passes the merge commit's first
 # parent. Exits 2, touching nothing, when one of those files has uncommitted changes.
 #
@@ -52,7 +52,8 @@ if [[ ${#cases[@]} -eq 0 ]]; then
 fi
 
 mapfile -t files < <(git diff --name-only --diff-filter=M "$base" HEAD -- . \
-  ':(exclude)*/tests/*' ':(exclude)*_test.cpp' ':(exclude)*.md' ':(exclude)docs/*' ':(exclude).github/*')
+  ':(exclude)*/tests/*' ':(exclude)*_test.cpp' ':(exclude)*.md' ':(exclude)docs/*' ':(exclude).github/*' \
+  ':(exclude)*CMakeLists.txt' ':(exclude)*.cmake')
 if [[ ${#files[@]} -eq 0 ]]; then
   report "fail-on-base: the change modifies no product file, so there is no base to run against."
   exit 0
@@ -123,7 +124,7 @@ done
 
 if [[ ${#other[@]} -gt 0 ]]; then
   report "fail-on-base: new case(s) that did not run to a result on the base ${base}, which proves nothing: ${other[*]}"
-  report "fail-on-base: a case that can hang needs its own deadline. A new test binary is registered in a product CMakeLists the base lacks: land the test's registration before the fix, or register the case in an existing runner."
+  report "fail-on-base: a case that can hang needs its own deadline; a case in a source the base cannot compile belongs in a file that builds against the base."
   exit 1
 fi
 [[ ${#skipped[@]} -gt 0 ]] && report "fail-on-base: skipped on the base without a display, so they prove nothing either way: ${skipped[*]}"
