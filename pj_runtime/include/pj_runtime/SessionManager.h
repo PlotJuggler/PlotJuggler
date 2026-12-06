@@ -344,13 +344,15 @@ class SessionManager : public QObject {
   // Announces data written straight to the DataEngine (file and stream ingest bypass commitChunks); without it plot
   // adapter caches never invalidate. `live` reaches samplesIngested: follow-live consumers act only on it. A live
   // announcement first requests the on-demand recipes of its datasets at their live edge: the datasets of `ids`,
-  // and `dataset`, so a tick of object topics only (no scalar ids) still reaches them.
+  // and `dataset`, so a tick of object topics only (no scalar ids) still reaches them. A `dataset` that no longer
+  // exists announces nothing: a stream tick or an ingest end queued before its removal runs after it, and would mark
+  // it live again and wake every consumer for it.
   void notifyIngest(QVector<PJ::TopicId> ids, bool live = false, std::optional<DatasetId> dataset = std::nullopt);
 
   /// Publishes rows a producer wrote straight into `dataset_id`'s topics (a write host's flush during a file load or a
   /// toolbox import) as commitChunks publishes its own: the eager filters advance, the marker rules on the topics go
   /// stale, then notifyIngest announces the topics and the filter outputs. While a refill is open it only announces.
-  /// Live streams use their own tick.
+  /// A removed dataset publishes nothing. Live streams use their own tick.
   void publishDatasetRows(DatasetId dataset_id);
 
   /// `dataset_id`'s stream ended: its on-demand series compute the tail past their live edge (`SeriesRunner::endLive`),

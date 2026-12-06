@@ -949,10 +949,17 @@ void SessionManager::publishDatasetRows(DatasetId dataset_id) {
     recomputeMarkersForChanged(ids, dataset_id);
     ids.insert(ids.end(), outputs.begin(), outputs.end());
   }
-  notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false);
+  notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false, dataset_id);
 }
 
 void SessionManager::notifyIngest(QVector<TopicId> ids, bool live, std::optional<DatasetId> dataset) {
+  if (dataset.has_value()) {
+    // A toolbox worker creates datasets under the engine lock.
+    const auto lock = data_engine_.lockEngine();
+    if (data_engine_.getDataset(*dataset) == nullptr) {
+      return;
+    }
+  }
   std::unordered_set<DatasetId> datasets = refreshDatasetMinTimestampsForTopics(ids);  // also resets global_min_cache_
   // Object-only ingest carries no scalar TopicIds: recompute the origin before the empty, non-live signal is dropped.
   notifyGlobalTimeReferenceIfChanged();
