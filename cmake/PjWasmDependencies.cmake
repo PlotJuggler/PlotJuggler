@@ -212,8 +212,8 @@ if(PJ_WASM_WITH_MF4)
     # data_load_mf4's pinned MDF reader and the XML parser it needs (the
     # plugins' Conan version). Only the expat library is built.
     FetchContent_Declare(mdflib
-        URL https://github.com/ihedvall/mdflib/archive/5ad85af2c943a1ab810d0768d3873246a3920ebf.tar.gz
-        URL_HASH SHA256=700e11196d570cb480cddc0258d7a1e74adc0562f2d2dfb3ee60f124f79c8cd4
+        URL https://github.com/ihedvall/mdflib/archive/30c2f153c686848c787babfb7bd57148adf569ed.tar.gz
+        URL_HASH SHA256=4b18ea3f8aad5fc620f9097ce9518424d4a44cf37bf982853d120542d4a29670
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         SOURCE_SUBDIR _pj_source_only_no_cmakelists)
     set(EXPAT_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
