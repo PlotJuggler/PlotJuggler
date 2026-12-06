@@ -940,19 +940,16 @@ std::vector<TopicId> SessionManager::commitChunks(std::vector<std::pair<TopicId,
 }
 
 void SessionManager::publishDatasetRows(DatasetId dataset_id) {
-  const std::vector<TopicId> topics = data_engine_.listTopics(dataset_id);
-  std::vector<TopicId> outputs;
+  std::vector<TopicId> ids = data_engine_.listTopics(dataset_id);
   // A refill (an in-place reload) replays its processors and rules over the whole new data at commit
   // (RefillGuard::recomputeProcessors); advanced over a partial refill, a filter would append to its old output.
   if (!refillOpen(dataset_id)) {
-    if (processor_service_) {
-      outputs = processor_service_->advanceOnCommit(topics);
-    }
-    recomputeMarkersForChanged(topics, dataset_id);
+    const std::vector<TopicId> outputs =
+        processor_service_ ? processor_service_->advanceOnCommit(ids) : std::vector<TopicId>{};
+    recomputeMarkersForChanged(ids, dataset_id);
+    ids.insert(ids.end(), outputs.begin(), outputs.end());
   }
-  QVector<TopicId> ids(topics.begin(), topics.end());
-  ids.append(QVector<TopicId>(outputs.begin(), outputs.end()));
-  notifyIngest(std::move(ids), /*live=*/false);
+  notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false);
 }
 
 void SessionManager::notifyIngest(QVector<TopicId> ids, bool live, std::optional<DatasetId> dataset) {
@@ -1320,6 +1317,13 @@ void SessionManager::recomputeMarkersForChanged(const std::vector<TopicId>& chan
   if (!batch_engine_ || !batch_engine_->hasGenerators()) {
     return;
   }
+  // Never pass an empty list: recomputeForChangedInputs reads it as "every input".
+  if (const std::vector<std::string> moved = stampMarkerInputs(changed); !moved.empty()) {
+    (void)batch_engine_->recomputeForChangedInputs(moved, scope);
+  }
+}
+
+std::vector<std::string> SessionManager::stampMarkerInputs(const std::vector<TopicId>& changed) {
   std::vector<std::string> moved;
   {
     const auto lock = data_engine_.lockEngine();
@@ -1343,10 +1347,7 @@ void SessionManager::recomputeMarkersForChanged(const std::vector<TopicId>& chan
       moved.push_back(metadata.name);
     }
   }
-  // Never pass an empty list: recomputeForChangedInputs reads it as "every input".
-  if (!moved.empty()) {
-    (void)batch_engine_->recomputeForChangedInputs(moved, scope);
-  }
+  return moved;
 }
 
 Status RefillGuard::recomputeProcessors() {
@@ -1365,9 +1366,13 @@ Status RefillGuard::recomputeProcessors() {
   }
   // A reload may rename or drop a rule's inputs, so every rule bound to the dataset re-runs. pruneVanishedTopics
   // exempts marker topics, so the republished set lands on a surviving topic.
-  if (session_->batch_engine_ && session_->batch_engine_->hasGenerators() &&
-      !session_->batch_engine_->recomputeForDataset(dataset_id_).empty()) {
-    session_->notifyMarkersChanged();
+  if (session_->batch_engine_ && session_->batch_engine_->hasGenerators()) {
+    const bool republished = !session_->batch_engine_->recomputeForDataset(dataset_id_).empty();
+    // The replay covered the new rows: stamped now, the load's final publication does not run the rules again.
+    (void)session_->stampMarkerInputs(session_->data_engine_.listTopics(dataset_id_));
+    if (republished) {
+      session_->notifyMarkersChanged();
+    }
   }
   return PJ::okStatus();
 }

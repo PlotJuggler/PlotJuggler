@@ -31,6 +31,7 @@
 #include "pj_runtime/BatchEngine.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/CurveColorRegistry.h"
+#include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/DatasetQualifiedName.h"
 #include "pj_runtime/DerivedTopics.h"
 #include "pj_runtime/ExtensionCatalogService.h"
@@ -1903,6 +1904,37 @@ TEST_F(ProgressivePublishTest, AMarkerRuleTakesTheRowsTheLoadPublishesAfterIt) {
   loadRows(10, 20);
   PJ::test::pumpUntil([&] { return markers() == 20U; });
   EXPECT_EQ(markers(), 20U) << "the rule's markers stop where the load stood when it last ran";
+}
+
+// A reload replays its rules over the new data when its refill commits; the load's final publication then finds the
+// rules' inputs where that replay left them, so no rule runs a second time over the same rows.
+TEST_F(ProgressivePublishTest, AReloadsFinalPublicationDoesNotRunItsReplayedRulesAgain) {
+  loadRows(0, 10);
+  session_->catalogModel().rebuildFromDatastore();
+  PJ::BatchEngine::GeneratorRecipe recipe;
+  recipe.id = "plug/every";
+  recipe.dataset_id = dataset_;
+  recipe.inputs = {PJ::sdk::markerSeriesKey("/sig", "value")};
+  recipe.outputs = {"marks"};
+  recipe.script = R"(
+    local s = series("/sig/value")
+    for i = 0, s:size() - 1 do
+      createMarker(s:at(i).t)
+    end
+  )";
+  ASSERT_TRUE(manager().batchEngine().upsertGenerator(recipe).has_value());
+
+  PJ::RefillGuard refill = manager().beginRefill(dataset_);
+  for (int row = 0; row < 20; ++row) {
+    writer_->appendScalar(handle_, row, static_cast<double>(row));
+  }
+  (void)manager().dataEngine().commitChunks(writer_->flushAll());
+  ASSERT_TRUE(refill.recomputeProcessors().has_value());
+  refill.commit();
+  ASSERT_FALSE(manager().batchEngine().isStale(recipe.id));
+
+  manager().updateIngest(token_, kRows, kRows);
+  EXPECT_FALSE(manager().batchEngine().isStale(recipe.id)) << "the rule runs again over the rows its replay covered";
 }
 
 // --- One dataset label on every surface ---
