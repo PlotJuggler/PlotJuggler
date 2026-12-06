@@ -463,6 +463,39 @@ return {}
   EXPECT_EQ(derivedEntries(savedLayout(window(), project_dir_->path())), saved_order);
 }
 
+// An on-demand recipe's topic is "<owner>/<id>/<output>": a kept one sharing only the bare output name with a live one
+// writes another topic, so it is saved.
+TEST_F(MainWindowLayoutSettleTest, AKeptOnDemandRecipeSharingOnlyTheOutputNameIsSaved) {
+  const PJ::DatasetId dataset = pj_test::createDataset(appSession(), "crops.csv", /*own_time_domain=*/true);
+  ASSERT_NE(dataset, 0u);
+  ASSERT_NE(pj_test::addScalarTopic(appSession(), dataset, "/cosine", 1'000, 2'000), 0u);
+  appSession().catalogModel().rebuildFromDatastore();
+  const auto on_demand = [](const QString& id, const QString& input) {
+    return uR"(<on_demand owner_plugin="owner" id="%1" language="luau" query_time="1"><input name="%2"/>)"
+           uR"(<output name="cropped" type="kPointCloud"/><script><![CDATA[local inputs = ...
+return {}
+]]></script></on_demand>)"_s.arg(id, input);
+  };
+  QDomDocument doc = fake::buildGenericCurveLayoutDoc(QStringLiteral("/cosine"));
+  QDomDocument processors;
+  ASSERT_TRUE(
+      static_cast<bool>(processors.setContent(
+          u"<data_processors>"_s + on_demand(u"a_sine_crop"_s, u"/sine"_s) +
+          on_demand(u"b_cosine_crop"_s, u"/cosine"_s) + u"</data_processors>"_s)));
+  doc.documentElement().appendChild(doc.importNode(processors.documentElement(), true));
+  const QString layout_path = project_dir_->filePath(QStringLiteral("kept-crops.pj4.xml"));
+  ASSERT_TRUE(fake::writeLayoutFile(layout_path, doc));
+
+  Peer::loadLayout(window(), layout_path, /*interactive=*/false);
+  flushQueuedEvents();
+  PJ::SessionManager& session = appSession().sessionManager();
+  ASSERT_EQ(session.onDemandService().graph().find("owner/a_sine_crop"), nullptr) << "there is no /sine";
+  ASSERT_NE(session.onDemandService().graph().find("owner/b_cosine_crop"), nullptr);
+
+  EXPECT_EQ(
+      derivedEntries(savedLayout(window(), project_dir_->path())), "on_demand:a_sine_crop,on_demand:b_cosine_crop");
+}
+
 // A kept transform whose output name a live recipe now uses is not written back: the next load would refuse it
 // ("output topic name already in use"), and a browser apply of the file would fail whole.
 TEST_F(MainWindowLayoutSettleTest, AKeptTransformWhoseOutputIsTakenIsNotSaved) {
