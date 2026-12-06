@@ -1588,6 +1588,19 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
     suspendOnDemand(dataset);
   }
 
+  // (1b) The sources' filters and transforms leave the graph across the fold and come back on the anchor (3a).
+  std::vector<DatasetId> source_ids;
+  for (const auto& source : sources) {
+    source_ids.push_back(source.dataset_id);
+  }
+  DataProcessorService::DetachedProcessors detached = processor_service_->detachProcessorsOf(source_ids);
+  const auto reattach = [this](DataProcessorService::DetachedProcessors processors, std::optional<DatasetId> target) {
+    for (const std::string& dropped : processor_service_->reattachProcessors(std::move(processors), target)) {
+      qCWarning(lcSession).noquote() << "mergeDatasets: no longer installs and was removed:"
+                                     << QString::fromStdString(dropped);
+    }
+  };
+
   // (2) The engine validates the inputs (unknown, duplicate, self source) before mutating, so a failure here leaves it
   // untouched.
   DatasetMergeReport report;
@@ -1595,10 +1608,11 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
     report = std::move(*result);
   } else {
     qCWarning(lcSession).noquote() << "mergeDatasets:" << QString::fromStdString(result.error());
+    reattach(std::move(detached), std::nullopt);
     for (const DatasetId dataset : contributors) {
       resumeOnDemandLater(dataset);
     }
-    return std::nullopt;  // engine rejected: nothing mutated — let the caller skip the catalog update
+    return std::nullopt;  // engine rejected: the store is untouched — let the caller skip the catalog update
   }
 
   // The merged result is no contributor's original content: drop every contributor's provenance, the anchor's too.
@@ -1673,6 +1687,9 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
       qCWarning(lcSession).noquote() << "mergeDatasets (processors):" << QString::fromStdString(outputs.error());
     }
   }
+  // After the replay, which would otherwise run them a second time: the detached filters and transforms, re-bound to
+  // the anchor by input name, replay over the merged rows as they install.
+  reattach(std::move(detached), anchor);
   notifyIngest(std::move(changed), /*live=*/false);
   return report;
 }

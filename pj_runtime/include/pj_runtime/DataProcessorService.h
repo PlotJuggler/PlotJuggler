@@ -189,6 +189,24 @@ class DataProcessorService {
   /// and the outputs to re-notify are returned. GUI thread.
   std::vector<TopicId> setDatasetLive(DatasetId dataset_id, bool live);
 
+  /// The persistent filters and transforms a merge carries from its sources to the anchor.
+  struct DetachedProcessors {
+    std::vector<DatasetId> datasets;  ///< the merge's sources
+    /// Each filter with its input as a name: "<topic>/<field path>", or the topic for a field without a path.
+    std::vector<std::pair<std::string, PersistedFilter>> filters;
+    std::vector<TransformRecipe> transforms;
+  };
+  /// Merge, before the fold: removes every processor that reads a series of `datasets`, directly or through another
+  /// processor (previews included, dependents first), and returns the persistent ones. Left in place, they would read
+  /// the topics the merge retires, and their outputs would fold into the anchor as plain data that a re-install of
+  /// the same name then collides with.
+  [[nodiscard]] DetachedProcessors detachProcessorsOf(const std::vector<DatasetId>& datasets);
+  /// Installs `detached` again, producers before readers, each input of a source bound to `anchor` by its topic and
+  /// field name (no anchor: left where it was, for a merge the engine refused). A filter whose output name its
+  /// dataset already has is not installed: the anchor's own filter wins, as its own marker rule does. Returns why
+  /// each entry that no longer installs was dropped.
+  std::vector<std::string> reattachProcessors(DetachedProcessors detached, std::optional<DatasetId> anchor);
+
   /// Reload path: re-resolves inputs by their semantic fields in place, keeping node and output ids, then replays the
   /// affected graph once.
   [[nodiscard]] Expected<std::vector<TopicId>> rebindAndRecomputeForReplacedSources(

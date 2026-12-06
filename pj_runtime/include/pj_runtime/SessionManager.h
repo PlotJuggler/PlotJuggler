@@ -448,8 +448,9 @@ class SessionManager : public QObject {
   void recomputeMarkersForChanged(const std::vector<TopicId>& changed, DatasetId scope = 0);
 
   // Folds `sources` (each with a raw timestamp shift) into `anchor`. Order: datasetAboutToBeReplaced for the anchor
-  // and every source, engine merge, object-store merge, the anchor's eager filters replayed over its merged topics,
-  // notifyIngest of the anchor's changed topics and the filter outputs. nullopt when the
+  // and every source, the sources' filters and transforms detached, engine merge, object-store merge, marker merge,
+  // the anchor's own processors replayed over its merged topics, the detached ones installed on the anchor (which
+  // replays them), notifyIngest of the anchor's changed topics and the replayed outputs. nullopt when the
   // engine rejected the merge (the store is untouched, so the caller must not remove the sources), unlike a merge
   // that folds no topics (an empty report). The caller picks the anchor and shifts and, on success only, updates the
   // catalog. Runs no event loop; rebuild the catalog after it returns.

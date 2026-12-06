@@ -554,6 +554,14 @@ clear the user's redo (an agent's evaluation removes its preview after every run
 the node. Calls made while a restore applies belong to that restore. Headless sessions have no history and pass no
 callback.
 
+**Filters and transforms at a merge.** Before the fold, `DataProcessorService::detachProcessorsOf` removes every
+processor reading a consumed dataset, directly or through another processor, so none reads a topic the merge retires
+and no output folds into the anchor as plain data. After the fold, `reattachProcessors` installs the persistent ones
+again on the anchor, each input found by its topic and field name, producers first, so they recompute over the merged
+rows and a save writes them bound to the anchor. A filter whose output name the anchor already has is dropped (the
+anchor's own wins, as for marker rules); an entry that no longer installs is logged and dropped. A refused merge
+installs them back where they were. Marker rules move with `BatchEngine::remapGeneratorsToAnchor`.
+
 **On-demand recipes through the dataset life cycle.**
 - Before a reload, a merge (the anchor and every source), an eviction of object topics and a clear, and again when a
   rollback restores the data, `SessionManager::suspendOnDemand` moves the dataset's epoch, drops its nodes' results
