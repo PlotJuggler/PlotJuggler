@@ -884,10 +884,17 @@ those points.
 window. An agent's operations go through the MCP tools on loopback, with the token from the discovery file as a real
 bridge uses it; the user's go through the window: Undo, Redo, the Pause button, "Remove all Datasets", Save and Load
 Layout, a plot edit (`set_widget_state`, one undo step), a Transform Editor apply (no toolbox plugin: the driver calls
-the transform service and records the step as the toolbox host does) and a Custom Topics delete; a restart saves the
-layout with its sources, removes everything and opens it as `-l` does. Data comes from the mock file source and the mock
-stream, both plugins. After each step the audits run, the catalog equals a full rebuild of it, and once no step is
-pending the newest undo step is the workspace (not while a stream moves the views). Undo then redo restores the
+the transform service and records the step as the toolbox host does), a Custom Topics delete and the curve tree's Merge
+of two datasets (`DatasetMergeActions`, answered "Merge"); a restart saves the layout with its sources, removes
+everything and opens it as `-l` does. The agent also reloads a file (`reload_file`). Data comes from the mock file
+source and the mock stream, both plugins, and two in-process sources (`tests/support/loader_probe_sources.h`): the
+reload probe takes its rows from its configuration, so opening it again is a reload with new rows, and opening it with a
+source that fails once started is a reload that rolls back; the fan-out probe's load returns its job at once
+(`open_file` with `wait_s` 0) and writes its rows over three progress flushes while the next operations run. An
+operation runs only where it applies (a reload needs a file's dataset, a merge two datasets that are not live streams);
+"Remove all", a restart, save-load-save and undo-then-redo wait for a load in flight to end, since "Remove all" does not
+stop one (Known gaps). After each step the audits run, the catalog equals a full rebuild of it, and once no step is
+pending the newest undo step is the workspace (not while a stream or a load in flight moves the views). Undo then redo restores the
 workspace (the redo's audit checks it); save, load and save, and a restart, give the same layout; "Remove all" leaves
 what a restart leaves (`restart_check.h`). No check needs an expected value, so a new operation adds coverage without
 new assertions. Twelve seeds of 40 steps run in CI; `PJ_DRIVER_SEED` replays one seed and `PJ_DRIVER_STEPS` lengthens
