@@ -8145,7 +8145,7 @@ void MainWindow::appendKeptDerived(QDomDocument& doc) {
       block.appendChild(doc.importNode(entry, true));
     }
   }
-  DerivedObjects::orderTransforms(block);
+  DerivedObjects::orderEntries(block);
 }
 
 void MainWindow::saveLayoutToPath(const QString& path, bool include_data_source) {
@@ -9955,7 +9955,7 @@ void MainWindow::addToHistoryStates(const std::vector<QDomElement>& entries) {
     for (const QDomElement& entry : entries) {
       block.appendChild(doc.importNode(entry, true));
     }
-    DerivedObjects::orderTransforms(block);
+    DerivedObjects::orderEntries(block);
     state.xml = doc.toByteArray(2);
   };
   std::for_each(undo_states_.begin(), undo_states_.end(), add);

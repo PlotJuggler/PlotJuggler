@@ -133,6 +133,20 @@ std::string outputOfUpstream(const std::string& input, const std::string& upstre
   return qualified != std::string::npos ? input.substr(qualified + 1 + prefix.size()) : std::string{};
 }
 
+/// The upstream an <on_demand> `<input>` element named `input` records; nullopt when it records none or an invalid one.
+std::optional<RecipeGraph::Binding> recordedUpstream(const QDomElement& in, const std::string& input) {
+  if (!in.hasAttribute(u"upstream"_s)) {
+    return std::nullopt;
+  }
+  const std::string upstream = in.attribute(u"upstream"_s).toStdString();
+  const auto type = sdk::parseBuiltinObjectType(in.attribute(u"type"_s).toStdString());
+  std::string output = outputOfUpstream(input, upstream);
+  if (!type.has_value() || *type == sdk::BuiltinObjectType::kNone || output.empty()) {
+    return std::nullopt;
+  }
+  return RecipeGraph::Binding{*type, upstream, std::move(output)};
+}
+
 /// Producers before readers, document order otherwise: the graph binds a reader (an input naming `<key>/<output>`,
 /// maybe qualified) only to an installed producer. The entries in a cycle, or reading one, are marked so; they and the
 /// entries that failed to parse follow the rest, in document order.
@@ -409,44 +423,86 @@ QDomElement DerivedObjects::save(QDomDocument& doc, SnapshotScope scope) const {
   return element;
 }
 
-void DerivedObjects::orderTransforms(QDomElement& data_processors) {
-  std::vector<std::pair<DataProcessorService::TransformRecipe, QDomElement>> entries;
-  for (QDomElement transform = data_processors.firstChildElement(u"transform"_s); !transform.isNull();
-       transform = transform.nextSiblingElement(u"transform"_s)) {
-    DataProcessorService::TransformRecipe recipe;
-    recipe.key = DataProcessorService::makeTransformKey(
-        transform.attribute(u"owner_plugin"_s).toStdString(), transform.attribute(u"id"_s).toStdString());
-    for (QDomElement in = transform.firstChildElement(u"input"_s); !in.isNull();
-         in = in.nextSiblingElement(u"input"_s)) {
-      recipe.inputs.push_back(in.attribute(u"name"_s).toStdString());
-    }
-    for (QDomElement out = transform.firstChildElement(u"output"_s); !out.isNull();
-         out = out.nextSiblingElement(u"output"_s)) {
-      recipe.outputs.push_back(out.attribute(u"name"_s).toStdString());
-    }
-    entries.emplace_back(std::move(recipe), transform);
-  }
-  // By key first, as `transformRecipes()` lists the live ones.
-  std::ranges::stable_sort(entries, {}, [](const auto& entry) { return entry.first.key; });
-  std::vector<DataProcessorService::TransformRecipe> recipes;
-  recipes.reserve(entries.size());
-  for (const auto& entry : entries) {
-    recipes.push_back(entry.first);
-  }
-  QDomElement before;
-  for (QDomElement child = data_processors.firstChildElement(); !child.isNull() && before.isNull();
-       child = child.nextSiblingElement()) {
-    if (child.tagName() == "generator"_L1 || child.tagName() == "on_demand"_L1) {
-      before = child;
-    }
-  }
-  // Inserting a child moves it.
-  for (const std::size_t index : dependencyOrder(recipes)) {
-    if (before.isNull()) {
-      data_processors.appendChild(entries[index].second);
+void DerivedObjects::orderEntries(QDomElement& data_processors) {
+  std::vector<QDomElement> processors;
+  std::vector<std::pair<DataProcessorService::TransformRecipe, QDomElement>> transforms;
+  std::vector<QDomElement> generators;
+  std::vector<WantedOnDemand> on_demand;
+  std::vector<QDomElement> others;
+  for (QDomElement entry = data_processors.firstChildElement(); !entry.isNull(); entry = entry.nextSiblingElement()) {
+    const QString tag = entry.tagName();
+    if (tag == "processor"_L1) {
+      processors.push_back(entry);
+    } else if (tag == "transform"_L1) {
+      DataProcessorService::TransformRecipe recipe;
+      recipe.key = DataProcessorService::makeTransformKey(
+          entry.attribute(u"owner_plugin"_s).toStdString(), entry.attribute(u"id"_s).toStdString());
+      for (QDomElement in = entry.firstChildElement(u"input"_s); !in.isNull(); in = in.nextSiblingElement(u"input"_s)) {
+        recipe.inputs.push_back(in.attribute(u"name"_s).toStdString());
+      }
+      for (QDomElement out = entry.firstChildElement(u"output"_s); !out.isNull();
+           out = out.nextSiblingElement(u"output"_s)) {
+        recipe.outputs.push_back(out.attribute(u"name"_s).toStdString());
+      }
+      transforms.emplace_back(std::move(recipe), entry);
+    } else if (tag == "generator"_L1) {
+      generators.push_back(entry);
+    } else if (tag == "on_demand"_L1) {
+      WantedOnDemand wanted;
+      wanted.source = entry;
+      RecipeGraph::Recipe& recipe = wanted.recipe;
+      recipe.owner_plugin = entry.attribute(u"owner_plugin"_s).toStdString();
+      recipe.user_id = entry.attribute(u"id"_s).toStdString();
+      for (QDomElement in = entry.firstChildElement(u"input"_s); !in.isNull(); in = in.nextSiblingElement(u"input"_s)) {
+        const std::string input = in.attribute(u"name"_s).toStdString();
+        recipe.inputs.push_back(input);
+        if (std::optional<RecipeGraph::Binding> upstream = recordedUpstream(in, input); upstream.has_value()) {
+          recipe.recorded_upstreams[input] = std::move(*upstream);
+        }
+      }
+      for (QDomElement out = entry.firstChildElement(u"output"_s); !out.isNull();
+           out = out.nextSiblingElement(u"output"_s)) {
+        if (const Expected<scripting::OutputSpec> parsed = scripting::parseOutputSpec(
+                (out.attribute(u"name"_s) + u":"_s + out.attribute(u"type"_s)).toStdString());
+            parsed.has_value()) {
+          recipe.outputs.push_back(*parsed);
+        }
+      }
+      on_demand.push_back(std::move(wanted));
     } else {
-      data_processors.insertBefore(entries[index].second, before);
+      others.push_back(entry);
     }
+  }
+  // Each kind sorted as `save` lists its live recipes: filters by output name and dataset (`recipes()`), transforms
+  // by key (`transformRecipes()`), marker rules by id (`BatchEngine::recipes()`), on-demand recipes by key
+  // (`RecipeGraph::keys()`); then producers first.
+  std::ranges::stable_sort(processors, {}, [](const QDomElement& entry) {
+    return std::pair(entry.attribute(u"output_name"_s), entry.attribute(u"input_dataset_id"_s).toUInt());
+  });
+  std::ranges::stable_sort(transforms, {}, [](const auto& entry) { return entry.first.key; });
+  std::ranges::stable_sort(generators, {}, [](const QDomElement& entry) { return entry.attribute(u"id"_s); });
+  std::ranges::stable_sort(on_demand, {}, [](const WantedOnDemand& entry) { return entry.recipe.key(); });
+  orderOnDemandByDependency(on_demand);
+  std::vector<DataProcessorService::TransformRecipe> transform_recipes;
+  transform_recipes.reserve(transforms.size());
+  for (const auto& entry : transforms) {
+    transform_recipes.push_back(entry.first);
+  }
+  // Appending a child moves it, so the block ends up in this order.
+  for (QDomElement& entry : processors) {
+    data_processors.appendChild(entry);
+  }
+  for (const std::size_t index : dependencyOrder(transform_recipes)) {
+    data_processors.appendChild(transforms[index].second);
+  }
+  for (QDomElement& entry : generators) {
+    data_processors.appendChild(entry);
+  }
+  for (WantedOnDemand& entry : on_demand) {
+    data_processors.appendChild(entry.source);
+  }
+  for (QDomElement& entry : others) {
+    data_processors.appendChild(entry);
   }
 }
 
@@ -763,11 +819,8 @@ std::vector<WantedOnDemand> DerivedObjects::parseWantedOnDemand(const QDomElemen
       const std::string input = in.attribute(u"name"_s).toStdString();
       recipe.inputs.push_back(input);
       if (in.hasAttribute(u"upstream"_s)) {
-        const std::string upstream = in.attribute(u"upstream"_s).toStdString();
-        const auto type = sdk::parseBuiltinObjectType(in.attribute(u"type"_s).toStdString());
-        std::string output = outputOfUpstream(input, upstream);
-        if (type.has_value() && *type != sdk::BuiltinObjectType::kNone && !output.empty()) {
-          recipe.recorded_upstreams[input] = {*type, upstream, std::move(output)};
+        if (std::optional<RecipeGraph::Binding> upstream = recordedUpstream(in, input); upstream.has_value()) {
+          recipe.recorded_upstreams[input] = std::move(*upstream);
         } else if (error.isEmpty()) {
           error = tr("invalid upstream of input '%1'").arg(QString::fromStdString(input));
         }

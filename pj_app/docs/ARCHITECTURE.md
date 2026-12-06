@@ -420,8 +420,8 @@ A kept entry is retired for good when a live recipe stands for it: same kind and
 other kinds by owner and id) and, for a filter or a generator, the same dataset (path, else source name). That check
 runs on every catalog addition and marker change (`retireReplacedKeptDerived`), so creating and deleting the recipe
 before a save does not bring the old entry back. A kept transform or on-demand recipe whose output a live one now writes
-is not saved: the next load would refuse it. A kept transform is written among the live ones where a save of it live
-would put it (`DerivedObjects::orderTransforms`), so save, load and save writes the same order whichever transforms
+is not saved: the next load would refuse it. A kept entry is written among the live ones where a save of it live
+would put it (`DerivedObjects::orderEntries`), so save, load and save writes the same order whichever entries
 restored. Only layout files carry kept entries: an undo snapshot or a `kExact`
 rollback target would fail on the same missing input. The next layout load replaces them; removing every dataset, or
 trashing the last catalog row, drops them.
@@ -450,7 +450,7 @@ output, not the input. So while an entry is kept, the stream topics it reads are
 A restored entry is not an edit: like the data that arrived with it, no undo removes it. The retry appends it to every
 undo and redo state (`addToHistoryStates`) and folds it into the current one, so undoing an edit made before the input
 arrived keeps it. What it appends is the live recipe as a `SnapshotScope::kHistory` capture writes it, in a capture's
-transform order, not the kept entry: every history state is then one a capture could have produced, and an undo into one finds the transform
+order, not the kept entry: every history state is then one a capture could have produced, and an undo into one finds the transform
 unchanged (`unchangedTransformKeys` compares its bound dataset and column) instead of rebuilding it. A history-exempt
 entry is in no history state and is left out.
 
@@ -948,6 +948,9 @@ Suites with their own executable and ctest entry, and why:
 
 ## Known gaps
 
+- A kept transform restored into the history states (`addToHistoryStates`) is ordered by `DerivedObjects::orderEntries`
+  over the state's entries, which leave out history-exempt transforms: where a non-exempt transform reads an exempt
+  one's output, that order can differ from a `kHistory` capture's, which orders with the exempt one present.
 - "Remove all" stops every stream, but a file load, a toolbox import, a layout-import batch or a progressive layout
   restore in flight runs on: what it adds afterwards lands in the emptied session.
 - Startup with `-d` and `-l`: the batch question leaves out every file the layout configures, on the prediction that
