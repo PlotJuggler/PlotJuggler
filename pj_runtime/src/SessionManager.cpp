@@ -1052,9 +1052,15 @@ void SessionManager::updateIngest(IngestToken token, quint64 current, quint64 to
 }
 
 void SessionManager::endIngest(IngestToken token, IngestOutcome outcome) {
+  if (liveEntry(token) == nullptr) {
+    return;  // stale (superseded by a newer begin) or already terminal
+  }
+  // A producer's final flush lands after its last progress tick. The publish emits synchronously: an observer may
+  // supersede or end this ingest inside it, so the entry is looked up again after.
+  publishDatasetRows(token.dataset_id);
   ActiveIngestEntry* entry = liveEntry(token);
   if (entry == nullptr) {
-    return;  // stale (superseded by a newer begin) or already terminal
+    return;
   }
 
   if (entry->cancel_requested) {
@@ -1457,16 +1463,22 @@ void RefillGuard::rollback() {
     });
   }
   session_->restoreObjectTopicParsers(std::move(object_parser_snapshot_));
-  // Markers published during the refill described the attempted data, and the shared all-datasets set lives outside
-  // the snapshot: re-run over the restored data.
-  if (session_->batchEngine().hasGenerators() && !session_->batchEngine().recomputeForDataset(dataset_id_).empty()) {
-    session_->notifyMarkersChanged();
-  }
   // A failed tentative replay may have reset operator state; replaying over the restored raw data repairs it.
   if (auto replayed = session_->dataProcessorService().rebindAndRecomputeForReplacedSources(replaced_source_topic_ids_);
       !replayed.has_value()) {
     qCWarning(lcSession).noquote() << "RefillGuard rollback processor replay failed:"
                                    << QString::fromStdString(replayed.error());
+  }
+  // Markers published during the refill described the attempted data, and the shared all-datasets set lives outside
+  // the snapshot: re-run over the restored data, after the processors, so a rule reading their outputs reads the
+  // repaired ones.
+  if (session_->batchEngine().hasGenerators()) {
+    const bool republished = !session_->batchEngine().recomputeForDataset(dataset_id_).empty();
+    // Stamped now, the failed load's end does not run the rules again over the restored rows.
+    (void)session_->stampMarkerInputs(session_->data_engine_.listTopics(dataset_id_));
+    if (republished) {
+      session_->notifyMarkersChanged();
+    }
   }
   session_->closeRefill(dataset_id_);
   const std::vector<TopicId> current = session_->dataEngine().listTopics(dataset_id_);

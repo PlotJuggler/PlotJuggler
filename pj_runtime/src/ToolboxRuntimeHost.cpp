@@ -143,6 +143,10 @@ ToolboxRuntimeHost::~ToolboxRuntimeHost() {
   for (auto& [id, slot] : captures) {
     abortCapture(std::move(slot));
   }
+  // Rows sealed before the finished below, as on release: its consumer publishes the dataset's rows.
+  for (auto& [id, host] : contexts) {
+    host->flushAll();
+  }
   // Close any import the plugin never finished AND deliver any terminal queued but not yet pumped: the shell's
   // started/finished callbacks must stay paired or its progress UI / SessionManager lifecycle wedges on a mid-import
   // panel close. Direct call: teardown runs on the construction thread (the contract every marshalled callback
@@ -156,9 +160,6 @@ ToolboxRuntimeHost::~ToolboxRuntimeHost() {
     if ((prior & IngestProgress::kPhaseMask) != IngestProgress::kPhaseIdle && callbacks_.on_ingest_finished) {
       callbacks_.on_ingest_finished(static_cast<DatasetId>(id));
     }
-  }
-  for (auto& [id, host] : contexts) {
-    host->flushAll();
   }
 }
 

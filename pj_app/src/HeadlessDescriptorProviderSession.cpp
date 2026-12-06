@@ -89,9 +89,11 @@ Expected<HeadlessDescriptorProviderSession::Ptr> HeadlessDescriptorProviderSessi
   callbacks.on_ingest_finished = [self](DatasetId dataset) {
     const auto token_it = self->ingest_tokens_.find(dataset);
     if (token_it != self->ingest_tokens_.end()) {
-      // The producer reports no outcome; kCompleted would claim a success nobody saw.
-      self->session_.endIngest(token_it->second, IngestOutcome::kUnknown);
+      // Erase first: endIngest publishes and emits synchronously, and an observer may start or end an import.
+      const IngestToken token = token_it->second;
       self->ingest_tokens_.erase(token_it);
+      // The producer reports no outcome; kCompleted would claim a success nobody saw.
+      self->session_.endIngest(token, IngestOutcome::kUnknown);
     }
   };
 

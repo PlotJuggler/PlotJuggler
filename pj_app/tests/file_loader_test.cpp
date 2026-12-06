@@ -16,6 +16,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -3395,6 +3396,44 @@ TEST_F(FileLoaderTest, FanoutLoadReportsAllProducedDatasets) {
     EXPECT_EQ(ended->outcome, PJ::IngestOutcome::kCompleted);
   }
   EXPECT_FALSE(session().hasActiveIngests());
+}
+
+// A fan-out entry's last rows land with the worker's final flush, after its last progress tick: they are published
+// before the load reports done, so the eager filters, the marker rules and the curves bound to its topics see every
+// row by then.
+TEST_F(FileLoaderTest, FanoutEntriesPublishTheRowsOfTheirFinalFlush) {
+  const QString path = makeMockFile(u"final_fan.mock"_s);
+  QObject context;
+  QHash<PJ::TopicId, int64_t> rows_announced;
+  QObject::connect(
+      &session(), &PJ::SessionManager::samplesIngested, &context,
+      [this, &rows_announced](const QVector<PJ::TopicId>& ids, bool /*live*/) {
+        const PJ::DataReader reader = session().createReader();
+        for (const PJ::TopicId id : ids) {
+          const auto metadata = reader.getMetadata(id);
+          rows_announced[id] = metadata.has_value() ? static_cast<int64_t>(metadata->total_row_count) : -1;
+        }
+      });
+  QHash<PJ::TopicId, int64_t> rows_announced_at_loaded;
+  QObject::connect(
+      loader_.get(), &PJ::FileLoader::fileLoaded, &context, [&] { rows_announced_at_loaded = rows_announced; });
+
+  // Outside the assertion macro: MSVC 14.4x misreads a raw string holding \" in a macro argument (C2017).
+  const auto hints =
+      loadHints(uR"({"__pj_fanout":["{\"display_suffix\":\"left\"}","{\"display_suffix\":\"right\"}"]})"_s);
+  ASSERT_TRUE(loadAndWait(path, hints));
+  pumpUntilIdle(*loader_);
+
+  for (const char* entry : {"final_fan/left", "final_fan/right"}) {
+    const PJ::DatasetId dataset_id = datasetNamed(entry);
+    ASSERT_NE(dataset_id, 0u) << entry;
+    const auto topics = session().createReader().listTopics(dataset_id);
+    ASSERT_FALSE(topics.empty()) << entry;
+    for (const PJ::TopicId topic : topics) {
+      EXPECT_EQ(rows_announced_at_loaded.value(topic, 0), singleTopicRowCount(dataset_id))
+          << entry << ": the rows of its final flush were not published before the load finished";
+    }
+  }
 }
 
 // The pre-catalog commit seam: loadCommitting fires synchronously while a fully-loaded single-instance request

@@ -1877,6 +1877,7 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
         outcome = EntryOutcome::kDiscarded;
       } else if (cancel_action == 1) {
         iter_ingest.flushAll();
+        session_.publishDatasetRows(iter_dataset_id);  // after the last tick; an entry without a token has no end
         if (session_.datasetHoldsData(iter_dataset_id)) {
           fanout_loaded_ids.push_back(iter_dataset_id);
           capture_loader_metadata();
@@ -1891,6 +1892,7 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
         outcome = EntryOutcome::kFailed;
       } else {
         iter_ingest.flushAll();
+        session_.publishDatasetRows(iter_dataset_id);
         if (session_.datasetHoldsData(iter_dataset_id)) {
           fanout_loaded_ids.push_back(iter_dataset_id);
           capture_loader_metadata();
