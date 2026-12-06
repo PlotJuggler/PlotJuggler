@@ -380,7 +380,8 @@ class SessionManager : public QObject {
   /// before the progress number announcing it.
   void updateIngest(IngestToken token, quint64 current, quint64 total);
 
-  /// Stale tokens are ignored. Reports kCancelled whatever `outcome` is when a cancel was accepted.
+  /// Stale tokens are ignored. Publishes the dataset's rows through publishDatasetRows first: a producer's final flush
+  /// lands after its last progress tick. Reports kCancelled whatever `outcome` is when a cancel was accepted.
   void endIngest(IngestToken token, IngestOutcome outcome);
 
   /// True when the ingest is stopping. False when refused: unknown or stale token, already ended, not cancellable,
