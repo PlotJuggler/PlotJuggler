@@ -35,6 +35,7 @@
 #include "dataset_test_helpers.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/DataProcessorService.h"
+#include "pj_runtime/OnDemandService.h"
 #include "pj_runtime/SessionManager.h"
 #include "support/layout_import_gui_support.h"
 #include "support/loader_test_support.h"
@@ -406,6 +407,60 @@ TEST_F(MainWindowLayoutSettleTest, AKeptTransformIsSavedInItsPlaceAmongTheLiveOn
   ASSERT_TRUE(service.isTransformLive("owner/a_twice"));
 
   EXPECT_EQ(transformIds(savedLayout(window(), project_dir_->path())), saved_order);
+}
+
+// The <data_processors> entries of a layout, in document order, as `<tag>:<output_name or id>`, comma-separated.
+std::string derivedEntries(const QByteArray& layout) {
+  QDomDocument doc;
+  EXPECT_TRUE(static_cast<bool>(doc.setContent(layout)));
+  QStringList entries;
+  const QDomElement block = doc.documentElement().firstChildElement(u"data_processors"_s);
+  for (QDomElement entry = block.firstChildElement(); !entry.isNull(); entry = entry.nextSiblingElement()) {
+    entries << entry.tagName() + u':' + entry.attribute(entry.tagName() == u"processor"_s ? u"output_name"_s : u"id"_s);
+  }
+  return entries.join(u',').toStdString();
+}
+
+// A filter and an on-demand recipe the load could not restore are saved where a save of them live would put them, among
+// the live ones of their kind, not after every live entry.
+TEST_F(MainWindowLayoutSettleTest, AKeptFilterAndOnDemandRecipeAreSavedInTheirPlace) {
+  const PJ::DatasetId dataset = pj_test::createDataset(appSession(), "order.csv", /*own_time_domain=*/true);
+  ASSERT_NE(dataset, 0u);
+  ASSERT_NE(pj_test::addScalarTopic(appSession(), dataset, "/cosine", 1'000, 2'000), 0u);
+  appSession().catalogModel().rebuildFromDatastore();
+  const auto filter = [](const QString& input, const QString& output) {
+    return uR"(<processor input_topic="%1" input_field="value" processor_id="absolute" output_name="%2"><![CDATA[{}]]></processor>)"_s
+        .arg(input, output);
+  };
+  const auto on_demand = [](const QString& id, const QString& input) {
+    return uR"(<on_demand owner_plugin="owner" id="%1" language="luau" query_time="1"><input name="%2"/>)"
+           uR"(<output name="%1" type="kPointCloud"/><script><![CDATA[local inputs = ...
+return {}
+]]></script></on_demand>)"_s.arg(id, input);
+  };
+  // As a save writes them all live: each kind in its place, filters by output name, on-demand recipes by key.
+  const std::string saved_order =
+      "processor:a_sine_abs,processor:b_cosine_abs,on_demand:a_sine_crop,on_demand:b_cosine_crop";
+  QDomDocument doc = fake::buildGenericCurveLayoutDoc(QStringLiteral("/cosine"));
+  QDomDocument processors;
+  ASSERT_TRUE(
+      static_cast<bool>(processors.setContent(
+          u"<data_processors>"_s + filter(u"/sine"_s, u"a_sine_abs"_s) + filter(u"/cosine"_s, u"b_cosine_abs"_s) +
+          on_demand(u"a_sine_crop"_s, u"/sine"_s) + on_demand(u"b_cosine_crop"_s, u"/cosine"_s) +
+          u"</data_processors>"_s)));
+  doc.documentElement().appendChild(doc.importNode(processors.documentElement(), true));
+  const QString layout_path = project_dir_->filePath(QStringLiteral("kept-kinds-order.pj4.xml"));
+  ASSERT_TRUE(fake::writeLayoutFile(layout_path, doc));
+  ASSERT_EQ(derivedEntries(readFile(layout_path)), saved_order);
+
+  Peer::loadLayout(window(), layout_path, /*interactive=*/false);
+  flushQueuedEvents();
+  PJ::SessionManager& session = appSession().sessionManager();
+  ASSERT_EQ(session.dataProcessorService().recipes().size(), 1u) << "there is no /sine";
+  ASSERT_EQ(session.onDemandService().graph().find("owner/a_sine_crop"), nullptr) << "there is no /sine";
+  ASSERT_NE(session.onDemandService().graph().find("owner/b_cosine_crop"), nullptr);
+
+  EXPECT_EQ(derivedEntries(savedLayout(window(), project_dir_->path())), saved_order);
 }
 
 // A kept transform whose output name a live recipe now uses is not written back: the next load would refuse it
