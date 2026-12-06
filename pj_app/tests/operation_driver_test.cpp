@@ -14,6 +14,9 @@
 // step, a layout saved, loaded and saved again is the same bytes, and "Remove all Datasets" leaves what a restart
 // leaves.
 //
+// Each seed ends with what it ran: per operation, how often it ran and how often the app refused it or it changed
+// nothing. A seed whose steps mostly changed nothing tested little, and fails.
+//
 // A failure prints the seed and the operations run. PJ_DRIVER_SEED=<n> runs one seed, PJ_DRIVER_STEPS=<n> sets the
 // sequence length.
 
@@ -99,6 +102,11 @@ using pj_app_test::flushQueuedEvents;
 using pj_app_test::pumpUntil;
 
 constexpr int kDefaultSteps = 40;
+// The share of a seed's steps that may be refused or change nothing (an undo the app refuses by design, a curve the
+// plot already shows, no operation applying in the state reached). The fixed seeds stay at or under 15% over 40 steps
+// and 8% over 120: twice the worst leaves room for refusals by design, while a seed past it spends its run on
+// operations its generator should not have drawn.
+constexpr double kMaxUnchangedShare = 0.3;
 constexpr std::array<uint32_t, 12> kSeeds = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
 
 std::optional<uint32_t> seedFromEnvironment() {
@@ -300,6 +308,9 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     }
     const std::string shown = reply.value.dump().substr(0, 160);
     note("  " + std::string(reply.error ? "refused: " : "-> ") + shown);
+    if (reply.error && tool != "widget_state") {
+      refused_ = true;
+    }
     return reply;
   }
 
@@ -422,6 +433,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     const ToolReply reply =
         call("open_file", {{"path", probe_file_}, {"config", {{"stop_failure", "the source went away"}}}});
     EXPECT_TRUE(reply.error) << "a reload whose source failed was reported as loaded";
+    refused_ = false;  // its failure is the operation
     EXPECT_TRUE(loaded(probe_file_)) << "a reload that rolled back took its dataset with it";
     return true;
   }
@@ -467,6 +479,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     emit window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s)->mergeDatasetsRequested({first, second});
     if (!pumpUntil([&] { return merges_ > merges; }, 5000)) {
       note("  -> nothing merged");
+      refused_ = true;
     }
     return true;
   }
@@ -594,6 +607,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
         processors.upsertTransform(kTransformEditor, id, {inputs.front()}, {"user/" + id}, script, "{}");
     if (!applied.has_value()) {
       note("  -> refused: " + applied.error());
+      refused_ = true;
       return true;
     }
     PresetTestPeer::syncCustomTopicsPanel(*window_);
@@ -652,6 +666,9 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     const std::size_t steps = PresetTestPeer::undoStates(*window_);
     const ToolReply set = call("set_widget_state", {{"dock", id}, {"xml", doc.toString().toStdString()}});
     const ToolReply after = call("widget_state", {{"action", "get"}, {"dock", id}});
+    if (!set.error && !after.error && after.value.is_object() && after.value.value("xml", "") == before) {
+      refused_ = true;
+    }
     // A set that leaves the dock as it was (a curve it already shows) records nothing. A live stream moves the plot's
     // range, so the dock's state tells nothing then.
     if (!set.error && !after.error && after.value.is_object() && after.value.value("xml", "") != before &&
@@ -724,6 +741,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     if (PresetTestPeer::undoStates(*window_) == undo_states && PresetTestPeer::redoStates(*window_) == redo_states) {
       const QString reason = window_->statusBar()->currentMessage();
       note("  -> refused: " + reason.toStdString());
+      refused_ = true;
       EXPECT_FALSE(reason.isEmpty() || reason.startsWith(u"Unable to restore"_s))
           << (undo ? "the undo" : "the redo") << " was refused with no reason: " << reason.toStdString();
       return false;
@@ -825,6 +843,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     PresetTestPeer::saveLayoutFile(*window_, first, /*include_data_source=*/false);
     if (!unboundKeepsEveryCurve(first)) {
       note("  a plot shows one series of two files, which a layout without sources cannot keep apart: not loaded");
+      refused_ = true;
       return true;
     }
     QSignalSpy settled(window_.get(), &PJ::MainWindow::layoutRestoreSettled);
@@ -928,8 +947,8 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   }
 
   // Exact, NaN equal to NaN: the fresh run repeats the live run's float operations in the same order.
-  static void expectSameSeries(
-      const std::string& what, const std::vector<Point>& fresh, const std::vector<Point>& live) {
+  void expectSameSeries(const std::string& what, const std::vector<Point>& fresh, const std::vector<Point>& live) {
+    ++oracle_comparisons_;
     const auto same = [](const Point& a, const Point& b) {
       return a.t == b.t && (a.value == b.value || (std::isnan(a.value) && std::isnan(b.value)));
     };
@@ -946,7 +965,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
                   << show(fresh, f);
   }
 
-  void expectFiltersMatchAFreshRun(const std::set<PJ::DatasetId>& moving) const {
+  void expectFiltersMatchAFreshRun(const std::set<PJ::DatasetId>& moving) {
     const PJ::DataProcessorService& processors = app().sessionManager().dataProcessorService();
     for (const PJ::DataProcessorService::FilterRecipe& filter : processors.recipes()) {
       if (moving.contains(filter.dataset_id)) {
@@ -966,7 +985,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   }
 
   // The single-input Luau transforms, which are the ones the driver makes.
-  void expectTransformsMatchAFreshRun(const std::set<PJ::DatasetId>& moving) const {
+  void expectTransformsMatchAFreshRun(const std::set<PJ::DatasetId>& moving) {
     const PJ::DataProcessorService& processors = app().sessionManager().dataProcessorService();
     const PJ::scripting::FilterCatalogue* catalogue = processors.filterCatalogue();
     ASSERT_NE(catalogue, nullptr);
@@ -1036,6 +1055,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       const std::vector<PJ::sdk::PlotMarker> fresh = markersOf(scratch_store, rule.dataset_id, topics->front());
       const std::vector<PJ::sdk::PlotMarker> live =
           markersOf(app().sessionManager().objectStore(), rule.dataset_id, topics->front());
+      ++oracle_comparisons_;
       EXPECT_TRUE(fresh == live) << "marker rule " << rule.id << " on dataset " << rule.dataset_id << ": "
                                  << live.size() << " markers where a fresh run gives " << fresh.size();
     }
@@ -1059,45 +1079,56 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     rng_.seed(seed);
     using Operation = bool (OperationDriverTest::*)();
     // Weighted: data first, then the edits on top of it.
-    const std::vector<std::pair<Operation, int>> operations = {
-        {&OperationDriverTest::openFile, 4},
-        {&OperationDriverTest::unloadFile, 1},
-        {&OperationDriverTest::startStream, 2},
-        {&OperationDriverTest::stopStream, 2},
-        {&OperationDriverTest::pause, 1},
-        {&OperationDriverTest::resume, 1},
-        {&OperationDriverTest::addFilter, 2},
-        {&OperationDriverTest::addScriptSeries, 2},
-        {&OperationDriverTest::removeScriptSeries, 1},
-        {&OperationDriverTest::createMarkers, 1},
-        {&OperationDriverTest::addCurveToUserPlot, 3},
-        {&OperationDriverTest::restyleUserPlot, 1},
-        {&OperationDriverTest::undo, 2},
-        {&OperationDriverTest::redo, 1},
-        {&OperationDriverTest::undoThenRedo, 2},
-        {&OperationDriverTest::removeAll, 1},
-        {&OperationDriverTest::saveLoadSave, 1},
-        {&OperationDriverTest::applyUserTransform, 2},
-        {&OperationDriverTest::deleteUserTransform, 1},
-        {&OperationDriverTest::restartWithLayout, 1},
-        {&OperationDriverTest::reloadFile, 2},
-        {&OperationDriverTest::failingReload, 1},
-        {&OperationDriverTest::startGrowingLoad, 1},
-        {&OperationDriverTest::mergeTwoDatasets, 1},
+    struct Entry {
+      const char* name;
+      Operation operation;
+      int weight;
+    };
+    const std::vector<Entry> operations = {
+        {"open_file", &OperationDriverTest::openFile, 4},
+        {"unload_file", &OperationDriverTest::unloadFile, 1},
+        {"start_stream", &OperationDriverTest::startStream, 2},
+        {"stop_stream", &OperationDriverTest::stopStream, 2},
+        {"pause", &OperationDriverTest::pause, 1},
+        {"resume", &OperationDriverTest::resume, 1},
+        {"add_filter", &OperationDriverTest::addFilter, 2},
+        {"add_script_series", &OperationDriverTest::addScriptSeries, 2},
+        {"remove_script_series", &OperationDriverTest::removeScriptSeries, 1},
+        {"create_markers", &OperationDriverTest::createMarkers, 1},
+        {"add_curve_to_user_plot", &OperationDriverTest::addCurveToUserPlot, 3},
+        {"restyle_user_plot", &OperationDriverTest::restyleUserPlot, 1},
+        {"undo", &OperationDriverTest::undo, 2},
+        {"redo", &OperationDriverTest::redo, 1},
+        {"undo_then_redo", &OperationDriverTest::undoThenRedo, 2},
+        {"remove_all", &OperationDriverTest::removeAll, 1},
+        {"save_load_save", &OperationDriverTest::saveLoadSave, 1},
+        {"apply_user_transform", &OperationDriverTest::applyUserTransform, 2},
+        {"delete_user_transform", &OperationDriverTest::deleteUserTransform, 1},
+        {"restart_with_layout", &OperationDriverTest::restartWithLayout, 1},
+        {"reload_file", &OperationDriverTest::reloadFile, 2},
+        {"failing_reload", &OperationDriverTest::failingReload, 1},
+        {"start_growing_load", &OperationDriverTest::startGrowingLoad, 1},
+        {"merge_two_datasets", &OperationDriverTest::mergeTwoDatasets, 1},
     };
     std::vector<int> weights;
-    for (const auto& [operation, weight] : operations) {
-      weights.push_back(weight);
+    for (const Entry& entry : operations) {
+      weights.push_back(entry.weight);
     }
     std::discrete_distribution<std::size_t> choose(weights.begin(), weights.end());
     const int steps = stepsFromEnvironment();
     for (int step = 0; step < steps && !HasFatalFailure(); ++step) {
       // An operation that does not apply draws again; a bounded number of times, so a state where few apply ends.
-      for (int attempt = 0; attempt < 8; ++attempt) {
-        if ((this->*operations[choose(rng_)].first)()) {
-          break;
+      bool applied = false;
+      for (int attempt = 0; attempt < 8 && !applied; ++attempt) {
+        const Entry& entry = operations[choose(rng_)];
+        refused_ = false;
+        applied = (this->*entry.operation)();
+        if (applied) {
+          ran_[entry.name].first += 1;
+          ran_[entry.name].second += refused_ ? 1 : 0;
         }
       }
+      idle_steps_ += applied ? 0 : 1;
       flushQueuedEvents();
       for (const PJ::DatasetId stream : liveStreams()) {
         stream_datasets_.insert(stream);
@@ -1112,6 +1143,23 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     // A growing load still in flight would hold the window's teardown on its probe's release points.
     EXPECT_TRUE(pumpUntil([this] { return !loader().isBusy(); }, 15000)) << "a load never finished";
     expectDerivedValuesMatchAFreshRun();
+    expectMostStepsChangedSomething(steps);
+  }
+
+  void expectMostStepsChangedSomething(int steps) {
+    int unchanged = idle_steps_;
+    std::string each;
+    for (const auto& [name, counts] : ran_) {
+      unchanged += counts.second;
+      each += " " + name + " " + std::to_string(counts.first) + "/" + std::to_string(counts.second);
+    }
+    std::fprintf(
+        stderr,
+        "operation driver: seed %u: %d steps, %d refused or no-op (%d with no operation that applied); %d value oracle "
+        "comparisons; ran/refused:%s\n",
+        seed_, steps, unchanged, idle_steps_, oracle_comparisons_, each.c_str());
+    EXPECT_LE(unchanged, static_cast<int>(steps * kMaxUnchangedShare))
+        << "seed " << seed_ << ": " << unchanged << " of " << steps << " steps were refused or changed nothing";
   }
 
   QTemporaryDir extensions_dir_;
@@ -1136,6 +1184,10 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   std::optional<QByteArray> tip_under_stream_;  // the newest undo step while a stream last ran
   std::set<PJ::DatasetId> stream_datasets_;     // every dataset seen streaming: it stays after its stream ends
   int series_made_ = 0;
+  bool refused_ = false;                            // the operation running was refused, or changed nothing
+  std::map<std::string, std::pair<int, int>> ran_;  // per operation: {ran, refused or changed nothing}
+  int idle_steps_ = 0;                              // steps where no operation applied
+  int oracle_comparisons_ = 0;
 };
 
 TEST_P(OperationDriverTest, RandomSequence) {
