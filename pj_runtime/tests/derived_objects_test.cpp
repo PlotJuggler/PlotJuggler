@@ -88,6 +88,9 @@ class Session {
   [[nodiscard]] SessionManager& session() {
     return app_.sessionManager();
   }
+  [[nodiscard]] AppSession& app() {
+    return app_;
+  }
   [[nodiscard]] DatasetId dataset() const {
     return dataset_;
   }
@@ -614,6 +617,54 @@ TEST(DerivedObjectsTest, GenericRuleWithoutInputsBindsToTheOnlyLoadedDataset) {
   const BatchEngine::GeneratorRecipe* bound = engine.firstBinding(rule.id);
   ASSERT_NE(bound, nullptr);
   EXPECT_EQ(bound->dataset_id, fixture.dataset());
+}
+
+// A merge folds a second file into the first. A transform, a filter and a marker rule reading the consumed file's
+// series are saved bound to the merged dataset, so a layout load, which replaces the live recipes with the saved ones,
+// restores each of them there.
+TEST(DerivedObjectsTest, DerivedRecipesOnAMergedDatasetSurviveTheLayout) {
+  Session fixture;
+  SessionManager& session = fixture.session();
+  DataEngine& engine = session.dataEngine();
+  const DatasetId other = *engine.createDataset(DatasetDescriptor{.source_name = "other.mcap"});
+  DataWriter writer = engine.createWriter();
+  auto other_series = writer.registerScalarSeries(other, "/other", NumericType::kFloat64);
+  ASSERT_TRUE(other_series.has_value());
+  for (int index = 0; index < 3; ++index) {
+    writer.appendScalar(*other_series, (10 + index) * kSecond, index + 1.0);
+  }
+  ASSERT_FALSE(session.commitChunks(writer.flushAll()).empty());
+  session.setDatasetSourcePath(other, u"/data/other.mcap"_s);
+  fixture.rebuildCatalog();
+  DataProcessorService& processors = session.dataProcessorService();
+  ASSERT_TRUE(processors.upsertTransform("tool", "scale", {"/other"}, {"scaled"}, times10("scale"), "{}").has_value());
+  ASSERT_TRUE(processors.applyFilter(other_series->topic_id, other, "absolute", "other_abs").has_value());
+  BatchEngine::GeneratorRecipe rule;
+  rule.id = "tool/rule";
+  rule.dataset_id = other;
+  rule.inputs = {"/other/value"};
+  rule.outputs = {"other_markers"};
+  rule.script = markerPerSample("/other/value");
+  ASSERT_TRUE(session.batchEngine().upsertGenerator(rule).has_value());
+  fixture.rebuildCatalog();
+
+  ASSERT_EQ(fixture.app().mergeDatasets({fixture.dataset(), other}), fixture.dataset());
+  test::pumpFor(50);  // the merge re-binds the on-demand recipes from the event loop
+  ASSERT_EQ(processors.transformRecipes().size(), 1U);
+  EXPECT_EQ(processors.transformRecipes().front().dataset_id, fixture.dataset()) << "the transform runs on the merge";
+  EXPECT_TRUE(processors.isFilterLive(fixture.dataset(), "other_abs")) << "the filter runs on the merge";
+  const QDomDocument saved = snapshotOf(fixture.derived(), RestoreIntent::kReplace);
+  EXPECT_TRUE(saved.toByteArray().contains(R"(output_name="other_abs")")) << saved.toByteArray().toStdString();
+
+  restoreCleanly(fixture.derived(), parseXml(u"<root/>"_s), RestoreIntent::kReplace);
+  ASSERT_TRUE(processors.transformRecipes().empty());
+  restoreCleanly(fixture.derived(), saved, RestoreIntent::kReplace);
+  EXPECT_TRUE(processors.isTransformLive("tool/scale"));
+  EXPECT_EQ(fixture.transformValues(), (std::vector<double>{10.0, 20.0, 30.0}));
+  EXPECT_TRUE(processors.isFilterLive(fixture.dataset(), "other_abs"));
+  const std::vector<BatchEngine::GeneratorRecipe> generators = session.batchEngine().recipes();
+  ASSERT_EQ(generators.size(), 1U);
+  EXPECT_EQ(generators.front().dataset_id, fixture.dataset());
 }
 
 }  // namespace
