@@ -213,9 +213,22 @@ TEST(StateTransitionsView, ViewStateAccessorsRoundTrip) {
   view.setZoom(3e-8);
   EXPECT_DOUBLE_EQ(view.zoom(), 3e-8);
   view.setViewportLeftDisplayNs(20 * kSecondNs);
-  // Scroll granularity is whole pixels: allow one pixel of ns error.
-  const qint64 one_px_ns = static_cast<qint64>(1.0 / view.zoom());
-  EXPECT_LT(std::llabs(view.viewportLeftDisplayNs() - 20 * kSecondNs), one_px_ns + 1);
+  EXPECT_EQ(view.viewportLeftDisplayNs(), 20 * kSecondNs);
+}
+
+// The panel's saved left edge loads back exactly after its rows grew earlier, which moves the view's origin off the
+// saver's pixel grid (1 s is 12.34 px here).
+TEST(StateTransitionsView, ViewportLeftDisplayNsRestoresExactlyAfterTheOriginMoved) {
+  StateTransitionsView view;
+  view.resize(500, 300);
+  view.setRows({makeRow(1, u"a"_s, {seg(0, 100, "X")})});
+  view.setZoom(1.234e-8);
+  view.setViewportLeftDisplayNs(20 * kSecondNs);
+  const qint64 saved = view.viewportLeftDisplayNs();
+  view.setRows({makeRow(1, u"a"_s, {seg(-1, 100, "X")})});
+  view.setZoom(1.234e-8);
+  view.setViewportLeftDisplayNs(saved);
+  EXPECT_EQ(view.viewportLeftDisplayNs(), saved);
 }
 
 }  // namespace

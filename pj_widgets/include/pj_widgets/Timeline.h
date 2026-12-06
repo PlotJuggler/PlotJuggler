@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <QWidget>
 #include <QtGlobal>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -150,6 +151,35 @@ class TimelineScene {
   TimeSpan default_extent_{0, 60'000'000'000};  // sceneExtent() when empty; see setDefaultExtent
 };
 
+/// The left edge a view was scrolled to, in display-ns, kept while the view still shows the pixel it landed on. A
+/// horizontal scroll is a whole pixel from the viewport's origin, and the origin moves with the data: an edge saved
+/// under one origin and restored under another lands on the nearest pixel, so mapping that pixel back gives up to half
+/// a pixel less or more, and a layout saved again differs from the one loaded.
+class ScrolledLeftEdge {
+ public:
+  /// After a scroll to `display_ns`: `scroll_px` is where the scrollbar landed, `wanted_px` where it was asked to go
+  /// (a clamped scroll did not reach the edge, so it is not kept).
+  void scrolledTo(qint64 display_ns, qint64 wanted_px, int scroll_px, const TimelineViewport& vp) {
+    kept_ = wanted_px == scroll_px ? std::optional<Kept>(Kept{display_ns, scroll_px, vp}) : std::nullopt;
+  }
+  /// The display-ns at the left edge: the kept edge while the scroll, the origin and the zoom are unchanged.
+  [[nodiscard]] qint64 leftEdge(int scroll_px, const TimelineViewport& vp) const {
+    if (kept_ && kept_->scroll_px == scroll_px && kept_->vp.origin_ns == vp.origin_ns &&
+        kept_->vp.px_per_ns == vp.px_per_ns) {
+      return kept_->display_ns;
+    }
+    return TimelineScene::pxToNs(static_cast<double>(scroll_px), vp);
+  }
+
+ private:
+  struct Kept {
+    qint64 display_ns;
+    int scroll_px;
+    TimelineViewport vp;
+  };
+  std::optional<Kept> kept_;
+};
+
 class Scrollbar;
 
 namespace timeline_detail {
@@ -205,7 +235,8 @@ class Timeline : public QWidget {
   /// Current zoom in pixels per nanosecond (Ctrl+wheel adjusts it).
   [[nodiscard]] double zoom() const noexcept;
   /// Display-ns at the left edge of the visible viewport: the horizontal pan in data terms, so it survives a zoom
-  /// change and re-maps correctly when the same data reloads. 0 when there is no data.
+  /// change and re-maps correctly when the same data reloads; the playback range's start when there is no data. After
+  /// setViewportLeftDisplayNs, the edge it was given, while the view stays on that pixel (ScrolledLeftEdge).
   [[nodiscard]] qint64 viewportLeftDisplayNs() const;
   /// Vertical row-scroll position in pixels.
   [[nodiscard]] int viewportTopOffsetPx() const;
@@ -493,6 +524,7 @@ class Timeline : public QWidget {
   std::vector<TimelineTrack> all_tracks_;
   QString dataset_filter_;
   TimelineViewport viewport_;
+  ScrolledLeftEdge scrolled_left_edge_;
   TimeSpan buffered_extent_;         // sticky padded extent (see computeBufferedExtent)
   bool extent_needs_reset_ = true;   // true after a raw-data change → re-pad from scratch
   quint64 raw_data_sig_ = 0;         // hash of (id,t_min,t_max) to detect data vs offset-only changes
