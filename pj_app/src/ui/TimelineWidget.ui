@@ -39,7 +39,7 @@
       <enum>Qt::NoFocus</enum>
      </property>
      <property name="toolTip">
-      <string>Use time offset: show time relative to each dataset's start (axis begins at 0) instead of absolute time</string>
+      <string>Use time offset: show time relative to the earliest loaded sample (axis begins at 0) instead of absolute time</string>
      </property>
      <property name="text">
       <string/>

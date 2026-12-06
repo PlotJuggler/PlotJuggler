@@ -15,6 +15,7 @@
 #include <QPointer>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QSplitter>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
@@ -590,6 +591,83 @@ TEST_F(MainWindowHistoryFixture, AdditiveAndTopologyPreservingLoadsKeepWorkspace
   EXPECT_EQ(app_session.sessionManager().sourceDisplayOffset(additive).value.count(), 0);
   PJ::MainWindowHistoryTestPeer::redo(window);
   EXPECT_EQ(app_session.sessionManager().sourceDisplayOffset(additive).value.count(), 123'456);
+}
+
+namespace {
+// The width the Source Timeline's name column has on screen.
+int shownNameColumnWidth(const PJ::Timeline& timeline) {
+  const auto* splitter = timeline.findChild<QSplitter*>(u"timelineNameSplitter"_s);
+  return splitter != nullptr && !splitter->sizes().isEmpty() ? splitter->sizes().front() : -1;
+}
+
+PJ::DatasetId loadNameColumnDataset(PJ::MainWindow& window) {
+  PJ::AppSession& app_session = PJ::MainWindowHistoryTestPeer::appSession(window);
+  const PJ::DatasetId dataset =
+      addScalarDataset(app_session, "name-column.mcap", "/name_column", 300'000'000'000LL, 301'000'000'000LL);
+  PJ::MainWindowHistoryTestPeer::completeFileLoad(window, u"/tmp/name-column.mcap"_s);
+  return dataset;
+}
+
+void editTimelineThenUndo(PJ::MainWindow& window, PJ::DatasetId dataset) {
+  PJ::AppSession& app_session = PJ::MainWindowHistoryTestPeer::appSession(window);
+  app_session.sessionManager().setDisplayOffset(dataset, PJ::DisplayOffset{PJ::Duration{250'000'000}});
+  PJ::MainWindowHistoryTestPeer::recordDiscreteState(window);
+  PJ::MainWindowHistoryTestPeer::undo(window);
+  QApplication::processEvents();
+  EXPECT_EQ(app_session.sessionManager().sourceDisplayOffset(dataset).value.count(), 0);
+}
+}  // namespace
+
+// A state captured while the bottom panel was closed holds the width the name column opens at, not the hidden
+// splitter's stale size: undoing after the panel opened leaves the column as it is, and the undo audit (a pj.audit
+// line, which fails this test) agrees.
+TEST_F(MainWindowHistoryFixture, UndoKeepsTheNameColumnCapturedWhileThePanelWasClosed) {
+  PJ::MainWindow& window = mainWindow();
+  window.show();
+  ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+  PJ::Timeline& timeline = PJ::MainWindowHistoryTestPeer::sourceTimeline(window);
+  const PJ::DatasetId dataset = loadNameColumnDataset(window);
+  ASSERT_NE(dataset, 0U);
+  auto* tabs = window.findChild<PJ::TabbedPlotWidget*>();
+  ASSERT_NE(tabs, nullptr);
+  ASSERT_FALSE(timeline.isVisible());  // the bottom panel starts closed
+  PJ::MainWindowHistoryTestPeer::resetHistory(window);
+
+  tabs->bottomPanelButton()->click();
+  QApplication::processEvents();
+  ASSERT_TRUE(timeline.isVisible());
+  const int shown = shownNameColumnWidth(timeline);
+  EXPECT_EQ(timeline.nameColumnWidth(), shown);
+  editTimelineThenUndo(window, dataset);
+
+  EXPECT_EQ(shownNameColumnWidth(timeline), shown);
+  EXPECT_EQ(timeline.nameColumnWidth(), shown);
+}
+
+// The name column never shows under its playback-aligned floor (alignNameColumnToPlayback), which rises with the
+// playback bar's metrics: an undo to a state captured under a lower floor shows the column at the floor, and the
+// undo audit accepts it.
+TEST_F(MainWindowHistoryFixture, UndoAcceptsANameColumnHeldAtAFloorThatRoseSinceTheCapture) {
+  PJ::MainWindow& window = mainWindow();
+  window.show();
+  ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+  PJ::Timeline& timeline = PJ::MainWindowHistoryTestPeer::sourceTimeline(window);
+  const PJ::DatasetId dataset = loadNameColumnDataset(window);
+  ASSERT_NE(dataset, 0U);
+  auto* tabs = window.findChild<PJ::TabbedPlotWidget*>();
+  ASSERT_NE(tabs, nullptr);
+  tabs->bottomPanelButton()->click();
+  QApplication::processEvents();
+  ASSERT_TRUE(timeline.isVisible());
+  PJ::MainWindowHistoryTestPeer::resetHistory(window);
+  const int captured = shownNameColumnWidth(timeline);
+
+  timeline.setNameColumnWidth(captured + 30);  // the floor alignNameColumnToPlayback pins
+  QApplication::processEvents();
+  editTimelineThenUndo(window, dataset);
+
+  EXPECT_EQ(shownNameColumnWidth(timeline), captured + 30);
+  EXPECT_EQ(timeline.nameColumnWidth(), captured + 30);
 }
 
 TEST_F(MainWindowHistoryFixture, RemintedDatasetCompletionRebaselinesStaleHistory) {

@@ -240,8 +240,12 @@ class Timeline : public QWidget {
   [[nodiscard]] qint64 viewportLeftDisplayNs() const;
   /// Vertical row-scroll position in pixels.
   [[nodiscard]] int viewportTopOffsetPx() const;
-  /// Current width (px) of the left name column (the splitter's first pane).
+  /// Width (px) of the left name column: the last one set or dragged to, never under nameColumnFloor(). Also while the
+  /// timeline is hidden, where the splitter keeps a stale size until its next layout. A timeline too narrow for it
+  /// shows less: this is the width it opens at once there is room, which is what a layout keeps.
   [[nodiscard]] int nameColumnWidth() const;
+  /// The floor setNameColumnWidth pinned (px): the column never shows narrower.
+  [[nodiscard]] int nameColumnFloor() const;
 
   /// Whether auto-zoom is on: loading new data (or an explicit fitToContents()) zooms the view so the largest extent
   /// (the union of all bars) fills it. The empty timeline always fits the playback range.
@@ -536,6 +540,7 @@ class Timeline : public QWidget {
   // squashes thin; updateNamePanel() lines the rows up with the bar rows.
   timeline_detail::TimelineNamePanel* name_panel_ = nullptr;
   QSplitter* name_splitter_ = nullptr;  // [name column | view]; its handle is the separator
+  int name_column_width_ = 0;           // see nameColumnWidth
   // Name-row drag-to-reorder state (panel-local).
   int name_drag_index_ = -1;        // grabbed track row, -1 = none
   bool name_dragging_ = false;      // moved past the start threshold
