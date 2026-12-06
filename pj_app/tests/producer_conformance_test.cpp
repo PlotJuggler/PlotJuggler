@@ -439,6 +439,18 @@ class ProducerConformanceTest : public ::testing::Test {
     ASSERT_TRUE(pumpUntil([&] { return probe().storedRows() >= at_install + after; }));
   }
 
+  // Watches the gated stream's topic and installs the rule once the stream is quiet (gate removed, every row
+  // announced): installed while rows flow, the rule may run once more over rows it already read (pj_runtime
+  // ARCHITECTURE "Known gaps"), which D reports.
+  void watchQuietStream(DatasetId dataset) {
+    probe().watch(dataset, "robot/data", "value");
+    ASSERT_TRUE(pumpUntil([&] { return probe().storedRows() >= 3; }));
+    ASSERT_TRUE(QFile::remove(gateFile()));
+    ASSERT_TRUE(pumpUntil([&] { return probe().announcedRows() == probe().storedRows(); }));
+    pumpFor(300);  // ticks with nothing new
+    ASSERT_NO_FATAL_FAILURE(probe().install());
+  }
+
   [[nodiscard]] static PJ::LoadHints probeHints(const QString& plugin, const QString& config) {
     PJ::LoadHints hints;
     hints.expected_plugin_id = plugin;
@@ -524,8 +536,9 @@ TEST_F(ProducerConformanceTest, AStreamTickPublishesEveryRow) {
 }
 
 TEST_F(ProducerConformanceTest, AStreamStoppedByTheUserPublishesItsFinalFlush) {
-  const DatasetId dataset = startStream(uR"(,"sample_on_stop":true)"_s);
-  ASSERT_NO_FATAL_FAILURE(watchStream(dataset));
+  touch(gateFile());
+  const DatasetId dataset = startStream(uR"(,"gate_file":"%1","sample_on_stop":true)"_s.arg(gateFile()));
+  ASSERT_NO_FATAL_FAILURE(watchQuietStream(dataset));
   QObject context;
   QObject::connect(&streams(), &PJ::StreamingSourceManager::streamStopped, &context, [this] { probe().terminal(); });
   ASSERT_TRUE(streams().stopDatasetAndWait(dataset, u"stopped by the test"_s));
@@ -548,12 +561,7 @@ TEST_F(ProducerConformanceTest, AStreamThatEndsOnAPollErrorPublishesItsFinalFlus
 TEST_F(ProducerConformanceTest, ARuleInstalledOnAQuietStreamRunsOnce) {
   touch(gateFile());
   const DatasetId dataset = startStream(uR"(,"gate_file":"%1")"_s.arg(gateFile()));
-  probe().watch(dataset, "robot/data", "value");
-  ASSERT_TRUE(pumpUntil([&] { return probe().storedRows() >= 3; }));
-  ASSERT_TRUE(QFile::remove(gateFile()));
-  ASSERT_TRUE(pumpUntil([&] { return probe().announcedRows() == probe().storedRows(); }));
-  pumpFor(300);  // the stream is quiet: ticks with nothing new
-  ASSERT_NO_FATAL_FAILURE(probe().install());
+  ASSERT_NO_FATAL_FAILURE(watchQuietStream(dataset));
   ASSERT_NO_FATAL_FAILURE(probe().expectMarkersMatchInput());
   pumpFor(300);
   probe().expectNoRuleRanTwiceOverTheSameRows();  // the ticks after the install
@@ -568,11 +576,12 @@ TEST_F(ProducerConformanceTest, ARuleInstalledOnAQuietStreamRunsOnce) {
 TEST_F(ProducerConformanceTest, AResumePublishesThePausedRows) {
   touch(gateFile());
   const DatasetId dataset = startStream(uR"(,"gate_file":"%1")"_s.arg(gateFile()));
-  ASSERT_NO_FATAL_FAILURE(watchStream(dataset));
+  ASSERT_NO_FATAL_FAILURE(watchQuietStream(dataset));
   auto* pause = window_->findChild<QPushButton*>(u"buttonStreamingPause"_s);
   ASSERT_NE(pause, nullptr);
   pause->click();
   ASSERT_TRUE(pause->isChecked());
+  touch(gateFile());  // the stream produces again, into the pause buffer
   PJ::DataEngine& paused = streams().secondaryEngineForTests();
   const auto paused_rows = [&] {
     const PJ::DataReader reader(paused);
