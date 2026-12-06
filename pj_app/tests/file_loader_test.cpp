@@ -3418,8 +3418,10 @@ TEST_F(FileLoaderTest, FanoutEntriesPublishTheRowsOfTheirFinalFlush) {
   QObject::connect(
       loader_.get(), &PJ::FileLoader::fileLoaded, &context, [&] { rows_announced_at_loaded = rows_announced; });
 
-  ASSERT_TRUE(loadAndWait(
-      path, loadHints(uR"({"__pj_fanout":["{\"display_suffix\":\"left\"}","{\"display_suffix\":\"right\"}"]})"_s)));
+  // Outside the assertion macro: MSVC 14.4x misreads a raw string holding \" in a macro argument (C2017).
+  const auto hints =
+      loadHints(uR"({"__pj_fanout":["{\"display_suffix\":\"left\"}","{\"display_suffix\":\"right\"}"]})"_s);
+  ASSERT_TRUE(loadAndWait(path, hints));
   pumpUntilIdle(*loader_);
 
   for (const char* entry : {"final_fan/left", "final_fan/right"}) {
