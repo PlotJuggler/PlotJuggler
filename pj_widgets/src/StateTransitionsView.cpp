@@ -399,7 +399,7 @@ double StateTransitionsView::zoom() const noexcept {
 }
 
 qint64 StateTransitionsView::viewportLeftDisplayNs() const {
-  return TimelineScene::pxToNs(static_cast<double>(view_->horizontalScrollBar()->value()), viewport_);
+  return scrolled_left_edge_.leftEdge(view_->horizontalScrollBar()->value(), viewport_);
 }
 
 int StateTransitionsView::viewportTopOffsetPx() const {
@@ -538,7 +538,10 @@ void StateTransitionsView::setZoom(double px_per_ns) {
 
 void StateTransitionsView::setViewportLeftDisplayNs(qint64 display_ns) {
   applying_external_ = true;
-  view_->horizontalScrollBar()->setValue(static_cast<int>(std::llround(TimelineScene::nsToPx(display_ns, viewport_))));
+  QScrollBar* bar = view_->horizontalScrollBar();
+  const qint64 wanted_px = std::llround(TimelineScene::nsToPx(display_ns, viewport_));
+  bar->setValue(static_cast<int>(std::clamp<qint64>(wanted_px, bar->minimum(), bar->maximum())));
+  scrolled_left_edge_.scrolledTo(display_ns, wanted_px, bar->value(), viewport_);
   applying_external_ = false;
 }
 

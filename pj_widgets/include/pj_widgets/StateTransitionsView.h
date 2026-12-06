@@ -238,6 +238,7 @@ class StateTransitionsView : public QWidget {
 
   StateTransitionsScene scene_;  // display-free model/math
   TimelineViewport viewport_;
+  ScrolledLeftEdge scrolled_left_edge_;
   DroppablePredicate droppable_;
 
   QGraphicsScene* gscene_ = nullptr;
