@@ -592,10 +592,10 @@ TEST_F(ProducerConformanceTest, AFileLoadPublishesEveryRowBeforeItFinishes) {
 }
 
 TEST_F(ProducerConformanceTest, AFanoutLoadPublishesEveryEntrysRowsBeforeItFinishes) {
-  ASSERT_NO_FATAL_FAILURE(loadProgressive(
-      file(u"fan.fanoutprobe"_s),
-      fanoutHints(uR"({"__pj_fanout":["{\"display_suffix\":\"progressive\"}","{\"display_suffix\":\"plain\"}"]})"_s),
-      "fan/progressive"));
+  // Outside the assertion macro: MSVC 14.4x misreads a raw string holding \" in a macro argument (C2017).
+  const auto hints =
+      fanoutHints(uR"({"__pj_fanout":["{\"display_suffix\":\"progressive\"}","{\"display_suffix\":\"plain\"}"]})"_s);
+  ASSERT_NO_FATAL_FAILURE(loadProgressive(file(u"fan.fanoutprobe"_s), hints, "fan/progressive"));
   expectABCD();
 }
 
@@ -621,10 +621,10 @@ TEST_F(ProducerConformanceTest, AFanoutEntryRemovedBeforeItsQueuedEndPublishesNo
           probe().watch(token.dataset_id, "fanout_probe/value", "value");
         }
       });
-  EXPECT_TRUE(loadToTerminal(
-      file(u"fanfail.fanoutprobe"_s),
-      fanoutHints(uR"({"__pj_fanout":["{\"display_suffix\":\"before\"}","{\"display_suffix\":\"fail\"}"]})"_s)))
-      << "the entry that succeeded keeps the load";
+  // Outside the assertion macro: MSVC 14.4x misreads a raw string holding \" in a macro argument (C2017).
+  const auto hints =
+      fanoutHints(uR"({"__pj_fanout":["{\"display_suffix\":\"before\"}","{\"display_suffix\":\"fail\"}"]})"_s);
+  EXPECT_TRUE(loadToTerminal(file(u"fanfail.fanoutprobe"_s), hints)) << "the entry that succeeded keeps the load";
   pumpFor(200);
   probe().expectNothingPublishedAfterRemoval();
   probe().expectNoLifecycleAfterTheEnd();
