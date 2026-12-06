@@ -358,6 +358,13 @@ std::optional<PJ::Range<PJ::Timestamp>> AppSession::datasetRawTimeRange(DatasetI
     raw_min = raw_min ? std::min(*raw_min, topic_min) : topic_min;
     raw_max = raw_max ? std::max(*raw_max, topic_max) : topic_max;
   });
+  // A reloading dataset's rows are detached until its refill closes: it keeps the extent it had when the refill began,
+  // or a Timeline rebuild meanwhile drops its bar, which nothing brings back when the reload lands on the same range.
+  if (const auto held = refill_held_raw_ranges_.find(dataset_id);
+      held != refill_held_raw_ranges_.end() && session_manager_->refillOpen(dataset_id)) {
+    raw_min = raw_min ? std::min(*raw_min, held->second.min) : held->second.min;
+    raw_max = raw_max ? std::max(*raw_max, held->second.max) : held->second.max;
+  }
   if (!raw_min) {
     return std::nullopt;  // no time-bearing data for this dataset
   }

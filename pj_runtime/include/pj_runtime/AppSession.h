@@ -115,7 +115,8 @@ class AppSession : public QObject {
 
   // RAW absolute-ns [min,max] across a dataset's catalog-visible topics (scalar + object), nullopt when none has
   // time-bearing data. Pre-offset (the caller applies displayOffset). Shared by the Timeline bars and the range
-  // computation.
+  // computation. A dataset under refill counts with the extent it had when the refill began, unioned with what the
+  // refill has published.
   [[nodiscard]] std::optional<PJ::Range<PJ::Timestamp>> datasetRawTimeRange(PJ::DatasetId dataset_id) const;
 
   // Recomputes the playback RANGE from the offset-adjusted union of visible topics, for the live Timeline drag path
