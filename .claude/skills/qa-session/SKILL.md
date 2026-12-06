@@ -252,6 +252,11 @@ When asked to do QA or to test with the QA agent, without a narrower charter:
 - **PR bodies:** write the body to a file with a quoted heredoc (`<<'EOF'`), then pass it with `--body-file`, or
   with `gh api -X PATCH .../pulls/N -F body=@file` for an update. Backticks inside an unquoted heredoc or a
   `-b` string run as shell commands.
-- **Merge one PR at a time.** After each merge, rebase the next PR onto the new `main` and wait for its CI, even if
-  it was green before. Two PRs that were each green broke `main`'s build together: one changed an API that the
-  other's new test called.
+- **Test the tree that will land.** Two PRs that were each green broke `main`'s build together: one changed an API
+  that the other's new test called. With several PRs ready, run one merge train instead of a CI round per PR:
+  - cherry-pick every PR, in merge order, onto `origin/main` in an integration branch (`ci/<name>-train`); push it and
+    `gh workflow run` the PR workflows (Linux, Windows, macOS, WASM CI) on it;
+  - merge the PRs in that order once the train is green, each with its own checks green, and no other merge reached
+    `main` in between;
+  - after the last merge, `git diff <train> origin/main` must be empty: the tested tree is the merged one. If
+    anything else merged first, rebase and run CI again.
