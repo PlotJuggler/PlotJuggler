@@ -108,8 +108,8 @@ endif()
 # Pin the reviewed upstream commit by immutable archive and hash so PJ4 consumes the official
 # sources without a local patch layer.
 FetchContent_Declare(pj_official_plugins
-    URL https://codeload.github.com/PlotJuggler/pj-official-plugins/tar.gz/11ff266e4386c78987e3609c4fd46e6a40e91539
-    URL_HASH SHA256=5718a932baaa8954bf96408a3a16a8fb4951e2254727000bd56808bcc2c5f786
+    URL https://codeload.github.com/PlotJuggler/pj-official-plugins/tar.gz/4174eb8c0f0629e4cbfa62d57d941441b16e6ebd
+    URL_HASH SHA256=981e1f3cdd296953698a8a3828555201dd7bca4f4577ff44ba3310c437005c1d
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     SOURCE_SUBDIR _pj_source_only_no_cmakelists)
 FetchContent_MakeAvailable(pj_official_plugins)
