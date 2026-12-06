@@ -419,8 +419,9 @@ a later load lists it like any other.
 A kept entry is retired for good when a live recipe stands for it: same kind and name (a filter by its output, the
 other kinds by owner and id) and, for a filter or a generator, the same dataset (path, else source name). That check
 runs on every catalog addition and marker change (`retireReplacedKeptDerived`), so creating and deleting the recipe
-before a save does not bring the old entry back. A kept transform or on-demand recipe whose output a live one now writes
-is not saved: the next load would refuse it. A kept entry is written among the live ones where a save of it live
+before a save does not bring the old entry back. A kept transform or on-demand recipe whose output topic a live one now
+writes is not saved: the next load would refuse it (an on-demand topic is `<owner>/<id>/<output>`, so a shared bare
+output name is no clash). A kept entry is written among the live ones where a save of it live
 would put it (`DerivedObjects::orderEntries`), so save, load and save writes the same order whichever entries
 restored. Only layout files carry kept entries: an undo snapshot or a `kExact`
 rollback target would fail on the same missing input. The next layout load replaces them; removing every dataset, or
