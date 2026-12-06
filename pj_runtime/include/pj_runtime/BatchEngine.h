@@ -58,7 +58,10 @@ enum class GeneratorKind {
 /// when that run ends. A completed run is published even when its inputs changed meanwhile; the binding stays stale
 /// and runs again, so markers keep updating while data streams. A failed run (script error, a compute that threw)
 /// publishes nothing: the last set stays drawn, the binding stays stale, `errorOf` says why until a run succeeds,
-/// and the brake does not resubmit it until its inputs change (`refresh` or an edit runs it at once). A run is
+/// and the brake does not resubmit it until its inputs change (`refresh` or an edit runs it at once). A brake run
+/// that stages exactly what the binding's last published run staged (script, datasets, shifts, every sample) is
+/// dropped before it computes: staleness is decided per topic at a tick, but a run stages later from the live store,
+/// so it can already hold the rows a later tick reports as moved. A run is
 /// cancelled, its result dropped, only when its meaning changes: the recipe is edited, rescoped or removed, or its
 /// dataset is reloaded, merged (either side) or removed.
 ///
@@ -392,6 +395,8 @@ class BatchEngine : public QObject {
     std::vector<StagedContribution> contributions;
     /// `[first, last]` raw ns across every staged sample; `nullopt` when none.
     std::optional<std::pair<Timestamp, Timestamp>> coverage_ns;
+    /// Of the script, every contribution's dataset and shift, and every staged sample.
+    uint64_t inputs_hash = 0;
     /// Timestamps and values, no vector slack: what the in-flight budget charges.
     [[nodiscard]] std::size_t bytes() const;
   };
@@ -445,6 +450,8 @@ class BatchEngine : public QObject {
     std::string error;  ///< the last run's failure; empty after a success
     /// The `change_seq` the last failed run staged: the brake skips the binding until its inputs change.
     std::optional<uint64_t> failed_seq;
+    /// `StagedRun::inputs_hash` of the last published run.
+    std::optional<uint64_t> published_inputs;
   };
 
   void markStale(const GeneratorRecipe& recipe);
@@ -453,11 +460,16 @@ class BatchEngine : public QObject {
   EnginePool::CancelToken startRun(
       const BindingKey& key, std::shared_ptr<StagedRun> staged, uint64_t staged_seq, std::shared_ptr<RunResult> result);
   /// Stage now, compute on the pool (or inline), publish in `finishRun`; with a run in flight only sets `pending`.
-  /// With a budget it first waits in the line for `kMarkerRunBytes`.
-  void submitRun(const GeneratorRecipe& recipe);
+  /// With a budget it first waits in the line for `kMarkerRunBytes`. `unless_unchanged`: the brake's runs, which
+  /// `dropUnchanged` may drop (class comment, "Result policy").
+  void submitRun(const GeneratorRecipe& recipe, bool unless_unchanged = false);
   /// A run cancelled, removed or replaced while it staged (or whose pool or budget changed) starts nothing.
   void stageAndStart(
-      const BindingKey& key, const GeneratorRecipe& recipe, std::optional<InFlightBudget::Reservation> room);
+      const BindingKey& key, const GeneratorRecipe& recipe, std::optional<InFlightBudget::Reservation> room,
+      bool unless_unchanged);
+  /// Drops the staged run when `unless_unchanged` and it repeats the last published one, leaving the binding as a
+  /// success would (not stale, no error); true when dropped.
+  bool dropUnchanged(RunState& state, const StagedRun& staged, bool unless_unchanged);
   /// Also the waiting and staging runs and the pending refreshes: the pool or the budget changed.
   void dropRunsInFlight();
   /// GUI thread.

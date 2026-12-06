@@ -2371,6 +2371,7 @@ TEST(BatchEngineTest, ScriptRunsOffTheGuiThread) {
   PJ::ObjectStore store;
   QThread* const gui_thread = QThread::currentThread();
   std::atomic<bool> resolver_ran_off_gui{false};
+  int resolves = 0;
   BatchEngine::SeriesResolver resolver = [&](PJ::DatasetId, const std::string& key,
                                              const BatchEngine::Window&) -> std::optional<BatchEngine::ResolvedSeries> {
     if (key != "in") {
@@ -2379,9 +2380,10 @@ TEST(BatchEngineTest, ScriptRunsOffTheGuiThread) {
     if (QThread::currentThread() != gui_thread) {
       resolver_ran_off_gui = true;
     }
+    // A new sample per staging: a brake run over the input its last run staged is dropped before it computes.
     BatchEngine::ResolvedSeries s;
     s.timestamps = {0.0};
-    s.values = {1.0};
+    s.values = {static_cast<double>(++resolves)};
     return s;
   };
   BatchEngine service(store, resolver);
@@ -2764,6 +2766,41 @@ TEST(BatchEngineTest, SwitchingToManualStopsAnArmedBrake) {
   service.setMode(BatchEngine::Mode::kManual);
   pumpFor(200);
   EXPECT_TRUE(service.isStale("plug/gen")) << "manual mode runs nothing until Refresh";
+}
+
+// A brake run that stages what the binding's last published run staged is dropped before it computes: a tick can
+// report rows as moved that the last run already read. Changed input runs as before.
+TEST(BatchEngineTest, ABrakeRunOverTheInputItsLastRunStagedIsDropped) {
+  PJ::ObjectStore store;
+  std::atomic<int> value{1};
+  int resolves = 0;
+  const BatchEngine::SeriesResolver mutable_in = mutableValueResolver(value);
+  BatchEngine service(
+      store,
+      [&](PJ::DatasetId dataset, const std::string& key,
+          const BatchEngine::Window& window) -> std::optional<BatchEngine::ResolvedSeries> {
+        ++resolves;
+        return mutable_in(dataset, key, window);
+      });
+  service.setReloadHz(20.0);
+  int published = 0;
+  QObject::connect(&service, &BatchEngine::markersPublished, [&published] { ++published; });
+  ASSERT_TRUE(service.upsertGenerator(markerRecipe("plug/gen", "in", kMutableValueScript)).has_value());
+  pumpUntil([] { return false; }, 100);
+  published = 0;
+
+  const int before = resolves;
+  ASSERT_EQ(service.recomputeForChangedInputs({"in"}, kDataset).size(), 1u);
+  pumpUntil([&service] { return !service.isStale("plug/gen"); });
+  EXPECT_FALSE(service.isStale("plug/gen"));
+  EXPECT_GT(resolves, before) << "the brake staged the run";
+  pumpUntil([] { return false; }, 100);
+  EXPECT_EQ(published, 0) << "the unchanged input ran again";
+
+  value = 2;
+  ASSERT_EQ(service.recomputeForChangedInputs({"in"}, kDataset).size(), 1u);
+  pumpUntil([&published] { return published > 0; });
+  EXPECT_EQ(published, 1) << "a changed input runs";
 }
 
 // A failed binding stays stale, but a brake pass armed by another rule's change does
