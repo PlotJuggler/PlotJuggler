@@ -16,9 +16,9 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
   alternatives without seeing it, and a judge compared both against the code. Stage 1 then built and ran everything it
   changed: one test-first PR per confirmed defect, each test shown to fail on its base, each branch reviewed by a fresh
   agent, the sanitizer lanes dispatched by hand.
-- **Where to start.** Defects 19 to 22 are fixed (#1795), and the driver carries no tag for them. [Stage
-  3](#stage-3-put-the-process-at-the-agents-finish-line) is under way: the fail-on-base step (#1796) and the playhead
-  table (#1797), then the five playhead behaviour changes the maintainer decided.
+- **Where to start.** Stage 3's last fix PRs are #1803 and #1808. [Stage
+  4](#stage-4-stop-regressions-at-the-merge-and-one-ingest-contract-at-every-producer) starts with its process items:
+  the regression ledger, review before merge, and a fail-on-base that credits only a behavioural failure.
 - **What to distrust.** Every claim carries a label, explained under [How to read this](#how-to-read-this). Only three
   of thirteen seams were challenged by a skeptic. Re-check a **Reported** claim against the code before acting on it.
 - **What needs a decision.** [Open questions](#open-questions) lists them, with the decisions already made. The
@@ -1033,6 +1033,17 @@ Each item below is a reasonable-sounding move that the evidence here argues agai
 - **Parking known defects behind new infrastructure.** A defect that silently stops every resume should not wait for
   auditors or oracles. Fix it with its own failing test first.
 
+## Regression ledger
+
+A regression is a defect a merged PR introduced. Each row names the gate that should have caught it; the PR that fixes
+the regression also fixes that gate, or says why no gate can.
+
+| Caused by | Fixed by | Found by | Gate that should have caught it | Gate fixed |
+| --- | --- | --- | --- | --- |
+| #1786 | #1790 | #1786's review, after #1786 merged | Review before merge; a behaviour change ships with a test | Stage 4 |
+| #1787 | #1794 | Full browser suite, run after merge | Run the full browser suite on shared lifecycle changes | Stage 4 |
+| #1796 | #1805 | Lost review edits on a local run | None: a local tool; its guard landed in #1805 | #1805 |
+
 ## Suggested order of work
 
 The order assumes a continuous stream of coding agents, coarse PRs, and CI time that is not the constraint. Each stage
@@ -1096,21 +1107,81 @@ Done: see [Stage 2 record](#stage-2-record).
   the time-origin shift will.
 - **Exit:** the next five fix PRs show a fail-on-base result and an answered obligations table.
 
-### Stage 4. Conformance suites and the restore legs
+### Stage 4. Stop regressions at the merge, and one ingest contract at every producer
 
-- Producer conformance over the producer list; this settles plausible defects 2 and 4.
-- Layout leg equivalence and the family suite added to the driver.
-- The post-commit helper used at the end of a non-replacing file load.
-- **Exit:** both suites run in CI; known failures are tagged with defect numbers and the count only goes down.
+Stage 3's gates prove that a fix's test fails without the fix. Nothing in them proves that a change breaks nothing
+else, and that is the goal of this plan. Three defects in the two days to 2026-12-06 came from the work itself (see
+[Regression ledger](#regression-ledger)); all three merged before the driver (#1791) and fail-on-base (#1796) existed.
+Since then no escaped regression is known in the eight PRs merged after it (#1797 to #1807), and the gates stopped four before
+their merge: the driver failed #1803 on a plotting bug it exposed (fixed by #1807), and reviews found a double rule
+run in #1804, an integer narrowing in #1800 and three unpublished producer paths in #1808. Eight PRs in one day prove
+nothing yet; the ledger is how to tell.
 
-### Stage 5. Owners keep their invariants, and GUI projections reconcile
+Process, first, in small PRs:
 
-- The paused stores reconcile against the primary; the resume catch-up runs over every dataset in the paused stores; a
-  failed flush is reported to the user; object topic ids are never reused.
-- Pause and resume join the driver's operations, which gives pause invariance.
-- Plot trackers and similar projections reconcile on their own tick, with a frame-rate number at streaming rate.
-- **Exit:** the pause-invariance seeds pass, with one run under TSan, and the probable defects 6 to 14 are fixed or
-  struck.
+- **Regression ledger.** Every regression found on `main` gets a row: the PR that caused it, how it was found, and the
+  gate that should have caught it. The PR that fixes the regression also fixes that gate, or the row says why no gate
+  can. Metric: escaped regressions per merged PR, reviewed at each stage exit.
+- **Review before merge.** A PR merges only after its reviewer's findings are decided. #1790 fixed findings that
+  arrived after #1786 had merged.
+- **A behaviour change ships with a test.** The review table lists each behaviour the diff changes; one with neither a
+  test nor a stated reason that nothing can observe it blocks the merge. #1790's timeline change had neither.
+- **Run the suites a change can break.** A change to a shared lifecycle (ingest, removal, pause, layout, undo) runs the
+  full browser suite, not only `@smoke`, triggered by path in CI. #1787 ran only `@smoke` and broke the streaming spec
+  (#1794).
+- **fail-on-base credits a behavioural failure only.** A base that does not build, a case that did not run and a
+  timeout each fail the gate. A fix that changes an API writes its test against the base API first. A runner
+  registered as one ctest test (`FileLoaderTest`) registers its cases one by one, so the gate can run them.
+- **Review scaled to risk.** One correctness reviewer by default; a second only for concurrency, lifetime or a new
+  mechanism.
+
+Producer conformance, the regression net for the publication cluster (#1786, #1804, #1808; earlier #828, #1520,
+#1722, #1775):
+
+- One typed test over the real producer adapters, entered as production enters them: stream tick, stream end (stop
+  and poll error), pause and resume, file progress and finish, fan-out entry, reload (committed and rolled back),
+  toolbox parser import (release and panel close), toolbox write API, headless provider, merge.
+- Pre-install a filter, a marker rule and a spy on `samplesIngested`. Assert values, not counts: the filter output
+  equals the filter applied afresh to the stored input; the markers equal a fresh run of the rule; every stored row is
+  announced after it became readable and before the producer's terminal (`ingestEnded`, `fileLoaded`, the stream's
+  end); no rule runs twice over the same rows.
+- A failing row carries its defect number (9 for merge, 17 for the toolbox write API) and the count only goes down.
+- From the failures, write the contract in `pj_runtime` ARCHITECTURE: a producer's rows are published before its
+  terminal, by `publishDatasetRows` or the stream tick, and a callback for a removed dataset or a stale token publishes
+  nothing. Then fix the failing rows one mechanism at a time, including "Remove all" stopping loads and imports in
+  flight (defect 18) and the second announcement at a single-file load's end (#1808's review).
+
+Driver:
+
+- Add reload, merge and a growing file load to the operations. Record refused operations: a seed whose operations are
+  mostly refused tests nothing.
+- A value oracle: at each check, every filter and marker output equals a fresh computation over its current input.
+- A nightly job rotates seeds and runs longer sequences; a failing seed becomes a fixed seed in the PR that fixes it.
+
+**Exit:** the ledger exists and has had its first review; fail-on-base refuses a red that is only a build failure;
+producer conformance and the value oracle run in CI, every row green or tagged; every regression found during the
+stage has its gate fixed.
+
+### Stage 5. Pause, removal and saved state: owners keep their invariants
+
+The other two clusters: the pause buffer (#1785, #1789, #1786, #1790, #1787, the id fix in #1795) and saved widget
+state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807).
+
+- **Pause.** The paused stores reconcile against the primary themselves; a failed `flushTo` is reported to the user;
+  object topic ids are never reused (defects 6 and 10). Defects 11 (the pause does not freeze the TF buffer) and 14
+  (`stop_stream` while paused drops the paused rows) need the maintainer's decision first.
+- **Pause in the driver, with an equivalence oracle.** The same sequence with and without a pause and resume gives the
+  same stored rows and derived values. A test stream plugin emits rows when the test says so, so a seed fixes timing
+  too: the seed-5 failure took about 14 runs to show.
+- **Saved state.** A widget-family suite over plot, 2D scene, 3D scene, log and custom widget: save, load into a fresh
+  window and save again gives the same bytes; a dock never shown saves what it would after being shown; a degenerate
+  view (no data, one sample, one value) saves and loads back. Layout leg equivalence joins the driver.
+- **GUI projections.** Trackers and zoom limits, which never consume rows, reconcile on their own tick, with a
+  frame-rate number at streaming rate.
+- **Sanitizers stay local.** The pause seeds and every ingest or lifetime change run once under TSan and ASan before
+  merge (`./build.sh --sanitize tsan`), recorded in the PR.
+- **Exit:** the pause-equivalence seeds pass, with one local TSan run; the family suite runs in CI, every case green or
+  tagged; defects 6 and 9 to 14 are fixed or struck; every regression found during the stage has its gate fixed.
 
 ### Stage 6. Decide on data-plane pull for non-trimming producers
 
@@ -1127,6 +1198,8 @@ Done: see [Stage 2 record](#stage-2-record).
 
 ### In parallel, at any time
 
+- QA charters aimed at what the driver cannot see: real plugins and files, the GPU canvas, the browser, large data,
+  shutdown, layouts from earlier releases.
 - The 44-pair reviewer replay, before ranking review against tests.
 - The MCP walker and the QA session recorder, then the desktop and browser differential.
 - The small golden corpus, the nightly real-data corpus and the first fuzz targets.
