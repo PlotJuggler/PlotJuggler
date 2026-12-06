@@ -9,6 +9,7 @@
 #include <QSignalSpy>
 #include <QToolButton>
 #include <QWheelEvent>
+#include <cmath>
 #include <memory>
 
 #include "pj_widgets/Timeline.h"
@@ -309,7 +310,9 @@ TEST(Timeline, ZoomRoundTripsAndClamps) {
 TEST(Timeline, ViewportLeftDisplayNsRoundTrips) {
   auto w = makeScrollableTimeline();  // wide tracks → scrollable
   const qint64 target = w->viewportLeftDisplayNs() + 5'000'000'000LL;
+  const int before_px = w->scrollValueForTest();
   w->setViewportLeftDisplayNs(target);
+  EXPECT_EQ(w->scrollValueForTest() - before_px, std::llround(5e9 * w->zoom()));
   EXPECT_EQ(w->viewportLeftDisplayNs(), target);
 }
 
@@ -327,7 +330,35 @@ TEST(Timeline, ViewportLeftDisplayNsRestoresExactlyAfterTheOriginMoved) {
   });
   w->setZoom(1e-7);  // the restore: zoom, then the left edge
   w->setViewportLeftDisplayNs(saved);
+  EXPECT_EQ(w->scrollValueForTest(), 7000);  // 70.003 s from the origin at -60.003 s, to the nearest pixel
   EXPECT_EQ(w->viewportLeftDisplayNs(), saved);
+}
+
+// Once the view leaves the pixel a restore landed on, the left edge is the pixel's again: a later save writes what
+// the view shows.
+TEST(Timeline, ViewportLeftDisplayNsFollowsTheViewAfterAScroll) {
+  auto w = makeScrollableTimeline();
+  w->setZoom(1e-7);  // 1 px = 10 ms from the origin at -60 s
+  const qint64 off_grid = 10'003'000'000;
+  w->setViewportLeftDisplayNs(off_grid);
+  ASSERT_EQ(w->viewportLeftDisplayNs(), off_grid);
+  const int vh = w->viewportHeightForTest();
+  w->pressViewportForTest(QPoint(60, vh - 3));
+  w->moveViewportForTest(QPoint(160, vh - 3), /*button_down=*/true);
+  w->releaseViewportForTest(QPoint(160, vh - 3));
+  const qint64 left = w->viewportLeftDisplayNs();
+  EXPECT_NE(left, off_grid);
+  EXPECT_EQ(left % 10'000'000, 0);
+}
+
+// A left edge more than 2^31 pixels away is clamped like any other out-of-range edge, and not kept.
+TEST(Timeline, ViewportLeftDisplayNsFarBeyondTheDataIsNotKept) {
+  auto w = makeScrollableTimeline();
+  w->setZoom(1e-7);  // 1 px = 10 ms from the origin at -60 s
+  const qint64 far_edge = -60'000'000'000LL + ((1LL << 32) + 100) * 10'000'000LL;  // pixel 2^32 + 100
+  w->setViewportLeftDisplayNs(far_edge);
+  EXPECT_NE(w->viewportLeftDisplayNs(), far_edge);
+  EXPECT_LT(w->viewportLeftDisplayNs(), 100'000'000'000LL);  // within the 40 s of data and its padding
 }
 
 TEST(Timeline, NameColumnWidthResizesAndHonorsFloor) {
