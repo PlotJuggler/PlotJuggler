@@ -612,7 +612,8 @@ TEST_F(StreamingPresetTest, ResumeAnnouncesTheRowsOfAStreamThatEndedWhilePaused)
 class StreamEndAnnouncementTest : public StreamingPresetTest {
  protected:
   // Starts the stream with `config` and waits for its first rows; records, at each announcement naming one of its
-  // topics, the rows its dataset holds.
+  // topics, the rows its dataset holds, and at streamStopped what was announced by then and what is stored. Read at
+  // streamStopped: a worker tick queued before the end can still run after it and announce the final rows late.
   void startStream(const QString& config) {
     ASSERT_EQ(
         loadPreset(
@@ -628,10 +629,14 @@ class StreamEndAnnouncementTest : public StreamingPresetTest {
             announced_rows_ = storedRows();
           }
         });
+    QObject::connect(
+        &PresetTestPeer::streams(*window_), &PJ::StreamingSourceManager::streamStopped, &receiver_,
+        [this] { at_stop_ = {announced_rows_, storedRows()}; });
   }
 
   void TearDown() override {
     QObject::disconnect(&sessionManager(), nullptr, &receiver_, nullptr);  // the window's teardown emits too
+    QObject::disconnect(&PresetTestPeer::streams(*window_), nullptr, &receiver_, nullptr);
     StreamingPresetTest::TearDown();
   }
 
@@ -650,6 +655,7 @@ class StreamEndAnnouncementTest : public StreamingPresetTest {
 
   PJ::DatasetId dataset_ = 0;
   uint64_t announced_rows_ = 0;
+  std::optional<std::pair<uint64_t, uint64_t>> at_stop_;  // {announced, stored} when streamStopped fired
   QObject receiver_;  // declared last: destroyed first, so no emission reaches a dead member
 };
 
@@ -659,27 +665,23 @@ TEST_F(StreamEndAnnouncementTest, TheSampleOfAPollThatFailsIsAnnounced) {
   dismiss.every(pj_app_test::messageBoxWithButton({u"OK"_s}), [](QWidget* box) {
     (void)pj_app_test::clickMessageBoxButton(box, {u"OK"_s});
   });
-  QSignalSpy stopped(&PresetTestPeer::streams(*window_), &PJ::StreamingSourceManager::streamStopped);
   createEndFile();
-  ASSERT_TRUE(pumpUntil([&] { return !stopped.isEmpty(); }));
-  QApplication::processEvents();
-  EXPECT_EQ(announced_rows_, storedRows()) << "the failing poll's sample is stored but never announced";
+  ASSERT_TRUE(pumpUntil([&] { return at_stop_.has_value(); }));
+  EXPECT_EQ(at_stop_->first, at_stop_->second) << "the failing poll's sample is stored but not announced";
 }
 
 TEST_F(StreamEndAnnouncementTest, TheSampleAPluginWritesAsItsStreamEndsIsAnnounced) {
   startStream(uR"({"topic":"robot/data","end_file":"%1","sample_on_stop":true})"_s.arg(endFile()));
-  QSignalSpy stopped(&PresetTestPeer::streams(*window_), &PJ::StreamingSourceManager::streamStopped);
   createEndFile();
-  ASSERT_TRUE(pumpUntil([&] { return !stopped.isEmpty(); }));
-  QApplication::processEvents();
-  EXPECT_EQ(announced_rows_, storedRows()) << "the sample written in stop() is stored but never announced";
+  ASSERT_TRUE(pumpUntil([&] { return at_stop_.has_value(); }));
+  EXPECT_EQ(at_stop_->first, at_stop_->second) << "the sample written in stop() is stored but not announced";
 }
 
 TEST_F(StreamEndAnnouncementTest, TheSampleAPluginWritesAsItIsStoppedAndWaitedForIsAnnounced) {
   startStream(uR"({"topic":"robot/data","sample_on_stop":true})"_s);
   ASSERT_TRUE(PresetTestPeer::streams(*window_).stopDatasetAndWait(dataset_, u"stopped by the test"_s));
-  QApplication::processEvents();
-  EXPECT_EQ(announced_rows_, storedRows()) << "the sample written in stop() is stored but never announced";
+  ASSERT_TRUE(at_stop_.has_value());
+  EXPECT_EQ(at_stop_->first, at_stop_->second) << "the sample written in stop() is stored but not announced";
 }
 
 namespace {
