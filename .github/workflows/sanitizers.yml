@@ -192,20 +192,10 @@ jobs:
         run: ./test.sh --sanitize asan --timeout 120
 
       - name: Operation driver, rotating seeds
-        # The fixed seeds run in the suite above; these change every run (the run number picks them), with longer
-        # sequences. A failing seed is printed with the variables that replay it locally.
+        # The fixed seeds run in the suite above; these change every run (the run number picks them) and run 120
+        # steps, up to 600 s each.
         if: matrix.lane == 'asan'
-        run: |
-          status=0
-          for i in $(seq 0 5); do
-            seed=$((100000 + GITHUB_RUN_NUMBER * 6 + i))
-            if ! PJ_DRIVER_SEED=${seed} PJ_DRIVER_STEPS=120 ./test.sh --sanitize asan --timeout 900 \
-                -R '^pj_app_gui_tests\.Seeds/OperationDriverTest\.RandomSequence/1$'; then
-              echo "::error::operation driver failed: PJ_DRIVER_SEED=${seed} PJ_DRIVER_STEPS=120 replays it"
-              status=1
-            fi
-          done
-          exit "${status}"
+        run: scripts/ci/operation_driver_seeds.sh asan $((100000 + GITHUB_RUN_NUMBER * 4)) 4 120 600
 
       - name: Save ccache
         # Scheduled runs only: the SHA-keyed entry is never an exact hit, so

@@ -39,7 +39,6 @@
 #include <QString>
 #include <QTcpSocket>
 #include <QTemporaryDir>
-#include <QTimer>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -209,17 +208,30 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     pj_app_test::resetFanoutProbe();
     ASSERT_TRUE(plugins.registerStaticDataSource(pj_app_test::fanoutProbeVtable()));
     ASSERT_TRUE(plugins.registerStaticDataSource(pj_app_test::reloadProbeVtable()));
-    // The growing load's probe writes a row per step this releases, one per flush interval.
-    release_steps_.setInterval(pj_app_test::kPastFlushInterval);
-    QObject::connect(&release_steps_, &QTimer::timeout, [this] {
-      pj_app_test::releaseFanoutProbeProgressStep(++released_steps_);
-      if (released_steps_ >= 3) {
-        release_steps_.stop();
-      }
-    });
     QObject::connect(&app(), &PJ::AppSession::datasetsMerged, [this](PJ::DatasetId anchor) {
       merged_anchors_.insert(anchor);
+      rules_run_since_merge_[anchor].clear();
       ++merges_;
+    });
+    // Tagged: after a reload of a merge's anchor, a rule over a consumed dataset's topic reports no error while a fresh
+    // run finds no such series (seeds 4 and 6 at 40 steps). Its rules stay unchecked
+    // until they run again. The tag goes with its fix.
+    QObject::connect(&app().sessionManager(), &PJ::SessionManager::refillClosed, [this](PJ::DatasetId dataset) {
+      if (const auto merged = rules_run_since_merge_.find(dataset); merged != rules_run_since_merge_.end()) {
+        merged->second.clear();
+      }
+    });
+    // A merged rule runs again on a change of its rule or its input: its set is then a run's, which the oracle checks.
+    // Seen through the coalesced runningChanged, a run may finish unseen: its rule then stays unchecked.
+    QObject::connect(&app().sessionManager().batchEngine(), &PJ::BatchEngine::runningChanged, [this] {
+      const PJ::BatchEngine& rules = app().sessionManager().batchEngine();
+      for (const std::string& id : rules.runningIds()) {
+        for (const PJ::BatchEngine::GeneratorRecipe& rule : rules.recipes()) {
+          if (rule.id == id && rules_run_since_merge_.contains(rule.dataset_id)) {
+            rules_run_since_merge_[rule.dataset_id].insert(id);
+          }
+        }
+      }
     });
     // Shown, as a user's is: a hidden window's splitters report sizes no user sees, which layouts then save.
     window_->resize(1400, 820);
@@ -384,7 +396,11 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   // --- Operations. Each returns false when it does not apply to the current state, and runs nothing then. ---
 
   // The probe file takes its content from the config: opened again, it is a reload with new rows.
+  // A load waits for the one in flight, which waits for the driver's next step: not while one runs.
   bool openFile() {
+    if (loader().isBusy()) {
+      return false;
+    }
     const std::string& path = pick(files_);
     json args = {{"path", path}};
     if (path == probe_file_) {
@@ -416,7 +432,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   // reload_file: the file read again with the configuration it was loaded with, committed in place.
   bool reloadFile() {
     const std::vector<PJ::DatasetId> files = fileDatasets();
-    if (files.empty()) {
+    if (files.empty() || loader().isBusy()) {
       return false;
     }
     const PJ::DatasetId dataset = pick(files);
@@ -428,7 +444,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   // The loaded probe file opened again with a source that fails once it has started: the reload rolls back, and the
   // dataset keeps what it had.
   bool failingReload() {
-    if (!loaded(probe_file_)) {
+    if (!loaded(probe_file_) || loader().isBusy()) {
       return false;
     }
     note("open_file p.reloadprobe with a source that fails: the reload rolls back");
@@ -448,10 +464,26 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     }
     pj_app_test::resetFanoutProbe();
     released_steps_ = 0;
-    release_steps_.start();
+    growing_ = true;
     note("open_file grow.fanoutprobe, three rows over three flushes, wait_s 0");
     (void)call("open_file", {{"path", growing_file_}, {"config", {{"display_suffix", "progressive"}}}, {"wait_s", 0}});
     return true;
+  }
+
+  // The growing load writes one row per driver step, published by the flush its wait lets pass; the step after its
+  // last row waits for it to end. Counted in steps, not time, so a replay on a slower machine draws the same sequence.
+  void advanceTheGrowingLoad() {
+    if (!growing_) {
+      return;
+    }
+    pj_app_test::releaseFanoutProbeProgressStep(++released_steps_);
+    QElapsedTimer waited;
+    waited.start();
+    (void)pumpUntil([&waited] { return waited.elapsed() > pj_app_test::kPastFlushInterval.count(); });
+    if (released_steps_ >= 3) {
+      EXPECT_TRUE(pumpUntil([this] { return !loader().isBusy(); }, 15000)) << "the growing load never finished";
+      growing_ = false;
+    }
   }
 
   // The curve tree's Merge on two datasets, answered "Merge": DatasetMergeActions, as the user does it. Neither may be
@@ -1046,7 +1078,11 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
         });
     const std::vector<PJ::DatasetId> loaded = datasets();
     for (const PJ::BatchEngine::GeneratorRecipe& rule : rules.recipes()) {
-      if (rule.all_datasets || moving.contains(rule.dataset_id) || merged_anchors_.contains(rule.dataset_id) ||
+      const auto merged = rules_run_since_merge_.find(rule.dataset_id);
+      if (merged != rules_run_since_merge_.end() && !merged->second.contains(rule.id)) {
+        continue;
+      }
+      if (rule.all_datasets || moving.contains(rule.dataset_id) ||
           std::ranges::find(loaded, rule.dataset_id) == loaded.end() || rules.isStale(rule.id) ||
           !rules.errorOf(rule.id).empty()) {
         continue;
@@ -1139,6 +1175,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
         }
       }
       idle_steps_ += applied ? 0 : 1;
+      advanceTheGrowingLoad();
       flushQueuedEvents();
       for (const PJ::DatasetId stream : liveStreams()) {
         stream_datasets_.insert(stream);
@@ -1151,6 +1188,9 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       expectDerivedValuesMatchAFreshRun();
     }
     // A growing load still in flight would hold the window's teardown on its probe's release points.
+    while (growing_) {
+      advanceTheGrowingLoad();
+    }
     EXPECT_TRUE(pumpUntil([this] { return !loader().isBusy(); }, 15000)) << "a load never finished";
     expectDerivedValuesMatchAFreshRun();
     expectMostStepsChangedSomething(steps);
@@ -1182,10 +1222,13 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   std::vector<std::string> filters_;
   std::vector<std::string> files_;
   std::string probe_file_;    // the reload probe's: its content comes from its config
-  std::string growing_file_;  // the fan-out probe's: its rows wait for release_steps_
-  QTimer release_steps_;
+  std::string growing_file_;  // the fan-out probe's: its rows wait for advanceTheGrowingLoad
+  bool growing_ = false;      // a growing load has rows left to release
   int released_steps_ = 0;
   std::set<PJ::DatasetId> merged_anchors_;  // every dataset a merge kept: it holds more than its file
+  // Per merge anchor, its marker rules that ran since the merge; the others' sets append the consumed ones
+  // (mergeMarkerTopics).
+  std::map<PJ::DatasetId, std::set<std::string>> rules_run_since_merge_;
   int merges_ = 0;
   std::vector<std::string> agent_series_;
   std::mt19937 rng_;
@@ -1214,17 +1257,21 @@ INSTANTIATE_TEST_SUITE_P(Seeds, OperationDriverTest, ::testing::ValuesIn(kSeeds)
 // What the driver found, each case entered as the driver enters it.
 class OperationDriverFindingTest : public OperationDriverTest {
  protected:
+  [[nodiscard]] PJ::DatasetId datasetOf(const std::string& path) const {
+    for (const PJ::DatasetId dataset : datasets()) {
+      if (app().sessionManager().datasetSourcePath(dataset).toStdString() == path) {
+        return dataset;
+      }
+    }
+    ADD_FAILURE() << path << " is not loaded";
+    return 0;
+  }
+
   // The growing file, loaded with all its rows.
   PJ::DatasetId loadTheGrowingFile() {
     pj_app_test::releaseFanoutProbeProgressStep(3);
     EXPECT_FALSE(call("open_file", {{"path", growing_file_}, {"config", {{"display_suffix", "progressive"}}}}).error);
-    for (const PJ::DatasetId dataset : datasets()) {
-      if (app().sessionManager().datasetSourcePath(dataset).toStdString() == growing_file_) {
-        return dataset;
-      }
-    }
-    ADD_FAILURE() << "the growing file did not load";
-    return 0;
+    return datasetOf(growing_file_);
   }
 
   // Opened again, it reloads in place: returns once its refill is open, and with `partial` once a flush has published
@@ -1268,18 +1315,19 @@ TEST_P(OperationDriverFindingTest, AnUndoDuringAReloadKeepsTheReloadingDatasetsT
   EXPECT_EQ(PresetTestPeer::timelineOrder(*window_), order) << "after the reload";
 }
 
-// A track rebuilt while the reload has published part of its rows shows those; once the refill closes, the bar spans
-// the reloaded data, also when the playback range, which held the dataset's extent through the reload, did not change.
-TEST_P(OperationDriverFindingTest, ABarRebuiltDuringAReloadSpansTheReloadedData) {
+// A track rebuilt while the reload has published part of its rows keeps the extent the dataset had when the reload
+// began, not that part: the partial bar would stay once the reload ends on the same playback range.
+TEST_P(OperationDriverFindingTest, ABarRebuiltDuringAReloadKeepsTheDatasetsExtent) {
   const PJ::DatasetId growing = loadTheGrowingFile();
   ASSERT_TRUE(restyleUserPlot());  // an undo step
   ASSERT_NO_FATAL_FAILURE(startReloading(growing, /*partial=*/true));
   PresetTestPeer::undo(*window_);
   flushQueuedEvents();
+  const PJ::Timeline& timeline = *window_->findChild<PJ::Timeline*>();
+  EXPECT_EQ(timeline.sceneExtentForTest().max, 300) << "the rebuilt bar shows only the reload's first flush";
   ASSERT_NO_FATAL_FAILURE(finishTheReload());
-  const PJ::TimeSpan bars = window_->findChild<PJ::Timeline*>()->sceneExtentForTest();
-  EXPECT_EQ(bars.min, 100);
-  EXPECT_EQ(bars.max, 300) << "the bar kept the extent of the reload's first flush";
+  EXPECT_EQ(timeline.sceneExtentForTest().min, 100);
+  EXPECT_EQ(timeline.sceneExtentForTest().max, 300);
 }
 
 INSTANTIATE_TEST_SUITE_P(Once, OperationDriverFindingTest, ::testing::Values(0U));
