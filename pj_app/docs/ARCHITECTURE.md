@@ -420,7 +420,9 @@ A kept entry is retired for good when a live recipe stands for it: same kind and
 other kinds by owner and id) and, for a filter or a generator, the same dataset (path, else source name). That check
 runs on every catalog addition and marker change (`retireReplacedKeptDerived`), so creating and deleting the recipe
 before a save does not bring the old entry back. A kept transform or on-demand recipe whose output a live one now writes
-is not saved: the next load would refuse it. Only layout files carry kept entries: an undo snapshot or a `kExact`
+is not saved: the next load would refuse it. A kept transform is written among the live ones where a save of it live
+would put it (`DerivedObjects::orderTransforms`), so save, load and save writes the same order whichever transforms
+restored. Only layout files carry kept entries: an undo snapshot or a `kExact`
 rollback target would fail on the same missing input. The next layout load replaces them; removing every dataset, or
 trashing the last catalog row, drops them.
 
@@ -447,8 +449,8 @@ output, not the input. So while an entry is kept, the stream topics it reads are
 
 A restored entry is not an edit: like the data that arrived with it, no undo removes it. The retry appends it to every
 undo and redo state (`addToHistoryStates`) and folds it into the current one, so undoing an edit made before the input
-arrived keeps it. What it appends is the live recipe as a `SnapshotScope::kHistory` capture writes it, not the kept
-entry: every history state is then one a capture could have produced, and an undo into one finds the transform
+arrived keeps it. What it appends is the live recipe as a `SnapshotScope::kHistory` capture writes it, in a capture's
+transform order, not the kept entry: every history state is then one a capture could have produced, and an undo into one finds the transform
 unchanged (`unchangedTransformKeys` compares its bound dataset and column) instead of rebuilding it. A history-exempt
 entry is in no history state and is left out.
 

@@ -25,10 +25,11 @@ namespace PJ {
 
 namespace {
 
-/// Producers before dependents, document order otherwise: restore resolves transform inputs by name, so a dependent
-/// replayed before its producer fails. Used for persisting and replaying, so an unordered file still loads. A cycle
-/// (never installable) keeps its members in document order at the end.
-void orderTransformsByDependency(std::vector<PJ::DataProcessorService::TransformRecipe>& recipes) {
+/// The indices of `recipes`, producers before dependents, document order otherwise: restore resolves transform inputs
+/// by name, so a dependent replayed before its producer fails. Reads only inputs and outputs, so a live recipe and the
+/// <transform> it was saved as land in the same place. A cycle (never installable) keeps its
+/// members in document order at the end.
+std::vector<std::size_t> dependencyOrder(const std::vector<PJ::DataProcessorService::TransformRecipe>& recipes) {
   const auto produces = [](const PJ::DataProcessorService::TransformRecipe& recipe, const std::string& input) {
     const std::vector<std::string> topics = PJ::DataProcessorService::materializedTopicNames(recipe);
     return std::any_of(topics.begin(), topics.end(), [&input](const std::string& topic) {
@@ -36,7 +37,7 @@ void orderTransformsByDependency(std::vector<PJ::DataProcessorService::Transform
     });
   };
   // ponytail: O(n^3) passes over a handful of transforms; Kahn's algorithm if layouts grow large.
-  std::vector<PJ::DataProcessorService::TransformRecipe> ordered;
+  std::vector<std::size_t> ordered;
   ordered.reserve(recipes.size());
   std::vector<bool> placed(recipes.size(), false);
   for (bool progress = true; progress;) {
@@ -56,15 +57,25 @@ void orderTransformsByDependency(std::vector<PJ::DataProcessorService::Transform
           });
       if (ready) {
         placed[index] = true;
-        ordered.push_back(std::move(recipes[index]));
+        ordered.push_back(index);
         progress = true;
       }
     }
   }
   for (std::size_t index = 0; index < recipes.size(); ++index) {
     if (!placed[index]) {
-      ordered.push_back(std::move(recipes[index]));
+      ordered.push_back(index);
     }
+  }
+  return ordered;
+}
+
+/// Used for persisting and replaying, so an unordered file still loads.
+void orderTransformsByDependency(std::vector<PJ::DataProcessorService::TransformRecipe>& recipes) {
+  std::vector<PJ::DataProcessorService::TransformRecipe> ordered;
+  ordered.reserve(recipes.size());
+  for (const std::size_t index : dependencyOrder(recipes)) {
+    ordered.push_back(std::move(recipes[index]));
   }
   recipes = std::move(ordered);
 }
@@ -396,6 +407,47 @@ QDomElement DerivedObjects::save(QDomDocument& doc, SnapshotScope scope) const {
     element.appendChild(node);
   }
   return element;
+}
+
+void DerivedObjects::orderTransforms(QDomElement& data_processors) {
+  std::vector<std::pair<DataProcessorService::TransformRecipe, QDomElement>> entries;
+  for (QDomElement transform = data_processors.firstChildElement(u"transform"_s); !transform.isNull();
+       transform = transform.nextSiblingElement(u"transform"_s)) {
+    DataProcessorService::TransformRecipe recipe;
+    recipe.key = DataProcessorService::makeTransformKey(
+        transform.attribute(u"owner_plugin"_s).toStdString(), transform.attribute(u"id"_s).toStdString());
+    for (QDomElement in = transform.firstChildElement(u"input"_s); !in.isNull();
+         in = in.nextSiblingElement(u"input"_s)) {
+      recipe.inputs.push_back(in.attribute(u"name"_s).toStdString());
+    }
+    for (QDomElement out = transform.firstChildElement(u"output"_s); !out.isNull();
+         out = out.nextSiblingElement(u"output"_s)) {
+      recipe.outputs.push_back(out.attribute(u"name"_s).toStdString());
+    }
+    entries.emplace_back(std::move(recipe), transform);
+  }
+  // By key first, as `transformRecipes()` lists the live ones.
+  std::ranges::stable_sort(entries, {}, [](const auto& entry) { return entry.first.key; });
+  std::vector<DataProcessorService::TransformRecipe> recipes;
+  recipes.reserve(entries.size());
+  for (const auto& entry : entries) {
+    recipes.push_back(entry.first);
+  }
+  QDomElement before;
+  for (QDomElement child = data_processors.firstChildElement(); !child.isNull() && before.isNull();
+       child = child.nextSiblingElement()) {
+    if (child.tagName() == "generator"_L1 || child.tagName() == "on_demand"_L1) {
+      before = child;
+    }
+  }
+  // Inserting a child moves it.
+  for (const std::size_t index : dependencyOrder(recipes)) {
+    if (before.isNull()) {
+      data_processors.appendChild(entries[index].second);
+    } else {
+      data_processors.insertBefore(entries[index].second, before);
+    }
+  }
 }
 
 std::vector<DataProcessorService::TransformRecipe> DerivedObjects::parseWantedTransforms(

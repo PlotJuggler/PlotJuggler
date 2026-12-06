@@ -129,6 +129,11 @@ class DerivedObjects {
   /// `history_exempt="1"` so it round-trips through a layout file; `kHistory` omits
   /// those entries outright (see `SnapshotScope`).
   [[nodiscard]] QDomElement save(QDomDocument& doc, SnapshotScope scope) const;
+  /// Puts the <transform> children of `data_processors` in the order `save` writes live transforms (by key, producers
+  /// before dependents), before the first <generator> or <on_demand>. For a block that also holds entries `save` did
+  /// not write, such as the ones a layout load could not restore: appended after the live ones instead, they would
+  /// make save, load and save reorder the file whenever a different set of transforms restored.
+  static void orderTransforms(QDomElement& data_processors);
   /// Whether any recipe lives (a filter, transform, marker generator or on-demand node, previews included), without
   /// serializing them.
   [[nodiscard]] bool hasAny() const;
