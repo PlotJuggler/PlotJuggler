@@ -26,6 +26,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QDomDocument>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
@@ -76,6 +77,7 @@
 #include "pj_runtime/ExtensionCatalogService.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_scripting/filter_catalogue.h"
+#include "pj_widgets/Timeline.h"
 #include "pj_widgets/VisualizationPlaceholderWidget.h"
 #include "support/loader_probe_sources.h"
 #include "support/loader_test_support.h"
@@ -243,8 +245,8 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   }
 
   void TearDown() override {
-    if (HasFailure()) {
-      std::fprintf(stderr, "operation driver: seed %u failed (PJ_DRIVER_SEED=%u replays it)\n", seed_, seed_);
+    if (HasFailure() && seed_.has_value()) {
+      std::fprintf(stderr, "operation driver: seed %u failed (PJ_DRIVER_SEED=%u replays it)\n", *seed_, *seed_);
     }
     answerer_.reset();
     window_.reset();
@@ -1157,9 +1159,9 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
         stderr,
         "operation driver: seed %u: %d steps, %d refused or no-op (%d with no operation that applied); %d value oracle "
         "comparisons; ran/refused:%s\n",
-        seed_, steps, unchanged, idle_steps_, oracle_comparisons_, each.c_str());
+        *seed_, steps, unchanged, idle_steps_, oracle_comparisons_, each.c_str());
     EXPECT_LE(unchanged, static_cast<int>(steps * kMaxUnchangedShare))
-        << "seed " << seed_ << ": " << unchanged << " of " << steps << " steps were refused or changed nothing";
+        << "seed " << *seed_ << ": " << unchanged << " of " << steps << " steps were refused or changed nothing";
   }
 
   QTemporaryDir extensions_dir_;
@@ -1179,7 +1181,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   int merges_ = 0;
   std::vector<std::string> agent_series_;
   std::mt19937 rng_;
-  uint32_t seed_ = 0;
+  std::optional<uint32_t> seed_;  // unset in the focused cases
   int streams_started_ = 0;
   std::optional<QByteArray> tip_under_stream_;  // the newest undo step while a stream last ran
   std::set<PJ::DatasetId> stream_datasets_;     // every dataset seen streaming: it stays after its stream ends
@@ -1199,5 +1201,78 @@ TEST_P(OperationDriverTest, RandomSequence) {
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, OperationDriverTest, ::testing::ValuesIn(kSeeds));
+
+// What the driver found, each case entered as the driver enters it.
+class OperationDriverFindingTest : public OperationDriverTest {
+ protected:
+  // The growing file, loaded with all its rows.
+  PJ::DatasetId loadTheGrowingFile() {
+    pj_app_test::releaseFanoutProbeProgressStep(3);
+    EXPECT_FALSE(call("open_file", {{"path", growing_file_}, {"config", {{"display_suffix", "progressive"}}}}).error);
+    for (const PJ::DatasetId dataset : datasets()) {
+      if (app().sessionManager().datasetSourcePath(dataset).toStdString() == growing_file_) {
+        return dataset;
+      }
+    }
+    ADD_FAILURE() << "the growing file did not load";
+    return 0;
+  }
+
+  // Opened again, it reloads in place: returns once its refill is open, and with `partial` once a flush has published
+  // two of its three rows (FileLoader flushes at a progress update past the flush interval).
+  void startReloading(PJ::DatasetId growing, bool partial) {
+    pj_app_test::resetFanoutProbe();
+    (void)call("open_file", {{"path", growing_file_}, {"config", {{"display_suffix", "progressive"}}}, {"wait_s", 0}});
+    ASSERT_TRUE(pumpUntil([&] { return app().sessionManager().refillOpen(growing); }));
+    if (partial) {
+      pj_app_test::releaseFanoutProbeProgressStep(1);
+      QElapsedTimer waited;
+      waited.start();
+      (void)pumpUntil([&] { return waited.elapsed() > pj_app_test::kPastFlushInterval.count(); });
+      pj_app_test::releaseFanoutProbeProgressStep(2);
+      ASSERT_TRUE(pumpUntil([&] { return app().datasetRawTimeRange(growing).has_value(); }));
+    }
+  }
+
+  void finishTheReload() {
+    pj_app_test::releaseFanoutProbeProgressStep(3);
+    ASSERT_TRUE(pumpUntil([this] { return !loader().isBusy(); }));
+    flushQueuedEvents();
+  }
+};
+
+// A reload in place detaches the dataset's rows until its refill closes. An undo meanwhile rebuilds the Source Timeline
+// tracks; the reloading dataset's bar keeps its place, during the reload and after it.
+TEST_P(OperationDriverFindingTest, AnUndoDuringAReloadKeepsTheReloadingDatasetsTrack) {
+  ASSERT_FALSE(call("open_file", {{"path", files_[0]}}).error);
+  const PJ::DatasetId growing = loadTheGrowingFile();
+  ASSERT_FALSE(call("open_file", {{"path", files_[2]}}).error);
+  flushQueuedEvents();
+  const std::vector<PJ::DatasetId> order = PresetTestPeer::timelineOrder(*window_);
+  ASSERT_EQ(order.size(), 3U);
+  ASSERT_TRUE(restyleUserPlot());  // an undo step
+  ASSERT_NO_FATAL_FAILURE(startReloading(growing, /*partial=*/false));
+  PresetTestPeer::undo(*window_);
+  flushQueuedEvents();
+  EXPECT_EQ(PresetTestPeer::timelineOrder(*window_), order) << "during the reload";
+  ASSERT_NO_FATAL_FAILURE(finishTheReload());
+  EXPECT_EQ(PresetTestPeer::timelineOrder(*window_), order) << "after the reload";
+}
+
+// A track rebuilt while the reload has published part of its rows shows those; once the refill closes, the bar spans
+// the reloaded data, also when the playback range, which held the dataset's extent through the reload, did not change.
+TEST_P(OperationDriverFindingTest, ABarRebuiltDuringAReloadSpansTheReloadedData) {
+  const PJ::DatasetId growing = loadTheGrowingFile();
+  ASSERT_TRUE(restyleUserPlot());  // an undo step
+  ASSERT_NO_FATAL_FAILURE(startReloading(growing, /*partial=*/true));
+  PresetTestPeer::undo(*window_);
+  flushQueuedEvents();
+  ASSERT_NO_FATAL_FAILURE(finishTheReload());
+  const PJ::TimeSpan bars = window_->findChild<PJ::Timeline*>()->sceneExtentForTest();
+  EXPECT_EQ(bars.min, 100);
+  EXPECT_EQ(bars.max, 300) << "the bar kept the extent of the reload's first flush";
+}
+
+INSTANTIATE_TEST_SUITE_P(Once, OperationDriverFindingTest, ::testing::Values(0U));
 
 }  // namespace
