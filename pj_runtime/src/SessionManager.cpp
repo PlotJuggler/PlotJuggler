@@ -1666,6 +1666,16 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
   for (const TopicId t : report.added_topics) {
     changed.push_back(t);
   }
+  // The consumed rows interleave with the anchor's: its eager filters replay their inputs, as after a reload. The
+  // marker rules do not re-run: (3b) concatenated their sets.
+  if (processor_service_ && !report.modified_topics.empty()) {
+    if (auto outputs = processor_service_->rebindAndRecomputeForReplacedSources(report.modified_topics);
+        outputs.has_value()) {
+      changed.append(QVector<TopicId>(outputs->begin(), outputs->end()));
+    } else {
+      qCWarning(lcSession).noquote() << "mergeDatasets (processors):" << QString::fromStdString(outputs.error());
+    }
+  }
   notifyIngest(std::move(changed), /*live=*/false);
   return report;
 }

@@ -79,7 +79,9 @@ does not link it.
   the anchor (leftmost on the display axis) keeps its clock and ids, the others are
   shifted into it by their relative display offset and removed from the catalog, scalar
   topics union by name, object topics fuse by name, and the anchor is relabelled
-  `<label>_merged` (`setDatasetDisplayName`, an engine relabel). The consumed datasets keep their labels, which now
+  `<label>_merged` (`setDatasetDisplayName`, an engine relabel). The anchor's eager filters replay over its merged
+  topics (`rebindAndRecomputeForReplacedSources`, as a reload does); its marker sets are concatenated, not re-run
+  ("Bindings" under Marker rules). The consumed datasets keep their labels, which now
   address the anchor, but are listed nowhere (`DataEngine::isMergedAway`) and are never a load's target: `FileLoader`
   opens a consumed file again as a new dataset. `objectMergeConflicts(selected)` is the builtin-object-type preflight (it also
   reports same-named marker topics whose scope, target or owner differ); a successful merge
