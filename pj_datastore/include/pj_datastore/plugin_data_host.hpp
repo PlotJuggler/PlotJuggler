@@ -180,7 +180,8 @@ class DatastoreToolboxHost {
   DatastoreToolboxHost& operator=(DatastoreToolboxHost&&) noexcept;
 
   [[nodiscard]] PJ_toolbox_host_t raw() noexcept;
-  void flushPending();
+  /// Commits the rows written so far and returns the topics that took some (DataWriter::commitRows).
+  std::vector<TopicId> flushPending();
   /// The object topics that gained an entry through push_owned_object since the previous call, then forgets them. The
   /// ObjectStore owns each topic's dataset and type (`ObjectStore::descriptor`). Thread-safe against the plugin's
   /// pushes.

@@ -336,7 +336,9 @@ does not link it.
   every progress callback as "new rows are reader-visible" (`pj_app` mirrors
   `FileLoader::publishIngestProgress`). `on_data_changed` reports contexts created or
   released since the last notify plus every context mid-import, so a growing import keeps
-  playback focus. `requestStopActiveIngests()` is a flag-only cooperative stop with
+  playback focus. Rows that become visible outside a progress tick reach `on_rows_flushed` (the shell publishes
+  them): the write surface's commits at a notify or a progress tick, a release that claims no ingest finish, and the
+  contexts teardown flushes. `requestStopActiveIngests()` is a flag-only cooperative stop with
   keep-partial semantics (the toolbox ABI has no host-side rollback).
 - **TF from the write surface.** `push_owned_object` writes straight into the ObjectStore
   with no parser, so no ingest tap sees it. `DatastoreToolboxHost` records the topics that

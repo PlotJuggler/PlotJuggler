@@ -48,6 +48,12 @@ class ToolboxRuntimeHost {
     // for plain write-API toolboxes. A plugin that posts its terminal notify from a third thread, not after
     // progress_finish on its ingest thread, may see the import reported active for one more round.
     std::function<void(std::vector<DatasetId> ingested_datasets)> on_data_changed;
+    // The datasets whose rows became reader-visible outside a progress tick: through the write surface (committed at
+    // notify_data_changed and at progress ticks), a context released with no ingest finish to publish them, and the
+    // contexts teardown flushes. Fires before on_data_changed at a notify, after on_ingest_progress at a tick, queued
+    // after a release, directly from the destructor. Bind it to SessionManager::publishDatasetRows: unpublished, the
+    // rows reach no eager filter, no marker rule and no samplesIngested consumer.
+    std::function<void(std::vector<DatasetId> datasets)> on_rows_flushed;
     // Right after on_data_changed, when the toolbox pushed FrameTransforms entries through its write surface since the
     // previous notify: the datasets they went to. These entries pass no parser, so no ingest tap sees them; the shell
     // drains them from the store. Kept apart from `ingested_datasets`, which drives playback focus.
@@ -198,6 +204,11 @@ class ToolboxRuntimeHost {
   // Datasets given a context since the last notify_data_changed, drained into on_data_changed. Under
   // parser_ingest_mu_.
   std::vector<DatasetId> pending_ingest_datasets_;
+  // Rows sealed but not yet handed to on_rows_flushed: datasets of released contexts and topics the write surface
+  // committed. Under parser_ingest_mu_; drained on the GUI thread by publishFlushedRows.
+  std::vector<DatasetId> flushed_datasets_;
+  std::vector<TopicId> flushed_topics_;
+  void publishFlushedRows();
   PJ_toolbox_runtime_host_vtable_t runtime_vtable_;
   PJ_toolbox_runtime_host_t runtime_;
   // report_message and notify_data_changed are [thread-safe] in the ABI, while the callbacks touch Qt state: the

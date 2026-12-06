@@ -68,6 +68,7 @@ Expected<HeadlessDescriptorProviderSession::Ptr> HeadlessDescriptorProviderSessi
     }
   };
   wireToolboxTransformsWritten(callbacks, self->session_);
+  wireToolboxRowsFlushed(callbacks, self->session_);
   callbacks.on_message = [self](PJ_toolbox_message_level_t level, std::string message) {
     emitDiagnosticTo(
         self->diagnostics_, toolboxDiagnosticLevel(level), self->source_name_.toStdString(),
