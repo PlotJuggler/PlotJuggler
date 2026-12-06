@@ -907,12 +907,14 @@ again (`BatchEngine::mergeMarkerTopics`). No check needs an expected value, so a
 assertions. Each seed ends with a line of what it ran: per operation, how often it ran and how often the app refused it
 or it changed nothing (an undo refused by design, a curve the plot already shows, a step where no operation applied),
 and how many values the oracle compared. A seed with more than `kMaxUnchangedShare` of its steps refused or unchanged
-fails: it spent its run on operations its generator should not have drawn. Twelve seeds of 40 steps run in CI;
+fails: it spent its run on operations its generator should not have drawn. Twelve fixed seeds of 40 steps run in CI;
 `PJ_DRIVER_SEED` replays one seed and `PJ_DRIVER_STEPS` lengthens the run, which is worth doing after a change to undo,
-layouts or streaming. A known open defect the driver reaches is tagged where its check is: the generator avoids it, or
-the comparison takes its difference out. Each tag names its defect, and goes with the fix. Its questions are answered by
-named button through `ModalAnswerer`, and one no rule answers fails the step. It does not reach curves that bind in
-separate turns as their files arrive: the mock files load within one.
+layouts or streaming. The nightly ASan lane (`.github/workflows/sanitizers.yml`) also runs a few seeds of 120 steps that
+change every run, and names each failing one with the variables that replay it. A known open defect the driver reaches
+is tagged where its check is: the generator avoids it, or the comparison takes its difference out. Each tag names its
+defect, and goes with the fix. Its questions are answered by named button through `ModalAnswerer`, and one no rule
+answers fails the step. It does not reach curves that bind in separate turns as their files arrive: the mock files load
+within one.
 
 Suites with their own executable and ctest entry, and why:
 
