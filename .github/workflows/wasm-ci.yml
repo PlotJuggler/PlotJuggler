@@ -490,7 +490,7 @@ jobs:
           # The browser build, its tests and packaging.
           WASM_PATHS: '(^|/)wasm/|^tests/wasm/|^cmake/PjWasm|^cmake/wasm_|^pj_scripting/|^scripts/[^/]*wasm|^resources/wasm-presets/|^\.github/workflows/wasm-ci\.yml$'
           # Ingest, streaming and pause, dataset removal and merge, layouts and undo.
-          LIFECYCLE_PATHS: '^pj_app/src/(MainWindow|StreamingSourceManager|FileLoader|DatasetMergeActions|Layout|HeadlessDescriptorProviderSession)|^pj_runtime/src/(SessionManager|AppSession|DataProcessorService|DerivedObjects|CatalogModel|ToolboxRuntimeHost|MarkersRuntimeHost)|^pj_datastore/src/'
+          LIFECYCLE_PATHS: '^pj_app/src/(MainWindow|StreamingSourceManager|FileLoader|DatasetMergeActions|Layout|HeadlessDescriptorProviderSession)|^pj_runtime/(src|include/pj_runtime)/(SessionManager|AppSession|DataProcessorService|DerivedObjects|CatalogModel|ToolboxRuntimeHost|MarkersRuntimeHost)|^pj_datastore/(src|include)/'
         run: |
           set -euo pipefail
           full=true

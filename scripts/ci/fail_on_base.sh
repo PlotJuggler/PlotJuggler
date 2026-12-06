@@ -18,8 +18,8 @@
 # such. A case in tests/<stem>.cpp whose ctest test runs the whole <stem> binary (no per-case
 # registration) runs through GTEST_FILTER. Writes the result to $GITHUB_STEP_SUMMARY when set.
 # The build is left with the base's objects: the next ./build.sh recompiles the restored
-# sources. Runs the cases through ./test.sh (offscreen): a case that skips without a display
-# reads as a pass.
+# sources. Runs the cases through ./test.sh (offscreen): a case that skips there (a QRhi pass) is
+# listed as skipped and neither credits nor blocks.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -40,7 +40,7 @@ report() {
 # TEST(Suite, Name), TEST_F and TEST_P lines the change adds; ctest registers them as
 # <runner>.Suite.Name (a TEST_P as <runner>.Prefix/Suite.Name/<n>).
 # Each entry is "<file> <Suite.Name>".
-mapfile -t entries < <(git diff -U0 "$base" HEAD -- '*/tests/*' '*_test.cpp' |
+mapfile -t entries < <(git diff -U0 --src-prefix=a/ --dst-prefix=b/ "$base" HEAD -- '*/tests/*' '*_test.cpp' |
   sed -nE -e 's#^\+\+\+ b/(.*)#F \1#p' \
     -e 's/^\+[[:space:]]*TEST(_F|_P)?\([[:space:]]*([A-Za-z0-9_]+)[[:space:]]*,[[:space:]]*([A-Za-z0-9_]+)[[:space:]]*\).*/C \2.\3/p' |
   awk '$1 == "F" { f = $2; next } { print f, $2 }' | sort -u)
@@ -76,13 +76,14 @@ if ! ./build.sh "$@" >build/fail_on_base_build.log 2>&1; then
   exit 1
 fi
 
-# Per ctest entry: "<name> <Passed|Failed|Timeout|NotRun>". A crash reads as Failed.
+# Per ctest entry: "<name> <Passed|Failed|Timeout|NotRun|Skipped>". A crash reads as Failed.
 results=$(./test.sh -R "${regex}" --timeout 120 2>&1 || true)
 echo "${results}" | tail -n 40
 outcomes=$(echo "${results}" | sed -nE \
   -e 's/.*Test +#[0-9]+: ([^ ]+) \.+ +Passed.*/\1 Passed/p' \
-  -e 's/.*Test +#[0-9]+: ([^ ]+) \.+.*Timeout.*/\1 Timeout/p' \
-  -e 's/.*Test +#[0-9]+: ([^ ]+) \.+.*Not Run.*/\1 NotRun/p' \
+  -e 's/.*Test +#[0-9]+: ([^ ]+) \.+.*\*\*\*Skipped.*/\1 Skipped/p' \
+  -e 's/.*Test +#[0-9]+: ([^ ]+) \.+.*\*\*\*Timeout.*/\1 Timeout/p' \
+  -e 's/.*Test +#[0-9]+: ([^ ]+) \.+.*\*\*\*Not Run.*/\1 NotRun/p' \
   -e 's/.*Test +#[0-9]+: ([^ ]+) \.+.*(\*\*\*Failed|\*\*\*Exception|[^*]Failed).*/\1 Failed/p')
 
 # Cases ctest does not list one by one: the ctest test that runs their file's whole binary, with no
@@ -91,41 +92,43 @@ declare -A whole=()
 while read -r stem name; do whole["${stem}"]="${name}"; done < <(cd build && ctest -N -V 2>/dev/null | awk '
   /^[0-9]+: Test command: [^ ]+$/ { split($0, a, ":"); n = a[1]; m = split($NF, p, "/"); cmd[n] = p[m] }
   /^ *Test +#[0-9]+: / { n = $2; sub("#", "", n); sub(":", "", n); if (n in cmd) print cmd[n], $3 }' || true)
-declare -A outcome=()
+
+# One outcome per added case and file. Every instance counts (QRhi backends, TEST_P values): one
+# that times out or does not run makes the case unproven even beside one that fails.
+failed=() passed=() skipped=() other=()
 for e in "${entries[@]}"; do
   file="${e% *}" case="${e#* }"
-  pat="[./]${case//./\\.}(/.*)?"
-  got=$(echo "${outcomes}" | grep -E "^[^ ]*${pat} " | awk '{print $2}' | sort -u | paste -sd, - || true)
-  if [[ -z "${got}" ]]; then
-    name="${whole[$(basename "${file}" .cpp)]-}"
-    if [[ -n "${name}" ]]; then
-      out=$(GTEST_FILTER="*${case}*" ./test.sh -R "^${name}\$" -V --timeout 120 2>&1 || true)
-      if grep -q "\[  FAILED  \] .*${case}" <<<"${out}"; then got=Failed
-      elif grep -q "\[       OK \] .*${case}" <<<"${out}"; then got=Passed
-      elif grep -q "Timeout" <<<"${out}"; then got=Timeout
-      elif grep -qE "\*\*\*Exception|Child aborted|SegFault" <<<"${out}"; then got=Failed
-      fi
+  esc="${case//./\\.}"
+  name="${whole[$(basename "${file}" .cpp)]-}"
+  got=""
+  if [[ -n "${name}" ]]; then
+    out=$(GTEST_FILTER="${case}:*/${case}/*" ./test.sh -R "^${name}\$" -V --timeout 120 2>&1 || true)
+    line="\] ([^ ]*/)?${esc}(/[^ ,]*)?( \(|, where )"
+    if grep -qE "\[  FAILED  ${line}" <<<"${out}"; then got=Failed
+    elif grep -qE "\*\*\*Timeout" <<<"${out}"; then got=Timeout
+    elif grep -qE "\*\*\*Exception|Child aborted|SegFault" <<<"${out}"; then got=Failed
+    elif grep -qE "\[  SKIPPED ${line}" <<<"${out}"; then got=Skipped
+    elif grep -qE "\[       OK ${line}" <<<"${out}"; then got=Passed
     fi
+  else
+    got=$(echo "${outcomes}" | grep -E "^[^ ]*[./]${esc}(/.*)? " | awk '{print $2}' | sort -u | paste -sd, - || true)
   fi
-  outcome["${case}"]="${got:-NotRun}"
-done
-
-failed=() passed=() other=()
-for c in "${!outcome[@]}"; do
-  case "${outcome[$c]}" in
-    *Failed*) failed+=("$c") ;;
-    Passed) passed+=("$c") ;;
-    *) other+=("$c (${outcome[$c]})") ;;
+  case "${got:-NotRun}" in
+    *Timeout* | *NotRun*) other+=("${case} (${got:-NotRun})") ;;
+    *Failed*) failed+=("${case}") ;;
+    *Passed*) passed+=("${case}") ;;
+    *) skipped+=("${case}") ;;
   esac
 done
 
 if [[ ${#other[@]} -gt 0 ]]; then
   report "fail-on-base: new case(s) that did not run to a result on the base ${base}, which proves nothing: ${other[*]}"
-  report "fail-on-base: register each case with ctest, and give a case that can hang its own deadline."
+  report "fail-on-base: a case that can hang needs its own deadline. A new test binary is registered in a product CMakeLists the base lacks: land the test's registration before the fix, or register the case in an existing runner."
   exit 1
 fi
+[[ ${#skipped[@]} -gt 0 ]] && report "fail-on-base: skipped on the base without a display, so they prove nothing either way: ${skipped[*]}"
 if [[ ${#failed[@]} -eq 0 ]]; then
-  report "fail-on-base: every new case passes on the base ${base}, so none proves the fix: ${passed[*]}"
+  report "fail-on-base: no new case fails on the base ${base}, so none proves the fix. Passed: ${passed[*]-}"
   exit 1
 fi
 report "fail-on-base: on the base ${base}, ${#failed[@]} new case(s) fail: ${failed[*]}"
