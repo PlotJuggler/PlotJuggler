@@ -921,7 +921,11 @@ void Timeline::setViewportTopOffsetPx(int offset_px) {
 }
 
 int Timeline::nameColumnWidth() const {
-  return name_panel_ == nullptr ? 0 : std::max(name_column_width_, name_panel_->minimumWidth());
+  return std::max(name_column_width_, nameColumnFloor());
+}
+
+int Timeline::nameColumnFloor() const {
+  return name_panel_ == nullptr ? 0 : name_panel_->minimumWidth();
 }
 
 void Timeline::setNameColumnWidth(int width_px) {

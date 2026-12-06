@@ -9249,7 +9249,10 @@ QStringList MainWindow::historyRestoreDifferences(
     chrome("scroll_left_ns", want.scroll_left_ns, got.scroll_left_ns);
     chrome("scroll_top_px", want.scroll_top_px, got.scroll_top_px);
   }
-  chrome("name_column_width", want.name_column_width, got.name_column_width);
+  // The name column never shows under the playback-aligned floor (alignNameColumnToPlayback), which rises with the
+  // playback bar's metrics: a state captured under a lower floor comes back at the floor.
+  const int name_floor = source_timeline_ != nullptr ? source_timeline_->nameColumnFloor() : 0;
+  chrome("name_column_width", std::max(want.name_column_width, name_floor), got.name_column_width);
   chrome("snap", want.snap, got.snap);
   // A history order of -1 is a dataset the timeline had no track for yet (its data came later).
   for (const TimelineTrackState& track : want.tracks) {

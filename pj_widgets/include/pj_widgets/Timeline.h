@@ -240,9 +240,12 @@ class Timeline : public QWidget {
   [[nodiscard]] qint64 viewportLeftDisplayNs() const;
   /// Vertical row-scroll position in pixels.
   [[nodiscard]] int viewportTopOffsetPx() const;
-  /// Width (px) of the left name column: the last one set or dragged to, never under the floor setNameColumnWidth
-  /// pinned. Also while the timeline is hidden, where the splitter keeps a stale size until its next layout.
+  /// Width (px) of the left name column: the last one set or dragged to, never under nameColumnFloor(). Also while the
+  /// timeline is hidden, where the splitter keeps a stale size until its next layout. A timeline too narrow for it
+  /// shows less: this is the width it opens at once there is room, which is what a layout keeps.
   [[nodiscard]] int nameColumnWidth() const;
+  /// The floor setNameColumnWidth pinned (px): the column never shows narrower.
+  [[nodiscard]] int nameColumnFloor() const;
 
   /// Whether auto-zoom is on: loading new data (or an explicit fitToContents()) zooms the view so the largest extent
   /// (the union of all bars) fills it. The empty timeline always fits the playback range.
