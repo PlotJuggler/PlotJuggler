@@ -1912,6 +1912,71 @@ TEST_F(ProgressivePublishTest, AMarkerRuleTakesTheRowsTheLoadPublishesAfterIt) {
   EXPECT_EQ(markers(), 20U) << "the rule's markers stop where the load stood when it last ran";
 }
 
+// A producer's final flush lands after its last progress tick (a fan-out entry, a toolbox import, a headless
+// provider); the ingest's end publishes it.
+TEST_F(ProgressivePublishTest, TheIngestsEndPublishesTheRowsOfItsFinalFlush) {
+  auto catalogue = std::make_shared<PJ::scripting::FilterCatalogue>(PJ::scripting::makeLuauEngine());
+  ASSERT_TRUE(catalogue
+                  ->addBundledSource(
+                      R"LUAU(return { { id="absolute", name="Absolute", output="same",
+                        create = function(p) return { calculate = function(t, v) return math.abs(v) end } end } })LUAU",
+                      "bundled")
+                  .has_value());
+  manager().dataProcessorService().setFilterCatalogue(std::move(catalogue));
+  loadRows(0, 10);
+  session_->catalogModel().rebuildFromDatastore();
+  const auto filter = manager().dataProcessorService().applyFilter(handle_.topic_id, dataset_, "absolute", "/sig[Abs]");
+  ASSERT_TRUE(filter.has_value()) << filter.error();
+  const PJ::BatchEngine::GeneratorRecipe recipe = markerOnEverySample();
+  manager().batchEngine().setReloadHz(20.0);  // 50 ms brake
+  ASSERT_TRUE(manager().batchEngine().upsertGenerator(recipe).has_value());
+  const auto markers = [&] {
+    return PJ::test::readMarkerUnion(manager().objectStore(), dataset_, "marks").markers.size();
+  };
+
+  for (int row = 10; row < 20; ++row) {
+    writer_->appendScalar(handle_, row, -static_cast<double>(row));
+  }
+  (void)manager().dataEngine().commitChunks(writer_->flushAll());
+  manager().endIngest(token_, PJ::IngestOutcome::kCompleted);
+
+  EXPECT_EQ(rows(filter->output_topic_id), 20U) << "the filtered curve misses the final flush";
+  PJ::test::pumpUntil([&] { return markers() == 20U; });
+  EXPECT_EQ(markers(), 20U) << "the rule's markers miss the final flush";
+}
+
+// A stale end (a newer ingest superseded it) publishes nothing.
+TEST_F(ProgressivePublishTest, AStaleEndPublishesNothing) {
+  loadRows(0, 10);
+  const PJ::IngestToken successor = manager().beginIngest(dataset_, u"big.mcap"_s, kRows, false, {});
+  int announcements = 0;
+  QObject context;
+  QObject::connect(&manager(), &PJ::SessionManager::samplesIngested, &context, [&] { ++announcements; });
+  manager().endIngest(token_, PJ::IngestOutcome::kCompleted);
+  EXPECT_EQ(announcements, 0);
+  manager().endIngest(successor, PJ::IngestOutcome::kCompleted);
+}
+
+// A failed reload rolls back and re-runs its rules over the restored rows; the load's end then finds the rules' inputs
+// where that replay left them, so no rule runs a second time.
+TEST_F(ProgressivePublishTest, AFailedReloadsEndDoesNotRunItsReplayedRulesAgain) {
+  loadRows(0, 10);
+  session_->catalogModel().rebuildFromDatastore();
+  const PJ::BatchEngine::GeneratorRecipe recipe = markerOnEverySample();
+  ASSERT_TRUE(manager().batchEngine().upsertGenerator(recipe).has_value());
+  {
+    PJ::RefillGuard refill = manager().beginRefill(dataset_);
+    for (int row = 0; row < 5; ++row) {
+      writer_->appendScalar(handle_, row, static_cast<double>(row));
+    }
+    (void)manager().dataEngine().commitChunks(writer_->flushAll());
+  }  // never committed: rolls back
+  ASSERT_FALSE(manager().batchEngine().isStale(recipe.id));
+
+  manager().endIngest(token_, PJ::IngestOutcome::kFailed);
+  EXPECT_FALSE(manager().batchEngine().isStale(recipe.id)) << "the rule runs again over the rows its replay covered";
+}
+
 // A reload replays its rules over the new data when its refill commits; the load's final publication then finds the
 // rules' inputs where that replay left them, so no rule runs a second time over the same rows.
 TEST_F(ProgressivePublishTest, AReloadsFinalPublicationDoesNotRunItsReplayedRulesAgain) {

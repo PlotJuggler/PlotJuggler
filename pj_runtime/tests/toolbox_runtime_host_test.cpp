@@ -1005,6 +1005,36 @@ TEST_F(ToolboxRuntimeHostTest, ParserIngestWithoutDepsFailsCleanly) {
 
 // A context the toolbox never released must still be flushed on host teardown
 // so its rows aren't lost.
+// A panel closed mid-import: its rows are sealed before the finished, whose consumer publishes the dataset's rows.
+TEST_F(ToolboxRuntimeHostTest, TeardownSealsAnUnreleasedImportsRowsBeforeItsFinished) {
+  uint64_t rows_at_finished = 0;
+  PJ::ToolboxRuntimeHost::Callbacks callbacks;
+  callbacks.on_ingest_finished = [&](PJ::DatasetId dataset) { rows_at_finished = totalRowCount(dataset); };
+  StartedIngest ingest;
+  ASSERT_NO_FATAL_FAILURE(buildHermeticHost(std::move(callbacks), ingest));
+  const auto source = *ingest.toolbox->createDataSource("import");
+  PJ_data_source_runtime_host_t ingest_raw{};
+  PJ_error_t error{};
+  ASSERT_TRUE(
+      ingest.runtime->raw().vtable->create_parser_ingest(ingest.runtime->raw().ctx, source.id, &ingest_raw, &error));
+  PJ::DataSourceRuntimeHostView progress(ingest_raw);
+  ASSERT_TRUE(progress.progressStart("import", 10, true).has_value());
+  PJ::ParserIngestHostView parser(ingest_raw);
+  auto binding = parser.ensureParserBinding(
+      PJ::ParserBindingRequest{
+          .topic_name = "/scalar",
+          .parser_encoding = "runtime_host_object",
+          .type_name = "mock/scalar",
+          .schema = PJ::Span<const uint8_t>{},
+          .parser_config_json = "{}",
+      });
+  ASSERT_TRUE(binding.has_value()) << binding.error();
+  ASSERT_TRUE(parser.pushMessage(*binding, PJ::Timestamp{5}, []() -> std::vector<uint8_t> { return {9}; }).has_value());
+
+  host_.reset();
+  EXPECT_EQ(rows_at_finished, 1u) << "the finished fired before the teardown sealed the import's rows";
+}
+
 TEST_F(ToolboxRuntimeHostTest, ParserIngestUnreleasedContextFlushedOnTeardown) {
   QFileInfo plugin_file{QString::fromUtf8(PJ_RUNTIME_HOST_OBJECT_PARSER_PATH)};
   PJ::test::HermeticCatalog catalog_box(plugin_file.absolutePath());
