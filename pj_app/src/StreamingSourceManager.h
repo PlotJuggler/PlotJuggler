@@ -232,6 +232,8 @@ class StreamingSourceManager : public QObject {
   // Keeps a dying session's pure-lazy counter reachable, so a recording that outlives it can still count the holes
   // it left. Call immediately before erasing the session.
   void rememberSkippedLazy(const StreamingSession& session);
+  // Joins a stopping session's worker on the GUI thread and announces its final flush; the session stays listed.
+  void joinWorker(StreamingSession& session);
 
   // An interactive start still at its dialog.
   struct PendingStart;
