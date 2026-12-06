@@ -557,8 +557,15 @@ Range<double> PlotWidgetBase::getVisualizationRangeX() const {
   }
 
   if (left > right) {
-    left = 0.0;
-    right = 0.0;
+    // No data yet: zero width, so xmlSaveState writes no <range> and a reload fits once the data arrives.
+    return Range<double>{.min = 0.0, .max = 0.0};
+  }
+  // One instant (a single sample, or every curve at one X) would collapse the axis to zero width, which shows nothing
+  // and saves no <range>: a time axis gets 1 s around it, as the State Transitions strip, an XY value axis the +-0.1 a
+  // flat Y gets.
+  if (left == right) {
+    const double half_width = isXYPlot() ? 0.1 : 0.5;
+    return Range<double>{.min = left - half_width, .max = right + half_width};
   }
 
   if (isXYPlot() && std::abs(right - left) > std::numeric_limits<double>::epsilon()) {
