@@ -8,10 +8,11 @@
 // production write path: the mock file source and the mock stream are plugins, and two in-process sources
 // (loader_probe_sources.h) give a reload new content or a failure, and a load rows over several progress flushes.
 //
-// After every operation: the runtime audits (RuntimeAudit.h, on in every test run), and the catalog equals what a
-// full rebuild of it gives. Some operations carry their own check: undo then redo restores the workspace, an edit
-// of the user's dock is one undo step, a layout saved, loaded and saved again is the same bytes, and "Remove all
-// Datasets" leaves what a restart leaves.
+// After every operation: the runtime audits (RuntimeAudit.h, on in every test run), the catalog equals what a full
+// rebuild of it gives, and every derived value equals its recipe run afresh over its stored input (the value oracle).
+// Some operations carry their own check: undo then redo restores the workspace, an edit of the user's dock is one undo
+// step, a layout saved, loaded and saved again is the same bytes, and "Remove all Datasets" leaves what a restart
+// leaves.
 //
 // A failure prints the seed and the operations run. PJ_DRIVER_SEED=<n> runs one seed, PJ_DRIVER_STEPS=<n> sets the
 // sequence length.
@@ -37,6 +38,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -48,22 +50,29 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "FileLoader.h"
 #include "MainWindow.h"
 #include "RuntimeAudit.h"
 #include "StreamingSourceManager.h"
+#include "marker_test_utils.h"
 #include "mcp/McpProtocol.h"
+#include "pj_datastore/data_processor.hpp"
 #include "pj_datastore/engine.hpp"
+#include "pj_datastore/object_store.hpp"
+#include "pj_datastore/reader.hpp"
 #include "pj_plotting/DockWidget.h"
 #include "pj_plotting/PlotDocker.h"
 #include "pj_plotting/TabbedPlotWidget.h"
 #include "pj_runtime/AppSession.h"
+#include "pj_runtime/BatchEngine.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/ExtensionCatalogService.h"
 #include "pj_runtime/SessionManager.h"
+#include "pj_scripting/filter_catalogue.h"
 #include "pj_widgets/VisualizationPlaceholderWidget.h"
 #include "support/loader_probe_sources.h"
 #include "support/loader_test_support.h"
@@ -875,6 +884,176 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     EXPECT_TRUE(stale.isEmpty()) << "the newest undo step is not the workspace: " << stale.join(u"; "_s).toStdString();
   }
 
+  // --- The value oracle: every derived output equals its recipe run afresh over its input as stored. A stream's
+  // dataset moves between the two reads, and a load in flight has rows stored that it has not published yet, so
+  // neither is checked until it ends. ---
+
+  struct Point {
+    PJ::Timestamp t = 0;
+    double value = 0.0;
+  };
+
+  [[nodiscard]] std::vector<Point> stored(PJ::TopicId topic, std::size_t column) const {
+    std::vector<Point> points;
+    const PJ::DataReader reader = app().sessionManager().createReader();
+    const auto series = reader.series(topic, column);
+    for (std::size_t i = 0; series.has_value() && i < series->size(); ++i) {
+      if (const auto sample = series->sampleAt(i); sample.has_value()) {
+        points.push_back({sample->timestamp, sample->value});
+      }
+    }
+    return points;
+  }
+
+  // One run of `processor` over the whole of `input`, as the filter preview runs one.
+  static std::vector<Point> freshRun(PJ::proc::DataProcessor& processor, const std::vector<Point>& input) {
+    std::vector<PJ::proc::Sample> samples;
+    for (const Point& point : input) {
+      samples.push_back(PJ::proc::Sample::scalar(point.t, point.value));
+    }
+    std::vector<Point> out;
+    for (const PJ::proc::Sample& sample : processor.applyBatch(samples)) {
+      const double value = std::visit(
+          [](const auto& v) {
+            if constexpr (std::is_same_v<std::decay_t<decltype(v)>, std::string>) {
+              return std::nan("");
+            } else {
+              return static_cast<double>(v);
+            }
+          },
+          sample.value(0));
+      out.push_back({sample.raw_ts_ns, value});
+    }
+    return out;
+  }
+
+  // Exact, NaN equal to NaN: the fresh run repeats the live run's float operations in the same order.
+  static void expectSameSeries(
+      const std::string& what, const std::vector<Point>& fresh, const std::vector<Point>& live) {
+    const auto same = [](const Point& a, const Point& b) {
+      return a.t == b.t && (a.value == b.value || (std::isnan(a.value) && std::isnan(b.value)));
+    };
+    const auto [f, l] = std::ranges::mismatch(fresh, live, same);
+    if (f == fresh.end() && l == live.end()) {
+      return;
+    }
+    const auto show = [](const std::vector<Point>& points, auto at) {
+      return at == points.end() ? std::string("none")
+                                : "(" + std::to_string(at->t) + ", " + std::to_string(at->value) + ")";
+    };
+    ADD_FAILURE() << what << ": " << live.size() << " rows where a fresh run gives " << fresh.size()
+                  << "; first difference at row " << (f - fresh.begin()) << ": " << show(live, l) << ", fresh "
+                  << show(fresh, f);
+  }
+
+  void expectFiltersMatchAFreshRun(const std::set<PJ::DatasetId>& moving) const {
+    const PJ::DataProcessorService& processors = app().sessionManager().dataProcessorService();
+    for (const PJ::DataProcessorService::FilterRecipe& filter : processors.recipes()) {
+      if (moving.contains(filter.dataset_id)) {
+        continue;
+      }
+      const std::unique_ptr<PJ::proc::DataProcessor> fresh =
+          processors.makeRestoredProcessor(filter.processor_id, filter.processor->saveParams(), filter.filter_source);
+      if (fresh == nullptr) {
+        ADD_FAILURE() << "filter " << filter.output_name << " (" << filter.processor_id << ") cannot be made again";
+        continue;
+      }
+      expectSameSeries(
+          "filter " + filter.output_name + " = " + filter.processor_id,
+          freshRun(*fresh, stored(filter.input_topic_id, filter.input_column_index)),
+          stored(filter.output_topic_id, 0));
+    }
+  }
+
+  // The single-input Luau transforms, which are the ones the driver makes.
+  void expectTransformsMatchAFreshRun(const std::set<PJ::DatasetId>& moving) const {
+    const PJ::DataProcessorService& processors = app().sessionManager().dataProcessorService();
+    const PJ::scripting::FilterCatalogue* catalogue = processors.filterCatalogue();
+    ASSERT_NE(catalogue, nullptr);
+    for (const PJ::DataProcessorService::TransformRecipe& transform : processors.transformRecipes()) {
+      if (transform.input_topic_ids.size() != 1 || transform.output_topic_ids.size() != 1 ||
+          transform.backend != "luau" || moving.contains(transform.dataset_id)) {
+        continue;
+      }
+      auto fresh = catalogue->makeProcessorFromSource(transform.script, transform.user_id, transform.params_json);
+      if (!fresh.has_value()) {
+        ADD_FAILURE() << "transform " << transform.key << " cannot be made again: " << fresh.error();
+        continue;
+      }
+      expectSameSeries(
+          "transform " + transform.key,
+          freshRun(**fresh, stored(transform.input_topic_ids.front(), transform.input_column_index)),
+          stored(transform.output_topic_ids.front(), 0));
+    }
+  }
+
+  [[nodiscard]] static std::vector<PJ::sdk::PlotMarker> markersOf(
+      const PJ::ObjectStore& store, PJ::DatasetId dataset, const std::string& topic) {
+    const std::optional<PJ::ObjectTopicId> id = store.findTopic(dataset, topic);
+    const std::optional<PJ::ResolvedObjectEntry> entry = id ? PJ::test::latestEntry(store, *id) : std::nullopt;
+    if (!entry.has_value() || entry->payload.bytes.empty()) {
+      return {};
+    }
+    auto decoded = PJ::deserializePlotMarkers(entry->payload.bytes.data(), entry->payload.bytes.size());
+    return decoded.has_value() ? decoded->markers : std::vector<PJ::sdk::PlotMarker>{};
+  }
+
+  // Each rule's published set equals a run of the same recipe in a scratch engine over the same catalog. Skipped: a
+  // rule still stale once the brake has had its turn (it runs again anyway, or its dataset is not demanded), a failed
+  // one, one over every dataset, and one on a merge's anchor: a merge appends the consumed datasets' sets to the
+  // anchor's instead of running the rule again (BatchEngine::mergeMarkerTopics), so that set is no single run.
+  void expectMarkersMatchAFreshRun(const std::set<PJ::DatasetId>& moving) {
+    PJ::BatchEngine& rules = app().sessionManager().batchEngine();
+    (void)pumpUntil([&rules] { return rules.runningIds().empty() && rules.staleIds().empty(); }, 2000);
+    PJ::ObjectStore scratch_store;
+    // AppSession's resolver, over the same catalog and stores.
+    PJ::BatchEngine scratch(
+        scratch_store,
+        [this](PJ::DatasetId dataset, const std::string& key, const PJ::BatchEngine::Window& window)
+            -> std::optional<PJ::BatchEngine::ResolvedSeries> {
+          const auto scalar = app().catalogModel().findScalarForMarkerKey(dataset, key);
+          if (!scalar.has_value()) {
+            return std::nullopt;
+          }
+          app().sessionManager().dataEngine().awaitCompleteSeries(scalar->topic_id);
+          const PJ::DataReader reader = app().sessionManager().createReader();
+          const auto series = reader.series(scalar->topic_id, scalar->column_index);
+          return series.has_value() ? std::optional{PJ::readResolvedSeries(*series, window)} : std::nullopt;
+        });
+    const std::vector<PJ::DatasetId> loaded = datasets();
+    for (const PJ::BatchEngine::GeneratorRecipe& rule : rules.recipes()) {
+      if (rule.all_datasets || moving.contains(rule.dataset_id) || merged_anchors_.contains(rule.dataset_id) ||
+          std::ranges::find(loaded, rule.dataset_id) == loaded.end() || rules.isStale(rule.id) ||
+          !rules.errorOf(rule.id).empty()) {
+        continue;
+      }
+      const auto topics = scratch.upsertGenerator(rule);
+      if (!topics.has_value() || topics->empty()) {
+        ADD_FAILURE() << "marker rule " << rule.id
+                      << " does not run again: " << (topics.has_value() ? "no topic" : topics.error());
+        continue;
+      }
+      const std::vector<PJ::sdk::PlotMarker> fresh = markersOf(scratch_store, rule.dataset_id, topics->front());
+      const std::vector<PJ::sdk::PlotMarker> live =
+          markersOf(app().sessionManager().objectStore(), rule.dataset_id, topics->front());
+      EXPECT_TRUE(fresh == live) << "marker rule " << rule.id << " on dataset " << rule.dataset_id << ": "
+                                 << live.size() << " markers where a fresh run gives " << fresh.size();
+    }
+  }
+
+  void expectDerivedValuesMatchAFreshRun() {
+    if (loader().isBusy()) {
+      return;
+    }
+    PJ::DataProcessorService& processors = app().sessionManager().dataProcessorService();
+    ASSERT_TRUE(pumpUntil([&processors] { return !processors.materializationPending(); }));
+    const std::vector<PJ::DatasetId> live = liveStreams();
+    const std::set<PJ::DatasetId> moving(live.begin(), live.end());
+    expectFiltersMatchAFreshRun(moving);
+    expectTransformsMatchAFreshRun(moving);
+    expectMarkersMatchAFreshRun(moving);
+  }
+
   void run(uint32_t seed) {
     seed_ = seed;
     rng_.seed(seed);
@@ -928,9 +1107,11 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
           << "a question the driver has no answer for: " << answerer_->unmatched().join(u", "_s).toStdString();
       expectTheCatalogEqualsARebuild();
       expectTheHistoryIsCurrent();
+      expectDerivedValuesMatchAFreshRun();
     }
     // A growing load still in flight would hold the window's teardown on its probe's release points.
     EXPECT_TRUE(pumpUntil([this] { return !loader().isBusy(); }, 15000)) << "a load never finished";
+    expectDerivedValuesMatchAFreshRun();
   }
 
   QTemporaryDir extensions_dir_;

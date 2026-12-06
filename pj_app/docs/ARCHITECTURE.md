@@ -894,10 +894,17 @@ source that fails once started is a reload that rolls back; the fan-out probe's 
 operation runs only where it applies (a reload needs a file's dataset, a merge two datasets that are not live streams);
 "Remove all", a restart, save-load-save and undo-then-redo wait for a load in flight to end, since "Remove all" does not
 stop one (Known gaps). After each step the audits run, the catalog equals a full rebuild of it, and once no step is
-pending the newest undo step is the workspace (not while a stream or a load in flight moves the views). Undo then redo restores the
-workspace (the redo's audit checks it); save, load and save, and a restart, give the same layout; "Remove all" leaves
-what a restart leaves (`restart_check.h`). No check needs an expected value, so a new operation adds coverage without
-new assertions. Twelve seeds of 40 steps run in CI; `PJ_DRIVER_SEED` replays one seed and `PJ_DRIVER_STEPS` lengthens
+pending the newest undo step is the workspace (not while a stream or a load in flight moves the views). Undo then redo
+restores the workspace (the redo's audit checks it); save, load and save, and a restart, give the same layout; "Remove
+all" leaves what a restart leaves (`restart_check.h`). The value oracle checks the derived values after each step: every
+eager filter's and every single-input transform's output equals the same recipe run once, afresh, over its input as
+stored (`DataProcessorService::makeRestoredProcessor`, the filter catalogue's `makeProcessorFromSource`), exactly, NaN
+equal to NaN, since both runs make the same float operations in the same order; every marker rule's published set
+equals a run of the same recipe in a scratch `BatchEngine` over the same catalog. It skips a live stream's dataset and
+waits for a load in flight to end, both of which have stored rows not yet published, a rule still stale or failed, a rule
+over every dataset, and the marker rules of a merge's anchor: a merge appends the consumed sets instead of running the
+rule again (`BatchEngine::mergeMarkerTopics`). No check needs an expected value, so a new operation adds coverage
+without new assertions. Twelve seeds of 40 steps run in CI; `PJ_DRIVER_SEED` replays one seed and `PJ_DRIVER_STEPS` lengthens
 the run, which is worth doing after a change to undo, layouts or streaming. A known open defect the driver reaches is
 tagged where its check is: the generator avoids it, or the comparison takes its difference out. Each tag names its
 defect, and goes with the fix. Its questions are answered by named button through `ModalAnswerer`, and one no rule
