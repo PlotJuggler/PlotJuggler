@@ -305,7 +305,10 @@ came before these rows and an on-demand series computes its tail only at an end.
 `StreamingSourceManager::onIngestTick` is the GUI half of each poll cycle (`ingestTickForTests` drives it): eager
 processors advance over every topic of the dataset (skipped while paused), then retention trims the engine being
 written, then the marker recompute and the ingest announcement run. A stateful processor must consume every sample
-before retention evicts it, or its output skips rows. See the derived-objects architecture, "Streaming".
+before retention evicts it, or its output skips rows. See the derived-objects architecture, "Streaming". It runs once
+more when a stream ends while the app runs (on its own, on a poll error or on a stop), after the session is gone and
+before `streamStopped`: the worker's final flush, the rows of a poll that failed and those the plugin writes in
+`stop()`, comes after its last tick.
 
 `TopicDemandController` is thin glue from displayed widgets to `TopicDemandTracker`; `PendingDisplayBinder` stages a
 curve or scene layer until its topic materializes. `PendingDisplayBinder::collect` records each plot's saved curve

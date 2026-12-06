@@ -12,6 +12,8 @@
 //   "late_file":"<path>"  once that file exists, one poll also writes a sample stamped
 //                         kStampBase, before every other sample (a late arrival)
 //   "quiet_topic":"<name>"  the first poll also writes one sample to that topic, which then stays quiet
+//   "error_file":"<path>" once that file exists, a poll writes its sample, then fails (the source lost)
+//   "sample_on_stop":true stop() writes one more sample, stamped after the last poll's
 //   "reject":true     loadConfig() refuses the configuration
 //   "fail_start":true start() fails
 //   "probe_services":true  start() and the destructor append "services <where>:ok|missing" (a services() lookup);
@@ -171,6 +173,7 @@ class MockLayoutStream : public PJ::StreamSourceBase {
     end_file_ = stringValue(config_, "end_file", "");
     late_file_ = stringValue(config_, "late_file", "");
     quiet_topic_name_ = stringValue(config_, "quiet_topic", "");
+    error_file_ = stringValue(config_, "error_file", "");
     remember_on_poll_ = stringValue(config_, "remember_on_poll", "");
     return PJ::okStatus();
   }
@@ -214,11 +217,18 @@ class MockLayoutStream : public PJ::StreamSourceBase {
       late_sent_ = true;
       status = writeHost().appendRecord(*topic_, PJ::Timestamp{kStampBase}, {{.name = "value", .value = value_}});
     }
+    if (status && !error_file_.empty() && std::ifstream(error_file_).good()) {
+      return PJ::unexpected("mock_layout_stream: configured poll failure");
+    }
     return status ? PJ::okStatus() : PJ::unexpected(status.error());
   }
 
   void onStop() override {
     recordProbe("stop");
+    if (topic_.has_value() && config_.find("\"sample_on_stop\":true") != std::string::npos) {
+      const PJ::Timestamp stamp{kStampBase + static_cast<int64_t>(polls_ + 1) * 1'000'000LL};
+      (void)writeHost().appendRecord(*topic_, stamp, {{.name = "value", .value = value_}});
+    }
   }
 
  private:
@@ -255,6 +265,7 @@ class MockLayoutStream : public PJ::StreamSourceBase {
   std::string gate_file_;
   std::string end_file_;
   std::string late_file_;
+  std::string error_file_;
   std::string remember_on_poll_;
   bool late_sent_ = false;
   int polls_ = 0;

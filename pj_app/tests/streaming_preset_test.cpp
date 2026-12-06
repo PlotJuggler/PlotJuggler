@@ -606,6 +606,84 @@ TEST_F(StreamingPresetTest, ResumeAnnouncesTheRowsOfAStreamThatEndedWhilePaused)
       << "the timeline stops short of the merged rows";
 }
 
+// The rows a stream adds at its end (a poll's sample before the poll fails, a sample the plugin writes as it stops)
+// land with the final flush, after the last ingest tick. They are announced too, or a plot, a filter and a marker rule
+// stop at the rows before them.
+class StreamEndAnnouncementTest : public StreamingPresetTest {
+ protected:
+  // Starts the stream with `config` and waits for its first rows; records, at each announcement naming one of its
+  // topics, the rows its dataset holds, and at streamStopped what was announced by then and what is stored. Read at
+  // streamStopped: a worker tick queued before the end can still run after it and announce the final rows late.
+  void startStream(const QString& config) {
+    ASSERT_EQ(
+        loadPreset(
+            u"live"_s, streamLayout({{u"plot1"_s, streamCurve(u"robot/data"_s, u"robot"_s)}}, {{u"robot"_s, config}})),
+        u"ok"_s);
+    dataset_ = streamSessions().value(u"robot"_s);
+    ASSERT_NE(dataset_, 0U);
+    ASSERT_TRUE(pumpUntil([&] { return storedRows() > 0; }));
+    QObject::connect(
+        &sessionManager(), &PJ::SessionManager::samplesIngested, &receiver_, [this](const QVector<PJ::TopicId>& ids) {
+          const std::vector<PJ::TopicId> topics = sessionManager().dataEngine().listTopics(dataset_);
+          if (std::ranges::any_of(topics, [&ids](PJ::TopicId id) { return ids.contains(id); })) {
+            announced_rows_ = storedRows();
+          }
+        });
+    QObject::connect(
+        &PresetTestPeer::streams(*window_), &PJ::StreamingSourceManager::streamStopped, &receiver_,
+        [this] { at_stop_ = {announced_rows_, storedRows()}; });
+  }
+
+  void TearDown() override {
+    QObject::disconnect(&sessionManager(), nullptr, &receiver_, nullptr);  // the window's teardown emits too
+    QObject::disconnect(&PresetTestPeer::streams(*window_), nullptr, &receiver_, nullptr);
+    StreamingPresetTest::TearDown();
+  }
+
+  [[nodiscard]] uint64_t storedRows() const {
+    return datasetRowCount(sessionManager().dataEngine(), dataset_);
+  }
+
+  QString endFile() const {
+    return probe_dir_.filePath(u"end"_s);
+  }
+
+  void createEndFile() const {
+    QFile end(endFile());
+    ASSERT_TRUE(end.open(QIODevice::WriteOnly));
+  }
+
+  PJ::DatasetId dataset_ = 0;
+  uint64_t announced_rows_ = 0;
+  std::optional<std::pair<uint64_t, uint64_t>> at_stop_;  // {announced, stored} when streamStopped fired
+  QObject receiver_;  // declared last: destroyed first, so no emission reaches a dead member
+};
+
+TEST_F(StreamEndAnnouncementTest, TheSampleOfAPollThatFailsIsAnnounced) {
+  startStream(uR"({"topic":"robot/data","error_file":"%1"})"_s.arg(endFile()));
+  pj_app_test::ModalAnswerer dismiss(10);  // "The stream failed"
+  dismiss.every(pj_app_test::messageBoxWithButton({u"OK"_s}), [](QWidget* box) {
+    (void)pj_app_test::clickMessageBoxButton(box, {u"OK"_s});
+  });
+  createEndFile();
+  ASSERT_TRUE(pumpUntil([&] { return at_stop_.has_value(); }));
+  EXPECT_EQ(at_stop_->first, at_stop_->second) << "the failing poll's sample is stored but not announced";
+}
+
+TEST_F(StreamEndAnnouncementTest, TheSampleAPluginWritesAsItsStreamEndsIsAnnounced) {
+  startStream(uR"({"topic":"robot/data","end_file":"%1","sample_on_stop":true})"_s.arg(endFile()));
+  createEndFile();
+  ASSERT_TRUE(pumpUntil([&] { return at_stop_.has_value(); }));
+  EXPECT_EQ(at_stop_->first, at_stop_->second) << "the sample written in stop() is stored but not announced";
+}
+
+TEST_F(StreamEndAnnouncementTest, TheSampleAPluginWritesAsItIsStoppedAndWaitedForIsAnnounced) {
+  startStream(uR"({"topic":"robot/data","sample_on_stop":true})"_s);
+  ASSERT_TRUE(PresetTestPeer::streams(*window_).stopDatasetAndWait(dataset_, u"stopped by the test"_s));
+  ASSERT_TRUE(at_stop_.has_value());
+  EXPECT_EQ(at_stop_->first, at_stop_->second) << "the sample written in stop() is stored but not announced";
+}
+
 namespace {
 
 // Starts the test stream `id` from a layout record, on `topic` and with `extra` added to its configuration.

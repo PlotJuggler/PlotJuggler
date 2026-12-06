@@ -174,6 +174,7 @@ bool StreamingSourceManager::stopDatasetAndWait(DatasetId dataset_id, const QStr
   catalog_.setPerTopicPauseCapable(dataset_id, false);
   topic_demand_tracker_.clearDataset(dataset_id);
   catalog_.clearAdvertisedTopics(dataset_id);
+  onIngestTick(dataset_id);  // the worker's final flush: see onWorkerFinished
   emit streamStopped(dataset_id, stopped_reason);
   return true;
 }
@@ -936,6 +937,10 @@ void StreamingSourceManager::onWorkerFinished(DatasetId dataset_id) {
   catalog_.setPerTopicPauseCapable(dataset_id, false);  // before clearDataset: see stopDatasetAndWait
   topic_demand_tracker_.clearDataset(dataset_id);
   catalog_.clearAdvertisedTopics(dataset_id);
+  // The worker's final flush (the rows of a poll that failed, those the plugin wrote in its stop()) came after its
+  // last tick. Announced once the session is gone, so nothing the announcement triggers reaches the stopped plugin,
+  // and before streamStopped, whose notifyStreamEnded lets a hold join release what it held after these rows.
+  onIngestTick(dataset_id);
   emit streamStopped(dataset_id, reason);
 }
 
