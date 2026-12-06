@@ -112,7 +112,7 @@ class PresetTestPeer {
   }
   // The stream the playback transport follows (0 = none).
   [[nodiscard]] static DatasetId followedStream(const MainWindow& window) {
-    return window.active_streaming_dataset_id_;
+    return window.session_->activeStreamingDataset();
   }
   [[nodiscard]] static std::vector<DatasetId> timelineOrder(const MainWindow& window) {
     return window.source_timeline_controller_->currentTrackOrder();

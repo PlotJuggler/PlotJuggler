@@ -5,6 +5,7 @@
 // selected. A drop or a restored series that waited for the removed data does not bind when the same stream starts or
 // the same file loads again, as it would not after a fresh start, and each route leaves what a restart leaves.
 // Removing the last dataset row is an ordinary removal: what waits for a source that is not loaded keeps waiting.
+// Trashing some curves while playing pauses playback, as removing a dataset does.
 
 #include <gtest/gtest.h>
 
@@ -31,6 +32,7 @@
 #include "pj_plotting/TabbedPlotWidget.h"
 #include "pj_runtime/AppSession.h"
 #include "pj_runtime/CatalogModel.h"
+#include "pj_runtime/PlaybackEngine.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_widgets/VisualizationKind.h"
 #include "support/modal_answerer.h"
@@ -257,6 +259,28 @@ TEST_F(MainWindowRemoveAllTest, RemovingTheLastDatasetRowKeepsASeriesWaitingForA
 
   loadRobotCsv();
   EXPECT_EQ(strip->controller()->rowCount(), 1) << "the waiting series did not bind when robot.csv loaded";
+}
+
+TEST_F(MainWindowRemoveAllTest, TrashingSomeCurvesWhilePlayingPauses) {
+  loadRobotCsv();
+  const DatasetId other = loadOtherCsv();
+  ASSERT_TRUE(app().seedPlaybackFromSession());
+  app().playbackEngine().play();
+  ASSERT_TRUE(app().playbackEngine().isPlaying());
+  QStringList keys;
+  for (const CatalogItem& item : app().catalogModel().items()) {
+    if (item.dataset_id == other) {
+      keys.push_back(item.key);
+    }
+  }
+  ASSERT_FALSE(keys.isEmpty());
+
+  emit panel_->trashRequested(keys, /*covers_all=*/false);
+  QApplication::processEvents();
+  ASSERT_TRUE(std::ranges::none_of(app().catalogModel().items(), [other](const CatalogItem& item) {
+    return item.dataset_id == other;
+  }));
+  EXPECT_FALSE(app().playbackEngine().isPlaying());
 }
 
 #ifdef PJ_WITH_SCENE3D

@@ -1417,35 +1417,16 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
     pending_tracker_time_ = time;
     tracker_broadcast_trigger_->request();
   });
-  Timestamp last_global_reference = session_->sessionManager().globalTimeReference();
+  // AppSession recomputes the range and shifts the playhead on a moved origin; the shell re-broadcasts the reference
+  // line and the time to its widgets.
+  const auto rebroadcast_time = [this]() {
+    broadcastReferenceLine();
+    pending_tracker_time_ = toAxisDouble(session_->playbackEngine().currentTime());
+    tracker_broadcast_trigger_->request();
+  };
+  connect(&session_->sessionManager(), qOverload<>(&SessionManager::displayOffsetChanged), this, rebroadcast_time);
   connect(
-      &session_->sessionManager(), qOverload<>(&SessionManager::displayOffsetChanged), this,
-      [this, last_global_reference]() mutable {
-        SessionManager& manager = session_->sessionManager();
-        PlaybackEngine& engine = session_->playbackEngine();
-        const Timestamp new_global_reference = manager.globalTimeReference();
-        const DisplaySeconds old_time = engine.currentTime();
-        const double frame_delta = timestampDifferenceSeconds(last_global_reference, new_global_reference);
-        last_global_reference = new_global_reference;
-        if (active_streaming_dataset_id_ != 0) {
-          if (const auto range = manager.datasetDisplayRange(active_streaming_dataset_id_); range.has_value()) {
-            engine.setRange(*range);
-          }
-        } else {
-          session_->recomputeRange();
-        }
-        engine.setCurrentTime(DisplaySeconds{old_time.value + frame_delta});
-        broadcastReferenceLine();
-        pending_tracker_time_ = toAxisDouble(engine.currentTime());
-        tracker_broadcast_trigger_->request();
-      });
-  connect(
-      &session_->sessionManager(), qOverload<DatasetId>(&SessionManager::displayOffsetChanged), this,
-      [this](DatasetId) {
-        broadcastReferenceLine();
-        pending_tracker_time_ = toAxisDouble(session_->playbackEngine().currentTime());
-        tracker_broadcast_trigger_->request();
-      });
+      &session_->sessionManager(), qOverload<DatasetId>(&SessionManager::displayOffsetChanged), this, rebroadcast_time);
 
   // timelineStrip is empty in the .ui; the bottom-panel toggle and splitter already act on it.
   auto* source_timeline = new PJ::Timeline(ui_->timelineStrip);
@@ -1526,10 +1507,10 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   connect(recording_service_.get(), &RecordingService::progress, this, &MainWindow::onRecordingProgress);
 
   const auto snap_streaming_playback_to_live_edge = [this]() -> bool {
-    if (active_streaming_dataset_id_ == 0 || session_ == nullptr) {
+    if (session_ == nullptr || session_->activeStreamingDataset() == 0) {
       return false;
     }
-    if (const auto range = session_->sessionManager().datasetDisplayRange(active_streaming_dataset_id_);
+    if (const auto range = session_->sessionManager().datasetDisplayRange(session_->activeStreamingDataset());
         range.has_value()) {
       streaming_playback_seeded_ = true;
       session_->playbackEngine().setRangeAndCurrentTime(*range, range->max);
@@ -1546,11 +1527,9 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   // pause unlocks scrubbing within the retained window, play snaps back to the newest sample.
   connect(streaming_manager_.get(), &StreamingSourceManager::streamStarted, this, [this](DatasetId id) {
     streams_in_launch_order_.push_back(id);
-    active_streaming_dataset_id_ = id;
-    session_->setActiveStreamingDataset(id);  // scope recomputeRange to the live tip while playing
+    session_->setActiveStreamingDataset(id);  // scopes the range to the stream and holds the playhead at its tip
     streaming_playback_seeded_ = false;
     auto& engine = session_->playbackEngine();
-    engine.setHoldAtRangeMax(true);
     engine.setCurrentTime(engine.rangeMax());
     engine.play();
     refreshStreamingSeekLock();
@@ -1569,7 +1548,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
       [this, snap_streaming_playback_to_live_edge](DatasetId id, const QString& reason) {
         session_->sessionManager().notifyStreamEnded(id);
         std::erase(streams_in_launch_order_, id);
-        if (active_streaming_dataset_id_ == id) {
+        if (session_->activeStreamingDataset() == id) {
           // The last stream launched that has a live edge takes over, as a start would have handed it; with none,
           // live-follow ends, since following a stream with no data would hold a frozen cursor.
           const auto has_data = [this](DatasetId stream) {
@@ -1577,12 +1556,9 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
           };
           const auto found = std::find_if(streams_in_launch_order_.rbegin(), streams_in_launch_order_.rend(), has_data);
           const DatasetId next = found == streams_in_launch_order_.rend() ? 0 : *found;
-          active_streaming_dataset_id_ = next;
           session_->setActiveStreamingDataset(next);
           streaming_playback_seeded_ = false;
-          if (next == 0) {
-            session_->playbackEngine().setHoldAtRangeMax(false);
-          } else if (session_->playbackEngine().isPlaying()) {
+          if (next != 0 && session_->playbackEngine().isPlaying()) {
             (void)snap_streaming_playback_to_live_edge();
           }
           refreshStreamingSeekLock();
@@ -1595,7 +1571,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
         auditInvariants(u"stream ended"_s);
       });
   connect(&playback, &PlaybackEngine::playingChanged, this, [this, snap_streaming_playback_to_live_edge](bool playing) {
-    if (active_streaming_dataset_id_ != 0 && playing) {
+    if (session_->activeStreamingDataset() != 0 && playing) {
       session_->playbackEngine().setHoldAtRangeMax(true);
       (void)snap_streaming_playback_to_live_edge();
     }
@@ -1616,11 +1592,11 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   connect(
       &session_->sessionManager(), &SessionManager::samplesIngested, this, [this](const QVector<TopicId>&, bool live) {
         auto& engine = session_->playbackEngine();
-        if (live && active_streaming_dataset_id_ == 0 && !streams_in_launch_order_.empty()) {
+        if (live && session_->activeStreamingDataset() == 0 && !streams_in_launch_order_.empty()) {
           return;  // streams run, none with data to follow yet
         }
-        if (live && active_streaming_dataset_id_ != 0) {
-          if (const auto range = session_->sessionManager().datasetDisplayRange(active_streaming_dataset_id_);
+        if (live && session_->activeStreamingDataset() != 0) {
+          if (const auto range = session_->sessionManager().datasetDisplayRange(session_->activeStreamingDataset());
               range.has_value()) {
             streaming_playback_seeded_ = true;
             if (engine.isPlaying()) {
@@ -1641,9 +1617,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
       });
   // The range covers only listed items, and during a load the catalog may list a commit's topics later, from a timer.
   connect(&session_->catalogModel(), &CatalogModel::itemsAdded, this, [this](const std::vector<CatalogItem>&) {
-    if (active_streaming_dataset_id_ == 0) {
-      session_->recomputeRange();
-    }
+    session_->recomputeRange();
   });
 
   refreshStreamingCombo();
@@ -3424,10 +3398,7 @@ void MainWindow::onCatalogTrashRequested(QStringList keys, bool covers_all) {
     if (pending_binder_ != nullptr) {
       static_cast<void>(pending_binder_->flush({}));
     }
-    // Not while streaming: the slider is scoped to the active stream, and a catalog-wide recompute would stomp it.
-    if (active_streaming_dataset_id_ == 0) {
-      session_->seedPlaybackFromSession();
-    }
+    session_->reseedPlaybackAfterRemoval();
     resetUndoHistory();
 #ifdef PJ_TARGET_WASM
     updateBrowserLayoutActions();
@@ -3448,8 +3419,9 @@ void MainWindow::removeDatasetData(DatasetId dataset_id) {
     // A stream that ended on its own had no session to stop, and may have left paused rows.
     streaming_manager_->removeSecondaryDataset(dataset_id);
   }
-  if (dataset_id == active_streaming_dataset_id_) {
-    active_streaming_dataset_id_ = 0;
+  if (dataset_id == session_->activeStreamingDataset()) {
+    // Before the catalog drops it: its handlers no longer follow it.
+    session_->setActiveStreamingDataset(0);
     streaming_playback_seeded_ = false;
   }
   // No tombstone: a later load of the same source mints a new DatasetId instead of reattaching to an empty shell.
@@ -3527,11 +3499,7 @@ void MainWindow::removeDatasets(const QList<DatasetId>& dataset_ids) {
   for (const DatasetId id : dataset_ids) {
     removeDatasetData(id);
   }
-  // A live stream keeps its tip-scoped slider and keeps following live.
-  if (active_streaming_dataset_id_ == 0) {
-    session_->playbackEngine().pause();
-    session_->seedPlaybackFromSession();
-  }
+  session_->reseedPlaybackAfterRemoval();
   resetUndoHistory();
 }
 
@@ -3539,7 +3507,7 @@ void MainWindow::removeAllDatasets() {
   if (streaming_manager_ != nullptr &&
       (streaming_manager_->hasActiveSession() || streaming_manager_->hasPendingStart())) {
     streaming_manager_->stopAllAndWait(tr("dataset removed"));
-    active_streaming_dataset_id_ = 0;
+    session_->setActiveStreamingDataset(0);
     streaming_playback_seeded_ = false;
   }
   // Every waiting intent goes before the data, as in removeDatasetData: the binder's, and each panel's own. A plot
@@ -4611,8 +4579,8 @@ void MainWindow::onTrackerMovedFromWidget(QPointF point) {
 }
 
 DatasetId MainWindow::representativeDatasetId() const {
-  if (active_streaming_dataset_id_ != 0) {
-    return active_streaming_dataset_id_;
+  if (session_->activeStreamingDataset() != 0) {
+    return session_->activeStreamingDataset();
   }
   if (const auto datasets = session_->sessionManager().dataEngine().listDatasets(); !datasets.empty()) {
     return datasets.front();
@@ -4661,7 +4629,7 @@ void MainWindow::onFirstObjectTopicAdded(DockWidget* dock) {
 }
 
 void MainWindow::seedStreamingPlaybackFromDrop() {
-  if (active_streaming_dataset_id_ == 0) {
+  if (session_->activeStreamingDataset() == 0) {
     return;
   }
   // Once per stream: a later drop must not re-snap a paused scrub.
@@ -4669,7 +4637,7 @@ void MainWindow::seedStreamingPlaybackFromDrop() {
     return;
   }
   streaming_playback_seeded_ = true;
-  if (const auto range = session_->sessionManager().datasetDisplayRange(active_streaming_dataset_id_);
+  if (const auto range = session_->sessionManager().datasetDisplayRange(session_->activeStreamingDataset());
       range.has_value()) {
     auto& engine = session_->playbackEngine();
     if (engine.isPlaying()) {
@@ -4686,7 +4654,7 @@ void MainWindow::refreshStreamingSeekLock() {
   }
   // Live and playing: the cursor is held at the tip (PlaybackEngine::onTick and each live ingest). Pausing unlocks
   // scrubbing.
-  const bool lock = active_streaming_dataset_id_ != 0 && session_->playbackEngine().isPlaying();
+  const bool lock = session_->followsLiveStream();
   ui_->timelineWidget->setSeekLocked(lock);
   setSourceTimelineStreamingLock(lock);
 }
@@ -5057,7 +5025,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
   if (streaming_manager_ != nullptr &&
       (streaming_manager_->hasActiveSession() || streaming_manager_->hasPendingStart())) {
     streaming_manager_->stopAllAndWait(tr("application shutdown"));
-    active_streaming_dataset_id_ = 0;
+    session_->setActiveStreamingDataset(0);
     streaming_playback_seeded_ = false;
   }
 #endif
@@ -6745,7 +6713,7 @@ QString MainWindow::startReplayStreamsAndApply(QDomDocument apply_doc, const QSt
   PlaybackEngine& engine = session_->playbackEngine();
   if (!replay.streams.empty() || preset) {
     replay.transport_before_apply = BrowserLayoutRuntime::Transport{
-        .followed_stream = active_streaming_dataset_id_,
+        .followed_stream = session_->activeStreamingDataset(),
         .seeded = streaming_playback_seeded_,
         .playing = engine.isPlaying(),
         .current_time = engine.currentTime(),
@@ -6767,7 +6735,7 @@ QString MainWindow::startReplayStreamsAndApply(QDomDocument apply_doc, const QSt
   layout_xml::bindStreamQualifiers(apply_doc, streams.dataset_for_identity);
   // The previous preset's data goes only after this layout applies, and the restore drives every new view to the
   // playhead: left where the previous preset had it, a scene view folds its marker history up to that time.
-  if (preset && active_streaming_dataset_id_ == 0) {
+  if (preset && session_->activeStreamingDataset() == 0) {
     engine.setCurrentTime(engine.rangeMin());
   }
   return applyBrowserRestoredLayout(std::move(apply_doc), replay.layout_name, streams.tracks) ? QString{}
@@ -6805,7 +6773,7 @@ void MainWindow::replacePreviousPresetData() {
     runtime.sources.remove(identity);
   }
   // The timeline spans what is left, not the previous preset's recordings too.
-  if (active_streaming_dataset_id_ == 0) {
+  if (session_->activeStreamingDataset() == 0) {
     session_->seedPlaybackFromSession();
   }
   resetUndoHistory();
@@ -6849,9 +6817,7 @@ void MainWindow::rollbackBrowserReplayImports() {
   // again first, so the range below is its window.
   if (transport.has_value() && transport->followed_stream != 0 &&
       !streaming_manager_->layoutSourceId(transport->followed_stream).isEmpty()) {
-    active_streaming_dataset_id_ = transport->followed_stream;
-    session_->setActiveStreamingDataset(active_streaming_dataset_id_);
-    engine.setHoldAtRangeMax(true);
+    session_->setActiveStreamingDataset(transport->followed_stream);
   }
   session_->seedPlaybackFromSession();
   if (transport.has_value()) {
@@ -7296,11 +7262,12 @@ void MainWindow::applyRestoredLayout(
       resolveLayoutTimelineTracks(layout_xml::extractDataSource(doc, origin.folder()), stream_tracks);
   // A restore that refuses (below, reported as a failure) is not rolled back, so the offsets stay put for it.
   if (!restoreRefuses(doc)) {
-    static_cast<void>(applyLayoutTimelineOffsets(timeline_plan));
-    // Before the restore builds and fits the plots, so each copy's view opens on its run's aligned data.
+    // Before the restore builds and fits the plots, so each copy's view opens on its run's aligned data. The saved
+    // offsets go after it: a layout's saved offset wins over the alignment, as on the browser path.
     if (source_timeline_controller_ != nullptr) {
       source_timeline_controller_->alignStartsOf(compared);
     }
+    static_cast<void>(applyLayoutTimelineOffsets(timeline_plan));
   }
   // The restore path shared with undo/redo. Processors are recreated before the curve rebind, so derived outputs
   // are in the catalog.
@@ -10881,8 +10848,8 @@ std::shared_ptr<ToolboxPanelSession> MainWindow::buildToolboxPanelSession(
 #else
     Q_UNUSED(ingested_datasets);
 #endif
-    // A parser-ingest import focuses the timeline on its data, which the union of earlier loads would bury; plain
-    // write-API toolboxes (empty list) keep the union.
+    // A parser-ingest import moves the playhead to its data, which the union of earlier loads would bury; plain
+    // write-API toolboxes (empty list) seed as a file load does.
     if (ingested_datasets.empty() || !session_->focusPlaybackOnDatasets(ingested_datasets)) {
       session_->seedPlaybackFromSession();
     }
