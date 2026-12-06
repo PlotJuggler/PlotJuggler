@@ -399,7 +399,7 @@ std::optional<DisplaySeconds> AppSession::recomputeRange() {
     new_max = new_max ? std::max(*new_max, ds_max) : ds_max;
   });
   // A reloading dataset is empty until its refill closes: without its held extent the range would shrink to the other
-  // datasets and clamp the playhead there for good. One removed or merged away meanwhile no longer counts.
+  // datasets and clamp the playhead there for good. One removed meanwhile no longer counts.
   const std::vector<DatasetId> shown =
       refill_held_raw_ranges_.empty() ? std::vector<DatasetId>{} : catalog_model_->datasetIds();
   for (const auto& [dataset_id, raw] : refill_held_raw_ranges_) {
@@ -553,6 +553,11 @@ DatasetId AppSession::mergeDatasets(const std::vector<DatasetId>& selected) {
   }
   if (!objectMergeConflicts(selected).empty()) {
     qCWarning(lcAppSession) << "mergeDatasets: refused: object-topic canonical-type conflict";
+    return 0;
+  }
+  // A refill still writes into its dataset, which the merge would consume or re-anchor.
+  if (std::ranges::any_of(selected, [this](DatasetId id) { return session_manager_->refillOpen(id); })) {
+    qCWarning(lcAppSession) << "mergeDatasets: refused: a selected dataset is reloading";
     return 0;
   }
 

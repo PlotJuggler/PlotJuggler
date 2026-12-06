@@ -19,7 +19,8 @@ class AppSession;
 [[nodiscard]] QString composeDatasetMergeWarning(const AppSession& session, const std::vector<DatasetId>& datasets);
 
 /// The one merge entry point (Source Timeline and curve tree). Keeps the data-bearing datasets of `ids`; with two or
-/// more, refuses a live streaming dataset or conflicting object topics, else asks, then AppSession::mergeDatasets.
+/// more, refuses a live streaming dataset, a dataset under reload or conflicting object topics, else asks, then
+/// AppSession::mergeDatasets.
 /// `on_merged` gets the surviving anchor, and runs only after a merge that did something. The question is
 /// non-blocking: `on_merged` may run after this returns, and `session` must outlive the dialog.
 void confirmAndMergeDatasets(

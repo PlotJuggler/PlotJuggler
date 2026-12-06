@@ -148,7 +148,8 @@ class AppSession : public QObject {
   // shifted into it by their relative display offset. The anchor's topics keep their ids (curve keys survive); the
   // others are consumed and removed from the catalog; the anchor is relabelled "<name>_merged". Object topics fold by
   // shared name, or are reparented when source-only. Not undoable. Returns the anchor's DatasetId, or 0 on a no-op
-  // (fewer than two selected datasets carry time-bearing data).
+  // (fewer than two selected datasets carry time-bearing data) or a refusal: a live stream, an object-topic conflict,
+  // or a dataset under refill (SessionManager::refillOpen).
   PJ::DatasetId mergeDatasets(const std::vector<PJ::DatasetId>& selected);
 
   // Shared-name conflicts (canonical object type, payload format, marker description) in the merge plan

@@ -146,6 +146,13 @@ void confirmAndMergeDatasets(
     return;
   }
 
+  if (std::ranges::any_of(datasets, [&session](DatasetId id) { return session.sessionManager().refillOpen(id); })) {
+    MessageBox::warning(
+        parent, tr("Cannot merge datasets"),
+        u"<p>"_s + tr("A selected dataset is reloading. Merge it once the reload has finished.") + u"</p>"_s);
+    return;
+  }
+
   // The merge fuses object topics by name: incompatible payloads under one name would merge silently.
   if (const auto conflicts = session.objectMergeConflicts(datasets); !conflicts.empty()) {
     constexpr qsizetype kMaxConflictItems = 10;
