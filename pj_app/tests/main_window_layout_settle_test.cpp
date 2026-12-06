@@ -28,6 +28,7 @@
 #include <QWidget>
 #include <algorithm>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "DiagnosticDump.h"
@@ -350,6 +351,61 @@ TEST_F(MainWindowLayoutSettleTest, ALiveRecipeRetiresTheKeptEntryForGood) {
   const QByteArray saved = savedLayout(window(), project_dir_->path());
   EXPECT_EQ(saved.count("<transform "), 0) << saved.toStdString();
   EXPECT_TRUE(saved.contains(R"(id="crop")")) << "only the replaced entry is retired";
+}
+
+// A <transform> multiplying `input` by 3, named `id` and writing `id`.
+QString tripleTransform(const QString& id, const QString& input) {
+  return uR"(<transform api_version="1" backend="luau" id="%1" owner_plugin="owner">
+    <input name="%2"/><output name="%1"/><params><![CDATA[{}]]></params>
+    <script><![CDATA[-- pj-script: luau
+return { id="%1", name="%1", output="same",
+  create = function(p) return { calculate = function(t, v) return v * 3 end } end }
+]]></script>
+  </transform>)"_s.arg(id, input);
+}
+
+// The ids of the <transform> elements of a layout, in document order, comma-separated.
+std::string transformIds(const QByteArray& layout) {
+  QDomDocument doc;
+  EXPECT_TRUE(static_cast<bool>(doc.setContent(layout)));
+  QStringList ids;
+  const QDomElement block = doc.documentElement().firstChildElement(u"data_processors"_s);
+  for (QDomElement entry = block.firstChildElement(u"transform"_s); !entry.isNull();
+       entry = entry.nextSiblingElement(u"transform"_s)) {
+    ids << entry.attribute(u"id"_s);
+  }
+  return ids.join(u',').toStdString();
+}
+
+// A transform the load could not restore is saved where a save of it live would put it, by key with producers first,
+// not after the live ones: save, load and save writes the same order whichever transforms restored.
+TEST_F(MainWindowLayoutSettleTest, AKeptTransformIsSavedInItsPlaceAmongTheLiveOnes) {
+  const PJ::DatasetId dataset = pj_test::createDataset(appSession(), "order.csv", /*own_time_domain=*/true);
+  ASSERT_NE(dataset, 0u);
+  ASSERT_NE(pj_test::addScalarTopic(appSession(), dataset, "/cosine", 1'000, 2'000), 0u);
+  appSession().catalogModel().rebuildFromDatastore();
+  // As a save writes them all live: a_sine and b_cosine by key, a_twice after b_cosine, whose output it reads.
+  const std::string saved_order = "a_sine,b_cosine,a_twice";
+  QDomDocument doc = fake::buildGenericCurveLayoutDoc(QStringLiteral("/cosine"));
+  QDomDocument processors;
+  ASSERT_TRUE(
+      static_cast<bool>(processors.setContent(
+          u"<data_processors>"_s + tripleTransform(u"a_sine"_s, u"/sine"_s) +
+          tripleTransform(u"b_cosine"_s, u"/cosine"_s) + tripleTransform(u"a_twice"_s, u"b_cosine"_s) +
+          u"</data_processors>"_s)));
+  doc.documentElement().appendChild(doc.importNode(processors.documentElement(), true));
+  const QString layout_path = project_dir_->filePath(QStringLiteral("kept-order.pj4.xml"));
+  ASSERT_TRUE(fake::writeLayoutFile(layout_path, doc));
+  ASSERT_EQ(transformIds(readFile(layout_path)), saved_order);
+
+  Peer::loadLayout(window(), layout_path, /*interactive=*/false);
+  flushQueuedEvents();
+  const PJ::DataProcessorService& service = appSession().sessionManager().dataProcessorService();
+  ASSERT_FALSE(service.isTransformLive("owner/a_sine")) << "there is no /sine";
+  ASSERT_TRUE(service.isTransformLive("owner/b_cosine"));
+  ASSERT_TRUE(service.isTransformLive("owner/a_twice"));
+
+  EXPECT_EQ(transformIds(savedLayout(window(), project_dir_->path())), saved_order);
 }
 
 // A kept transform whose output name a live recipe now uses is not written back: the next load would refuse it
