@@ -592,6 +592,37 @@ TEST_F(MainWindowHistoryFixture, AdditiveAndTopologyPreservingLoadsKeepWorkspace
   EXPECT_EQ(app_session.sessionManager().sourceDisplayOffset(additive).value.count(), 123'456);
 }
 
+// The Source Timeline's name column never shows under its playback-aligned floor, pinned when the bottom panel first
+// opens: an undo to a state captured while it was closed keeps the floor, and the undo audit (a pj.audit line, which
+// fails this test) accepts it.
+TEST_F(MainWindowHistoryFixture, UndoAcceptsANameColumnRaisedToItsFloorSinceTheCapture) {
+  PJ::MainWindow& window = mainWindow();
+  window.show();
+  ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+  PJ::Timeline& timeline = PJ::MainWindowHistoryTestPeer::sourceTimeline(window);
+  PJ::AppSession& app_session = PJ::MainWindowHistoryTestPeer::appSession(window);
+  const PJ::DatasetId dataset =
+      addScalarDataset(app_session, "name-floor.mcap", "/name_floor", 300'000'000'000LL, 301'000'000'000LL);
+  ASSERT_NE(dataset, 0U);
+  PJ::MainWindowHistoryTestPeer::completeFileLoad(window, u"/tmp/name-floor.mcap"_s);
+  auto* tabs = window.findChild<PJ::TabbedPlotWidget*>();
+  ASSERT_NE(tabs, nullptr);
+  ASSERT_FALSE(timeline.isVisible());  // the bottom panel starts closed
+  PJ::MainWindowHistoryTestPeer::resetHistory(window);
+
+  tabs->bottomPanelButton()->click();
+  QApplication::processEvents();
+  ASSERT_TRUE(timeline.isVisible());
+  const int shown = timeline.nameColumnWidth();
+  app_session.sessionManager().setDisplayOffset(dataset, PJ::DisplayOffset{PJ::Duration{250'000'000}});
+  PJ::MainWindowHistoryTestPeer::recordDiscreteState(window);
+  PJ::MainWindowHistoryTestPeer::undo(window);
+  QApplication::processEvents();
+
+  EXPECT_EQ(app_session.sessionManager().sourceDisplayOffset(dataset).value.count(), 0);
+  EXPECT_EQ(timeline.nameColumnWidth(), shown);
+}
+
 TEST_F(MainWindowHistoryFixture, RemintedDatasetCompletionRebaselinesStaleHistory) {
   PJ::MainWindow& window = mainWindow();
   PJ::AppSession& app_session = PJ::MainWindowHistoryTestPeer::appSession(window);

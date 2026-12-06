@@ -240,7 +240,8 @@ class Timeline : public QWidget {
   [[nodiscard]] qint64 viewportLeftDisplayNs() const;
   /// Vertical row-scroll position in pixels.
   [[nodiscard]] int viewportTopOffsetPx() const;
-  /// Current width (px) of the left name column (the splitter's first pane).
+  /// Width (px) of the left name column: the last one set or dragged to, never under the floor setNameColumnWidth
+  /// pinned. Also while the timeline is hidden, where the splitter keeps a stale size until its next layout.
   [[nodiscard]] int nameColumnWidth() const;
 
   /// Whether auto-zoom is on: loading new data (or an explicit fitToContents()) zooms the view so the largest extent
@@ -536,6 +537,7 @@ class Timeline : public QWidget {
   // squashes thin; updateNamePanel() lines the rows up with the bar rows.
   timeline_detail::TimelineNamePanel* name_panel_ = nullptr;
   QSplitter* name_splitter_ = nullptr;  // [name column | view]; its handle is the separator
+  int name_column_width_ = 0;           // see nameColumnWidth
   // Name-row drag-to-reorder state (panel-local).
   int name_drag_index_ = -1;        // grabbed track row, -1 = none
   bool name_dragging_ = false;      // moved past the start threshold

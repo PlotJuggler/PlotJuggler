@@ -611,10 +611,12 @@ Timeline::Timeline(QWidget* parent) : QWidget(parent) {
   name_splitter_->addWidget(view_);
   name_splitter_->setStretchFactor(0, 0);  // the column keeps its width
   name_splitter_->setStretchFactor(1, 1);  // the view absorbs extra space
-  name_splitter_->setSizes({timeline_detail::TimelineNamePanel::kDefaultWidth, 1 << 16});
+  name_column_width_ = timeline_detail::TimelineNamePanel::kDefaultWidth;
+  name_splitter_->setSizes({name_column_width_, 1 << 16});
   // Resizing the column shifts the view, so re-place the lock overlay; and
   // tell the host the user's chosen width so it sticks across rebuilds + persists.
   connect(name_splitter_, &QSplitter::splitterMoved, this, [this](int, int) {
+    name_column_width_ = name_splitter_->sizes().front();
     updateLockOverlayGeometry();
     emit nameColumnWidthChanged(nameColumnWidth());
     view_state_commit_debounce_.start();
@@ -919,11 +921,7 @@ void Timeline::setViewportTopOffsetPx(int offset_px) {
 }
 
 int Timeline::nameColumnWidth() const {
-  if (name_splitter_ == nullptr) {
-    return 0;
-  }
-  const QList<int> sizes = name_splitter_->sizes();
-  return sizes.isEmpty() ? 0 : sizes.front();
+  return name_panel_ == nullptr ? 0 : std::max(name_column_width_, name_panel_->minimumWidth());
 }
 
 void Timeline::setNameColumnWidth(int width_px) {
@@ -940,6 +938,7 @@ void Timeline::resizeNameColumn(int width_px) {
   if (name_splitter_ == nullptr || width_px <= 0) {
     return;
   }
+  name_column_width_ = width_px;
   const QList<int> sizes = name_splitter_->sizes();
   if (sizes.size() == 2) {
     const int total = sizes[0] + sizes[1];
