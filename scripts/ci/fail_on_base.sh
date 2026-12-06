@@ -8,7 +8,8 @@
 # Puts back the base version of every product file the change modifies (tests, docs and
 # added files stay), rebuilds, runs the gtest cases the change adds, then restores the files.
 # <base-ref> defaults to the merge-base with origin/main; CI passes the merge commit's first
-# parent. Exits 1 when every new case passes on the base: such a test proves nothing. A case
+# parent. Exits 2, touching nothing, when one of those files has uncommitted changes. Exits 1
+# when every new case passes on the base: such a test proves nothing. A case
 # that passes on the base beside one that fails is a guard, and is listed as such. Writes the
 # result to $GITHUB_STEP_SUMMARY when set. The restored sources are newer than the build, so
 # the next ./build.sh recompiles them. Runs the cases through ./test.sh (offscreen): a case that
@@ -50,6 +51,12 @@ fi
 regex=$(printf '[./]%s(/.*)?$|' "${cases[@]//./\\.}")
 regex="${regex%|}"
 
+# The trap restores HEAD's version: an uncommitted edit to one of these files would be lost.
+if ! git diff --quiet HEAD -- "${files[@]}"; then
+  report "fail-on-base: uncommitted changes to product files the run swaps out; commit them first:"
+  git diff --name-only HEAD -- "${files[@]}"
+  exit 2
+fi
 trap 'git checkout HEAD -- "${files[@]}"' EXIT
 git checkout "$base" -- "${files[@]}"
 
