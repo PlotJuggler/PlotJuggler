@@ -543,6 +543,27 @@ TEST_F(ProducerConformanceTest, AStreamThatEndsOnAPollErrorPublishesItsFinalFlus
   expectABCD();
 }
 
+// A rule installed on a stream that brings nothing new runs once, at its install: the ticks and the stop that follow
+// carry no row it has not seen.
+TEST_F(ProducerConformanceTest, ARuleInstalledOnAQuietStreamRunsOnce) {
+  touch(gateFile());
+  const DatasetId dataset = startStream(uR"(,"gate_file":"%1")"_s.arg(gateFile()));
+  probe().watch(dataset, "robot/data", "value");
+  ASSERT_TRUE(pumpUntil([&] { return probe().storedRows() >= 3; }));
+  ASSERT_TRUE(QFile::remove(gateFile()));
+  ASSERT_TRUE(pumpUntil([&] { return probe().announcedRows() == probe().storedRows(); }));
+  pumpFor(300);  // the stream is quiet: ticks with nothing new
+  ASSERT_NO_FATAL_FAILURE(probe().install());
+  ASSERT_NO_FATAL_FAILURE(probe().expectMarkersMatchInput());
+  pumpFor(300);
+  probe().expectNoRuleRanTwiceOverTheSameRows();  // the ticks after the install
+  QObject context;
+  QObject::connect(&streams(), &PJ::StreamingSourceManager::streamStopped, &context, [this] { probe().terminal(); });
+  ASSERT_TRUE(streams().stopDatasetAndWait(dataset, u"stopped by the test"_s));
+  pumpFor(300);
+  expectABCD();
+}
+
 // Rows that arrive while paused are published at the resume.
 TEST_F(ProducerConformanceTest, AResumePublishesThePausedRows) {
   touch(gateFile());
