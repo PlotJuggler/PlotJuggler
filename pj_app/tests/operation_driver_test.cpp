@@ -512,6 +512,9 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     const PJ::DatasetId dataset = pick(live);
     note("stop_stream " + std::to_string(dataset));
     (void)call("stop_stream", {{"dataset", dataset}});
+    if (paused()) {
+      stopped_while_paused_.insert(dataset);
+    }
     return true;
   }
 
@@ -1070,7 +1073,12 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     PJ::DataProcessorService& processors = app().sessionManager().dataProcessorService();
     ASSERT_TRUE(pumpUntil([&processors] { return !processors.materializationPending(); }));
     const std::vector<PJ::DatasetId> live = liveStreams();
-    const std::set<PJ::DatasetId> moving(live.begin(), live.end());
+    std::set<PJ::DatasetId> moving(live.begin(), live.end());
+    if (paused()) {
+      moving.insert(stopped_while_paused_.begin(), stopped_while_paused_.end());
+    } else {
+      stopped_while_paused_.clear();
+    }
     expectFiltersMatchAFreshRun(moving);
     expectTransformsMatchAFreshRun(moving);
     expectMarkersMatchAFreshRun(moving);
@@ -1190,6 +1198,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   std::map<std::string, std::pair<int, int>> ran_;  // per operation: {ran, refused or changed nothing}
   int idle_steps_ = 0;                              // steps where no operation applied
   int oracle_comparisons_ = 0;
+  std::set<PJ::DatasetId> stopped_while_paused_;  // their last rows publish at the resume
 };
 
 TEST_P(OperationDriverTest, RandomSequence) {
