@@ -939,6 +939,19 @@ std::vector<TopicId> SessionManager::commitChunks(std::vector<std::pair<TopicId,
   return changed;
 }
 
+void SessionManager::publishDatasetRows(DatasetId dataset_id) {
+  std::vector<TopicId> ids = data_engine_.listTopics(dataset_id);
+  // A refill (an in-place reload) replays its processors and rules over the whole new data when the load ends
+  // (RefillGuard::recomputeProcessors); run over a partial refill, they would compute from half-reloaded rows.
+  if (!refillOpen(dataset_id)) {
+    const std::vector<TopicId> outputs =
+        processor_service_ ? processor_service_->advanceOnCommit(ids) : std::vector<TopicId>{};
+    recomputeMarkersForChanged(ids, dataset_id);
+    ids.insert(ids.end(), outputs.begin(), outputs.end());
+  }
+  notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false);
+}
+
 void SessionManager::notifyIngest(QVector<TopicId> ids, bool live, std::optional<DatasetId> dataset) {
   std::unordered_set<DatasetId> datasets = refreshDatasetMinTimestampsForTopics(ids);  // also resets global_min_cache_
   // Object-only ingest carries no scalar TopicIds: recompute the origin before the empty, non-live signal is dropped.
@@ -1024,8 +1037,7 @@ void SessionManager::updateIngest(IngestToken token, quint64 current, quint64 to
   // Publish the flushed rows ahead of every gate below: data is never dropped because a lifecycle call arrived out of
   // order, the token was superseded mid-flush, or no beginIngest ran. Only the lifecycle signal is gated.
   if (token.dataset_id != 0) {
-    const auto ids = data_engine_.listTopics(token.dataset_id);
-    notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false);
+    publishDatasetRows(token.dataset_id);
   }
 
   ActiveIngestEntry* entry = liveEntry(token);
@@ -1305,6 +1317,13 @@ void SessionManager::recomputeMarkersForChanged(const std::vector<TopicId>& chan
   if (!batch_engine_ || !batch_engine_->hasGenerators()) {
     return;
   }
+  // Never pass an empty list: recomputeForChangedInputs reads it as "every input".
+  if (const std::vector<std::string> moved = stampMarkerInputs(changed); !moved.empty()) {
+    (void)batch_engine_->recomputeForChangedInputs(moved, scope);
+  }
+}
+
+std::vector<std::string> SessionManager::stampMarkerInputs(const std::vector<TopicId>& changed) {
   std::vector<std::string> moved;
   {
     const auto lock = data_engine_.lockEngine();
@@ -1328,10 +1347,7 @@ void SessionManager::recomputeMarkersForChanged(const std::vector<TopicId>& chan
       moved.push_back(metadata.name);
     }
   }
-  // Never pass an empty list: recomputeForChangedInputs reads it as "every input".
-  if (!moved.empty()) {
-    (void)batch_engine_->recomputeForChangedInputs(moved, scope);
-  }
+  return moved;
 }
 
 Status RefillGuard::recomputeProcessors() {
@@ -1350,9 +1366,13 @@ Status RefillGuard::recomputeProcessors() {
   }
   // A reload may rename or drop a rule's inputs, so every rule bound to the dataset re-runs. pruneVanishedTopics
   // exempts marker topics, so the republished set lands on a surviving topic.
-  if (session_->batch_engine_ && session_->batch_engine_->hasGenerators() &&
-      !session_->batch_engine_->recomputeForDataset(dataset_id_).empty()) {
-    session_->notifyMarkersChanged();
+  if (session_->batch_engine_ && session_->batch_engine_->hasGenerators()) {
+    const bool republished = !session_->batch_engine_->recomputeForDataset(dataset_id_).empty();
+    // The replay covered the new rows: stamped now, the load's final publication does not run the rules again.
+    (void)session_->stampMarkerInputs(session_->data_engine_.listTopics(dataset_id_));
+    if (republished) {
+      session_->notifyMarkersChanged();
+    }
   }
   return PJ::okStatus();
 }

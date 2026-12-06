@@ -346,6 +346,13 @@ class SessionManager : public QObject {
   // announcement first requests the on-demand recipes of its datasets at their live edge: the datasets of `ids`,
   // and `dataset`, so a tick of object topics only (no scalar ids) still reaches them.
   void notifyIngest(QVector<PJ::TopicId> ids, bool live = false, std::optional<DatasetId> dataset = std::nullopt);
+
+  /// Publishes rows a producer wrote straight into `dataset_id`'s topics (a write host's flush during a file load or a
+  /// toolbox import) as commitChunks publishes its own: the eager filters advance, the marker rules on the topics go
+  /// stale, then notifyIngest announces the topics and the filter outputs. While a refill is open it only announces.
+  /// Live streams use their own tick.
+  void publishDatasetRows(DatasetId dataset_id);
+
   /// `dataset_id`'s stream ended: its on-demand series compute the tail past their live edge (`SeriesRunner::endLive`),
   /// and the hold-join transforms emit the rows they held back (`DataProcessorService::setDatasetLive`).
   void notifyStreamEnded(DatasetId dataset_id);
@@ -369,7 +376,7 @@ class SessionManager : public QObject {
       DatasetId dataset_id, QString label, quint64 total, bool cancellable, IngestCancelFn on_cancel,
       IngestStop stop = IngestStop::kKeepOrDiscard);
 
-  /// Stale tokens are ignored. Publishes the dataset's flushed topics through notifyIngest first, so data appears
+  /// Stale tokens are ignored. Publishes the dataset's flushed rows through publishDatasetRows first, so data appears
   /// before the progress number announcing it.
   void updateIngest(IngestToken token, quint64 current, quint64 total);
 
@@ -728,7 +735,9 @@ class SessionManager : public QObject {
   std::unordered_map<DatasetId, std::chrono::steady_clock::time_point> live_at_;
   // Built after object_store_ and data_engine_.
   std::unique_ptr<BatchEngine> batch_engine_;
-  // What recomputeMarkersForChanged last saw of each topic.
+  // Records the stamps of `changed` and returns the names of the topics that moved since their last stamp.
+  std::vector<std::string> stampMarkerInputs(const std::vector<TopicId>& changed);
+  // What stampMarkerInputs last saw of each topic.
   struct MarkerInputStamp {
     Timestamp time_range_max = 0;
     uint64_t total_row_count = 0;

@@ -149,7 +149,8 @@ does not link it.
   observer infers a supersede or leaks state bound to the old token. At most one ingest per
   dataset is tracked, and `liveEntry(token)` is the one definition of staleness.
   `updateIngest(token, current, total)` publishes the dataset's flushed topics **before**
-  the staleness gate (a publish-ordering slip can never drop data) and reports
+  the staleness gate (a publish-ordering slip can never drop data), through
+  `publishDatasetRows`, which runs the eager-filter and marker step `commitChunks` runs. It reports
   `ingestProgressed` factually, also after a stop was requested; freezing a stopping row is
   presentation policy in `IngestProgressController`. **Cancellation intent wins:** after
   `requestCancel(token, keep_partial)` whichever terminal arrives reports `kCancelled`;

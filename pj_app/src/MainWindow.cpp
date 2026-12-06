@@ -10926,8 +10926,7 @@ std::shared_ptr<ToolboxPanelSession> MainWindow::buildToolboxPanelSession(
     if (tracked_token.has_value()) {
       session_->sessionManager().updateIngest(*tracked_token, current, total);
     } else {
-      const auto ids = session_->sessionManager().dataEngine().listTopics(dataset);
-      session_->sessionManager().notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false);
+      session_->sessionManager().publishDatasetRows(dataset);
     }
 #ifdef PJ_WITH_SCENE3D
     if (transform_service_ != nullptr) {

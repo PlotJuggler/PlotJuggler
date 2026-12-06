@@ -7,6 +7,7 @@
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -30,6 +31,7 @@
 #include "pj_runtime/BatchEngine.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/CurveColorRegistry.h"
+#include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/DatasetQualifiedName.h"
 #include "pj_runtime/DerivedTopics.h"
 #include "pj_runtime/ExtensionCatalogService.h"
@@ -37,6 +39,8 @@
 #include "pj_runtime/ResultHistory.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/TopicDemandTracker.h"
+#include "pj_scripting/filter_catalogue.h"
+#include "pj_scripting/script_engine.h"
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -1806,6 +1810,142 @@ TEST(AppSessionTest, MarkerResolverReadsAMultiChunkSeriesAndItsWindow) {
   const auto windowed = manager.batchEngine().upsertGenerator(recipe);
   ASSERT_TRUE(windowed.has_value()) << windowed.error();
   expect_samples(5, 24);
+}
+
+// --- Rows a load publishes as it goes ---
+
+// A file load or a toolbox import writes its rows straight into the engine (the write host's flush), then reports
+// progress through updateIngest, which publishes them. The rows reach the eager filters and the marker rules as a
+// commitChunks would hand them, or a filter applied mid-load stops at the rows present when it was applied.
+class ProgressivePublishTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_TRUE(dir_.isValid());
+    session_ = std::make_unique<PJ::AppSession>(dir_.path());
+    const auto dataset = manager().dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "big.mcap"});
+    ASSERT_TRUE(dataset.has_value());
+    dataset_ = *dataset;
+    writer_.emplace(manager().dataEngine());
+    auto handle = writer_->registerScalarSeries(dataset_, "/sig", PJ::NumericType::kFloat64);
+    ASSERT_TRUE(handle.has_value()) << handle.error();
+    handle_ = *handle;
+    token_ = manager().beginIngest(dataset_, u"big.mcap"_s, kRows, /*cancellable=*/false, {});
+  }
+
+  [[nodiscard]] PJ::SessionManager& manager() const {
+    return session_->sessionManager();
+  }
+
+  // Rows [first, last) land as a write host's flush lands them, then the load reports its progress.
+  void loadRows(int first, int last) {
+    for (int row = first; row < last; ++row) {
+      writer_->appendScalar(handle_, row, -static_cast<double>(row));
+    }
+    (void)manager().dataEngine().commitChunks(writer_->flushAll());
+    manager().updateIngest(token_, static_cast<quint64>(last), kRows);
+  }
+
+  // A marker on every sample of /sig.
+  [[nodiscard]] PJ::BatchEngine::GeneratorRecipe markerOnEverySample() const {
+    PJ::BatchEngine::GeneratorRecipe recipe;
+    recipe.id = "plug/every";
+    recipe.dataset_id = dataset_;
+    recipe.inputs = {PJ::sdk::markerSeriesKey("/sig", "value")};
+    recipe.outputs = {"marks"};
+    recipe.script = R"(
+    local s = series("/sig/value")
+    for i = 0, s:size() - 1 do
+      createMarker(s:at(i).t)
+    end
+    )";
+    return recipe;
+  }
+
+  [[nodiscard]] uint64_t rows(PJ::TopicId topic) const {
+    PJ::DataReader reader(manager().dataEngine());
+    const auto meta = reader.getMetadata(topic);
+    return meta.has_value() ? meta->total_row_count : 0;
+  }
+
+  static constexpr quint64 kRows = 20;
+  QTemporaryDir dir_;
+  std::unique_ptr<PJ::AppSession> session_;
+  PJ::DatasetId dataset_ = 0;
+  std::optional<PJ::DataWriter> writer_;
+  PJ::ScalarSeriesHandle handle_{};
+  PJ::IngestToken token_{};
+};
+
+TEST_F(ProgressivePublishTest, AFilterAppliedMidLoadTakesTheRowsTheLoadPublishesAfterIt) {
+  // The bundled catalogue is a resource this headless binary does not link; an inline twin is enough.
+  auto catalogue = std::make_shared<PJ::scripting::FilterCatalogue>(PJ::scripting::makeLuauEngine());
+  ASSERT_TRUE(catalogue
+                  ->addBundledSource(
+                      R"LUAU(return { { id="absolute", name="Absolute", output="same",
+                        create = function(p) return { calculate = function(t, v) return math.abs(v) end } end } })LUAU",
+                      "bundled")
+                  .has_value());
+  manager().dataProcessorService().setFilterCatalogue(std::move(catalogue));
+
+  loadRows(0, 10);
+  const auto filter = manager().dataProcessorService().applyFilter(handle_.topic_id, dataset_, "absolute", "/sig[Abs]");
+  ASSERT_TRUE(filter.has_value()) << filter.error();
+  ASSERT_EQ(rows(filter->output_topic_id), 10U);
+
+  loadRows(10, 20);
+  EXPECT_EQ(rows(filter->output_topic_id), 20U) << "the filtered curve stops where the filter was applied";
+}
+
+TEST_F(ProgressivePublishTest, AMarkerRuleTakesTheRowsTheLoadPublishesAfterIt) {
+  loadRows(0, 10);
+  session_->catalogModel().rebuildFromDatastore();
+  const PJ::BatchEngine::GeneratorRecipe recipe = markerOnEverySample();
+  manager().batchEngine().setReloadHz(20.0);  // 50 ms brake
+  ASSERT_TRUE(manager().batchEngine().upsertGenerator(recipe).has_value());
+  const auto markers = [&] {
+    return PJ::test::readMarkerUnion(manager().objectStore(), dataset_, "marks").markers.size();
+  };
+  ASSERT_EQ(markers(), 10U);
+
+  loadRows(10, 20);
+  PJ::test::pumpUntil([&] { return markers() == 20U; });
+  EXPECT_EQ(markers(), 20U) << "the rule's markers stop where the load stood when it last ran";
+}
+
+// A reload replays its rules over the new data when its refill commits; the load's final publication then finds the
+// rules' inputs where that replay left them, so no rule runs a second time over the same rows.
+TEST_F(ProgressivePublishTest, AReloadsFinalPublicationDoesNotRunItsReplayedRulesAgain) {
+  loadRows(0, 10);
+  session_->catalogModel().rebuildFromDatastore();
+  const PJ::BatchEngine::GeneratorRecipe recipe = markerOnEverySample();
+  ASSERT_TRUE(manager().batchEngine().upsertGenerator(recipe).has_value());
+
+  PJ::RefillGuard refill = manager().beginRefill(dataset_);
+  for (int row = 0; row < 20; ++row) {
+    writer_->appendScalar(handle_, row, static_cast<double>(row));
+  }
+  (void)manager().dataEngine().commitChunks(writer_->flushAll());
+  ASSERT_TRUE(refill.recomputeProcessors().has_value());
+  refill.commit();
+  ASSERT_FALSE(manager().batchEngine().isStale(recipe.id));
+
+  manager().updateIngest(token_, kRows, kRows);
+  EXPECT_FALSE(manager().batchEngine().isStale(recipe.id)) << "the rule runs again over the rows its replay covered";
+}
+
+TEST_F(ProgressivePublishTest, AReloadPublishesItsRowsWithoutRunningRulesOverThemBeforeItEnds) {
+  loadRows(0, 10);
+  session_->catalogModel().rebuildFromDatastore();
+  const PJ::BatchEngine::GeneratorRecipe recipe = markerOnEverySample();
+  ASSERT_TRUE(manager().batchEngine().upsertGenerator(recipe).has_value());
+
+  PJ::RefillGuard refill = manager().beginRefill(dataset_);
+  for (int row = 0; row < 5; ++row) {
+    writer_->appendScalar(handle_, row, static_cast<double>(row));
+  }
+  (void)manager().dataEngine().commitChunks(writer_->flushAll());
+  manager().updateIngest(token_, 5, kRows);
+  EXPECT_FALSE(manager().batchEngine().isStale(recipe.id)) << "the rule would run over a half-reloaded series";
 }
 
 // --- One dataset label on every surface ---
