@@ -346,6 +346,12 @@ class SessionManager : public QObject {
   // announcement first requests the on-demand recipes of its datasets at their live edge: the datasets of `ids`,
   // and `dataset`, so a tick of object topics only (no scalar ids) still reaches them.
   void notifyIngest(QVector<PJ::TopicId> ids, bool live = false, std::optional<DatasetId> dataset = std::nullopt);
+
+  // Publishes rows a producer wrote straight into `dataset_id`'s topics (a write host's flush during a file load or a
+  // toolbox import) as commitChunks publishes its own: the eager filters advance over them and the marker rules on
+  // them go stale, then notifyIngest announces the topics and the filter outputs. A plain notifyIngest skips both, so
+  // a filter applied mid-load would stop at the rows present when it was applied. Live streams use their own tick.
+  void publishDatasetRows(DatasetId dataset_id);
   /// `dataset_id`'s stream ended: its on-demand series compute the tail past their live edge (`SeriesRunner::endLive`),
   /// and the hold-join transforms emit the rows they held back (`DataProcessorService::setDatasetLive`).
   void notifyStreamEnded(DatasetId dataset_id);
@@ -369,7 +375,7 @@ class SessionManager : public QObject {
       DatasetId dataset_id, QString label, quint64 total, bool cancellable, IngestCancelFn on_cancel,
       IngestStop stop = IngestStop::kKeepOrDiscard);
 
-  /// Stale tokens are ignored. Publishes the dataset's flushed topics through notifyIngest first, so data appears
+  /// Stale tokens are ignored. Publishes the dataset's flushed rows through publishDatasetRows first, so data appears
   /// before the progress number announcing it.
   void updateIngest(IngestToken token, quint64 current, quint64 total);
 
