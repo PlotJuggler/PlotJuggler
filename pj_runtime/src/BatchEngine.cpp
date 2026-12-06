@@ -9,11 +9,9 @@
 #include <QSettings>
 #include <QThread>
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <condition_variable>
 #include <exception>
-#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -423,27 +421,6 @@ BatchEngine::StagedRun BatchEngine::stageRun(const GeneratorRecipe& recipe) cons
   for (const StagedContribution& contribution : staged.contributions) {
     widenCoverage(staged.coverage_ns, contribution.inputs);
   }
-  const auto mix = [](uint64_t& hash, uint64_t value) {
-    hash ^= value + 0x9e3779b97f4a7c15ULL + (hash << 6) + (hash >> 2);
-  };
-  uint64_t hash = std::hash<std::string>{}(copy.script);
-  for (const StagedContribution& contribution : staged.contributions) {
-    mix(hash, contribution.dataset_id);
-    mix(hash, static_cast<uint64_t>(contribution.display_shift));
-    uint64_t inputs = 0;  // a sum: the map's iteration order is not its content
-    for (const auto& [key, series] : contribution.inputs) {
-      uint64_t one = std::hash<std::string>{}(key);
-      for (const std::vector<double>* column : {&series.timestamps, &series.values}) {
-        mix(one, column->size());
-        for (const double sample : *column) {
-          mix(one, std::bit_cast<uint64_t>(sample));
-        }
-      }
-      inputs += one;
-    }
-    mix(hash, inputs);
-  }
-  staged.inputs_hash = hash;
   return staged;
 }
 
@@ -516,7 +493,6 @@ void BatchEngine::rerunNow(const GeneratorRecipe& recipe, std::vector<std::strin
   const Status published =
       computed.has_value() ? publishRun(staged, std::move(*computed)) : Status(unexpected(computed.error()));
   if (published.has_value()) {
-    runs_[key].published_inputs = staged.inputs_hash;
     affected.push_back(publishTarget(recipe).second);
     return;
   }
@@ -531,20 +507,7 @@ void BatchEngine::markStale(const GeneratorRecipe& recipe) {
   state.stale = true;
 }
 
-bool BatchEngine::dropUnchanged(RunState& state, const StagedRun& staged, bool unless_unchanged) {
-  if (!unless_unchanged || state.published_inputs != staged.inputs_hash) {
-    return false;
-  }
-  // The published set already answers these inputs: as after a success.
-  state.running.reset();
-  state.stale = false;
-  state.error.clear();
-  state.failed_seq.reset();
-  queueSignal(running_changed_queued_, &BatchEngine::runningChanged);
-  return true;
-}
-
-void BatchEngine::submitRun(const GeneratorRecipe& recipe, bool unless_unchanged) {
+void BatchEngine::submitRun(const GeneratorRecipe& recipe) {
   const BindingKey key = bindingKey(recipe);
   RunState& state = runs_[key];
   if (state.running.has_value()) {
@@ -556,10 +519,7 @@ void BatchEngine::submitRun(const GeneratorRecipe& recipe, bool unless_unchanged
   if (pool_ == nullptr) {
     const uint64_t staged_seq = state.change_seq;
     StagedRun staged = stageRun(recipe);
-    if (dropUnchanged(runs_[key], staged, unless_unchanged)) {
-      return;
-    }
-    runs_[key].running = EnginePool::CancelToken{};  // inline: never cancelled
+    state.running = EnginePool::CancelToken{};  // inline: never cancelled
     finishRun(key, staged, staged_seq, computeRun(staged, /*cancel=*/nullptr));
     return;
   }
@@ -568,19 +528,18 @@ void BatchEngine::submitRun(const GeneratorRecipe& recipe, bool unless_unchanged
     // Nothing is staged before the run has its room. The ticket dies with the binding's state, so the grant never
     // finds this engine or the binding gone.
     state.running = EnginePool::CancelToken{};  // in flight, waiting
-    state.room = budget_->whenRoom(kMarkerRunBytes, [this, key, unless_unchanged](InFlightBudget::Reservation granted) {
+    state.room = budget_->whenRoom(kMarkerRunBytes, [this, key](InFlightBudget::Reservation granted) {
       if (const GeneratorRecipe* binding = bindingOf(key)) {
-        stageAndStart(key, *binding, std::move(granted), unless_unchanged);
+        stageAndStart(key, *binding, std::move(granted));
       }
     });
     return;
   }
-  stageAndStart(key, recipe, std::move(room), unless_unchanged);
+  stageAndStart(key, recipe, std::move(room));
 }
 
 void BatchEngine::stageAndStart(
-    const BindingKey& key, const GeneratorRecipe& recipe, std::optional<InFlightBudget::Reservation> room,
-    bool unless_unchanged) {
+    const BindingKey& key, const GeneratorRecipe& recipe, std::optional<InFlightBudget::Reservation> room) {
   uint64_t admission = 0;
   uint64_t staged_seq = 0;
   {
@@ -596,9 +555,6 @@ void BatchEngine::stageAndStart(
     return;  // the copy and the room go with this call
   }
   RunState& state = found->second;
-  if (dropUnchanged(state, *staged, unless_unchanged)) {
-    return;  // the room goes with this call
-  }
   auto result = std::make_shared<RunResult>();
   const std::size_t copy_bytes = staged->bytes();
   if (room.has_value() && !room->grow(copy_bytes)) {
@@ -682,7 +638,6 @@ void BatchEngine::finishRun(
     state.stale = inputs_changed;
     state.error.clear();
     state.failed_seq.reset();
-    state.published_inputs = staged.inputs_hash;
   } else {
     recordFailure(key, staged_seq, published.error());
   }
@@ -806,7 +761,7 @@ void BatchEngine::onBrakeFired() {
       continue;
     }
     if (isDemanded(recipe)) {
-      submitRun(recipe, /*unless_unchanged=*/true);
+      submitRun(recipe);
     }
   }
 }
@@ -923,9 +878,6 @@ Expected<std::vector<std::string>> BatchEngine::upsertGenerator(GeneratorRecipe 
     cancelRunsOf(recipe.id);
   }
   cancelRun(key);
-  if (!late_run.has_value() && !waits_for_room) {
-    runs_[key].published_inputs = staged->inputs_hash;
-  }
 
   // The previous revision's topic would otherwise keep drawing a set nothing ever
   // revisits: retire it unless this run just rewrote it (same dataset, same key).
