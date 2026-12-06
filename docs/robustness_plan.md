@@ -7,7 +7,7 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
 
 - **Status.** Stage 1 is done. Defects 1, 3, 5, 13 and 16 are fixed on `main`, and issue #1782 was fixed by #1784.
   [Stage 1 record](#stage-1-record) lists the PRs, the rulings made on the maintainer's behalf, and what was found and
-  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Nothing from Stage 3 on has started.
+  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808); Stage 4 is under way.
 - **Base.** The study read PlotJuggler `7187feb5`, `plotjuggler_sdk` 1.2.0 (`7f827f4`) and `pj-official-plugins`
   `11ff266`; counts and "today" in the study sections refer to those commits. The defect list and the sections on
   publication, dataset removal and the streaming pause were brought up to date with `main` at `c12f17bc` plus #1787.
@@ -16,9 +16,10 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
   alternatives without seeing it, and a judge compared both against the code. Stage 1 then built and ran everything it
   changed: one test-first PR per confirmed defect, each test shown to fail on its base, each branch reviewed by a fresh
   agent, the sanitizer lanes dispatched by hand.
-- **Where to start.** Stage 3's last fix PRs are #1803 and #1808. [Stage
-  4](#stage-4-stop-regressions-at-the-merge-and-one-ingest-contract-at-every-producer) starts with its process items:
-  the regression ledger, review before merge, and a fail-on-base that credits only a behavioural failure.
+- **Where to start.** [Stage
+  4](#stage-4-stop-regressions-at-the-merge-and-one-ingest-contract-at-every-producer) is under way: the ledger and
+  the review gates are in `ship-check`, the stricter fail-on-base and the lifecycle browser suite in #1809, and the
+  producer conformance suite with its fixes in the next PR. The driver additions follow.
 - **What to distrust.** Every claim carries a label, explained under [How to read this](#how-to-read-this). Only three
   of thirteen seams were challenged by a skeptic. Re-check a **Reported** claim against the code before acting on it.
 - **What needs a decision.** [Open questions](#open-questions) lists them, with the decisions already made. The
@@ -404,7 +405,8 @@ first step for each is a test that fails.
 
 The code path is real; whether a user reaches it was not traced.
 
-- **2. Filters and transforms are not advanced by producers other than a running stream.**
+- **2. Filters and transforms are not advanced by producers other than a running stream.** Fixed for file loads by
+  #1804; the toolbox write API and merge variants go with Stage 4's producer conformance.
    - Steps: open a large file that loads progressively, apply a filter to a growing topic while the progress row runs,
      let the load finish.
    - Effect: the filtered curve stops at the rows present when the filter was created, with no stale mark. Statistics,
@@ -412,7 +414,7 @@ The code path is real; whether a user reaches it was not traced.
    - Variants: a toolbox appends through the write API to an existing topic; a dataset merge.
    - Test: write N rows through `DatastoreSourceWriteHost`, flush, `notifyIngest`, `applyFilter`, write N more the same
      way, and expect 2N output rows. The control feeds the same rows through `commitChunks`.
-- **4. The last rows of a stream are not announced when it exits on a poll error.**
+- **4. The last rows of a stream are not announced when it exits on a poll error.** Fixed by #1803.
    - Steps: stop the PJ Bridge server while data flows, or send a UDP batch in which one datagram fails to parse.
    - Effect: up to one poll of final samples, the data just before the connection loss, is stored but undrawn, and
      filters never consume it.
@@ -429,9 +431,9 @@ The code path is real; whether a user reaches it was not traced.
    - Since Stage 1, "Remove all" drops the paused object topics of every dataset, and `restart_check.h` asserts that
      the paused object store is empty after it. That removes the cause as stated; a test that restarts an object
      stream after the wipe would strike the defect.
-- **7. Final rows are unannounced for fan-out loads and for a toolbox releasing parser ingest.** #828 fixed this for
+- **7. Final rows are unannounced for fan-out loads and for a toolbox releasing parser ingest.** Fixed by #1808. #828 fixed this for
    single-file loads only. A curve bound during the load ends early until the user zooms.
-- **8. Marker rules are not re-marked stale while a file load grows or when it finishes.** Markers cover only the part
+- **8. Marker rules are not re-marked stale while a file load grows or when it finishes.** Fixed by #1804. Markers cover only the part
    loaded when the rule last ran.
 - **9. A dataset merge runs no filter step.** The filtered curve keeps its pre-merge output while the raw curve shows
   the
@@ -555,7 +557,8 @@ Each holds until the maintainer overturns it. The cost is what a user gets if th
   example as a dimmed legend entry.
 - A push in flight while a pause toggle lands can reach the store the toggle left and merge out of order (the TODO in
   `DataSourceRuntimeHost::setObjectStoreTarget`).
-- Rows a plugin pushes during its own `stop()` are never announced when a stream that is not paused ends.
+- Rows a plugin pushes during its own `stop()` are never announced when a stream that is not paused ends. Fixed by
+  #1803.
 - No test covers marker rules at a resume, or one resume merging a running and an ended stream.
 - `DataEngine::flushTo` could return the datasets it merged into, replacing the scan the resume runs before the flush.
 - PRs run no sanitizer, so Stage 1 dispatched `sanitizers.yml` by hand for each head. The nightly baseline on `main`:
@@ -1105,7 +1108,8 @@ Done: see [Stage 2 record](#stage-2-record).
   and only moves the playhead; undo and layout restore keep the playhead's display time (today's rule). The first five
   are fix PRs, each moving its rule from a `MainWindow` lambda into `AppSession` and adding its row to the table, as
   the time-origin shift will.
-- **Exit:** the next five fix PRs show a fail-on-base result and an answered obligations table.
+- **Exit:** the next five fix PRs show a fail-on-base result and an answered obligations table. **Done**: #1800,
+  #1801, #1803, #1804, #1807 and #1808 each did.
 
 ### Stage 4. Stop regressions at the merge, and one ingest contract at every producer
 
