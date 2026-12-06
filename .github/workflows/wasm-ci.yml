@@ -39,8 +39,8 @@ on:
   # Wasm breakage is invisible to the standard PR checks (native CI stays green
   # when shared code calls a native-only API, and behaviour changes only the
   # browser specs pin go unnoticed). Every PR builds the browser app and runs the
-  # @smoke specs; PRs that touch the browser build itself (WASM_PATHS below) and
-  # the nightly run the whole Chromium suite. Not a required check; the build is
+  # @smoke specs; PRs that touch the browser build itself or a lifecycle the specs
+  # drive (WASM_PATHS, LIFECYCLE_PATHS below) and the nightly run the whole Chromium suite. Not a required check; the build is
   # ~20 min warm. Drafts wait: marking one ready runs it.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -480,19 +480,23 @@ jobs:
           curl -fsS -o /dev/null "${PJ_WASM_URL}" || { echo "wasm server failed to start"; exit 1; }
 
       - name: Choose the suite
-        # A PR that touches the browser build itself runs everything; any other PR the @smoke specs.
+        # A PR that touches the browser build itself, or a lifecycle the browser specs drive end to end, runs
+        # everything; any other PR the @smoke specs. Changes to these lifecycles break specs outside @smoke (the
+        # streaming spec's stop and teardown checks, for one).
         id: scope
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          # The paths this job used to be limited to: the browser build, its tests and packaging.
+          # The browser build, its tests and packaging.
           WASM_PATHS: '(^|/)wasm/|^tests/wasm/|^cmake/PjWasm|^cmake/wasm_|^pj_scripting/|^scripts/[^/]*wasm|^resources/wasm-presets/|^\.github/workflows/wasm-ci\.yml$'
+          # Ingest, streaming and pause, dataset removal and merge, layouts and undo.
+          LIFECYCLE_PATHS: '^pj_app/src/(MainWindow|StreamingSourceManager|FileLoader|DatasetMergeActions|Layout|HeadlessDescriptorProviderSession)|^pj_runtime/(src|include/pj_runtime)/(SessionManager|AppSession|DataProcessorService|DerivedObjects|CatalogModel|ToolboxRuntimeHost|MarkersRuntimeHost)|^pj_datastore/(src|include)/'
         run: |
           set -euo pipefail
           full=true
           if [ "${{ github.event_name }}" = pull_request ]; then
             files=$(gh pr diff "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --name-only)
-            grep -qE "${WASM_PATHS}" <<<"${files}" || full=false
+            grep -qE "${WASM_PATHS}|${LIFECYCLE_PATHS}" <<<"${files}" || full=false
           fi
           echo "full=${full}" >> "${GITHUB_OUTPUT}"
           echo "Full Chromium suite: ${full}"
