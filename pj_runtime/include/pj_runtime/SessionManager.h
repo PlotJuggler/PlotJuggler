@@ -344,13 +344,15 @@ class SessionManager : public QObject {
   // Announces data written straight to the DataEngine (file and stream ingest bypass commitChunks); without it plot
   // adapter caches never invalidate. `live` reaches samplesIngested: follow-live consumers act only on it. A live
   // announcement first requests the on-demand recipes of its datasets at their live edge: the datasets of `ids`,
-  // and `dataset`, so a tick of object topics only (no scalar ids) still reaches them.
+  // and `dataset`, so a tick of object topics only (no scalar ids) still reaches them. A `dataset` that no longer
+  // exists announces nothing: a stream tick or an ingest end queued before its removal runs after it, and would mark
+  // it live again and wake every consumer for it.
   void notifyIngest(QVector<PJ::TopicId> ids, bool live = false, std::optional<DatasetId> dataset = std::nullopt);
 
   /// Publishes rows a producer wrote straight into `dataset_id`'s topics (a write host's flush during a file load or a
   /// toolbox import) as commitChunks publishes its own: the eager filters advance, the marker rules on the topics go
   /// stale, then notifyIngest announces the topics and the filter outputs. While a refill is open it only announces.
-  /// Live streams use their own tick.
+  /// A removed dataset publishes nothing. Live streams use their own tick.
   void publishDatasetRows(DatasetId dataset_id);
 
   /// `dataset_id`'s stream ended: its on-demand series compute the tail past their live edge (`SeriesRunner::endLive`),
@@ -439,12 +441,15 @@ class SessionManager : public QObject {
   /// Marks stale the marker rules whose inputs are among `changed` (file commit, streaming tick); the batch engine
   /// re-runs them on the pool behind its brake. A topic whose stamp (newest timestamp, row count, retention floor,
   /// series generation) has not moved since the last call is dropped, since a streaming tick names every topic of
-  /// its dataset. `scope` is the dataset whose data moved, bounding an `all_datasets` rule to it; 0 only when the
+  /// its dataset. Stamps are recorded with no rule installed too, so a rule installed on a quiet stream is not run
+  /// again by the next tick; the cost is one lookup and one metadata read per listed topic, no pass over samples.
+  /// `scope` is the dataset whose data moved, bounding an `all_datasets` rule to it; 0 only when the
   /// change belongs to no single dataset.
   void recomputeMarkersForChanged(const std::vector<TopicId>& changed, DatasetId scope = 0);
 
   // Folds `sources` (each with a raw timestamp shift) into `anchor`. Order: datasetAboutToBeReplaced for the anchor
-  // and every source, engine merge, object-store merge, notifyIngest of the anchor's changed topics. nullopt when the
+  // and every source, engine merge, object-store merge, the anchor's eager filters replayed over its merged topics,
+  // notifyIngest of the anchor's changed topics and the filter outputs. nullopt when the
   // engine rejected the merge (the store is untouched, so the caller must not remove the sources), unlike a merge
   // that folds no topics (an empty report). The caller picks the anchor and shifts and, on success only, updates the
   // catalog. Runs no event loop; rebuild the catalog after it returns.

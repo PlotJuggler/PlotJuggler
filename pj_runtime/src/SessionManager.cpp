@@ -949,10 +949,17 @@ void SessionManager::publishDatasetRows(DatasetId dataset_id) {
     recomputeMarkersForChanged(ids, dataset_id);
     ids.insert(ids.end(), outputs.begin(), outputs.end());
   }
-  notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false);
+  notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false, dataset_id);
 }
 
 void SessionManager::notifyIngest(QVector<TopicId> ids, bool live, std::optional<DatasetId> dataset) {
+  if (dataset.has_value()) {
+    // A toolbox worker creates datasets under the engine lock.
+    const auto lock = data_engine_.lockEngine();
+    if (data_engine_.getDataset(*dataset) == nullptr) {
+      return;
+    }
+  }
   std::unordered_set<DatasetId> datasets = refreshDatasetMinTimestampsForTopics(ids);  // also resets global_min_cache_
   // Object-only ingest carries no scalar TopicIds: recompute the origin before the empty, non-live signal is dropped.
   notifyGlobalTimeReferenceIfChanged();
@@ -1320,11 +1327,10 @@ void SessionManager::publishSharedMarkersToNewDatasets() {
 }
 
 void SessionManager::recomputeMarkersForChanged(const std::vector<TopicId>& changed, DatasetId scope) {
-  if (!batch_engine_ || !batch_engine_->hasGenerators()) {
-    return;
-  }
+  // Stamped with no rule too: a rule's first tick then compares against the rows its install run read.
+  const std::vector<std::string> moved = stampMarkerInputs(changed);
   // Never pass an empty list: recomputeForChangedInputs reads it as "every input".
-  if (const std::vector<std::string> moved = stampMarkerInputs(changed); !moved.empty()) {
+  if (batch_engine_ && batch_engine_->hasGenerators() && !moved.empty()) {
     (void)batch_engine_->recomputeForChangedInputs(moved, scope);
   }
 }
@@ -1372,13 +1378,12 @@ Status RefillGuard::recomputeProcessors() {
   }
   // A reload may rename or drop a rule's inputs, so every rule bound to the dataset re-runs. pruneVanishedTopics
   // exempts marker topics, so the republished set lands on a surviving topic.
-  if (session_->batch_engine_ && session_->batch_engine_->hasGenerators()) {
-    const bool republished = !session_->batch_engine_->recomputeForDataset(dataset_id_).empty();
-    // The replay covered the new rows: stamped now, the load's final publication does not run the rules again.
-    (void)session_->stampMarkerInputs(session_->data_engine_.listTopics(dataset_id_));
-    if (republished) {
-      session_->notifyMarkersChanged();
-    }
+  const bool republished = session_->batch_engine_ && session_->batch_engine_->hasGenerators() &&
+                           !session_->batch_engine_->recomputeForDataset(dataset_id_).empty();
+  // The replay covered the new rows: stamped now, the load's final publication does not run the rules again.
+  (void)session_->stampMarkerInputs(session_->data_engine_.listTopics(dataset_id_));
+  if (republished) {
+    session_->notifyMarkersChanged();
   }
   return PJ::okStatus();
 }
@@ -1472,13 +1477,12 @@ void RefillGuard::rollback() {
   // Markers published during the refill described the attempted data, and the shared all-datasets set lives outside
   // the snapshot: re-run over the restored data, after the processors, so a rule reading their outputs reads the
   // repaired ones.
-  if (session_->batchEngine().hasGenerators()) {
-    const bool republished = !session_->batchEngine().recomputeForDataset(dataset_id_).empty();
-    // Stamped now, the failed load's end does not run the rules again over the restored rows.
-    (void)session_->stampMarkerInputs(session_->data_engine_.listTopics(dataset_id_));
-    if (republished) {
-      session_->notifyMarkersChanged();
-    }
+  const bool republished =
+      session_->batchEngine().hasGenerators() && !session_->batchEngine().recomputeForDataset(dataset_id_).empty();
+  // Stamped now, the failed load's end does not run the rules again over the restored rows.
+  (void)session_->stampMarkerInputs(session_->data_engine_.listTopics(dataset_id_));
+  if (republished) {
+    session_->notifyMarkersChanged();
   }
   session_->closeRefill(dataset_id_);
   const std::vector<TopicId> current = session_->dataEngine().listTopics(dataset_id_);
@@ -1659,6 +1663,16 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
   for (const TopicId t : report.added_topics) {
     changed.push_back(t);
   }
+  // The consumed rows interleave with the anchor's: its eager filters replay their inputs, as after a reload. The
+  // marker rules do not re-run: (3b) concatenated their sets.
+  if (processor_service_ && !report.modified_topics.empty()) {
+    if (auto outputs = processor_service_->rebindAndRecomputeForReplacedSources(report.modified_topics);
+        outputs.has_value()) {
+      changed.append(QVector<TopicId>(outputs->begin(), outputs->end()));
+    } else {
+      qCWarning(lcSession).noquote() << "mergeDatasets (processors):" << QString::fromStdString(outputs.error());
+    }
+  }
   notifyIngest(std::move(changed), /*live=*/false);
   return report;
 }
@@ -1807,6 +1821,9 @@ bool SessionManager::removeDataset(DatasetId dataset_id, bool remove_dependent_p
       !released.empty()) {
     recomputeMarkersForChanged(released, /*scope=*/0);  // as at a stream's end
     notifyIngest(QVector<TopicId>(released.begin(), released.end()), /*live=*/false);
+  }
+  for (const TopicId id : datasetTopicIds(dataset_id)) {
+    marker_input_stamps_.erase(id);
   }
   data_engine_.removeDataset(dataset_id);
   dataset_source_paths_.erase(dataset_id);

@@ -16,6 +16,7 @@
 #include "pj_base/sdk/toolbox_plugin_base.hpp"
 #include "pj_datastore/engine.hpp"
 #include "pj_datastore/object_store.hpp"
+#include "pj_datastore/reader.hpp"
 #include "pj_plugins/host/message_parser_handle.hpp"
 #include "pj_plugins/host/service_registry_builder.hpp"
 #include "pj_runtime/CatalogModel.h"  // objectTypeFromMetadata
@@ -143,7 +144,7 @@ ToolboxRuntimeHost::~ToolboxRuntimeHost() {
   for (auto& [id, slot] : captures) {
     abortCapture(std::move(slot));
   }
-  // Rows sealed before the finished below, as on release: its consumer publishes the dataset's rows.
+  // Rows sealed before the finished below, as on release; the drain at the end publishes them.
   for (auto& [id, host] : contexts) {
     host->flushAll();
   }
@@ -160,6 +161,36 @@ ToolboxRuntimeHost::~ToolboxRuntimeHost() {
     if ((prior & IngestProgress::kPhaseMask) != IngestProgress::kPhaseIdle && callbacks_.on_ingest_finished) {
       callbacks_.on_ingest_finished(static_cast<DatasetId>(id));
     }
+  }
+  // Every flushed context, a swept one too: a finish whose begin died with marshaller_ finds no token and publishes
+  // nothing. Also the releases whose queued drain died with marshaller_. A second publish of the same rows is a no-op.
+  {
+    std::lock_guard lock(parser_ingest_mu_);
+    for (const auto& [id, host] : contexts) {
+      flushed_datasets_.push_back(static_cast<DatasetId>(id));
+    }
+  }
+  publishFlushedRows();
+}
+
+void ToolboxRuntimeHost::publishFlushedRows() {
+  std::vector<DatasetId> datasets;
+  std::vector<TopicId> topics;
+  {
+    std::lock_guard lock(parser_ingest_mu_);
+    datasets.swap(flushed_datasets_);
+    topics.swap(flushed_topics_);
+  }
+  const DataReader reader(engine_);
+  for (const TopicId topic : topics) {
+    if (const auto meta = reader.getMetadata(topic); meta.has_value()) {
+      datasets.push_back(meta->dataset_id);
+    }
+  }
+  std::sort(datasets.begin(), datasets.end());
+  datasets.erase(std::unique(datasets.begin(), datasets.end()), datasets.end());
+  if (!datasets.empty() && callbacks_.on_rows_flushed) {
+    callbacks_.on_rows_flushed(std::move(datasets));
   }
 }
 
@@ -286,7 +317,7 @@ void ToolboxRuntimeHost::onNotifyDataChanged(void* ctx) noexcept {
         &self->marshaller_,
         [self]() {
           try {
-            self->write_host_.flushPending();
+            const std::vector<TopicId> written = self->write_host_.flushPending();
             // Report the bulk-import datasets: created/released contexts are drained per notify, while a MID-IMPORT
             // context (active progress sequence) re-reports on EVERY notify so the shell's playback focus follows the
             // growing import instead of collapsing back to the union between ticks. Composed here (GUI thread) so the
@@ -294,6 +325,7 @@ void ToolboxRuntimeHost::onNotifyDataChanged(void* ctx) noexcept {
             std::vector<DatasetId> ingested;
             {
               std::lock_guard lock(self->parser_ingest_mu_);
+              self->flushed_topics_.insert(self->flushed_topics_.end(), written.begin(), written.end());
               ingested.swap(self->pending_ingest_datasets_);
               for (const auto& [id, progress] : self->ingest_progress_) {
                 const auto ds_id = static_cast<DatasetId>(id);
@@ -306,6 +338,7 @@ void ToolboxRuntimeHost::onNotifyDataChanged(void* ctx) noexcept {
             // Drained after the flush, so every reported entry is already in the store.
             std::vector<DatasetId> transforms_written =
                 datasetsWithTransforms(self->object_store_, self->write_host_.takeObjectWrittenTopics());
+            self->publishFlushedRows();
             if (self->callbacks_.on_data_changed) {
               self->callbacks_.on_data_changed(std::move(ingested));
             }
@@ -436,13 +469,18 @@ bool ToolboxRuntimeHost::onCreateParserIngest(
           // reader-visible": the context's own parser-binding writers AND the toolbox write host the plugin may be
           // appending through.
           raw->flushPending();
-          self->write_host_.flushPending();
+          // Write-surface rows may belong to other datasets, which on_ingest_progress does not publish: the drain does.
+          if (const std::vector<TopicId> written = self->write_host_.flushPending(); !written.empty()) {
+            std::lock_guard lock(self->parser_ingest_mu_);
+            self->flushed_topics_.insert(self->flushed_topics_.end(), written.begin(), written.end());
+          }
           QMetaObject::invokeMethod(
               &self->marshaller_,
               [self, hook_ds, current, total = progress->total.load()]() {
                 if (self->callbacks_.on_ingest_progress) {
                   self->callbacks_.on_ingest_progress(hook_ds, current, total);
                 }
+                self->publishFlushedRows();
               },
               Qt::AutoConnection);
         } catch (...) {}
@@ -532,6 +570,14 @@ bool ToolboxRuntimeHost::onReleaseParserIngest(void* ctx, uint32_t data_source_i
       if (std::find(pending.begin(), pending.end(), ds_id) == pending.end()) {
         pending.push_back(ds_id);
       }
+      // No finish claimed here, so none publishes the rows just sealed (a progress_finish before the release may
+      // have published before them): the drain does, queued as the finish is.
+      if (claimed_word == 0) {
+        self->flushed_datasets_.push_back(ds_id);
+      }
+    }
+    if (claimed_word == 0) {
+      QMetaObject::invokeMethod(&self->marshaller_, [self]() { self->publishFlushedRows(); }, Qt::QueuedConnection);
     }
     // Releasing without progress_finish must still pair the shell's
     // started/finished callbacks, or its progress UI never hides. Marshalled

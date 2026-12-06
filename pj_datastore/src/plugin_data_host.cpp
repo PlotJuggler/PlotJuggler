@@ -1334,11 +1334,13 @@ struct WriteCore {
     return true;
   }
 
-  void flushPending() {
+  std::vector<TopicId> flushPending() {
     auto lock = engine.lockEngine();
-    for (const TopicId topic_id : writer.commitRows()) {
+    std::vector<TopicId> committed = writer.commitRows();
+    for (const TopicId topic_id : committed) {
       written_topics.insert(topic_id);
     }
+    return committed;
   }
 
   void finish() {
@@ -2825,8 +2827,8 @@ PJ_toolbox_host_t DatastoreToolboxHost::raw() noexcept {
   return PJ_toolbox_host_t{.ctx = state_.get(), .vtable = &kToolboxVTable};
 }
 
-void DatastoreToolboxHost::flushPending() {
-  state_->core.write.flushPending();
+std::vector<TopicId> DatastoreToolboxHost::flushPending() {
+  return state_->core.write.flushPending();
 }
 
 std::vector<ObjectTopicId> DatastoreToolboxHost::takeObjectWrittenTopics() {

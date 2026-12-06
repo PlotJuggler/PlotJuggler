@@ -79,7 +79,9 @@ does not link it.
   the anchor (leftmost on the display axis) keeps its clock and ids, the others are
   shifted into it by their relative display offset and removed from the catalog, scalar
   topics union by name, object topics fuse by name, and the anchor is relabelled
-  `<label>_merged` (`setDatasetDisplayName`, an engine relabel). The consumed datasets keep their labels, which now
+  `<label>_merged` (`setDatasetDisplayName`, an engine relabel). The anchor's eager filters replay over its merged
+  topics (`rebindAndRecomputeForReplacedSources`, as a reload does); its marker sets are concatenated, not re-run
+  ("Bindings" under Marker rules). The consumed datasets keep their labels, which now
   address the anchor, but are listed nowhere (`DataEngine::isMergedAway`) and are never a load's target: `FileLoader`
   opens a consumed file again as a new dataset. `objectMergeConflicts(selected)` is the builtin-object-type preflight (it also
   reports same-named marker topics whose scope, target or owner differ); a successful merge
@@ -161,6 +163,16 @@ does not link it.
   `activeIngests()`, and the `ingestBegan` / `ingestProgressed` / `ingestEnded` signals.
   Honouring `keep_partial` is the producer's job; the rows and their UI policy are
   `pj_app`'s `IngestProgressController` (see `pj_app/docs/ARCHITECTURE.md`).
+- **Producer contract.** Rows a producer writes straight into the stores are published (the eager filters advance,
+  the marker rules on their inputs go stale, `samplesIngested` announces them) before the producer's terminal, through
+  `publishDatasetRows` or a stream's tick: a file load's progress and end, a fan-out entry's end, a reload's commit or
+  rollback (`RefillGuard`), a stream's tick, stop and resume, a toolbox's progress, release, notify and teardown
+  (`ToolboxRuntimeHost` `on_rows_flushed`, bound in both `pj_app` owners), a headless provider's import. Rows left
+  unpublished reach no filter output and no marker, and a curve or a scene never sees them. A removed dataset
+  publishes nothing: `notifyIngest` drops a dataset that no longer exists, so a stream tick or an ingest end queued
+  before the removal neither wakes a consumer nor marks it live again. A stale token emits no lifecycle signal
+  (`liveEntry`), while `updateIngest` still publishes its rows for an existing dataset. `pj_app`'s
+  `tests/producer_conformance_test.cpp` enters each producer as production does and checks this.
 - **Loader metadata.** `setDatasetMetadata` / `datasetMetadata` / `clearDatasetMetadata`
   hold one loader-supplied JSON document per dataset, attributed to the emitting plugin,
   bounded by `validateDatasetMetadata`; a rejection keeps the previous document and never
@@ -336,7 +348,9 @@ does not link it.
   every progress callback as "new rows are reader-visible" (`pj_app` mirrors
   `FileLoader::publishIngestProgress`). `on_data_changed` reports contexts created or
   released since the last notify plus every context mid-import, so a growing import keeps
-  playback focus. `requestStopActiveIngests()` is a flag-only cooperative stop with
+  playback focus. Rows that become visible outside a progress tick reach `on_rows_flushed` (the shell publishes
+  them): the write surface's commits at a notify or a progress tick, a release that claims no ingest finish, and the
+  contexts teardown flushes. `requestStopActiveIngests()` is a flag-only cooperative stop with
   keep-partial semantics (the toolbox ABI has no host-side rollback).
 - **TF from the write surface.** `push_owned_object` writes straight into the ObjectStore
   with no parser, so no ingest tap sees it. `DatastoreToolboxHost` records the topics that
@@ -711,7 +725,8 @@ remove, or a history-exempt recipe or generator reading an output the delete rem
   non-UTF-8 ids or keys, and rejects a `declared_inputs` length mismatch. Publishing onto a
   topic describing another marker set fails and leaves it untouched. `removeGenerator`
   retires every topic whose owner metadata is the id. A streaming tick reports a topic as
-  changed when its newest timestamp, row count, retention floor or series generation moved.
+  changed when its newest timestamp, row count, retention floor or series generation moved; the stamps are kept with
+  no rule installed too, so a new rule's first tick compares against the rows its install run read.
 - **History.** `clearGenerators(RestoreIntent, keep)` retires each id once and, under
   `kHistory`, leaves exempt generators live. `unchangedGeneratorIds(wanted, intent,
   removed_upstream)` keeps an id only when every persistent binding equals the snapshot's on
@@ -954,6 +969,8 @@ of the module: its files keep their own SPDX and copyright lines.
   than the `durable/` envelope removes it on its first load (it deletes every key it does not know).
 - `ActiveWidgetsMarker`: a crashed run's record whose pid was reused by a live process is hidden until that process
   ends.
+- A marker rule's brake run can repeat its last run's input when rows land between the tick that marked it stale and
+  the run's staging (the run already read them, the next tick reports them as moved); harmless, it costs one run.
 - `wait_for` sees only samples newer than its cursor: a late sample with an older stamp, or one retention drops between
   two looks, is missed.
 - `UsageCounters`: two app instances share `usage_counters.json` and the last writer wins, so one instance's counts

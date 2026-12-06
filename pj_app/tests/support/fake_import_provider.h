@@ -381,6 +381,7 @@ struct CaptureScript {
   PJ::ToolboxRuntimeHostView runtime;
   std::string name;        // dataset name
   std::string topic;       // the one recorded (and declared) topic
+  std::string type_name;   // the runtime_host_object parser's schema: mock/image (an object) or mock/scalar (rows)
   std::string descriptor;  // verbatim request bytes — attached as the source record
 };
 
@@ -415,7 +416,7 @@ inline void captureWorker(
         PJ::ParserBindingRequest{
             .topic_name = script.topic,
             .parser_encoding = "runtime_host_object",
-            .type_name = "mock/image",
+            .type_name = script.type_name,
             .schema = PJ::Span<const uint8_t>{},
             .parser_config_json = R"({"k":1})",
         });
@@ -475,6 +476,8 @@ inline bool fakeStartImport(
     script.topic = scripted.value(QStringLiteral("topic"))
                        .toString(QStringLiteral("/") + QString::fromStdString(name))
                        .toStdString();
+    script.type_name =
+        scripted.value(QStringLiteral("parser_type")).toString(QStringLiteral("mock/image")).toStdString();
     script.descriptor.assign(request->descriptor_json.data, request->descriptor_json.size);
     job->worker = std::thread([job, script = std::move(script), on_dataset, on_terminal, callback_ctx] {
       captureWorker(job, script, on_dataset, on_terminal, callback_ctx);

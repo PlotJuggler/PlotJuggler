@@ -72,6 +72,16 @@ inline void wireToolboxTransformsWritten(ToolboxRuntimeHost::Callbacks& callback
   };
 }
 
+// Publishes the rows a toolbox made reader-visible outside a progress tick (on_rows_flushed) as a file load's are, so
+// the eager filters, the marker rules and the samplesIngested consumers see them. `session` must outlive the host.
+inline void wireToolboxRowsFlushed(ToolboxRuntimeHost::Callbacks& callbacks, SessionManager& session) {
+  callbacks.on_rows_flushed = [&session](std::vector<DatasetId> datasets) {
+    for (const DatasetId id : datasets) {
+      session.publishDatasetRows(id);
+    }
+  };
+}
+
 // Arms every parser-ingest context of this binding for source capture under the plugin's manifest id; a finalized
 // capture attaches the dataset's SourceRecord (saved as <materialize>) on the GUI thread. `session` must outlive the
 // toolbox host. A null service (browser, or no cache) leaves `deps` untouched.

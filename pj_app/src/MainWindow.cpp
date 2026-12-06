@@ -10870,6 +10870,7 @@ std::shared_ptr<ToolboxPanelSession> MainWindow::buildToolboxPanelSession(
 #endif
   };
   wireToolboxTransformsWritten(callbacks, session_->sessionManager());
+  wireToolboxRowsFlushed(callbacks, session_->sessionManager());
   callbacks.on_message = [this, source](PJ_toolbox_message_level_t level, std::string message) {
     if (diagnostic_history_ == nullptr) {
       return;
