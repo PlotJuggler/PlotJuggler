@@ -441,7 +441,9 @@ class SessionManager : public QObject {
   /// Marks stale the marker rules whose inputs are among `changed` (file commit, streaming tick); the batch engine
   /// re-runs them on the pool behind its brake. A topic whose stamp (newest timestamp, row count, retention floor,
   /// series generation) has not moved since the last call is dropped, since a streaming tick names every topic of
-  /// its dataset. `scope` is the dataset whose data moved, bounding an `all_datasets` rule to it; 0 only when the
+  /// its dataset. Stamps are recorded with no rule installed too, so a rule installed on a quiet stream is not run
+  /// again by the next tick; the cost is one lookup and one metadata read per listed topic, no pass over samples.
+  /// `scope` is the dataset whose data moved, bounding an `all_datasets` rule to it; 0 only when the
   /// change belongs to no single dataset.
   void recomputeMarkersForChanged(const std::vector<TopicId>& changed, DatasetId scope = 0);
 

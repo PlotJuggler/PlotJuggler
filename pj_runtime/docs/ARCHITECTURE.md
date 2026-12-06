@@ -725,7 +725,8 @@ remove, or a history-exempt recipe or generator reading an output the delete rem
   non-UTF-8 ids or keys, and rejects a `declared_inputs` length mismatch. Publishing onto a
   topic describing another marker set fails and leaves it untouched. `removeGenerator`
   retires every topic whose owner metadata is the id. A streaming tick reports a topic as
-  changed when its newest timestamp, row count, retention floor or series generation moved.
+  changed when its newest timestamp, row count, retention floor or series generation moved; the stamps are kept with
+  no rule installed too, so a new rule's first tick compares against the rows its install run read.
 - **History.** `clearGenerators(RestoreIntent, keep)` retires each id once and, under
   `kHistory`, leaves exempt generators live. `unchangedGeneratorIds(wanted, intent,
   removed_upstream)` keeps an id only when every persistent binding equals the snapshot's on
@@ -968,6 +969,8 @@ of the module: its files keep their own SPDX and copyright lines.
   than the `durable/` envelope removes it on its first load (it deletes every key it does not know).
 - `ActiveWidgetsMarker`: a crashed run's record whose pid was reused by a live process is hidden until that process
   ends.
+- A marker rule's brake run can repeat its last run's input when rows land between the tick that marked it stale and
+  the run's staging (the run already read them, the next tick reports them as moved); harmless, it costs one run.
 - `wait_for` sees only samples newer than its cursor: a late sample with an older stamp, or one retention drops between
   two looks, is missed.
 - `UsageCounters`: two app instances share `usage_counters.json` and the last writer wins, so one instance's counts
