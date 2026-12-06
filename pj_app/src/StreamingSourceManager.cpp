@@ -153,7 +153,10 @@ bool StreamingSourceManager::stopDatasetAndWait(DatasetId dataset_id, const QStr
 
   StreamingSession* sess = it->second.get();
   requestStopDataset(dataset_id, reason);
-  joinWorker(*sess);
+  if (sess->worker != nullptr) {
+    sess->worker->wait();
+    tsan::acquire(sess);  // see the end of workerLoop
+  }
 
   // Only a FAILURE the worker hit before this stop landed: a requested stop is orderly, so the reason stays empty
   // and a recording of this source stays clean (RecordingService marks any non-empty reason non-clean).
@@ -171,6 +174,7 @@ bool StreamingSourceManager::stopDatasetAndWait(DatasetId dataset_id, const QStr
   catalog_.setPerTopicPauseCapable(dataset_id, false);
   topic_demand_tracker_.clearDataset(dataset_id);
   catalog_.clearAdvertisedTopics(dataset_id);
+  onIngestTick(dataset_id);  // the worker's final flush: see onWorkerFinished
   emit streamStopped(dataset_id, stopped_reason);
   return true;
 }
@@ -914,24 +918,16 @@ void StreamingSourceManager::onIngestTick(DatasetId dataset_id) {
   session_manager_.notifyIngest(QVector<TopicId>(topic_ids.begin(), topic_ids.end()), /*live=*/!paused_, dataset_id);
 }
 
-void StreamingSourceManager::joinWorker(StreamingSession& session) {
-  if (session.worker != nullptr) {
-    session.worker->wait();
-    tsan::acquire(&session);  // see the end of workerLoop
-  }
-  // The worker's final flush (rows the last poll wrote before failing, rows the plugin wrote in its stop()) came after
-  // its last tick. With the session still listed, the tick marks the dataset live; the streamStopped that follows
-  // every join ends it (SessionManager::notifyStreamEnded), so a hold join releases what it held after these rows.
-  onIngestTick(session.dataset_id);
-}
-
 void StreamingSourceManager::onWorkerFinished(DatasetId dataset_id) {
   auto it = sessions_.find(dataset_id);
   if (it == sessions_.end()) {
     return;
   }
   StreamingSession* sess = it->second.get();
-  joinWorker(*sess);
+  if (sess->worker != nullptr) {
+    sess->worker->wait();
+    tsan::acquire(sess);  // see the end of workerLoop
+  }
   // Empty for an orderly end, the plugin's own end-of-stream included; a callback failure the plugin recovered from
   // stays in the log. Read after the join, once every writer of it has stopped.
   const QString reason = QString::fromStdString(sess->runtime_host->stopFailure());
@@ -941,6 +937,10 @@ void StreamingSourceManager::onWorkerFinished(DatasetId dataset_id) {
   catalog_.setPerTopicPauseCapable(dataset_id, false);  // before clearDataset: see stopDatasetAndWait
   topic_demand_tracker_.clearDataset(dataset_id);
   catalog_.clearAdvertisedTopics(dataset_id);
+  // The worker's final flush (the rows of a poll that failed, those the plugin wrote in its stop()) came after its
+  // last tick. Announced once the session is gone, so nothing the announcement triggers reaches the stopped plugin,
+  // and before streamStopped, whose notifyStreamEnded lets a hold join release what it held after these rows.
+  onIngestTick(dataset_id);
   emit streamStopped(dataset_id, reason);
 }
 
