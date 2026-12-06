@@ -163,6 +163,16 @@ does not link it.
   `activeIngests()`, and the `ingestBegan` / `ingestProgressed` / `ingestEnded` signals.
   Honouring `keep_partial` is the producer's job; the rows and their UI policy are
   `pj_app`'s `IngestProgressController` (see `pj_app/docs/ARCHITECTURE.md`).
+- **Producer contract.** Rows a producer writes straight into the stores are published (the eager filters advance,
+  the marker rules on their inputs go stale, `samplesIngested` announces them) before the producer's terminal, through
+  `publishDatasetRows` or a stream's tick: a file load's progress and end, a fan-out entry's end, a reload's commit or
+  rollback (`RefillGuard`), a stream's tick, stop and resume, a toolbox's progress, release, notify and teardown
+  (`ToolboxRuntimeHost` `on_rows_flushed`, bound in both `pj_app` owners), a headless provider's import. Rows left
+  unpublished reach no filter output and no marker, and a curve or a scene never sees them. A removed dataset
+  publishes nothing: `notifyIngest` drops a dataset that no longer exists, so a stream tick or an ingest end queued
+  before the removal neither wakes a consumer nor marks it live again. A stale token emits no lifecycle signal
+  (`liveEntry`), while `updateIngest` still publishes its rows for an existing dataset. `pj_app`'s
+  `tests/producer_conformance_test.cpp` enters each producer as production does and checks this.
 - **Loader metadata.** `setDatasetMetadata` / `datasetMetadata` / `clearDatasetMetadata`
   hold one loader-supplied JSON document per dataset, attributed to the emitting plugin,
   bounded by `validateDatasetMetadata`; a rejection keeps the previous document and never
