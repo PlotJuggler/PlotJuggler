@@ -122,18 +122,23 @@ class Session {
 
   // The values of the session's one transform output, in time order.
   [[nodiscard]] std::vector<double> transformValues() {
-    std::vector<double> out;
     const std::vector<DataProcessorService::TransformRecipe> recipes =
         session().dataProcessorService().transformRecipes();
     if (recipes.size() != 1 || recipes.front().output_topic_ids.size() != 1) {
       ADD_FAILURE() << "expected the one transform with one output";
-      return out;
+      return {};
     }
+    return topicValues(recipes.front().output_topic_ids.front());
+  }
+
+  // The values of a scalar topic, in time order.
+  [[nodiscard]] std::vector<double> topicValues(TopicId topic) {
+    std::vector<double> out;
     DataEngine& engine = session().dataEngine();
     const auto lock = engine.lockEngine();
-    const TopicStorage* storage = engine.getTopicStorage(recipes.front().output_topic_ids.front());
+    const TopicStorage* storage = engine.getTopicStorage(topic);
     if (storage == nullptr) {
-      ADD_FAILURE() << "the transform output has no storage";
+      ADD_FAILURE() << "topic " << topic << " has no storage";
       return out;
     }
     auto cursor = rangeQuery(storage->sealedChunks(), 0, std::numeric_limits<Timestamp>::max());
@@ -665,6 +670,34 @@ TEST(DerivedObjectsTest, DerivedRecipesOnAMergedDatasetSurviveTheLayout) {
   const std::vector<BatchEngine::GeneratorRecipe> generators = session.batchEngine().recipes();
   ASSERT_EQ(generators.size(), 1U);
   EXPECT_EQ(generators.front().dataset_id, fixture.dataset());
+}
+
+// A merge interleaves the consumed rows with the anchor's: a filter and a transform the anchor already had replay over
+// the merged rows, as a fresh install over them would.
+TEST(DerivedObjectsTest, AnchorProcessorsReplayOverTheMergedRows) {
+  Session fixture;
+  SessionManager& session = fixture.session();
+  DataProcessorService& processors = session.dataProcessorService();
+  ASSERT_TRUE(processors.upsertTransform("tool", "scale", {"/imu"}, {"scaled"}, times10("scale"), "{}").has_value());
+  ASSERT_TRUE(processors.applyFilter(fixture.imu(), fixture.dataset(), "absolute", "imu_abs").has_value());
+  DataEngine& engine = session.dataEngine();
+  const DatasetId other = *engine.createDataset(DatasetDescriptor{.source_name = "other.mcap"});
+  DataWriter writer = engine.createWriter();
+  auto other_imu = writer.registerScalarSeries(other, "/imu", NumericType::kFloat64);
+  ASSERT_TRUE(other_imu.has_value());
+  for (const auto& [seconds, value] : {std::pair{10, -5.0}, std::pair{11, 6.0}, std::pair{12, -7.0}}) {
+    writer.appendScalar(*other_imu, seconds * kSecond, value);
+  }
+  ASSERT_FALSE(session.commitChunks(writer.flushAll()).empty());
+  session.setDatasetSourcePath(other, u"/data/other.mcap"_s);
+  fixture.rebuildCatalog();
+
+  ASSERT_EQ(fixture.app().mergeDatasets({fixture.dataset(), other}), fixture.dataset());
+  test::pumpFor(50);
+  EXPECT_EQ(fixture.transformValues(), (std::vector<double>{-20, -10, 0, 10, 20, -50, 60, -70}));
+  const std::vector<DataProcessorService::FilterRecipe> filters = processors.recipes();
+  ASSERT_EQ(filters.size(), 1U);
+  EXPECT_EQ(fixture.topicValues(filters.front().output_topic_id), (std::vector<double>{2, 1, 0, 1, 2, 5, 6, 7}));
 }
 
 }  // namespace
