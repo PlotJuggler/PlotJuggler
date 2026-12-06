@@ -24,6 +24,7 @@
 
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDialog>
 #include <QDir>
 #include <QDomDocument>
 #include <QElapsedTimer>
@@ -1328,6 +1329,53 @@ TEST_P(OperationDriverFindingTest, ABarRebuiltDuringAReloadKeepsTheDatasetsExten
   ASSERT_NO_FATAL_FAILURE(finishTheReload());
   EXPECT_EQ(timeline.sceneExtentForTest().min, 100);
   EXPECT_EQ(timeline.sceneExtentForTest().max, 300);
+}
+
+// The bar of a dataset whose own extent changes while the playback range does not (another dataset spans it):
+// `p.reloadprobe` alone, through the Source Timeline's dataset filter.
+PJ::TimeSpan probeBar(PJ::Timeline& timeline) {
+  timeline.setDatasetFilter(u"p.reloadprobe"_s);
+  const PJ::TimeSpan bar = timeline.sceneExtentForTest();
+  timeline.setDatasetFilter(QString());
+  return bar;
+}
+
+// A reload that shortens a dataset shortens its bar, also when a wider dataset keeps the playback range as it was.
+TEST_P(OperationDriverFindingTest, AReloadThatShortensADatasetShortensItsBar) {
+  const std::string wide = pj_app_test::makeMockFile(data_dir_, u"wide.reloadprobe"_s).toStdString();
+  ASSERT_FALSE(call("open_file", {{"path", wide}, {"config", {{"rows", 9}}}}).error);
+  ASSERT_FALSE(call("open_file", {{"path", probe_file_}, {"config", {{"rows", 6}}}}).error);
+  auto& timeline = *window_->findChild<PJ::Timeline*>();
+  flushQueuedEvents();
+  ASSERT_EQ(probeBar(timeline).max, 600);
+  ASSERT_FALSE(call("open_file", {{"path", probe_file_}, {"config", {{"rows", 2}}}}).error);
+  flushQueuedEvents();
+  EXPECT_EQ(probeBar(timeline).max, 200) << "the bar kept the extent from before the reload";
+}
+
+// A merge waits for a reload of one of its datasets to end: it would take a dataset its refill still writes into,
+// possibly as the anchor. The curve tree's Merge says why; AppSession refuses it too.
+TEST_P(OperationDriverFindingTest, AMergeWaitsForAReloadToEnd) {
+  ASSERT_FALSE(call("open_file", {{"path", files_[0]}}).error);
+  const PJ::DatasetId growing = loadTheGrowingFile();
+  const PJ::DatasetId mock = datasetOf(files_[0]);
+  ASSERT_NO_FATAL_FAILURE(startReloading(growing, /*partial=*/true));
+  int warnings = 0;
+  answerer_->next(
+      [](QWidget* box) { return box->windowTitle() == u"Cannot merge datasets"_s; },
+      [&warnings](QWidget* box) {
+        ++warnings;
+        qobject_cast<QDialog*>(box)->reject();
+      });
+  const int merges = merges_;
+  emit window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s)->mergeDatasetsRequested({mock, growing});
+  (void)pumpUntil([&warnings] { return warnings > 0; }, 2000);
+  EXPECT_EQ(warnings, 1) << "the merge was not refused with a reason";
+  EXPECT_EQ(merges_, merges) << "a dataset under reload was merged";
+  if (merges_ == merges) {
+    EXPECT_EQ(app().mergeDatasets({mock, growing}), 0U) << "AppSession merged a dataset under reload";
+  }
+  ASSERT_NO_FATAL_FAILURE(finishTheReload());
 }
 
 INSTANTIATE_TEST_SUITE_P(Once, OperationDriverFindingTest, ::testing::Values(0U));
