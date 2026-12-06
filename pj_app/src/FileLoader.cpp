@@ -2265,8 +2265,7 @@ void FileLoader::publishIngestProgress(DatasetId dataset_id, IngestToken token, 
     session_.updateIngest(token, current, total);
   } else {
     // A producer that ticks without a start has no token; its rows still publish.
-    const auto ids = session_.dataEngine().listTopics(dataset_id);
-    session_.notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false);
+    session_.publishDatasetRows(dataset_id);
   }
 #ifdef PJ_WITH_SCENE3D
   if (transform_service_ != nullptr) {
@@ -2363,8 +2362,7 @@ void FileLoader::finishLoadOnGui(bool fully_loaded) {
   // The plugin write host bypasses SessionManager::commitChunks: re-evaluate the time origin, and publish the rows,
   // or a curve bound to a refilled dataset keeps the empty window it re-indexed when the refill began.
   session_.refreshDatasetTimeReference(dataset_id);
-  const auto topic_ids = session_.dataEngine().listTopics(dataset_id);
-  session_.notifyIngest(QVector<TopicId>(topic_ids.begin(), topic_ids.end()), /*live=*/false);
+  session_.publishDatasetRows(dataset_id);
 #ifdef PJ_WASM_ENABLE_INGRESS_PROBE
   logSuccessfulLoad(session_.dataEngine(), catalog_, path, source_name, {dataset_id});
 #endif

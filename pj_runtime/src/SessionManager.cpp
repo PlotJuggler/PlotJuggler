@@ -939,6 +939,22 @@ std::vector<TopicId> SessionManager::commitChunks(std::vector<std::pair<TopicId,
   return changed;
 }
 
+void SessionManager::publishDatasetRows(DatasetId dataset_id) {
+  const std::vector<TopicId> topics = data_engine_.listTopics(dataset_id);
+  std::vector<TopicId> outputs;
+  // A refill (an in-place reload) replays its processors and rules over the whole new data at commit
+  // (RefillGuard::recomputeProcessors); advanced over a partial refill, a filter would append to its old output.
+  if (!refillOpen(dataset_id)) {
+    if (processor_service_) {
+      outputs = processor_service_->advanceOnCommit(topics);
+    }
+    recomputeMarkersForChanged(topics, dataset_id);
+  }
+  QVector<TopicId> ids(topics.begin(), topics.end());
+  ids.append(QVector<TopicId>(outputs.begin(), outputs.end()));
+  notifyIngest(std::move(ids), /*live=*/false);
+}
+
 void SessionManager::notifyIngest(QVector<TopicId> ids, bool live, std::optional<DatasetId> dataset) {
   std::unordered_set<DatasetId> datasets = refreshDatasetMinTimestampsForTopics(ids);  // also resets global_min_cache_
   // Object-only ingest carries no scalar TopicIds: recompute the origin before the empty, non-live signal is dropped.
@@ -1024,8 +1040,7 @@ void SessionManager::updateIngest(IngestToken token, quint64 current, quint64 to
   // Publish the flushed rows ahead of every gate below: data is never dropped because a lifecycle call arrived out of
   // order, the token was superseded mid-flush, or no beginIngest ran. Only the lifecycle signal is gated.
   if (token.dataset_id != 0) {
-    const auto ids = data_engine_.listTopics(token.dataset_id);
-    notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false);
+    publishDatasetRows(token.dataset_id);
   }
 
   ActiveIngestEntry* entry = liveEntry(token);
