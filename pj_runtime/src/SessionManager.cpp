@@ -941,8 +941,8 @@ std::vector<TopicId> SessionManager::commitChunks(std::vector<std::pair<TopicId,
 
 void SessionManager::publishDatasetRows(DatasetId dataset_id) {
   std::vector<TopicId> ids = data_engine_.listTopics(dataset_id);
-  // A refill (an in-place reload) replays its processors and rules over the whole new data at commit
-  // (RefillGuard::recomputeProcessors); advanced over a partial refill, a filter would append to its old output.
+  // A refill (an in-place reload) replays its processors and rules over the whole new data when the load ends
+  // (RefillGuard::recomputeProcessors); run over a partial refill, they would compute from half-reloaded rows.
   if (!refillOpen(dataset_id)) {
     const std::vector<TopicId> outputs =
         processor_service_ ? processor_service_->advanceOnCommit(ids) : std::vector<TopicId>{};

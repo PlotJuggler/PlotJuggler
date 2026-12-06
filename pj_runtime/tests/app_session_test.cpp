@@ -1845,6 +1845,22 @@ class ProgressivePublishTest : public ::testing::Test {
     manager().updateIngest(token_, static_cast<quint64>(last), kRows);
   }
 
+  // A marker on every sample of /sig.
+  [[nodiscard]] PJ::BatchEngine::GeneratorRecipe markerOnEverySample() const {
+    PJ::BatchEngine::GeneratorRecipe recipe;
+    recipe.id = "plug/every";
+    recipe.dataset_id = dataset_;
+    recipe.inputs = {PJ::sdk::markerSeriesKey("/sig", "value")};
+    recipe.outputs = {"marks"};
+    recipe.script = R"(
+    local s = series("/sig/value")
+    for i = 0, s:size() - 1 do
+      createMarker(s:at(i).t)
+    end
+    )";
+    return recipe;
+  }
+
   [[nodiscard]] uint64_t rows(PJ::TopicId topic) const {
     PJ::DataReader reader(manager().dataEngine());
     const auto meta = reader.getMetadata(topic);
@@ -1883,17 +1899,7 @@ TEST_F(ProgressivePublishTest, AFilterAppliedMidLoadTakesTheRowsTheLoadPublishes
 TEST_F(ProgressivePublishTest, AMarkerRuleTakesTheRowsTheLoadPublishesAfterIt) {
   loadRows(0, 10);
   session_->catalogModel().rebuildFromDatastore();
-  PJ::BatchEngine::GeneratorRecipe recipe;
-  recipe.id = "plug/every";
-  recipe.dataset_id = dataset_;
-  recipe.inputs = {PJ::sdk::markerSeriesKey("/sig", "value")};
-  recipe.outputs = {"marks"};
-  recipe.script = R"(
-    local s = series("/sig/value")
-    for i = 0, s:size() - 1 do
-      createMarker(s:at(i).t)
-    end
-  )";
+  const PJ::BatchEngine::GeneratorRecipe recipe = markerOnEverySample();
   manager().batchEngine().setReloadHz(20.0);  // 50 ms brake
   ASSERT_TRUE(manager().batchEngine().upsertGenerator(recipe).has_value());
   const auto markers = [&] {
@@ -1911,17 +1917,7 @@ TEST_F(ProgressivePublishTest, AMarkerRuleTakesTheRowsTheLoadPublishesAfterIt) {
 TEST_F(ProgressivePublishTest, AReloadsFinalPublicationDoesNotRunItsReplayedRulesAgain) {
   loadRows(0, 10);
   session_->catalogModel().rebuildFromDatastore();
-  PJ::BatchEngine::GeneratorRecipe recipe;
-  recipe.id = "plug/every";
-  recipe.dataset_id = dataset_;
-  recipe.inputs = {PJ::sdk::markerSeriesKey("/sig", "value")};
-  recipe.outputs = {"marks"};
-  recipe.script = R"(
-    local s = series("/sig/value")
-    for i = 0, s:size() - 1 do
-      createMarker(s:at(i).t)
-    end
-  )";
+  const PJ::BatchEngine::GeneratorRecipe recipe = markerOnEverySample();
   ASSERT_TRUE(manager().batchEngine().upsertGenerator(recipe).has_value());
 
   PJ::RefillGuard refill = manager().beginRefill(dataset_);
@@ -1935,6 +1931,21 @@ TEST_F(ProgressivePublishTest, AReloadsFinalPublicationDoesNotRunItsReplayedRule
 
   manager().updateIngest(token_, kRows, kRows);
   EXPECT_FALSE(manager().batchEngine().isStale(recipe.id)) << "the rule runs again over the rows its replay covered";
+}
+
+TEST_F(ProgressivePublishTest, AReloadPublishesItsRowsWithoutRunningRulesOverThemBeforeItEnds) {
+  loadRows(0, 10);
+  session_->catalogModel().rebuildFromDatastore();
+  const PJ::BatchEngine::GeneratorRecipe recipe = markerOnEverySample();
+  ASSERT_TRUE(manager().batchEngine().upsertGenerator(recipe).has_value());
+
+  PJ::RefillGuard refill = manager().beginRefill(dataset_);
+  for (int row = 0; row < 5; ++row) {
+    writer_->appendScalar(handle_, row, static_cast<double>(row));
+  }
+  (void)manager().dataEngine().commitChunks(writer_->flushAll());
+  manager().updateIngest(token_, 5, kRows);
+  EXPECT_FALSE(manager().batchEngine().isStale(recipe.id)) << "the rule would run over a half-reloaded series";
 }
 
 // --- One dataset label on every surface ---
