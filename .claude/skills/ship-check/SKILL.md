@@ -82,7 +82,8 @@ A change that adds a widget kind, a user edit, a data path or user-visible state
 ### Tests prove the change
 
 - Each new test enters the code the way a user does: through the production entry point, not a test-only door such as `SessionManager::commitChunks` or a private slot.
-- **A fix's test fails without the fix.** With the change committed on your branch, run `scripts/ci/fail_on_base.sh` (under `host-job`): it puts back the base version of the modified product files, rebuilds, runs the gtest cases the diff adds, and restores the files. Read the failures: each must fail for the reported reason, not on a missing symbol. Linux CI runs it on every PR titled `fix…`, and fails the PR when every new case passes on the base. A test that passes on the base proves nothing: rewrite it. Put the script's output in the PR description.
+- **A fix's test fails without the fix.** With the change committed on your branch, run `scripts/ci/fail_on_base.sh` (under `host-job`): it puts back the base version of the modified product files, rebuilds, runs the gtest cases the diff adds, and restores the files. Only a failed assertion or a crash counts. The script fails when every new case passes on the base, when the base does not build with the new tests (write them against the base's API first, then change the API in the fix), and when a case does not run to a result on the base, a timeout included (a case that can hang gets its own deadline). Read the failures: each must fail for the reported reason. Linux CI runs it on every PR titled `fix…`. Put the script's output in the PR description. The build it leaves holds the base's objects: rebuild before running tests.
+- **Every behaviour the diff changes has a test.** List each behaviour the diff changes, the ones beside the fix included (a timeline range no longer recomputed, a signal emitted once more). Each gets a named test, or a one-line reason no test can observe it. One with neither blocks the merge.
 - Read every comment the diff adds or touches that states an assumption about another component ("whoever erases a dataset must also…"). Make it executable with a test or an assertion, or say why not.
 
 ### Independent review
@@ -100,6 +101,12 @@ To run it:
 - Give it the diff to review (`git diff <base>...HEAD` in a named checkout, or the PR number) and nothing of yours: not this skill, not your findings, not where you think the bugs are. A reviewer handed a hypothesis tends to confirm it.
 - Brief it to stay read-only (no edits, builds, tests, commits or GitHub posts) and to find real defects: logic errors, wrong edge cases, state that is not reset or kept consistent, lifetime and ownership problems, places that should have changed and did not, tests that would not catch a regression, docs or comments the code contradicts. For each finding it gives file:line, what is wrong, a concrete scenario, a severity (bug, design concern or nit) and its confidence, and it drops any finding it cannot support from the code. It also lists what it checked and found correct, in under 800 words.
 - Check every finding against the code yourself before acting on it. In your own change, fix a confirmed bug and run Gates 1 to 3 again; on someone else's PR, report it. Keep a rejected finding in the Gate 6 summary with the reason it does not hold.
+- **The PR merges only after every finding is decided**: fixed, or recorded in the PR description as not applied with the reason. A finding that arrives after the merge is a regression's follow-up PR.
+- A change to concurrency, object lifetime or a new mechanism gets a second reviewer, briefed the same way; any other change gets one.
+
+### Regressions
+
+A bug found on `main` that a merged PR caused is a regression. The PR that fixes it names the PR that caused it and the gate that should have caught it, under a "Regression" heading in its description, and fixes that gate in the same PR (a test the suite lacked, a CI path filter, a checklist row), or says why no gate can.
 
 ## Gate 6 — Surface and ask
 
