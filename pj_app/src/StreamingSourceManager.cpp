@@ -274,7 +274,11 @@ void StreamingSourceManager::onStartRequested(const QString& plugin_id) {
 
 void StreamingSourceManager::applyWriteTargetsForCurrentPauseState(DataSourceRuntimeHost& host) {
   if (paused_) {
-    // The primary, which the views read, stays frozen because nothing writes to it.
+    // The primary, which the views read, stays frozen because nothing writes to it. TF first, so no push that already
+    // writes the paused stores still reaches the TF the 3D view reads.
+    if (TransformService* const transforms = session_manager_.transformService(); transforms != nullptr) {
+      transforms->pauseDataset(host.datasetId());
+    }
     host.setObjectStoreTarget(secondary_object_store_.get());
     host.setDataEngineTarget(secondary_data_engine_.get());
   } else {
@@ -285,13 +289,8 @@ void StreamingSourceManager::applyWriteTargetsForCurrentPauseState(DataSourceRun
 
 void StreamingSourceManager::onPauseToggled(bool paused) {
   paused_ = paused;
-  TransformService* const transforms = session_manager_.transformService();
   if (paused) {
-    for (auto& [dataset_id, sess] : sessions_) {
-      // TF first, so no push that already writes the paused stores still reaches the TF the 3D view reads.
-      if (transforms != nullptr) {
-        transforms->pauseDataset(dataset_id);
-      }
+    for (auto& [_id, sess] : sessions_) {
       applyWriteTargetsForCurrentPauseState(*sess->runtime_host);
     }
     return;
@@ -318,7 +317,7 @@ void StreamingSourceManager::onPauseToggled(bool paused) {
   flushSecondaryIntoPrimary();
   flushSecondaryDataEngineIntoPrimary();
   // After the flush and before the announcements below, so the 3D docks' live tick finds the merged TF tree.
-  if (transforms != nullptr) {
+  if (TransformService* const transforms = session_manager_.transformService(); transforms != nullptr) {
     transforms->resumePausedDatasets();
   }
   // Catch the eager filters up on the merged tail BEFORE re-trimming, so a stateful node (an integral) consumes the
@@ -751,9 +750,6 @@ bool StreamingSourceManager::launchSession(std::unique_ptr<StreamingSession> ses
   // toggled pause. From here to the worker's start nothing runs the event loop, so paused_ cannot change;
   // onPauseToggled keeps every live session in step afterwards.
   applyWriteTargetsForCurrentPauseState(*session->runtime_host);
-  if (paused_ && session_manager_.transformService() != nullptr) {
-    session_manager_.transformService()->pauseDataset(dataset_id);
-  }
 
   if (auto status = session->handle.start(); !status) {
     error = tr("Plugin '%1': start failed: %2")

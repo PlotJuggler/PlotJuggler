@@ -133,8 +133,8 @@ class StreamingSourceManager : public QObject {
   // recording's ended-session counters.
   [[nodiscard]] RecordingTargets recordingTargets();
 
-  // Points `host`'s write targets at the primary or the secondary tail buffer according to the pause state: the one
-  // place that decides, for onPauseToggled and launchSession.
+  // Points `host`'s write targets, and while paused its dataset's TF, at the primary or the secondary tail buffer
+  // according to the pause state: the one place that decides, for onPauseToggled and launchSession.
   void applyWriteTargetsForCurrentPauseState(DataSourceRuntimeHost& host);
 
   // The runtime audit of the pause buffer (RuntimeAudit.h): each paused topic holding rows or entries needs a topic of

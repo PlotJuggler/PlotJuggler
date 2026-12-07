@@ -9,10 +9,18 @@
 
 #include <QApplication>
 #include <QString>
+#include <chrono>
 #include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
 
 #include "StreamingSourceManager.h"
+#include "pj_base/buffer_anchor.hpp"
+#include "pj_base/builtin/builtin_object_codec.hpp"
+#include "pj_base/builtin/frame_transforms.hpp"
 #include "pj_base/sdk/data_source_host_views.hpp"
+#include "pj_base/sdk/object_topic_metadata.hpp"
 #include "pj_base/sdk/service_registry.hpp"
 #include "pj_base/sdk/service_traits.hpp"
 #include "pj_datastore/engine.hpp"
@@ -25,6 +33,8 @@
 #include "pj_runtime/ExtensionCatalogService.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/TopicDemandTracker.h"
+#include "pj_runtime/TransformService.h"
+#include "pj_tf/tf_buffer.h"
 #include "support/gui_test_env.h"
 using namespace Qt::StringLiterals;
 
@@ -52,7 +62,121 @@ static auto* const kEnv = ::testing::AddGlobalTestEnvironment(new QtEnvironment)
   return meta.has_value() ? meta->total_row_count : 0;
 }
 
+// A stream's dataset, lockstep on both engines as startSession sets it up, its runtime host wired as startSession
+// wires it, a TF topic in it, and the TransformService the 3D view reads, tapped as MainWindow taps it.
+struct PausedTfRig {
+  AppSession session;
+  TransformService transforms{session.sessionManager()};
+  ExtensionCatalogService extensions{QString{}};
+  StreamingSourceManager manager{
+      session.sessionManager(), extensions, session.catalogModel(), session.topicDemandTracker(),
+      /*dialog_parent=*/nullptr};
+  DatasetId dataset_id{0};
+  ObjectTopicId tf_topic{};
+  std::unique_ptr<DataSourceRuntimeHost> host;
+
+  void SetUp() {
+    transforms.activateIngestTap();
+    session.sessionManager().setTransformService(&transforms);
+    DataEngine& primary = session.sessionManager().dataEngine();
+    DataEngine& secondary = manager.secondaryEngineForTests();
+    const auto td = primary.createTimeDomain("[stream] tf");
+    ASSERT_TRUE(td.has_value()) << td.error();
+    ASSERT_TRUE(secondary.createTimeDomain("[stream] tf", *td).has_value());
+    const auto ds = primary.createDataset(DatasetDescriptor{.source_name = "[stream] tf", .time_domain_id = *td});
+    ASSERT_TRUE(ds.has_value()) << ds.error();
+    dataset_id = static_cast<DatasetId>(*ds);
+    ASSERT_TRUE(
+        secondary.createDataset(DatasetDescriptor{.source_name = "[stream] tf", .time_domain_id = *td}, dataset_id)
+            .has_value());
+    host = std::make_unique<DataSourceRuntimeHost>(
+        primary, extensions, dataset_id, PJ_data_source_handle_t{static_cast<uint32_t>(dataset_id)},
+        session.sessionManager().objectStore(), "pause_tf_source", /*parser_registrar=*/nullptr,
+        &manager.secondaryStoreForTests(), &secondary, /*library_keepalive=*/nullptr);
+    const auto metadata =
+        sdk::ObjectTopicMetadataBuilder().builtinObjectType(sdk::BuiltinObjectType::kFrameTransforms).build();
+    ASSERT_TRUE(metadata.has_value());
+    const auto topic = session.sessionManager().objectStore().registerTopic(
+        {.dataset_id = dataset_id, .topic_name = "/tf", .metadata_json = *metadata});
+    ASSERT_TRUE(topic.has_value()) << topic.error();
+    tf_topic = *topic;
+  }
+
+  // One world<-base edge stamped `stamp`, through the ingest tap as the host's push thread delivers it.
+  void pushTf(Timestamp stamp) {
+    sdk::FrameTransforms message;
+    message.transforms.push_back(
+        {.timestamp_ns = stamp,
+         .parent_frame_id = "world",
+         .child_frame_id = "base",
+         .translation = {},
+         .rotation = {}});
+    auto bytes = serializeBuiltinObject(sdk::BuiltinObject(message));
+    ASSERT_TRUE(bytes.has_value()) << bytes.error();
+    ASSERT_TRUE(session.sessionManager().ingestTaps().invoke(
+        sdk::BuiltinObjectType::kFrameTransforms, tf_topic, dataset_id, stamp,
+        sdk::makePayloadView(std::move(*bytes))));
+  }
+
+  [[nodiscard]] std::shared_ptr<pj::tf::TransformBuffer> view() {
+    return transforms.transformBuffer(dataset_id);
+  }
+
+  void pause() {
+    manager.onPauseToggled(true);
+    manager.applyWriteTargetsForCurrentPauseState(*host);  // as onPauseToggled does for each running session
+  }
+};
+
+[[nodiscard]] bool resolves(const pj::tf::TransformBuffer& buffer, Timestamp stamp) {
+  return buffer
+      .tryLookupTransform("world", "base", pj::tf::TimePoint{std::chrono::nanoseconds(stamp)}, pj::tf::Clock::kHeader)
+      .has_value();
+}
+
 }  // namespace
+
+// A paused stream's TF freezes with its stores: the 3D view keeps the poses of the paused instant, and the resume
+// merges the TF that arrived meanwhile, trimmed by a retention window set during the pause.
+TEST(StreamingPauseTargetTest, APausedStreamsTfFreezesUntilTheResume) {
+  PausedTfRig rig;
+  rig.SetUp();
+  rig.pushTf(100);
+  const auto view = rig.view();
+  ASSERT_TRUE(resolves(*view, 100));
+
+  rig.pause();
+  const uint64_t revision = view->revision();
+  for (Timestamp stamp = 200; stamp <= 400; stamp += 100) {
+    rig.pushTf(stamp);
+  }
+  rig.transforms.setLiveCacheWindow(rig.dataset_id, std::chrono::nanoseconds(50));
+  EXPECT_EQ(view->revision(), revision) << "the paused 3D view's TF moved";
+
+  rig.manager.onPauseToggled(false);
+  EXPECT_EQ(rig.view(), view) << "the docks would hold a stale buffer";
+  EXPECT_TRUE(resolves(*view, 400)) << "the TF that arrived during the pause was lost";
+  EXPECT_FALSE(resolves(*view, 100)) << "the window set during the pause was not applied";
+}
+
+// A merge rebuilds its anchor's TF (invalidate, then ingest from the store); for a paused stream's dataset the TF stays
+// frozen afterwards, and what arrives next reaches the view at the resume.
+TEST(StreamingPauseTargetTest, RebuildingAPausedStreamsTfKeepsItFrozen) {
+  PausedTfRig rig;
+  rig.SetUp();
+  rig.pushTf(100);
+  rig.pause();
+
+  rig.transforms.invalidateDataset(rig.dataset_id);
+  rig.transforms.ingestFrameTransformsForDataset(rig.dataset_id);
+  const auto view = rig.view();
+  const uint64_t revision = view->revision();
+  rig.pushTf(300);
+  EXPECT_EQ(view->revision(), revision) << "the rebuild unfroze the paused view";
+
+  rig.manager.onPauseToggled(false);
+  EXPECT_TRUE(resolves(*view, 300)) << "the TF that arrived after the rebuild never reached the view";
+}
 
 TEST(StreamingPauseTargetTest, SessionCreatedWhilePausedWritesToSecondary) {
   AppSession session;
