@@ -32,6 +32,7 @@
 #include <QFileInfo>
 #include <QHostAddress>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -215,14 +216,6 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       merged_anchors_.insert(anchor);
       rules_run_since_merge_[anchor].clear();
       ++merges_;
-    });
-    // Tagged: after a reload of a merge's anchor, a rule over a consumed dataset's topic reports no error while a fresh
-    // run finds no such series (seeds 4 and 6 at 40 steps). Its rules stay unchecked
-    // until they run again. The tag goes with its fix.
-    QObject::connect(&app().sessionManager(), &PJ::SessionManager::refillClosed, [this](PJ::DatasetId dataset) {
-      if (const auto merged = rules_run_since_merge_.find(dataset); merged != rules_run_since_merge_.end()) {
-        merged->second.clear();
-      }
     });
     // A merged rule runs again on a change of its rule or its input: its set is then a run's, which the oracle checks.
     // Seen through the coalesced runningChanged, a run may finish unseen: its rule then stays unchecked.
@@ -1436,6 +1429,85 @@ TEST_P(OperationDriverFindingTest, AMergeAnsweredAfterAReloadStartedIsRefused) {
       });
   EXPECT_EQ(refusedMerges({first, second}), 1) << "\"Merge\" did nothing, and said nothing";
   refill.reset();  // rolls back
+}
+
+// A reload of a merge's anchor reads the anchor's own file again: the topics the merge brought in go. A marker rule
+// over one of them ends as a fresh run of it does, failed for want of its input, not drawing nothing as if it ran.
+TEST_P(OperationDriverFindingTest, AReloadOfAMergeAnchorFailsARuleOverATopicTheMergeBroughtIn) {
+  ASSERT_FALSE(call("open_file", {{"path", files_[0]}}).error);
+  ASSERT_FALSE(call("open_file", {{"path", probe_file_}}).error);
+  const PJ::DatasetId mock = datasetOf(files_[0]);
+  const PJ::DatasetId probe = datasetOf(probe_file_);
+  std::map<PJ::DatasetId, std::vector<std::string>> fields;
+  for (const PJ::CurveDescriptor& curve : app().catalogModel().curves()) {
+    fields[curve.dataset_id].push_back((curve.topic_name + u'/' + curve.field_name).toStdString());
+  }
+  emit window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s)->mergeDatasetsRequested({mock, probe});
+  ASSERT_TRUE(pumpUntil([this] { return merges_ == 1; }));
+  const PJ::DatasetId anchor = *merged_anchors_.begin();
+  const PJ::DatasetId consumed = anchor == mock ? probe : mock;
+  ASSERT_FALSE(fields[consumed].empty());
+  const std::string input = fields[consumed].front();
+  const std::string anchor_label = app().catalogModel().datasetLabel(anchor).value_or(QString()).toStdString();
+  ASSERT_FALSE(
+      call("create_markers", {{"series", anchor_label + ":" + input}, {"comparison", ">"}, {"threshold", 0.5}}).error);
+  ASSERT_EQ(app().sessionManager().batchEngine().recipes().size(), 1U);
+  const std::string rule = app().sessionManager().batchEngine().recipes().front().id;
+
+  ASSERT_FALSE(call("reload_file", {{"dataset", anchor}}).error);
+  flushQueuedEvents();
+  const PJ::BatchEngine& rules = app().sessionManager().batchEngine();
+  (void)pumpUntil([&rules] { return rules.runningIds().empty() && rules.staleIds().empty(); }, 2000);
+  EXPECT_NE(rules.errorOf(rule).find("no series named"), std::string::npos)
+      << "the rule over " << input << " shows neither the error a fresh run gives nor stale: '" << rules.errorOf(rule)
+      << "'";
+}
+
+// Removing a dataset while its first load still writes into it ends that load as a discard does: cancelled, with no
+// failure and no "Could not load" diagnostic.
+TEST_P(OperationDriverFindingTest, RemovingADatasetWhileItLoadsCancelsTheLoad) {
+  std::vector<std::pair<PJ::LoadOutcome, QString>> ends;
+  // Disconnected on every exit: an early ASSERT leaves the window's teardown emitting into a dead vector otherwise.
+  const QMetaObject::Connection recording = QObject::connect(
+      &loader(), &PJ::FileLoader::loadFinished, &loader(),
+      [&ends](
+          quint64, PJ::LoadOutcome outcome, const QString&, PJ::DatasetId, const QVector<PJ::DatasetId>&,
+          const QString& reason) { ends.emplace_back(outcome, reason); });
+  const auto disconnect = qScopeGuard([&recording] { QObject::disconnect(recording); });
+  ASSERT_TRUE(startGrowingLoad());
+  ASSERT_TRUE(growing_);
+  advanceTheGrowingLoad();  // one row published, two to come
+  ASSERT_FALSE(call("unload_file", {{"dataset", growing_dataset_}}).error);
+  pj_app_test::releaseFanoutProbeProgressStep(3);
+  ASSERT_TRUE(pumpUntil([this] { return !loader().isBusy(); }));
+  flushQueuedEvents();
+  ASSERT_EQ(ends.size(), 1U);
+  EXPECT_EQ(ends.front().first, PJ::LoadOutcome::kCancelled) << ends.front().second.toStdString();
+  EXPECT_TRUE(ends.front().second.isEmpty()) << ends.front().second.toStdString();
+  EXPECT_FALSE(loaded(growing_file_));
+}
+
+// The same for a reload in place: removing the dataset it refills ends it as a discard, and the rollback does not bring
+// the dataset back.
+TEST_P(OperationDriverFindingTest, RemovingADatasetWhileItReloadsCancelsTheReload) {
+  const PJ::DatasetId growing = loadTheGrowingFile();
+  flushQueuedEvents();
+  std::vector<std::pair<PJ::LoadOutcome, QString>> ends;
+  const QMetaObject::Connection recording = QObject::connect(
+      &loader(), &PJ::FileLoader::loadFinished, &loader(),
+      [&ends](
+          quint64, PJ::LoadOutcome outcome, const QString&, PJ::DatasetId, const QVector<PJ::DatasetId>&,
+          const QString& reason) { ends.emplace_back(outcome, reason); });
+  const auto disconnect = qScopeGuard([&recording] { QObject::disconnect(recording); });
+  ASSERT_NO_FATAL_FAILURE(startReloading(growing, /*partial=*/true));
+  ASSERT_FALSE(call("unload_file", {{"dataset", growing}}).error);
+  ASSERT_NO_FATAL_FAILURE(finishTheReload());
+  ASSERT_EQ(ends.size(), 1U);
+  EXPECT_EQ(ends.front().first, PJ::LoadOutcome::kCancelled) << ends.front().second.toStdString();
+  EXPECT_TRUE(ends.front().second.isEmpty()) << ends.front().second.toStdString();
+  EXPECT_FALSE(loaded(growing_file_));
+  EXPECT_EQ(std::ranges::count(datasets(), growing), 0) << "the rollback brought the dataset back";
+  EXPECT_FALSE(app().catalogModel().datasetLabel(growing).has_value());
 }
 
 INSTANTIATE_TEST_SUITE_P(Once, OperationDriverFindingTest, ::testing::Values(0U));

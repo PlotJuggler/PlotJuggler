@@ -3767,6 +3767,76 @@ TEST_F(FileLoaderTest, PluginWarningDuringImportReachesTheDiagnosticSink) {
   EXPECT_TRUE(capture.withId(u"data-source-load-failed"_s).empty());
 }
 
+// Removing the dataset of the fan-out entry in flight stops that entry as its row's bin does: cancelled, with no load
+// failure reported, and the entries after it still load.
+TEST_F(FileLoaderTest, RemovingAFanoutEntrysDatasetDiscardsOnlyThatEntry) {
+  ASSERT_TRUE(installFanoutProbe());
+  DiagnosticCapture capture;
+  loader_->setDiagnosticSink(capture.bridge.sink());
+  const QString path = makeMockFile(u"rowremove.fanoutprobe"_s);
+  const PJ::LoadHints hints =
+      fanoutProbeHints(uR"({"__pj_fanout":["{\"display_suffix\":\"cancel\"}","{\"display_suffix\":\"third\"}"]})"_s);
+  IngestLifecycleRecorder ingest_lifecycle(session());
+  bool removed = false;
+  const auto remove_connection = QObject::connect(
+      &session(), &PJ::SessionManager::ingestBegan, loader_.get(),
+      [this, &removed](PJ::IngestToken token, const QString& label, quint64) {
+        if (label != u"fanout-probe:cancel"_s || removed) {
+          return;
+        }
+        removed = true;
+        (void)session().removeDataset(token.dataset_id);
+        releaseFanoutProbeCancelEntry();
+      });
+
+  (void)loadAndWait(path, hints);
+  QObject::disconnect(remove_connection);
+  pj_app_test::flushQueuedEvents(2);
+
+  ASSERT_TRUE(removed);
+  EXPECT_TRUE(capture.withId(u"data-source-load-failed"_s).empty()) << capture.entries.front().message.toStdString();
+  EXPECT_NE(datasetNamed("rowremove/third"), 0u) << "the entry after the removed one still loads";
+  const auto* removed_begin = ingest_lifecycle.beginForLabel(u"fanout-probe:cancel"_s);
+  ASSERT_NE(removed_begin, nullptr);
+  const auto* removed_end = ingest_lifecycle.endFor(removed_begin->token);
+  ASSERT_NE(removed_end, nullptr);
+  EXPECT_EQ(removed_end->outcome, PJ::IngestOutcome::kCancelled);
+}
+
+// An entry that already finished is no longer the load's to report once its dataset is removed while a later entry
+// still loads: the load names only the datasets that remain.
+TEST_F(FileLoaderTest, AFinishedFanoutEntryRemovedMidLoadIsNotReportedLoaded) {
+  ASSERT_TRUE(installFanoutProbe());
+  const QString path = makeMockFile(u"doneremove.fanoutprobe"_s);
+  const PJ::LoadHints hints = fanoutProbeHints(
+      uR"({"__pj_fanout":["{\"display_suffix\":\"first\"}","{\"display_suffix\":\"cancel\"}","{\"display_suffix\":\"third\"}"]})"_s);
+  LoadFinishedRecorder recorder(*loader_);
+  PJ::DatasetId first = 0;
+  const auto remove_connection = QObject::connect(
+      &session(), &PJ::SessionManager::ingestBegan, loader_.get(),
+      [this, &first](PJ::IngestToken token, const QString& label, quint64) {
+        if (label != u"fanout-probe:cancel"_s || first != 0) {
+          return;
+        }
+        first = datasetNamed("doneremove/first");
+        (void)session().removeDataset(first);
+        EXPECT_TRUE(session().requestCancel(token, /*keep_partial=*/false));
+        releaseFanoutProbeCancelEntry();
+      });
+  const auto disconnect = qScopeGuard([&remove_connection] { QObject::disconnect(remove_connection); });
+
+  (void)loadAndWait(path, hints);
+  pj_app_test::flushQueuedEvents(2);
+
+  ASSERT_NE(first, 0u) << "the first entry had not finished when the second began";
+  const PJ::DatasetId third = datasetNamed("doneremove/third");
+  ASSERT_NE(third, 0u);
+  ASSERT_EQ(recorder.events.size(), 1u);
+  EXPECT_EQ(recorder.events.front().outcome, PJ::LoadOutcome::kLoaded);
+  EXPECT_EQ(recorder.events.front().produced, QVector<PJ::DatasetId>{third}) << "the removed entry is reported loaded";
+  EXPECT_TRUE(session().datasetSourcePath(first).isEmpty()) << "the removed entry's source is recorded";
+}
+
 // The probe cannot express a missing file, so its "fail" suffix stands in: a
 // start failure that also reports an error through report_message.
 TEST_F(FileLoaderTest, StartFailureReportsExactlyOneLoadFailed) {

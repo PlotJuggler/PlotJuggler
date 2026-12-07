@@ -275,7 +275,7 @@ class DataProcessorService {
   /// Receives the names of processor outputs whose rows changed, with their dataset (never empty): when an upsert,
   /// filter apply, in-place edit or restore leaves an output complete, when a time-sliced replay ends, and before a
   /// removal (cascade included); chained processors are named too. A reload's rebind does not call it
-  /// (`RefillGuard::recomputeProcessors` runs the marker rules itself). GUI thread.
+  /// (`RefillGuard::commit` and its rollback run the marker rules themselves). GUI thread.
   using OutputsChangedSink = std::function<void(const std::vector<std::string>& names, DatasetId dataset)>;
   void setOutputsChangedSink(OutputsChangedSink sink) {
     outputs_changed_sink_ = std::move(sink);

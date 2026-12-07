@@ -942,7 +942,8 @@ std::vector<TopicId> SessionManager::commitChunks(std::vector<std::pair<TopicId,
 void SessionManager::publishDatasetRows(DatasetId dataset_id) {
   std::vector<TopicId> ids = data_engine_.listTopics(dataset_id);
   // A refill (an in-place reload) replays its processors and rules over the whole new data when the load ends
-  // (RefillGuard::recomputeProcessors); run over a partial refill, they would compute from half-reloaded rows.
+  // (RefillGuard::recomputeProcessors, then RefillGuard::commit or its rollback); run over a partial refill, they would
+  // compute from half-reloaded rows.
   if (!refillOpen(dataset_id)) {
     const std::vector<TopicId> outputs =
         processor_service_ ? processor_service_->advanceOnCommit(ids) : std::vector<TopicId>{};
@@ -1293,6 +1294,9 @@ void RefillGuard::commit() {
   // The content now comes from another source, so the old provenance is stale (a promoted cloud dataset refilled from
   // a local file must not keep the cloud descriptor). A rollback never reaches commit and keeps it.
   if (session_ != nullptr) {
+    // After pruneVanishedTopics and the caller's catalog rebuild: a rule reading a topic the reload no longer has
+    // fails as a fresh run of it does instead of drawing nothing.
+    rerunMarkerRules();
     session_->detachSourceRecord(dataset_id_);
     // The new load's document, if any, is published at its own commit seam.
     session_->clearDatasetMetadata(dataset_id_);
@@ -1366,7 +1370,6 @@ Status RefillGuard::recomputeProcessors() {
   if (session_ == nullptr) {
     return PJ::okStatus();
   }
-  // Processors first: a marker rule reading a transform output runs over the recomputed output.
   if (!replaced_source_topic_ids_.empty()) {
     auto outputs = session_->dataProcessorService().rebindAndRecomputeForReplacedSources(replaced_source_topic_ids_);
     if (!outputs.has_value()) {
@@ -1376,16 +1379,20 @@ Status RefillGuard::recomputeProcessors() {
       session_->notifyIngest(QVector<TopicId>(outputs->begin(), outputs->end()), /*live=*/false);
     }
   }
-  // A reload may rename or drop a rule's inputs, so every rule bound to the dataset re-runs. pruneVanishedTopics
-  // exempts marker topics, so the republished set lands on a surviving topic.
-  const bool republished = session_->batch_engine_ && session_->batch_engine_->hasGenerators() &&
-                           !session_->batch_engine_->recomputeForDataset(dataset_id_).empty();
-  // The replay covered the new rows: stamped now, the load's final publication does not run the rules again.
+  return PJ::okStatus();
+}
+
+void RefillGuard::rerunMarkerRules() {
+  // A reload or a rollback may rename or drop a rule's inputs, so every rule bound to the dataset re-runs, after the
+  // processors, so a rule reading their outputs reads the replayed ones. pruneVanishedTopics exempts marker topics, so
+  // the republished set lands on a surviving topic.
+  const bool republished =
+      session_->batchEngine().hasGenerators() && !session_->batchEngine().recomputeForDataset(dataset_id_).empty();
+  // The replay covered the dataset's rows: stamped now, the load's end does not run the rules again over them.
   (void)session_->stampMarkerInputs(session_->data_engine_.listTopics(dataset_id_));
   if (republished) {
     session_->notifyMarkersChanged();
   }
-  return PJ::okStatus();
 }
 
 void RefillGuard::pruneVanishedTopics() {
@@ -1475,15 +1482,8 @@ void RefillGuard::rollback() {
                                    << QString::fromStdString(replayed.error());
   }
   // Markers published during the refill described the attempted data, and the shared all-datasets set lives outside
-  // the snapshot: re-run over the restored data, after the processors, so a rule reading their outputs reads the
-  // repaired ones.
-  const bool republished =
-      session_->batchEngine().hasGenerators() && !session_->batchEngine().recomputeForDataset(dataset_id_).empty();
-  // Stamped now, the failed load's end does not run the rules again over the restored rows.
-  (void)session_->stampMarkerInputs(session_->data_engine_.listTopics(dataset_id_));
-  if (republished) {
-    session_->notifyMarkersChanged();
-  }
+  // the snapshot.
+  rerunMarkerRules();
   session_->closeRefill(dataset_id_);
   const std::vector<TopicId> current = session_->dataEngine().listTopics(dataset_id_);
   session_->notifyIngest(QVector<TopicId>(current.begin(), current.end()), /*live=*/false);

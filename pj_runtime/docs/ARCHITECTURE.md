@@ -580,7 +580,8 @@ The optional settings store (SDK `SettingsStoreService` / `SettingsView`; host s
   so it also announces those outputs, chained ones included, through
   `SessionManager::notifyIngest` (non-live) and plots drop their cached samples. A reload's
   rebind fires neither and returns its outputs for the caller to announce:
-  `RefillGuard::recomputeProcessors` runs it and then re-runs the dataset's marker rules once. `materializedTopicNames(recipe)`
+  `RefillGuard::recomputeProcessors` runs it, and `RefillGuard::commit` re-runs the dataset's marker rules once, after
+  the topics the reload dropped are retired, so a rule over one fails as a fresh run does. `materializedTopicNames(recipe)`
   is the vocabulary series keys are rooted at (a grouped `"t:a,b"` is one topic `"t"`).
 - **Time-sliced create.** A new persistent transform replays only the first
   `kMaterializationSliceBudget` slice inside the call (so an early script failure is still

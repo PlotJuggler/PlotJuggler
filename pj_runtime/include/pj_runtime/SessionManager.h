@@ -795,11 +795,12 @@ class RefillGuard {
   RefillGuard(const RefillGuard&) = delete;
   RefillGuard& operator=(const RefillGuard&) = delete;
 
-  /// Keeps the refilled data; the destructor then does nothing.
+  /// Keeps the refilled data and re-runs the dataset's marker rules once over it; the destructor then does nothing.
+  /// Call after pruneVanishedTopics and after the catalog shows the refilled dataset: a rule reads its inputs through
+  /// the catalog, and one over a topic the reload dropped must fail as a fresh run does, not draw an empty set.
   void commit();
-  /// Replays processor outputs after the final raw flush and before pruneVanishedTopics, then re-runs the dataset's
-  /// marker rules once (the replay does not fire the outputs-changed sink). On failure the transaction stays live for
-  /// the destructor's rollback.
+  /// Replays processor outputs after the final raw flush and before pruneVanishedTopics (the replay does not fire the
+  /// outputs-changed sink). On failure the transaction stays live for the destructor's rollback.
   [[nodiscard]] Status recomputeProcessors();
   /// Retires prior topics the reloaded file no longer has: a prior topic still empty after the refill (every prior
   /// topic was emptied; the refill writes back only those present), including one declared with zero rows. In a
@@ -812,6 +813,8 @@ class RefillGuard {
 
  private:
   void rollback();
+  // Every rule bound to the dataset, and every all-datasets rule, run now; their inputs stamped.
+  void rerunMarkerRules();
 
   SessionManager* session_ = nullptr;  // null after a move, so the moved-from destructor does nothing
   DatasetId dataset_id_ = 0;
