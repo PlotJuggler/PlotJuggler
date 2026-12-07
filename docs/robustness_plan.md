@@ -1260,7 +1260,7 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   Status 2026-12-07: the pause seeds under the GCC TSan lane (main + #1819 + #1820), with the driver, pause, preset,
   ingest, transform and Scene3D persistence suites: 45 of 45 green, 0 reports, after #1823. Before it, 23 tests
   aborted on one false positive: FileLoader's worker posts used plain `invokeMethod`, whose hand-off TSan cannot see;
-  they now use `tsan::invokeQueued`. ASan not run yet.
+  they now use `tsan::invokeQueued`. The same filter under the GCC ASan+UBSan lane: 45 of 45 green, 0 reports.
 - **Exit:** the pause-equivalence seeds pass, with one local TSan run; the family suite runs in CI, every case green or
   tagged; defects 6 and 9 to 14 are fixed or struck; every regression found during the stage has its gate fixed.
 
