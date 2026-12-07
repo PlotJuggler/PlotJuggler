@@ -1284,6 +1284,32 @@ TEST(Scene3DDockPersistence, DeferredNestedRobotTopicMaterializesWithoutDuplicat
   EXPECT_EQ(dock.layers().size(), 1U);
 }
 
+// A robot model read from a topic goes with that topic, like every layer on an object topic: kept after a wipe, it
+// would hold a dead id and save without its source.
+TEST(Scene3DDockPersistence, RobotTopicLayerPrunesWithItsSourceTopic) {
+  PJ::SessionManager session;
+  PJ::TransformService transform_service(session);
+  const auto dataset_or =
+      session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "robots.dat", .time_domain_id = 0});
+  ASSERT_TRUE(dataset_or.has_value());
+  const PJ::DatasetId dataset_id = *dataset_or;
+  ASSERT_NE(registerRobotTopic(session, dataset_id, "/robot").id, 0U);
+
+  QDomDocument doc;
+  QDomElement state = doc.createElement(u"scene3d"_s);
+  appendLocalRobotTopicLayer(doc, state, dataset_id, u"robots.dat"_s, u"/robot"_s);
+  doc.appendChild(state);
+  PJ::Scene3DDockWidget dock;
+  dock.setSessionManager(&session);
+  dock.setTransformService(&transform_service);
+  ASSERT_TRUE(dock.xmlLoadState(state));
+  ASSERT_EQ(dock.layers().size(), 1U);
+
+  session.objectStore().clear();
+  (void)dock.revalidateObjects();
+  EXPECT_TRUE(dock.layers().empty()) << "the robot layer outlived its source topic";
+}
+
 TEST(Scene3DDockPersistence, DeferredNestedRobotWrongTypeIsSkipped) {
   PJ::SessionManager session;
   PJ::TransformService transform_service(session);

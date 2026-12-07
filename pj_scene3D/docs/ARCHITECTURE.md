@@ -788,7 +788,8 @@ An `sdk::MeshMap` (navigation, cost and semantic meshes with named face and vert
   publishes, idempotent, and self-healing after a reload clears the buffer. A dock with only local robots gets a
   private buffer (`ensureLocalTransformBuffer`) for them.
 - **Sources:** a `kRobotDescription` topic (decoded through its parser: the payload is CDR-framed, never a string),
-  a file or a URL; file and URL layers are dock-local with synthetic ids. A layout stores a file source relative to
+  a file or a URL. Every robot layer is dock-local under a synthetic id; one read from a topic is pruned with that
+  topic, like a pose trail with its source. A layout stores a file source relative to
   its folder when the URDF lies beneath it (`layout_resources.h`), so a URDF and its meshes move with the layout.
 - **Mesh loading** is async and bounded: each layer's `MeshLoadQueue` overlaps downloads and bounds assimp imports
   (`mesh_load_queue.h`), each completion repainting; the GUI thread never blocks. The layer keeps the policy (what to

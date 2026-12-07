@@ -831,6 +831,12 @@ bool Scene3DDockWidget::pruneEvictedObjects() {
       continue;
     }
     if (isLocalLayerId(info.topic_id)) {
+      // A robot model read from a topic goes with it, or it keeps a dead id and saves without its source.
+      if (const auto* robot = dynamic_cast<const RobotModelLayer*>(layerFor(info.topic_id));
+          robot != nullptr && robot->sourceType() == RobotModelLayer::SourceType::kTopic &&
+          store.descriptor(robot->sourceTopicId()).topic_name.empty()) {
+        dead.push_back(info.topic_id);
+      }
       continue;
     }
     if (store.descriptor(info.topic_id).topic_name.empty()) {
