@@ -7,7 +7,7 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
 
 - **Status.** Stage 1 is done. Defects 1, 3, 5, 13 and 16 are fixed on `main`, and issue #1782 was fixed by #1784.
   [Stage 1 record](#stage-1-record) lists the PRs, the rulings made on the maintainer's behalf, and what was found and
-  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808). Stage 4 is under way: #1809, #1811 and #1813 merged, #1814 open.
+  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808). Stage 4 is done (#1809 to #1815).
 - **Base.** The study read PlotJuggler `7187feb5`, `plotjuggler_sdk` 1.2.0 (`7f827f4`) and `pj-official-plugins`
   `11ff266`; counts and "today" in the study sections refer to those commits. The defect list and the sections on
   publication, dataset removal and the streaming pause were brought up to date with `main` at `c12f17bc` plus #1787.
@@ -17,11 +17,11 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
   changed: one test-first PR per confirmed defect, each test shown to fail on its base, each branch reviewed by a fresh
   agent, the sanitizer lanes dispatched by hand.
 - **Where to start.** [Stage
-  4](#stage-4-stop-regressions-at-the-merge-and-one-ingest-contract-at-every-producer) is under way: the ledger and
+  4](#stage-4-stop-regressions-at-the-merge-and-one-ingest-contract-at-every-producer) is done: the ledger and
   the review gates are in `ship-check`, the stricter fail-on-base and the lifecycle browser suite in #1809, the
-  producer conformance suite and its four fixes in #1811, the driver's new operations, value oracle and nightly seeds
-  in #1813. Left: #1814 (a finding of the driver), the open findings under Stage 4, and the ledger review that closes
-  it.
+  producer conformance suite in #1811, the driver's new operations, value oracle and nightly seeds in #1813, and the
+  driver's findings fixed in #1813 to #1815. Next: the three process costs under the ledger's first review, then
+  [Stage 5](#stage-5-pause-removal-and-saved-state-owners-keep-their-invariants).
 - **What to distrust.** Every claim carries a label, explained under [How to read this](#how-to-read-this). Only three
   of thirteen seams were challenged by a skeptic. Re-check a **Reported** claim against the code before acting on it.
 - **What needs a decision.** [Open questions](#open-questions) lists them, with the decisions already made. The
@@ -1050,6 +1050,28 @@ the regression also fixes that gate, or says why no gate can.
 | #1787 | #1794 | Full browser suite, run after merge | Run the full browser suite on shared lifecycle changes | Stage 4 |
 | #1796 | #1805 | Lost review edits on a local run | None: a local tool; its guard landed in #1805 | #1805 |
 
+### First review (Stage 4 exit, 2026-12-07)
+
+- **Escaped regressions:** none in the eight PRs merged since #1805 (#1807 to #1815, of which #1809, #1811, #1813,
+  #1814 and #1815 in Stage 4): 0 per merged PR, against 3 in the five PRs before the driver and fail-on-base existed.
+  Too few PRs to call it a trend; the next review is at Stage 5's exit.
+- **Stopped before merge in Stage 4,** by gate:
+  - CI on macOS: a marker rule ran twice over the same rows (#1811).
+  - Independent review: a nightly step whose budget the per-case timeout overrode, a seed whose replay depended on
+    machine speed, a merge allowed during a reload and during a first load, a merge answered after a reload started
+    (#1813); a refused merge that gave processors new ids, recipes dropped with only a log line, a hash-order tie-break
+    (#1814); a test writing into a dead vector on failure, a finished fan-out entry reported loaded (#1815).
+  - The operation driver's value oracle: a reload losing its Source Timeline bar, a stale bar after a shortened
+    reload, transforms reordered by save-load-save, filters and transforms left on a merged-away dataset, a marker
+    rule silent after its topic was dropped, a removal failing the load writing into it.
+- **Process costs to fix:**
+  - MSVC 14.4x rejects a raw string holding `\"` inside a gtest macro argument (C2017); it cost two CI rounds
+    (#1808, #1811). A pre-commit check for it is cheap.
+  - Stacking a PR on another costs an extra CI round when both touch the same lines, because a squash-merge of the
+    lower one leaves the upper one unmergeable (#1814). Test the landing tree with an integration branch instead.
+  - The macOS lane runs on PRs only for build and rendering paths; ingest and rule timing changes get a manual run
+    before merge (#1815), since macOS timing found #1811's duplicate run.
+
 ## Suggested order of work
 
 The order assumes a continuous stream of coding agents, coarse PRs, and CI time that is not the constraint. Each stage
@@ -1169,26 +1191,28 @@ Driver:
 producer conformance and the value oracle run in CI, every row green or tagged; every regression found during the
 stage has its gate fixed.
 
-**Progress** (2026-12-07):
+**Done** (2026-12-07):
 
 - Done: the process gates (`ship-check`, #1809); producer conformance with four fixes (#1811: nothing published for a
   removed dataset, a toolbox's rows outside a progress tick, a merge replaying the anchor's filters, marker input
   stamps kept with no rule installed); the driver's reload, failing reload, growing load and merge, the value oracle,
   refusal counts and the nightly ASan seeds (#1813), with three fixes (a reloading dataset's Source Timeline bar, the
   bar following a load or reload end, a merge refused while a selected dataset is still written).
-- Open PR: #1814, save, load, save keeps the layout, and a merge moves its sources' filters and transforms (driver
-  seed 2).
+- #1814: save, load, save keeps the layout, and a merge moves its sources' filters and transforms (driver seed 2).
+- #1815: a reload's marker rules re-run after the topics it dropped are retired (driver seeds 4 and 6); removing a
+  dataset cancels the load writing into it.
+- The ledger's first review is under [Regression ledger](#regression-ledger).
 - Found, not fixed:
-  - After reloading a merge anchor, a marker rule over a merged-in dataset's topic shows neither stale nor error,
-    while a fresh run reports the series missing (driver seeds 4 and 6; tagged in the driver).
-  - Removing a dataset while its first load runs fails the load with "topic not found", shown as "Could not load".
   - During an open load the catalog rebuild lags up to 1 s; a dataset-bound marker run in that window can miss a
     topic not listed yet (#1811's review; narrow).
   - A marker brake run can repeat its last run's input once when rows land between a tick and its staging
     (`pj_runtime` Known gaps; harmless).
 - Gates in this stage stopped, before merge: duplicate rule runs on macOS (#1811), a nightly budget the per-case
   timeout overrode, a machine-dependent replay and two merge-during-load windows (#1813's reviews), and a refused
-  merge that left processors with new ids (#1814's reviews). No regression reached `main` since #1805.
+  merge that left processors with new ids (#1814's reviews), a finished fan-out entry reported loaded (#1815's review).
+  No regression reached `main` since #1805.
+  - A merge guard misses a first load whose plugin never starts progress, and a removal while a load waits at its
+    config dialog is not latched (#1815's review); neither is reachable today.
 
 ### Stage 5. Pause, removal and saved state: owners keep their invariants
 
