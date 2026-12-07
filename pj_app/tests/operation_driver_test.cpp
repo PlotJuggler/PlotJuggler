@@ -10,6 +10,10 @@
 //
 // After every operation: the runtime audits (RuntimeAudit.h, on in every test run), the catalog equals what a full
 // rebuild of it gives, and every derived value equals its recipe run afresh over its stored input (the value oracle).
+// A stream publishes only the rows the driver releases (the mock's row budget), so a seed fixes what it publishes, and
+// its stored rows must be exactly the released ones whatever pauses, resumes and stops came between (the pause
+// equivalence): a pause holds the rows released since it began out of the primary until the resume, and a stop while
+// paused drops them.
 // Some operations carry their own check: undo then redo restores the workspace, an edit of the user's dock is one undo
 // step, a layout saved, loaded and saved again is the same bytes, and "Remove all Datasets" leaves what a restart
 // leaves.
@@ -214,6 +218,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     ASSERT_TRUE(plugins.registerStaticDataSource(pj_app_test::reloadProbeVtable()));
     QObject::connect(&app(), &PJ::AppSession::datasetsMerged, [this](PJ::DatasetId anchor) {
       merged_anchors_.insert(anchor);
+      last_merge_anchor_ = anchor;
       rules_run_since_merge_[anchor].clear();
       ++merges_;
     });
@@ -529,6 +534,8 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     if (!pumpUntil([&] { return merges_ > merges; }, 5000)) {
       note("  -> nothing merged");
       refused_ = true;
+    } else {
+      budgets_.erase(last_merge_anchor_ == first ? second : first);  // merged away into the anchor
     }
     return true;
   }
@@ -540,14 +547,75 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     }
     const PJ::DatasetId dataset = pick(loaded);
     note("unload_file " + std::to_string(dataset));
-    (void)call("unload_file", {{"dataset", dataset}});
+    if (!call("unload_file", {{"dataset", dataset}}).error) {
+      budgets_.erase(dataset);
+    }
     return true;
   }
 
   bool startStream() {
     const std::string topic = "s" + std::to_string(++streams_started_) + "/data";
+    const std::string budget_file =
+        data_dir_.filePath(QString::fromStdString("budget-" + topic.substr(0, topic.find('/')))).toStdString();
     note("start_stream " + topic);
-    (void)call("start_stream", {{"source", "Mock Layout Stream"}, {"config", {{"topic", topic}}}});
+    const ToolReply reply = call(
+        "start_stream",
+        {{"source", "Mock Layout Stream"}, {"config", {{"topic", topic}, {"budget_file", budget_file}}}});
+    const PJ::DatasetId started =
+        !reply.error && reply.value.is_object() ? reply.value.value("dataset_id", PJ::DatasetId{0}) : PJ::DatasetId{0};
+    if (started == 0) {
+      note("  -> not started");
+      refused_ = true;
+      return true;
+    }
+    const std::vector<PJ::DatasetId> live = liveStreams();
+    EXPECT_NE(std::ranges::find(live, started), live.end()) << "start_stream's dataset is not live";
+    budgets_[started] = {.file = budget_file, .topic = topic};
+    return true;
+  }
+
+  // Releases a few rows of a running stream and waits until they are stored (in the paused buffer while paused) and,
+  // running, until an ingest tick has announced them, so the filters have consumed them.
+  bool releaseRows() {
+    std::vector<PJ::DatasetId> budgeted;
+    for (const PJ::DatasetId dataset : liveStreams()) {
+      if (budgets_.contains(dataset)) {
+        budgeted.push_back(dataset);
+      }
+    }
+    if (budgeted.empty()) {
+      return false;
+    }
+    const PJ::DatasetId dataset = pick(budgeted);
+    Budget& budget = budgets_[dataset];
+    const int rows = std::uniform_int_distribution<int>(1, 6)(rng_);
+    budget.released += rows;
+    note("release " + std::to_string(rows) + " rows of " + budget.topic);
+    QSignalSpy ingested(&app().sessionManager(), &PJ::SessionManager::samplesIngested);
+    QFile file(QString::fromStdString(budget.file));
+    EXPECT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(QByteArray::number(budget.released));
+    file.close();
+    const auto stored_rows = [&] {
+      return rowsOf(app().sessionManager().dataEngine(), dataset, budget.topic).size() +
+             rowsOf(streams().secondaryEngineForTests(), dataset, budget.topic).size();
+    };
+    EXPECT_TRUE(pumpUntil([&] { return std::cmp_greater_equal(stored_rows(), budget.released); }))
+        << budget.topic << ": " << stored_rows() << " of the " << budget.released << " released rows arrived";
+    if (!paused_) {
+      ingested.clear();  // a tick from here on ran after the rows were stored, so its processors consumed them
+      const auto announced = [&] {
+        const auto topic = topicOf(app().sessionManager().dataEngine(), dataset, budget.topic);
+        for (const QList<QVariant>& emission : ingested) {
+          if (topic.has_value() && emission.at(0).value<QVector<PJ::TopicId>>().contains(*topic) &&
+              emission.at(1).toBool()) {
+            return true;
+          }
+        }
+        return false;
+      };
+      EXPECT_TRUE(pumpUntil(announced)) << budget.topic << ": no ingest tick announced the released rows";
+    }
     return true;
   }
 
@@ -559,27 +627,34 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     const PJ::DatasetId dataset = pick(live);
     note("stop_stream " + std::to_string(dataset));
     (void)call("stop_stream", {{"dataset", dataset}});
-    if (paused()) {
-      stopped_while_paused_.insert(dataset);
+    if (paused_) {
+      if (const auto budget = budgets_.find(dataset); budget != budgets_.end()) {
+        budget->second.released = budget->second.released_at_pause;  // a stop while paused drops the paused rows
+      }
     }
     return true;
   }
 
   bool pause() {
-    if (paused() || pauseButton() == nullptr || liveStreams().empty()) {
+    if (paused_ || pauseButton() == nullptr || liveStreams().empty()) {
       return false;
     }
     note("pause");
+    for (auto& [_dataset, budget] : budgets_) {
+      budget.released_at_pause = budget.released;
+    }
     pauseButton()->click();
+    paused_ = true;
     return true;
   }
 
   bool resume() {
-    if (!paused()) {
+    if (!paused_) {
       return false;
     }
     note("resume");
     pauseButton()->click();
+    paused_ = false;
     return true;
   }
 
@@ -826,6 +901,8 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     }
     note("remove all datasets");
     removeAllFromTheMenu(*panel);
+    budgets_.clear();
+    paused_ = false;  // a wipe ends the pause
     PJ::expectWhatARestartLeaves(*window_);
     return true;
   }
@@ -955,9 +1032,73 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     EXPECT_TRUE(stale.isEmpty()) << "the newest undo step is not the workspace: " << stale.join(u"; "_s).toStdString();
   }
 
-  // --- The value oracle: every derived output equals its recipe run afresh over its input as stored. A stream's
-  // dataset moves between the two reads, and a load in flight has rows stored that it has not published yet, so
-  // neither is checked until it ends. ---
+  [[nodiscard]] static std::optional<PJ::TopicId> topicOf(
+      const PJ::DataEngine& engine, PJ::DatasetId dataset, const std::string& name) {
+    const PJ::DataReader reader(engine);
+    for (const PJ::TopicId topic : reader.listTopics(dataset)) {
+      if (const auto meta = reader.getMetadata(topic); meta.has_value() && meta->name == name) {
+        return topic;
+      }
+    }
+    return std::nullopt;
+  }
+
+  // The rows of a stream's one topic as `engine` stores them, its first column.
+  [[nodiscard]] static std::vector<std::pair<PJ::Timestamp, double>> rowsOf(
+      const PJ::DataEngine& engine, PJ::DatasetId dataset, const std::string& name) {
+    std::vector<std::pair<PJ::Timestamp, double>> rows;
+    const auto topic = topicOf(engine, dataset, name);
+    if (!topic.has_value()) {
+      return rows;
+    }
+    const PJ::DataReader reader(engine);
+    const auto series = reader.series(*topic, 0);
+    for (std::size_t i = 0; series.has_value() && i < series->size(); ++i) {
+      if (const auto sample = series->sampleAt(i); sample.has_value()) {
+        rows.emplace_back(sample->timestamp, sample->value);
+      }
+    }
+    return rows;
+  }
+
+  // --- The pause equivalence: a stream's dataset holds exactly the rows released to it (the n-th valued n, 1 ms
+  // apart), the ones released since a pause in the paused buffer until the resume. A merge's datasets hold more. ---
+  void expectStreamsHoldTheReleasedRows() {
+    EXPECT_EQ(paused(), paused_) << "the Pause button no longer shows the pause the driver set";
+    const std::vector<PJ::DatasetId> loaded = datasets();
+    for (const auto& [dataset, budget] : budgets_) {
+      if (std::ranges::find(loaded, dataset) == loaded.end()) {
+        ADD_FAILURE() << budget.topic << ": dataset " << dataset << " is gone, though the driver never removed it";
+        continue;
+      }
+      if (merged_anchors_.contains(dataset)) {
+        continue;
+      }
+      const int held_back = paused_ ? budget.released - budget.released_at_pause : 0;
+      const auto primary = rowsOf(app().sessionManager().dataEngine(), dataset, budget.topic);
+      const auto pending = rowsOf(streams().secondaryEngineForTests(), dataset, budget.topic);
+      ++oracle_comparisons_;
+      EXPECT_EQ(std::ssize(primary), budget.released - held_back)
+          << budget.topic << " (dataset " << dataset << ") stores " << primary.size() << " rows, " << budget.released
+          << " released" << (paused_ ? ", " + std::to_string(held_back) + " held by the pause" : std::string{});
+      EXPECT_EQ(std::ssize(pending), held_back) << budget.topic << ": " << pending.size() << " paused rows";
+      // Both buffers together, in order: the n-th row is valued n, and 1 ms after the one before it.
+      std::vector<std::pair<PJ::Timestamp, double>> rows = primary;
+      rows.insert(rows.end(), pending.begin(), pending.end());
+      for (std::size_t i = 0; i < rows.size(); ++i) {
+        const bool spaced = i == 0 || rows[i].first - rows[i - 1].first == 1'000'000;
+        if (rows[i].second != static_cast<double>(i + 1) || !spaced) {
+          ADD_FAILURE() << budget.topic << ": row " << i << " is (" << rows[i].first << ", " << rows[i].second
+                        << "), not the released row " << (i + 1);
+          break;
+        }
+      }
+    }
+  }
+
+  // --- The value oracle: every derived output equals its recipe run afresh over its input as stored. A load in flight
+  // has rows stored that it has not published yet, so it is not checked until it ends; a stream the driver started
+  // holds still between its releases, so it is. ---
 
   struct Point {
     PJ::Timestamp t = 0;
@@ -1124,12 +1265,12 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     }
     PJ::DataProcessorService& processors = app().sessionManager().dataProcessorService();
     ASSERT_TRUE(pumpUntil([&processors] { return !processors.materializationPending(); }));
-    const std::vector<PJ::DatasetId> live = liveStreams();
-    std::set<PJ::DatasetId> moving(live.begin(), live.end());
-    if (paused()) {
-      moving.insert(stopped_while_paused_.begin(), stopped_while_paused_.end());
-    } else {
-      stopped_while_paused_.clear();
+    // A stream the driver started publishes only the rows it released, all stored and announced by then.
+    std::set<PJ::DatasetId> moving;
+    for (const PJ::DatasetId dataset : liveStreams()) {
+      if (!budgets_.contains(dataset)) {
+        moving.insert(dataset);
+      }
     }
     expectFiltersMatchAFreshRun(moving);
     expectTransformsMatchAFreshRun(moving);
@@ -1151,8 +1292,9 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
         {"unload_file", &OperationDriverTest::unloadFile, 1},
         {"start_stream", &OperationDriverTest::startStream, 2},
         {"stop_stream", &OperationDriverTest::stopStream, 2},
-        {"pause", &OperationDriverTest::pause, 1},
-        {"resume", &OperationDriverTest::resume, 1},
+        {"release_rows", &OperationDriverTest::releaseRows, 4},
+        {"pause", &OperationDriverTest::pause, 2},
+        {"resume", &OperationDriverTest::resume, 2},
         {"add_filter", &OperationDriverTest::addFilter, 2},
         {"add_script_series", &OperationDriverTest::addScriptSeries, 2},
         {"remove_script_series", &OperationDriverTest::removeScriptSeries, 1},
@@ -1201,6 +1343,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
           << "a question the driver has no answer for: " << answerer_->unmatched().join(u", "_s).toStdString();
       expectTheCatalogEqualsARebuild();
       expectTheHistoryIsCurrent();
+      expectStreamsHoldTheReleasedRows();
       expectDerivedValuesMatchAFreshRun();
     }
     // A growing load still in flight would hold the window's teardown on its probe's release points.
@@ -1221,7 +1364,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     }
     std::fprintf(
         stderr,
-        "operation driver: seed %u: %d steps, %d refused or no-op (%d with no operation that applied); %d value oracle "
+        "operation driver: seed %u: %d steps, %d refused or no-op (%d with no operation that applied); %d oracle "
         "comparisons; ran/refused:%s\n",
         *seed_, steps, unchanged, idle_steps_, oracle_comparisons_, each.c_str());
     EXPECT_LE(unchanged, static_cast<int>(steps * kMaxUnchangedShare))
@@ -1258,7 +1401,15 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   std::map<std::string, std::pair<int, int>> ran_;  // per operation: {ran, refused or changed nothing}
   int idle_steps_ = 0;                              // steps where no operation applied
   int oracle_comparisons_ = 0;
-  std::set<PJ::DatasetId> stopped_while_paused_;  // their last rows publish at the resume
+  bool paused_ = false;  // the pause the driver set, which the Pause button must show
+  PJ::DatasetId last_merge_anchor_ = 0;
+  struct Budget {
+    std::string file;   // the mock's budget_file
+    std::string topic;  // the one topic it writes
+    int released = 0;   // rows the dataset must hold once no pause holds any back
+    int released_at_pause = 0;
+  };
+  std::map<PJ::DatasetId, Budget> budgets_;  // every stream the driver started, by its dataset
 };
 
 TEST_P(OperationDriverTest, RandomSequence) {

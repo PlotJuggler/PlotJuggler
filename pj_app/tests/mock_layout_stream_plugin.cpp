@@ -21,6 +21,9 @@
 //   "remember":"<text>"  loadConfig() appends "settings <stored value>" to the probe (the value of its
 //                     pj.settings.v1 key "remembered", "(absent)" without it, "settings (unbound)" without a
 //                     store), then stores <text> there unless it is empty
+//   "budget_file":"<path>"  publish to "topic" only while the samples published there are fewer than the integer that
+//                     file holds (none without the file), each sample's value its number (1, 2, ...) instead of
+//                     "value": the test releases rows. quiet_topic, late_file and sample_on_stop samples do not count
 //   "remember_on_poll":"<text>"  the first poll stores <text> under "remembered" from the poll thread and appends
 //                     "poll settings stored", "poll settings failed" or "poll settings unbound"
 // Each loadConfig/start/stop appends one line ("load <config>", "start",
@@ -170,6 +173,7 @@ class MockLayoutStream : public PJ::StreamSourceBase {
     topic_name_ = stringValue(config_, "topic", "layout/stream");
     value_ = numberValue(config_, "value", 1.0);
     gate_file_ = stringValue(config_, "gate_file", "");
+    budget_file_ = stringValue(config_, "budget_file", "");
     end_file_ = stringValue(config_, "end_file", "");
     late_file_ = stringValue(config_, "late_file", "");
     quiet_topic_name_ = stringValue(config_, "quiet_topic", "");
@@ -196,6 +200,13 @@ class MockLayoutStream : public PJ::StreamSourceBase {
     if (!gate_file_.empty() && !std::ifstream(gate_file_).good()) {
       return PJ::okStatus();
     }
+    if (!budget_file_.empty()) {
+      int budget = 0;
+      std::ifstream(budget_file_) >> budget;
+      if (polls_ >= budget) {
+        return PJ::okStatus();
+      }
+    }
     ++polls_;
     if (!topic_.has_value()) {
       auto topic = writeHost().ensureTopic(topic_name_);
@@ -205,7 +216,8 @@ class MockLayoutStream : public PJ::StreamSourceBase {
       topic_ = *topic;
     }
     const PJ::Timestamp stamp{kStampBase + static_cast<int64_t>(polls_) * 1'000'000LL};
-    auto status = writeHost().appendRecord(*topic_, stamp, {{.name = "value", .value = value_}});
+    const double value = budget_file_.empty() ? value_ : static_cast<double>(polls_);
+    auto status = writeHost().appendRecord(*topic_, stamp, {{.name = "value", .value = value}});
     if (status && polls_ == 1 && !quiet_topic_name_.empty()) {
       auto quiet = writeHost().ensureTopic(quiet_topic_name_);
       if (!quiet) {
@@ -263,6 +275,7 @@ class MockLayoutStream : public PJ::StreamSourceBase {
   std::string topic_name_;
   double value_ = 1.0;
   std::string gate_file_;
+  std::string budget_file_;
   std::string end_file_;
   std::string late_file_;
   std::string error_file_;
