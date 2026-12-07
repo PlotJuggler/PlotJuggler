@@ -441,10 +441,12 @@ std::vector<TopicId> DataProcessorService::runDirtyNodes(const std::unordered_se
 Status DataProcessorService::scheduleActive(const std::unordered_set<NodeId>& active) {
   Status status = derived_->scheduleActive(active);
   // The pass dirtied the readers of what it ran, and runs only `active` and its upstream: the readers elsewhere join
-  // the backlog, or they would stay behind with nothing to step them and the state would read settled.
+  // the backlog, or they would stay behind with nothing to step them and the state would read settled. A sliced
+  // create stays out: the slicer steps it already, and a stream tick drains the backlog unbounded.
   std::erase_if(backlog_, [this](NodeId node) { return !derived_->hasPendingWork(node); });
+  const std::vector<NodeId> deferred = derived_->deferredNodes();
   for (const NodeId node : derived_->topologicalOrder()) {
-    if (derived_->hasPendingWork(node)) {
+    if (derived_->hasPendingWork(node) && std::find(deferred.begin(), deferred.end(), node) == deferred.end()) {
       backlog_.insert(node);
     }
   }
@@ -557,7 +559,12 @@ std::optional<std::size_t> uniqueColumnForFieldPath(
 Expected<std::vector<TopicId>> DataProcessorService::rebindAndRecomputeForReplacedSources(
     const std::vector<TopicId>& replaced_inputs) {
   Expected<std::vector<TopicId>> outputs = rebindAndRecompute(replaced_inputs);
-  notifySettledIfChanged();  // the replay ran what the refill held back
+  // The replay ran what the refill dropped; a node it does not replay waited in the backlog, and the timer, finding
+  // nothing steppable meanwhile, stopped.
+  if (materializationPending()) {
+    armMaterializationTimer();
+  }
+  notifySettledIfChanged();
   return outputs;
 }
 
@@ -1484,7 +1491,7 @@ void DataProcessorService::armMaterializationTimer() {
 }
 
 std::chrono::milliseconds DataProcessorService::materializationInterval() const {
-  const bool loading = session_ != nullptr && !session_->activeIngests().empty();
+  const bool loading = session_ != nullptr && session_->hasActiveIngests();
   return loading ? kMaterializationWriterGap : std::chrono::milliseconds{0};
 }
 
@@ -1508,8 +1515,14 @@ void DataProcessorService::notifySettledIfChanged() {
   }
 }
 
-void DataProcessorService::dropBacklogOf(DatasetId dataset_id) {
-  for (const NodeId node : nodesTouching({dataset_id})) {
+void DataProcessorService::dropBacklogOf(const std::vector<TopicId>& replaced_sources) {
+  std::unordered_set<TopicId> affected(replaced_sources.begin(), replaced_sources.end());
+  std::vector<NodeId> replayed;
+  forEachDependentProcessor(
+      affected, /*include_ephemeral_transforms=*/true,
+      [&replayed](TopicId, const FilterRecipe& recipe) { replayed.push_back(recipe.node_id); },
+      [&replayed](const std::string&, const TransformRecipe& recipe) { replayed.push_back(recipe.node_id); });
+  for (const NodeId node : replayed) {
     backlog_.erase(node);
     derived_->dropPendingWork(node);
   }
@@ -1622,7 +1635,7 @@ bool DataProcessorService::stepMaterialization(std::chrono::nanoseconds budget) 
   const SliceResult slice = stepPending(budget, /*unbounded=*/false);
   unannounced_outputs_.insert(slice.stepped_outputs.begin(), slice.stepped_outputs.end());
   reportTransformFailures();
-  // Nothing steppable is idle too: the work left waits for a reload's end, which replays it.
+  // Nothing steppable is idle too: the work left waits for a reload's end, which replays it or re-arms the timer.
   const bool idle = !materializationPending() || !slice.stepped_any;
   if (!slice.ended_outputs.empty() || idle ||
       std::chrono::steady_clock::now() - last_announcement_ >= kMaterializationNotifyInterval) {
@@ -1644,8 +1657,13 @@ void DataProcessorService::finishPendingMaterialization(TopicId read) {
     if (finished.empty()) {
       reportTransformFailures();
     }
-    (void)derived_->materializeStep(node, kUnboundedStep);
+    uint64_t fed = 0;
+    const Expected<bool> done =
+        derived_->materializeStep(node, IncrementalEngine::StepLimits{.budget = kUnboundedStep}, &fed);
     backlog_.erase(node);
+    if (fed == 0 && done.has_value()) {
+      continue;  // nothing new: no output changed, so nothing to announce and no reader to step
+    }
     const NodeInfo& info = infos.at(node);
     finished.insert(finished.end(), info.outputs.begin(), info.outputs.end());
     // Its readers off the path to `read` took nothing yet: the slicer steps them.

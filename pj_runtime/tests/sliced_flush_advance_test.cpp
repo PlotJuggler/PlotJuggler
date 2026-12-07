@@ -492,4 +492,74 @@ TEST_F(SlicedFlushTest, AStreamTickLeavesNoReaderInAnotherDatasetBehind) {
       << "the state read settled over a reader the tick left behind";
 }
 
+// A stream's tick leaves a new transform's sliced first replay to the slicer: finished in the tick, the whole replay
+// would run on the GUI thread under the engine lock.
+TEST_F(SlicedFlushTest, AStreamTickLeavesANewTransformsSlicedReplayToTheSlicer) {
+  constexpr int kHistory = 200'000;
+  constexpr const char* kAccumulate = R"LUAU(-- pj-script: luau
+return { id="acc", name="Acc", output="same",
+  create = function(p) local s = 0 return { calculate = function(t, v) s = s + v return s end } end }
+)LUAU";
+  Source stream = makeSource("stream", 1);
+  writeRows(stream, 0, kHistory, /*publish=*/false);
+  const auto acc = service().upsertTransform("p", "acc", {"/s0"}, {"acc"}, kAccumulate, "{}");
+  ASSERT_TRUE(acc.has_value()) << acc.error();
+  const auto deferred = [this, &acc] {
+    const auto nodes = service().incrementalEngine().deferredNodes();
+    return std::find(nodes.begin(), nodes.end(), acc->node_id) != nodes.end();
+  };
+  ASSERT_TRUE(deferred()) << "the create was not sliced; the test needs a longer history";
+
+  (void)service().setDatasetLive(stream.dataset, true);
+  for (int tick = 0; tick < 2; ++tick) {
+    writeRows(stream, kHistory + tick, kHistory + tick + 1, /*publish=*/false);
+    (void)service().advanceOnCommit(engine().listTopics(stream.dataset));
+  }
+  EXPECT_TRUE(deferred()) << "a stream tick finished the sliced first replay in one unbounded step";
+}
+
+// A whole-series read of a filter whose input got no new rows finishes nothing, so it announces nothing.
+TEST_F(SlicedFlushTest, AWholeSeriesReadOfAnUnchangedFilterAnnouncesNothing) {
+  const SliceRowBudget budget(kSliceRows);
+  Source source = makeSource("big.mcap", 2);
+  writeRows(source, 0, kSeedRows);
+  (void)applyCounting(source, 0);
+  const auto still = applyCounting(source, 1);
+  for (int row = kSeedRows; row < kRows; ++row) {
+    source.writer->appendScalar(source.topics[0], row, value(0, row));
+  }
+  (void)engine().commitChunks(source.writer->flushAll());
+  (void)service().advanceSliced(engine().listTopics(source.dataset));
+  ASSERT_TRUE(service().materializationPending());
+
+  QSignalSpy ingested(&manager(), &PJ::SessionManager::samplesIngested);
+  engine().awaitCompleteSeries(still.output_topic_id);
+  for (const QList<QVariant>& emission : ingested) {
+    EXPECT_FALSE(emission.at(0).value<QVector<TopicId>>().contains(still.output_topic_id))
+        << "the read announced a filter whose input got no new rows";
+  }
+}
+
+// A reload of dataset A keeps the backlog of a node its end does not replay: a filter reading dataset B and writing
+// into A. The stepper skips it while A reloads; the reload's end steps it again.
+TEST_F(SlicedFlushTest, AReloadKeepsTheBacklogOfANodeItDoesNotReplay) {
+  const SliceRowBudget budget(kSliceRows);
+  Source a = makeSource("a.mcap", 1);
+  writeRows(a, 0, kSeedRows);
+  Source b = makeSource("b.mcap", 1);
+  writeRows(b, 0, kSeedRows);
+  auto into_a =
+      service().applyFilter(b.topics[0].topic_id, a.dataset, std::make_unique<CountingDouble>(calls_), "/b[x2]");
+  ASSERT_TRUE(into_a.has_value()) << into_a.error();
+  writeRows(b, kSeedRows, kRows);
+  ASSERT_TRUE(service().materializationPending());
+
+  {
+    const PJ::RefillGuard refill(manager().beginRefill(a.dataset));
+    PJ::test::pumpUntil([] { return false; }, 100);  // the timer finds nothing steppable and stops
+  }  // rolls back and replays
+  ASSERT_TRUE(pumpUntilSettled());
+  expectDoubled(b, 0, into_a->output_topic_id, kRows);
+}
+
 }  // namespace

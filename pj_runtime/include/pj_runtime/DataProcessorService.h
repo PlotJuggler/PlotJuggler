@@ -202,10 +202,11 @@ class DataProcessorService {
   /// `QCoreApplication` there is no timer, so it runs to completion as `advanceOnCommit`. GUI thread.
   [[nodiscard]] std::vector<TopicId> advanceSliced(const std::vector<TopicId>& changed_inputs);
 
-  /// A reload begins: drops the backlog and the pending work of every processor touching `dataset_id`. The reload's
-  /// end replays them (`rebindAndRecomputeForReplacedSources`, on commit and on rollback alike); stepped over the
-  /// half-reloaded rows meanwhile, they would compute from partial data. GUI thread.
-  void dropBacklogOf(DatasetId dataset_id);
+  /// A reload begins: drops the backlog and the pending work of the processors its end replays, the dependents of
+  /// `replaced_sources` (`rebindAndRecomputeForReplacedSources`, on commit and on rollback alike). Any other node
+  /// touching the dataset keeps its backlog: the stepper skips it while the reload holds the dataset (stepped over the
+  /// half-reloaded rows, it would compute from partial data), and the reload's end re-arms the timer. GUI thread.
+  void dropBacklogOf(const std::vector<TopicId>& replaced_sources);
 
   /// Tells the hold-join transforms that a stream writes `dataset_id` (`live`), before the tick's `advanceOnCommit`,
   /// or that it ended: `IncrementalEngine::setDatasetLive`. At the end the transforms emit the rows they held back,
@@ -458,8 +459,8 @@ class DataProcessorService {
     bool multi_input = false;
     bool python = false;  ///< its calls wait for the GIL, so a step reads the clock every row
   };
-  /// `IncrementalEngine::scheduleActive`, then every node left with work (a reader outside `active` it dirtied) joins
-  /// the backlog and the timer steps it.
+  /// `IncrementalEngine::scheduleActive`, then every node it left dirty (a reader outside `active`) joins the backlog
+  /// and the timer steps it; a sliced create stays with the slicer.
   Status scheduleActive(const std::unordered_set<NodeId>& active);
   [[nodiscard]] std::unordered_map<NodeId, NodeInfo> nodeInfos() const;
   /// The nodes producing `topics` and everything upstream of them.

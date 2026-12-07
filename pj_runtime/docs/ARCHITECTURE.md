@@ -612,10 +612,11 @@ The optional settings store (SDK `SettingsStoreService` / `SettingsView`; host s
   `advanceOnCommit` (a stream's tick and resume, `commitChunks`), `setDatasetLive` (a stream's end), filters, previews
   and in-place replaces run the nodes touching their datasets to completion, a backlog node among them first, so a
   stream's retention never trims rows a backlog node has not read. While a reload holds a dataset (`refillOpen`) the
-  stepper skips its nodes, and `RefillGuard` drops their backlog (`dropBacklogOf`); the reload's rebind replays them.
+  stepper skips its nodes, and `RefillGuard` drops the backlog of the nodes its end replays (`dropBacklogOf`, the
+  dependents of the dataset's own topics); the reload's end replays them and re-arms the timer for the rest.
   A node is in the backlog only while `IncrementalEngine::hasPendingWork` says so, so a path that runs it any other
-  way needs no bookkeeping; a scheduling pass (`DataProcessorService::scheduleActive`) adds every node it leaves with
-  work, such as a reader in another dataset of a node it ran. A flush announces only the nodes that took new rows.
+  way needs no bookkeeping; a scheduling pass (`DataProcessorService::scheduleActive`) adds every node it leaves
+  dirty, such as a reader in another dataset of a node it ran, but not a sliced create. A flush announces only the nodes that took new rows.
 - **Settled.** `materializationPending()` is true while a backlog node or a sliced create has work left; the
   `awaitCompleteSeries` barrier finishes a topic's producer and everything upstream of it. `SessionManager` relays the
   change as `derivedSettledChanged` and reads it as `derivedSettled()`. What waits for it: the progress row of a

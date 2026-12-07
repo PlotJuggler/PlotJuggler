@@ -1232,7 +1232,7 @@ RefillGuard::RefillGuard(SessionManager& session, DatasetId dataset_id) : sessio
   // (0) A marker run staged from the old data would publish into the refilling dataset, and a processor stepped over
   //     the half-reloaded rows would compute from them: both replay when the refill ends.
   session.batchEngine().cancelRunsOn(dataset_id);
-  session.dataProcessorService().dropBacklogOf(dataset_id);
+  session.dataProcessorService().dropBacklogOf(replaced_source_topic_ids_);
   //     On-demand results go before the detach, so a rollback cannot bring back one of the old meaning, and nothing is
   //     served from detached or partial data until commit or rollback.
   session.suspendOnDemand(dataset_id);
