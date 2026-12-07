@@ -1607,12 +1607,6 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
     source_ids.push_back(source.dataset_id);
   }
   DataProcessorService::DetachedProcessors detached = processor_service_->detachProcessorsOf(source_ids);
-  const auto reattach = [this](DataProcessorService::DetachedProcessors processors, std::optional<DatasetId> target) {
-    for (const std::string& dropped : processor_service_->reattachProcessors(std::move(processors), target)) {
-      qCWarning(lcSession).noquote() << "mergeDatasets: no longer installs and was removed:"
-                                     << QString::fromStdString(dropped);
-    }
-  };
 
   // (2) (0) checked what the engine validates, so this succeeds; a failure is an engine invariant breaking.
   DatasetMergeReport report;
@@ -1620,7 +1614,7 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
     report = std::move(*result);
   } else {
     qCWarning(lcSession).noquote() << "mergeDatasets:" << QString::fromStdString(result.error());
-    reattach(std::move(detached), std::nullopt);
+    processor_service_->reattachProcessors(std::move(detached), std::nullopt);
     for (const DatasetId dataset : contributors) {
       resumeOnDemandLater(dataset);
     }
@@ -1701,7 +1695,7 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
   }
   // After the replay, which would otherwise run them a second time: the detached filters and transforms, re-bound to
   // the anchor by input name, replay over the merged rows as they install.
-  reattach(std::move(detached), anchor);
+  processor_service_->reattachProcessors(std::move(detached), anchor);
   notifyIngest(std::move(changed), /*live=*/false);
   return report;
 }

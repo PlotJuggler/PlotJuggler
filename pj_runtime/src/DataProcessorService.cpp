@@ -1788,8 +1788,7 @@ DataProcessorService::DetachedProcessors DataProcessorService::detachProcessorsO
   return detached;
 }
 
-std::vector<std::string> DataProcessorService::reattachProcessors(
-    DetachedProcessors detached, std::optional<DatasetId> anchor) {
+void DataProcessorService::reattachProcessors(DetachedProcessors detached, std::optional<DatasetId> anchor) {
   const auto moves = [&](DatasetId dataset) {
     return anchor.has_value() &&
            std::find(detached.datasets.begin(), detached.datasets.end(), dataset) != detached.datasets.end();
@@ -1848,11 +1847,16 @@ std::vector<std::string> DataProcessorService::reattachProcessors(
       }
     }
   }
-  std::vector<std::string> dropped;
   for (const auto& [name, reason] : failures) {
-    dropped.push_back(name + ": " + reason);
+    const std::string message =
+        "The merge removed " + name + ", which no longer installs on the merged dataset: " + reason;
+    if (diagnostic_sink_) {
+      diagnostic_sink_(
+          Diagnostic{.level = DiagnosticLevel::kWarning, .source = "Data Processors", .id = name, .message = message});
+    } else {
+      qWarning().noquote() << QString::fromStdString(message);
+    }
   }
-  return dropped;
 }
 
 std::vector<std::string> DataProcessorService::transformIdsForPlugin(std::string_view plugin_id) const {
