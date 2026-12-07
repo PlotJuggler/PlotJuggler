@@ -614,7 +614,8 @@ The optional settings store (SDK `SettingsStoreService` / `SettingsView`; host s
   stream's retention never trims rows a backlog node has not read. While a reload holds a dataset (`refillOpen`) the
   stepper skips its nodes, and `RefillGuard` drops their backlog (`dropBacklogOf`); the reload's rebind replays them.
   A node is in the backlog only while `IncrementalEngine::hasPendingWork` says so, so a path that runs it any other
-  way needs no bookkeeping.
+  way needs no bookkeeping; a scheduling pass (`DataProcessorService::scheduleActive`) adds every node it leaves with
+  work, such as a reader in another dataset of a node it ran. A flush announces only the nodes that took new rows.
 - **Settled.** `materializationPending()` is true while a backlog node or a sliced create has work left; the
   `awaitCompleteSeries` barrier finishes a topic's producer and everything upstream of it. `SessionManager` relays the
   change as `derivedSettledChanged` and reads it as `derivedSettled()`. What waits for it: the progress row of a
@@ -983,6 +984,10 @@ of the module: its files keep their own SPDX and copyright lines.
 - A load whose rows arrive out of time order regresses its readers and replays them, undeadlined, at each flush.
 - A multi-input node steps unbounded once its producers settled: a slow hold join over a long load still stalls the
   GUI for its whole replay.
+- A stream's tick finishes a load's backlog but not a new transform's sliced first replay: the tick's retention can
+  trim input that replay has not read, which the engine records as a gap.
+- The settled state is session-wide: a completed load's progress row waits for every dataset's derived series,
+  another load's backlog included.
 - Transform inputs bind whole scalar topics: no binding to one column of a multi-column input.
 - Streaming pause: an in-flight push can strand a frame in the secondary store across the resume flush, and the
   resume's catch-up `notifyIngest` lists scalar topics only, so an object-only flush gets no nudge.

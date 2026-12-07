@@ -194,7 +194,8 @@ class IncrementalEngine {
     /// Rows fed at most, whatever the clock says: a test's deterministic slice.
     uint64_t max_rows = std::numeric_limits<uint64_t>::max();
   };
-  /// As above; `rows_fed`, when given, receives the input rows the sliced path fed (an unbounded step counts none).
+  /// As above; `rows_fed`, when given, receives the input rows the sliced path fed, at least 1 when the node ran on any
+  /// path, and 0 when it had nothing new (its outputs did not change).
   [[nodiscard]] PJ::Expected<bool> materializeStep(
       PJ::NodeId node_id, const StepLimits& limits, uint64_t* rows_fed = nullptr);
 

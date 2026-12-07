@@ -11,6 +11,7 @@
 #include <QEventLoop>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -368,7 +369,7 @@ TEST_F(SlicedFlushTest, AReloadDropsTheBacklogAndAStreamTickDoesNotStepIt) {
   const SliceRowBudget budget(kSliceRows);
   Source file = makeSource("big.mcap", 1);
   writeRows(file, 0, kSeedRows);
-  (void)applyCounting(file, 0);
+  const auto file_filter = applyCounting(file, 0);
   writeRows(file, kSeedRows, kRows);
   ASSERT_TRUE(service().materializationPending());
 
@@ -391,6 +392,7 @@ TEST_F(SlicedFlushTest, AReloadDropsTheBacklogAndAStreamTickDoesNotStepIt) {
   EXPECT_EQ(*other_calls, 100U);
   refill.reset();  // rolls back and replays
   ASSERT_TRUE(pumpUntilSettled());
+  expectDoubled(file, 0, file_filter.output_topic_id, kRows);
 }
 
 // A backlog node a stream feeds is drained by the stream's tick, before the tick's retention evicts its input.
@@ -411,6 +413,83 @@ TEST_F(SlicedFlushTest, AStreamTickDrainsABacklogNodeBeforeRetentionEvictsItsInp
       << "retention evicted rows the backlog node never consumed";
   EXPECT_EQ(*calls_, static_cast<uint64_t>(kRows + 100));
   EXPECT_FALSE(service().materializationPending());
+}
+
+// A filter reading another filter's output follows it across the slices, and the chain ends equal to the unsliced
+// run.
+TEST_F(SlicedFlushTest, AChainedFilterFollowsItsProducerAcrossSlices) {
+  const SliceRowBudget budget(kSliceRows);
+  Source source = makeSource("big.mcap", 1);
+  writeRows(source, 0, kSeedRows);
+  const auto first = applyCounting(source, 0);
+  auto second = service().applyFilter(
+      first.output_topic_id, source.dataset, std::make_unique<CountingDouble>(calls_), "/s0[x2][x2]");
+  ASSERT_TRUE(second.has_value()) << second.error();
+  writeRows(source, kSeedRows, kRows);
+  ASSERT_FALSE(manager().derivedSettled());
+
+  ASSERT_TRUE(pumpUntilSettled());
+  const auto out = readRows(engine(), second->output_topic_id);
+  ASSERT_EQ(out.size(), static_cast<std::size_t>(kRows));
+  for (int row = 0; row < kRows; ++row) {
+    EXPECT_DOUBLE_EQ(out[row].second, 4.0 * value(0, row)) << "row " << row;
+  }
+}
+
+// A backlog node removed before it drained takes nothing with it: the rest settle, and the settled state is told.
+TEST_F(SlicedFlushTest, ANodeRemovedWhileInTheBacklogLeavesTheRestToSettle) {
+  const SliceRowBudget budget(kSliceRows);
+  Source source = makeSource("big.mcap", 2);
+  writeRows(source, 0, kSeedRows);
+  const auto removed = applyCounting(source, 0);
+  const auto kept = applyCounting(source, 1);
+  writeRows(source, kSeedRows, kRows);
+  ASSERT_FALSE(manager().derivedSettled());
+  QSignalSpy settled(&manager(), &PJ::SessionManager::derivedSettledChanged);
+
+  ASSERT_TRUE(service().removeFilter(removed.node_id).has_value());
+  ASSERT_TRUE(pumpUntilSettled());
+  ASSERT_FALSE(settled.isEmpty());
+  EXPECT_TRUE(settled.last().at(0).toBool());
+  expectDoubled(source, 1, kept.output_topic_id, kRows);
+}
+
+// A flush lists every topic of its dataset: a reader whose input got no new rows changed nothing, and is not
+// announced (an announced output marks the marker rules reading it stale).
+TEST_F(SlicedFlushTest, AFlushAnnouncesOnlyTheOutputsItAdvanced) {
+  Source source = makeSource("big.mcap", 2);
+  writeRows(source, 0, kSeedRows);
+  const auto moved = applyCounting(source, 0);
+  const auto still = applyCounting(source, 1);
+
+  for (int row = kSeedRows; row < kRows; ++row) {
+    source.writer->appendScalar(source.topics[0], row, value(0, row));
+  }
+  (void)engine().commitChunks(source.writer->flushAll());
+  const std::vector<TopicId> announced = service().advanceSliced(engine().listTopics(source.dataset));
+  EXPECT_NE(std::find(announced.begin(), announced.end(), moved.output_topic_id), announced.end());
+  EXPECT_EQ(std::find(announced.begin(), announced.end(), still.output_topic_id), announced.end())
+      << "the flush announced a filter whose input got no new rows";
+}
+
+// A stream's tick runs the nodes touching the stream; a reader of theirs in another dataset joins the backlog, so
+// the state is not settled before it read the new rows.
+TEST_F(SlicedFlushTest, AStreamTickLeavesNoReaderInAnotherDatasetBehind) {
+  Source stream = makeSource("stream", 1);
+  Source derived = makeSource("derived", 0);
+  auto first = service().applyFilter(
+      stream.topics[0].topic_id, derived.dataset, std::make_unique<CountingDouble>(calls_), "/stream[x2]");
+  ASSERT_TRUE(first.has_value()) << first.error();
+  auto second = service().applyFilter(
+      first->output_topic_id, derived.dataset, std::make_unique<CountingDouble>(calls_), "/stream[x2][x2]");
+  ASSERT_TRUE(second.has_value()) << second.error();
+
+  writeRows(stream, 0, 100, /*publish=*/false);
+  (void)service().setDatasetLive(stream.dataset, true);
+  (void)service().advanceOnCommit(engine().listTopics(stream.dataset));  // a stream tick
+  ASSERT_TRUE(pumpUntilSettled());
+  EXPECT_EQ(readRows(engine(), second->output_topic_id).size(), 100U)
+      << "the state read settled over a reader the tick left behind";
 }
 
 }  // namespace

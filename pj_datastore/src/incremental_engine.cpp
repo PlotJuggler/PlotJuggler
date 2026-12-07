@@ -793,6 +793,7 @@ struct IncrementalStepStop {
   uint32_t rows_per_clock_check = 1;
   uint64_t max_rows = 0;
   uint64_t rows_fed = 0;
+  bool ran = false;  // the node had something new and ran (on any path)
 };
 
 static bool isDeferred(const DerivedNode& node) {
@@ -1641,6 +1642,9 @@ PJ::Status IncrementalEngine::runNodeLocked(PJ::NodeId node_id, IncrementalStepS
     node.dirty = false;  // its outputs did not change, so nothing downstream is stale
     return PJ::okStatus();
   }
+  if (stop != nullptr) {
+    stop->ran = true;
+  }
   PJ::Status s = PJ::okStatus();
   const bool regressed = nodeInputRegressed(engine_, node);
   // Checked only when nothing else forces a replay: the gap's `from` is the current watermark, which a pending
@@ -1704,7 +1708,7 @@ PJ::Expected<bool> IncrementalEngine::materializeStep(
       .max_rows = limits.max_rows};
   const auto report_rows = [&stop, rows_fed]() {
     if (rows_fed != nullptr) {
-      *rows_fed = stop.rows_fed;
+      *rows_fed = stop.ran ? std::max<uint64_t>(stop.rows_fed, 1) : 0;
     }
   };
   auto it = impl_->nodes.find(node_id);

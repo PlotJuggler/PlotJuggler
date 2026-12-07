@@ -190,14 +190,15 @@ class DataProcessorService {
   [[nodiscard]] Status updateFilter(NodeId node_id, std::shared_ptr<proc::DataProcessor> processor);
 
   /// Advances every processor with an input or output in a dataset of `changed_inputs` over the newly committed input,
-  /// a load's backlog among them, and returns the processor outputs to re-notify; the other datasets' backlog stays
-  /// with the slicer. Call it between the raw commit and `DataEngine::enforceRetention`: a stateful processor
-  /// (integral) must consume every sample before it is evicted. Never throws. GUI thread.
+  /// a load's backlog among them, and returns the processor outputs to re-notify; the other datasets' backlog, and the
+  /// readers elsewhere this dirtied, stay with the slicer. Call it between the raw commit and
+  /// `DataEngine::enforceRetention`: a stateful processor (integral) must consume every sample before it is evicted.
+  /// Never throws. GUI thread.
   [[nodiscard]] std::vector<TopicId> advanceOnCommit(const std::vector<TopicId>& changed_inputs);
 
-  /// A load's flush: marks the readers of `changed_inputs` as backlog, runs one `kMaterializationSliceBudget` slice of
-  /// every pending node in topological order and arms the materialization timer for the rest. Returns the outputs the
-  /// slice advanced, for the caller's announcement (the slice announces nothing itself). Without a
+  /// A load's flush: marks the readers of `changed_inputs` as backlog, runs one `kMaterializationSliceBudget` slice
+  /// over the pending nodes in topological order and arms the materialization timer for the rest. Returns the outputs
+  /// the slice advanced, for the caller's announcement (the slice announces nothing itself). Without a
   /// `QCoreApplication` there is no timer, so it runs to completion as `advanceOnCommit`. GUI thread.
   [[nodiscard]] std::vector<TopicId> advanceSliced(const std::vector<TopicId>& changed_inputs);
 
@@ -457,6 +458,9 @@ class DataProcessorService {
     bool multi_input = false;
     bool python = false;  ///< its calls wait for the GIL, so a step reads the clock every row
   };
+  /// `IncrementalEngine::scheduleActive`, then every node left with work (a reader outside `active` it dirtied) joins
+  /// the backlog and the timer steps it.
+  Status scheduleActive(const std::unordered_set<NodeId>& active);
   [[nodiscard]] std::unordered_map<NodeId, NodeInfo> nodeInfos() const;
   /// The nodes producing `topics` and everything upstream of them.
   [[nodiscard]] static std::unordered_set<NodeId> producersOf(
@@ -529,8 +533,8 @@ class DataProcessorService {
   std::unordered_set<std::string> reported_failures_;  ///< keys of failed transforms already reported
   std::unordered_set<TopicId> unannounced_outputs_;    ///< replay outputs grown since the last notify
   /// Nodes a load's flush left behind (`advanceSliced`) and their readers. An entry whose node has no pending work
-  /// (`IncrementalEngine::hasPendingWork`) counts for nothing and is erased when next seen, so a path that runs or
-  /// drops a node needs no bookkeeping here.
+  /// (`IncrementalEngine::hasPendingWork`) counts for nothing and is erased when next seen; a scheduling pass adds
+  /// every node it leaves with work (`scheduleActive`).
   std::unordered_set<NodeId> backlog_;
   std::function<void(bool)> settled_sink_;
   bool settled_ = true;  ///< the state settled_sink_ heard last

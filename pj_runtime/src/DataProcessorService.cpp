@@ -160,7 +160,7 @@ Expected<DataProcessorService::FilterHandle> DataProcessorService::applyFilter(
 
   // Eager run over the already-committed input (file path: a single full pass), the new node and its upstream only: a
   // load's backlog elsewhere stays with the slicer. Only the new node's own error refuses it.
-  if (Status scheduled = derived_->scheduleActive({*node}); !scheduled.has_value()) {
+  if (Status scheduled = scheduleActive({*node}); !scheduled.has_value()) {
     reportTransformFailures();
   }
   if (std::string error = nodeFailure(*derived_, *node, derived_->nodeError(*node), {input_name}); !error.empty()) {
@@ -417,8 +417,7 @@ std::vector<TopicId> DataProcessorService::runDirtyNodes(const std::unordered_se
         (void)derived_->materializeStep(node, kUnboundedStep);
       }
     }
-    (void)derived_->scheduleActive(active);
-    std::erase_if(backlog_, [this](NodeId node) { return !derived_->hasPendingWork(node); });
+    (void)scheduleActive(active);
   }
   reportTransformFailures();
   notifySettledIfChanged();
@@ -437,6 +436,22 @@ std::vector<TopicId> DataProcessorService::runDirtyNodes(const std::unordered_se
     }
   }
   return outputs;
+}
+
+Status DataProcessorService::scheduleActive(const std::unordered_set<NodeId>& active) {
+  Status status = derived_->scheduleActive(active);
+  // The pass dirtied the readers of what it ran, and runs only `active` and its upstream: the readers elsewhere join
+  // the backlog, or they would stay behind with nothing to step them and the state would read settled.
+  std::erase_if(backlog_, [this](NodeId node) { return !derived_->hasPendingWork(node); });
+  for (const NodeId node : derived_->topologicalOrder()) {
+    if (derived_->hasPendingWork(node)) {
+      backlog_.insert(node);
+    }
+  }
+  if (materializationPending()) {
+    armMaterializationTimer();
+  }
+  return status;
 }
 
 std::unordered_set<DatasetId> DataProcessorService::datasetsOf(const std::vector<TopicId>& topics) const {
@@ -1375,7 +1390,7 @@ Expected<DataProcessorService::TransformRecipe> DataProcessorService::installTra
     recipe.output_topic_ids = old.output_topic_ids;
     // As for a new preview below: the replaced preview is read right back.
     if (recipe.ephemeral && derived_->releaseHeldRows(recipe.node_id)) {
-      (void)derived_->scheduleActive({recipe.node_id});
+      (void)scheduleActive({recipe.node_id});
       reportTransformFailures();
     }
     existing->second = recipe;
@@ -1407,11 +1422,11 @@ Expected<DataProcessorService::TransformRecipe> DataProcessorService::installTra
     }
   } else {
     // The new node and its upstream only: a load's backlog elsewhere stays with the slicer.
-    materialized = derived_->scheduleActive({*node});
+    materialized = scheduleActive({*node});
     // A preview's caller reads the whole output right back: a hold join writes the rows it held for a live input.
     // Whatever the pass reported, since the failure may be another node's.
     if (recipe.ephemeral && derived_->releaseHeldRows(*node)) {
-      if (Status released = derived_->scheduleActive({*node}); materialized.has_value()) {
+      if (Status released = scheduleActive({*node}); materialized.has_value()) {
         materialized = std::move(released);
       }
     }
@@ -1570,7 +1585,8 @@ DataProcessorService::SliceResult DataProcessorService::stepPending(std::chrono:
         &fed);
     rows_left -= std::min(fed, rows_left);
     result.stepped_any = true;
-    if (info != nullptr) {
+    // A node with nothing new (fed 0) changed no output: announcing it would mark the rules reading it stale.
+    if (info != nullptr && (fed > 0 || !done.has_value())) {
       result.stepped_outputs.insert(result.stepped_outputs.end(), info->outputs.begin(), info->outputs.end());
       if (!done.has_value() || *done) {
         result.ended_outputs.insert(result.ended_outputs.end(), info->outputs.begin(), info->outputs.end());
