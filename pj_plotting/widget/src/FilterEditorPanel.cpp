@@ -70,6 +70,13 @@ QString readableName(const CurveDescriptor& descriptor) {
   return descriptor.name;
 }
 
+// readableName with the dataset label while another dataset has a series of that name, for the lists and legends that
+// show sources side by side. Never for an output name: that would depend on which other datasets are loaded.
+QString sourceLabel(const CatalogModel* catalog, const CurveDescriptor& descriptor) {
+  return withDatasetQualifier(
+      readableName(descriptor), catalog != nullptr ? catalog->sharedNameQualifier(descriptor.name) : std::nullopt);
+}
+
 // The catalog key of one column of a topic in a dataset: the canonical "dataset:.../topic:.../column:..." string the
 // catalog and the host plots key curves by.
 QString curveKey(DatasetId dataset_id, TopicId topic_id, std::size_t column) {
@@ -229,7 +236,7 @@ void FilterEditorPanel::populateSources() {
   for (std::size_t i = 0; i < sources_.size(); ++i) {
     // A source that is itself a filter output is labelled by its original input series (not the output alias), so
     // reopening reads as "edit <input>".
-    auto* item = new QListWidgetItem(readableName(originalInputOf(sources_[i])), ui_->series_list);
+    auto* item = new QListWidgetItem(sourceLabel(catalog_, originalInputOf(sources_[i])), ui_->series_list);
     item->setData(Qt::UserRole, static_cast<int>(i));
   }
   if (!sources_.empty()) {
@@ -649,7 +656,10 @@ void FilterEditorPanel::refreshPreview() {
       if (preview_series_.size() == 1 && !alias.isEmpty()) {
         title = alias;
       } else {
-        title = readableName(entry.input) + "[" + transform_label + "]";
+        // The output's name, then the dataset label as the source list shows it.
+        title = withDatasetQualifier(
+            readableName(entry.input) + "[" + transform_label + "]",
+            catalog_ != nullptr ? catalog_->sharedNameQualifier(entry.input.name) : std::nullopt);
       }
       entry.filtered->setTitle(title.isEmpty() ? tr("filtered") : title);
       // The adapter computes its samples lazily: mark it stale so a parameter edit (same ghost set) re-runs the filter

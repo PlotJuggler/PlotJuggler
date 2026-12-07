@@ -32,6 +32,7 @@
 #include "pj_datastore/object_store.hpp"
 #include "pj_datastore/reader.hpp"
 #include "pj_datastore/topic_storage.hpp"
+#include "pj_runtime/CurveDisplayName.h"
 #include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/DatasetQualifiedName.h"  // markerSeriesField
 #include "pj_runtime/MarkerTopics.h"
@@ -302,6 +303,9 @@ struct CatalogModel::Impl {
   std::optional<std::vector<std::pair<DatasetId, QString>>> datasets;
   // shownTopics(), filled on first read.
   std::optional<ShownTopics> shown_topics;
+  // sharedNameQualifier(), filled on first read: per scalar field display name, the one dataset that has it, or
+  // nullopt when several do.
+  std::optional<tsl::robin_map<QString, std::optional<DatasetId>, QStringHash>> display_name_owners;
 
   // Per scalar topic as of the last rebuild: the hash its items were derived from, and their keys. rebuildIfChanged
   // skips a topic whose hash did not move.
@@ -323,6 +327,7 @@ struct CatalogModel::Impl {
     scalar_lookups.clear();
     datasets.reset();
     shown_topics.reset();
+    display_name_owners.reset();
   }
   void dropCaches() {
     dropReadCaches();
@@ -572,6 +577,36 @@ std::optional<std::string> CatalogModel::pluginDropName(const QString& key) cons
     return sdk::qualifiedSeriesName(source.toStdString(), topic_name);
   }
   return topic_name;
+}
+
+std::optional<QString> CatalogModel::sharedNameQualifier(const QString& key) const {
+  if (datasets().size() < 2) {
+    return std::nullopt;
+  }
+  const auto it = impl_->items.find(key);
+  if (it == impl_->items.end() || !isScalarField(it->second)) {
+    return std::nullopt;
+  }
+  if (!impl_->display_name_owners) {
+    tsl::robin_map<QString, std::optional<DatasetId>, QStringHash> owners;
+    for (const auto& [item_key, item] : impl_->items) {
+      (void)item_key;
+      if (!isScalarField(item)) {
+        continue;
+      }
+      const auto [owner, inserted] = owners.try_emplace(curveDisplayName(curveFromItem(item)), item.dataset_id);
+      if (!inserted && owner->second != item.dataset_id) {
+        owner.value() = std::nullopt;
+      }
+    }
+    impl_->display_name_owners = std::move(owners);
+  }
+  const CatalogItem& item = it->second;
+  const auto owner = impl_->display_name_owners->find(curveDisplayName(curveFromItem(item)));
+  if (owner == impl_->display_name_owners->end() || owner->second.has_value()) {
+    return std::nullopt;
+  }
+  return item.dataset_name;
 }
 
 std::optional<QString> CatalogModel::objectTopicKey(DatasetId dataset, ObjectTopicId topic) const {

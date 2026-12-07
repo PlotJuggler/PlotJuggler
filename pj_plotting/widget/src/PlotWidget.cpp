@@ -373,7 +373,7 @@ PlotWidget::CurveInfo* PlotWidget::addCurve(const QString& name, QColor color) {
   }
 
   auto* adapter = new DatastoreCurveAdapter(session_, *descriptor);
-  auto* info = PlotWidgetBase::addCurve(name, adapter, color, curveDisplayName(*descriptor));
+  auto* info = PlotWidgetBase::addCurve(name, adapter, color, curveTitle(*descriptor));
   if (info == nullptr) {
     return nullptr;
   }
@@ -2359,7 +2359,69 @@ PlotWidgetBase::CurveStyle PlotWidget::curveStyleFromString(QString value) {
   return kLines;
 }
 
+QString PlotWidget::curveTitle(const CurveDescriptor& descriptor) const {
+  return curveDisplayName(
+      descriptor, catalog_ != nullptr ? catalog_->sharedNameQualifier(descriptor.name) : std::nullopt);
+}
+
+void PlotWidget::scheduleCurveTitlesRefresh() {
+  if (curve_titles_refresh_scheduled_) {
+    return;
+  }
+  curve_titles_refresh_scheduled_ = true;
+  QMetaObject::invokeMethod(this, &PlotWidget::refreshCurveTitles, Qt::QueuedConnection);
+}
+
+void PlotWidget::refreshCurveTitles() {
+  curve_titles_refresh_scheduled_ = false;
+  if (catalog_ == nullptr) {
+    return;
+  }
+  bool changed = false;
+  for (CurveInfo& info : curveList()) {
+    // Only time-series curves: an XY curve's title is the alias the user typed, saved with the layout.
+    if (info.curve == nullptr || dynamic_cast<DatastoreCurveAdapter*>(info.curve->data()) == nullptr) {
+      continue;
+    }
+    const std::optional<CurveDescriptor> descriptor = catalog_->curveDescriptor(info.source_name);
+    if (!descriptor.has_value()) {
+      continue;
+    }
+    const QString title = curveTitle(*descriptor);
+    if (info.curve->title().text() != title) {
+      info.curve->setTitle(title);  // the legend follows
+      changed = true;
+    }
+  }
+  if (!changed) {
+    return;
+  }
+  // The hover inspector holds a formatted title: hide it until the next hover. The trackers re-sample at the replot
+  // (the title is part of their reconcile key).
+  if (show_point_marker_ != nullptr && show_point_text_ != nullptr) {
+    show_point_marker_->setVisible(false);
+    show_point_text_->setVisible(false);
+  }
+  show_point_last_pos_ = {};
+  show_point_last_text_.clear();
+  emit curveTitlesChanged();
+  replot();
+}
+
 void PlotWidget::reconnectDataSignals() {
+  for (const QMetaObject::Connection& connection : catalog_title_connections_) {
+    disconnect(connection);
+  }
+  catalog_title_connections_.clear();
+  if (catalog_ != nullptr) {
+    const auto schedule = [this]() { scheduleCurveTitlesRefresh(); };
+    catalog_title_connections_ = {
+        connect(catalog_, &CatalogModel::itemsAdded, this, schedule),
+        connect(catalog_, &CatalogModel::itemsRemoved, this, schedule),
+        connect(catalog_, &CatalogModel::itemsChanged, this, schedule),
+        connect(catalog_, &CatalogModel::cleared, this, schedule),
+    };
+  }
   if (samples_ingested_connection_) {
     disconnect(samples_ingested_connection_);
   }

@@ -117,6 +117,7 @@ class CurveEditor : public QWidget {
   StateTransitionsController* state_controller_ = nullptr;
   QMetaObject::Connection state_series_connection_;
   QMetaObject::Connection state_destroyed_connection_;
+  QMetaObject::Connection state_names_connection_;
   // The active theme, so per-row icons render in the right ink at row creation without walking up to qApp / Theme.
   // Updated through onStylesheetChanged.
   QString current_theme_ = QStringLiteral("light");
@@ -124,6 +125,7 @@ class CurveEditor : public QWidget {
   // default matches MainWindow's first-launch icon size.
   int row_height_ = 20;
   QMetaObject::Connection curve_list_connection_;
+  QMetaObject::Connection curve_titles_connection_;
   QMetaObject::Connection curve_color_connection_;
   QMetaObject::Connection curve_visibility_connection_;
   QMetaObject::Connection marker_scopes_connection_;

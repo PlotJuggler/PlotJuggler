@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <QString>
+#include <optional>
 
 #include "pj_runtime/CurveDescriptor.h"
 
@@ -41,6 +42,18 @@ inline QString curveDisplayName(const CurveDescriptor& descriptor) {
   detail::appendDisplayPath(name, descriptor.topic_name);
   detail::appendDisplayPath(name, descriptor.field_name);
   return name.isEmpty() ? descriptor.name : name;
+}
+
+// `name` followed by " [label]" when a dataset label is given: how a view tells apart series of several datasets that
+// share a name (CatalogModel::sharedNameQualifier supplies the label). Display only: never parse it back, never
+// persist it.
+inline QString withDatasetQualifier(const QString& name, const std::optional<QString>& dataset_label) {
+  return dataset_label.has_value() ? name + QStringLiteral(" [") + *dataset_label + QLatin1Char(']') : name;
+}
+
+// curveDisplayName with the dataset qualifier: "topic/field [label]" for a name several datasets share.
+inline QString curveDisplayName(const CurveDescriptor& descriptor, const std::optional<QString>& dataset_label) {
+  return withDatasetQualifier(curveDisplayName(descriptor), dataset_label);
 }
 
 }  // namespace PJ

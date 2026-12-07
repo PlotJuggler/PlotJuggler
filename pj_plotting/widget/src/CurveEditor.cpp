@@ -318,6 +318,9 @@ void CurveEditor::setPlot(PlotWidget* plot) {
   if (curve_list_connection_) {
     QObject::disconnect(curve_list_connection_);
   }
+  if (curve_titles_connection_) {
+    QObject::disconnect(curve_titles_connection_);
+  }
   if (curve_color_connection_) {
     QObject::disconnect(curve_color_connection_);
   }
@@ -339,12 +342,14 @@ void CurveEditor::setPlot(PlotWidget* plot) {
     // The two bindings are mutually exclusive; a real plot bind wins.
     QObject::disconnect(state_series_connection_);
     QObject::disconnect(state_destroyed_connection_);
+    QObject::disconnect(state_names_connection_);
     state_controller_ = nullptr;
   }
   // Plot curves keep a fixed list order; only strip rows drag-reorder.
   ui_->listWidget->setDragDropMode(QAbstractItemView::NoDragDrop);
   if (plot_ != nullptr) {
     curve_list_connection_ = connect(plot_, &PlotWidgetBase::curveListChanged, this, &CurveEditor::refresh);
+    curve_titles_connection_ = connect(plot_, &PlotWidgetBase::curveTitlesChanged, this, &CurveEditor::refresh);
     curve_color_connection_ = connect(plot_, &PlotWidget::curveColorChanged, this, &CurveEditor::onCurveColorChanged);
     curve_visibility_connection_ =
         connect(plot_, &PlotWidget::curveVisibilityChanged, this, &CurveEditor::onCurveVisibilityChanged);
@@ -367,11 +372,13 @@ void CurveEditor::setStateTransitions(StateTransitionsController* controller) {
   }
   QObject::disconnect(state_series_connection_);
   QObject::disconnect(state_destroyed_connection_);
+  QObject::disconnect(state_names_connection_);
   state_controller_ = controller;
   if (state_controller_ != nullptr) {
     // A strip bind wins: release any plot binding (as setPlot).
     if (plot_ != nullptr) {
       QObject::disconnect(curve_list_connection_);
+      QObject::disconnect(curve_titles_connection_);
       QObject::disconnect(curve_color_connection_);
       QObject::disconnect(curve_visibility_connection_);
       QObject::disconnect(marker_scopes_connection_);
@@ -382,6 +389,8 @@ void CurveEditor::setStateTransitions(StateTransitionsController* controller) {
     }
     state_series_connection_ =
         connect(state_controller_, &StateTransitionsController::seriesListChanged, this, &CurveEditor::refresh);
+    state_names_connection_ =
+        connect(state_controller_, &StateTransitionsController::seriesNamesChanged, this, &CurveEditor::refresh);
     state_destroyed_connection_ = connect(state_controller_, &QObject::destroyed, this, [this]() {
       state_controller_ = nullptr;
       ui_->listWidget->setDragDropMode(QAbstractItemView::NoDragDrop);

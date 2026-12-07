@@ -272,6 +272,83 @@ TEST(CatalogModelTest, PluginDropNameQualifiesAnObjectTopicTwoDatasetsShare) {
       catalog.pluginDropName(*catalog.objectTopicKey(run_c, cloud_c)), std::optional<std::string>{"b.mcap (2):/cloud"});
 }
 
+// CatalogModel::sharedNameQualifier, or a marker no label equals when the catalog has no such method, so a catalog
+// without it fails these cases instead of the build.
+template <typename Catalog>
+std::optional<QString> sharedNameQualifierOf(const Catalog& catalog, const QString& key) {
+  if constexpr (requires { catalog.sharedNameQualifier(key); }) {
+    return catalog.sharedNameQualifier(key);
+  } else {
+    return u"<no sharedNameQualifier>"_s;
+  }
+}
+
+// A field whose name a single dataset has reads bare; one that several datasets share is told apart by the label.
+TEST(CatalogModelTest, SharedNameQualifierNamesTheDatasetOfAFieldSeveralDatasetsShare) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  const auto run_a = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "a.ulg"});
+  ASSERT_TRUE(run_a);
+  const PJ::TopicId z_a = addScalarTopic(session, *run_a, "/local_position/z");
+  const PJ::TopicId only_a = addScalarTopic(session, *run_a, "/only_a");
+  const QString z_a_key = *catalog.scalarColumnKey(*run_a, z_a, 0);
+  const QString only_a_key = *catalog.scalarColumnKey(*run_a, only_a, 0);
+  EXPECT_EQ(sharedNameQualifierOf(catalog, z_a_key), std::nullopt) << "one dataset: nothing to tell apart";
+
+  const auto run_b = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "b.ulg"});
+  ASSERT_TRUE(run_b);
+  const PJ::TopicId z_b = addScalarTopic(session, *run_b, "/local_position/z");
+  const QString z_b_key = *catalog.scalarColumnKey(*run_b, z_b, 0);
+  EXPECT_EQ(sharedNameQualifierOf(catalog, z_a_key), std::optional<QString>{u"a.ulg"_s});
+  EXPECT_EQ(sharedNameQualifierOf(catalog, z_b_key), std::optional<QString>{u"b.ulg"_s});
+  EXPECT_EQ(sharedNameQualifierOf(catalog, only_a_key), std::nullopt) << "a field only one dataset has stays bare";
+  EXPECT_EQ(sharedNameQualifierOf(catalog, u"dataset:999/topic:1/column:0"_s), std::nullopt) << "unknown key";
+
+  catalog.setDatasetDisplayName(*run_a, u"flight A"_s);
+  EXPECT_EQ(sharedNameQualifierOf(catalog, z_a_key), std::optional<QString>{u"flight A"_s});
+
+  catalog.removeDataset(*run_b, /*tombstone=*/false);
+  session.dataEngine().removeDataset(*run_b);
+  EXPECT_EQ(sharedNameQualifierOf(catalog, z_a_key), std::nullopt) << "the other dataset is gone";
+}
+
+// The same file loaded twice: the labels the tree shows, "b.ulg" and "b.ulg (2)", tell the copies apart.
+TEST(CatalogModelTest, SharedNameQualifierTellsTwoCopiesOfOneFileApart) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  const auto first = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "b.ulg"});
+  const auto second = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "b.ulg"});
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(second);
+  const PJ::TopicId z_first = addScalarTopic(session, *first, "/local_position/z");
+  const PJ::TopicId z_second = addScalarTopic(session, *second, "/local_position/z");
+  EXPECT_EQ(
+      sharedNameQualifierOf(catalog, *catalog.scalarColumnKey(*first, z_first, 0)), std::optional<QString>{u"b.ulg"_s});
+  EXPECT_EQ(
+      sharedNameQualifierOf(catalog, *catalog.scalarColumnKey(*second, z_second, 0)),
+      std::optional<QString>{u"b.ulg (2)"_s});
+}
+
+// An object topic has no curve title to tell apart; pluginDropName qualifies those.
+TEST(CatalogModelTest, SharedNameQualifierLeavesObjectTopicsAlone) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  std::vector<QString> keys;
+  for (const char* source : {"a.mcap", "b.mcap"}) {
+    const auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = source});
+    ASSERT_TRUE(dataset);
+    const auto cloud =
+        session.objectStore().registerTopic({.dataset_id = *dataset, .topic_name = "/cloud", .metadata_json = "{}"});
+    ASSERT_TRUE(cloud.has_value()) << cloud.error();
+    ASSERT_NE(addScalarTopic(session, *dataset, "/speed"), 0u);
+    catalog.rebuildFromDatastore();
+    keys.push_back(*catalog.objectTopicKey(*dataset, *cloud));
+  }
+  for (const QString& key : keys) {
+    EXPECT_EQ(sharedNameQualifierOf(catalog, key), std::nullopt) << key.toStdString();
+  }
+}
+
 // A paused topic has no stored data yet, but its name still tells the plugin what was dropped.
 TEST(CatalogModelTest, PluginDropNameOfAPausedTopicIsItsTopicName) {
   PJ::SessionManager session;
