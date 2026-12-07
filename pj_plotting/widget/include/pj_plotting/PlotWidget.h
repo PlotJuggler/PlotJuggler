@@ -349,6 +349,8 @@ class PlotWidget : public PlotWidgetBase {
   // there is no offset.
   [[nodiscard]] qint64 displayOffsetNanoseconds() const;
   void reconnectDataSignals();
+  // Hides the hover point inspector until the next hover; returns whether it was showing. The caller replots.
+  bool hidePointInspector();
   // The title of the time-series curve `descriptor`: curveDisplayName, with the dataset label while another dataset
   // has a series of that name (CatalogModel::sharedNameQualifier).
   [[nodiscard]] QString curveTitle(const CurveDescriptor& descriptor) const;
