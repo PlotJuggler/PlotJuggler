@@ -371,8 +371,9 @@ The performance baseline is in `pj_scene3D/docs/TECHNICAL_NOTES.md` "Performance
 
 ## Known gaps
 
-- A dock split never laid out (its window never shown) saves 50/50: `saveChildNodesState` reads the live
-  `QSplitter::sizes()`, all zero before the first layout (pj_app ARCHITECTURE "Known gaps").
+- A dock split never laid out (its window never shown) saves 50/50 where its layout said 70/30:
+  `saveChildNodesState` reads the live `QSplitter::sizes()`, which do not hold the restored weights before the first
+  layout (pj_app ARCHITECTURE "Known gaps").
 - Custom dash patterns, other symbol styles, area brushes and `Fitted` curves draw approximately on `PlotRhiCanvas`
   (see "Items"); nothing in PJ4 produces them today.
 - `DatastoreCurveAdapter`'s virtual-index lookups are wrong when chunks overlap in time (sizing only).

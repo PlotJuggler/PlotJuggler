@@ -4,11 +4,11 @@
 // The saved state of every widget family (plot, 2D scene, 3D scene, Log panel, Custom Widget) against a restart and
 // against docks that were never shown. Each case builds a layout as a user does (drops on empty docks, a split, a
 // second tab, the Custom Widget picker), saves it, and restarts: a fresh MainWindow, the same data, the layout loaded
-// by File > Load Layout.
+// unattended, as --layout loads it. Every dock binds its topic again.
 //
-// - Round trip: the layout saved after the restart is the bytes saved before it.
-// - Never shown: a window that was never shown saves what it saves once shown, and once its other tab, whose docks
-//   were never shown either, has been shown too.
+// - Round trip: the layout saved after the restart is the bytes saved before it, splitter sizes included.
+// - Never shown: a window that was never shown saves the layout it loaded, and what it saves once shown, and once its
+//   other tab, whose docks were never shown either, has been shown too.
 //
 // Each runs over the family's degenerate data too: a topic with no rows, one sample, a constant value.
 //
@@ -171,10 +171,11 @@ std::vector<uint8_t> logEntry(int index) {
 }
 
 // The layout without the sizes of its splitters. Known defect: a splitter never laid out (in a window not shown since
-// the layout loaded) saves the sizes it has before its first layout, not the ones the layout gave it. A dock splitter
-// saves even ratios (PlotDocker.cpp saveChildNodesState: QSplitter::sizes() is all zero); the main splitter and the
-// right toolbar splitter save placeholder pixels (MainWindow::saveChromeState, MainWindow::saveRightPanelState). The
-// comparisons take the three attributes out, and a case where only they differ is skipped; this goes with the fix.
+// the layout loaded) saves the sizes it has before its first layout, not the ones the layout gave it: a dock split
+// saved 70/30 saves 50/50 (PlotDocker.cpp saveChildNodesState reads the live QSplitter::sizes()), the main splitter
+// "49,49" for "400,966" and the right toolbar splitter "100,0" for "1400,0" (MainWindow::saveChromeState,
+// MainWindow::saveRightPanelState). The never-shown comparisons take the three attributes out, and a case where only
+// they differ is skipped; this goes with the fix.
 QByteArray withoutSplitterSizes(const QByteArray& layout) {
   static const QRegularExpression kSizes(uR"( (?:sizes|splitter_sizes|main_splitter_sizes)="[^"]*")"_s);
   return QString::fromUtf8(layout).remove(kSizes).toUtf8();
@@ -310,20 +311,77 @@ class SavedStateFamiliesTest : public ::testing::TestWithParam<Case> {
     return app().catalogModel().scalarColumnKey(dataset_, topic, 0).value_or(QString());
   }
 
-  // The catalog keys of the shaped topic and of the other one.
-  [[nodiscard]] QStringList keys() const {
+  // The shaped topic's name and the other one's, as loadData names them.
+  [[nodiscard]] QStringList topicNames() const {
     switch (GetParam().family) {
       case Family::kPlot:
       case Family::kCustomWidget:
-        return {scalarKey(shaped_topic_), scalarKey(other_topic_)};
+        return {u"/sensor/value"_s, u"/sensor/other"_s};
       case Family::kScene2D:
-        return {objectKey(u"/camera"_s), objectKey(u"/camera_other"_s)};
+        return {u"/camera"_s, u"/camera_other"_s};
       case Family::kScene3D:
-        return {objectKey(u"/cloud"_s), objectKey(u"/cloud_other"_s)};
+        return {u"/cloud"_s, u"/cloud_other"_s};
       case Family::kLog:
-        return {objectKey(u"/rosout"_s), objectKey(u"/robot_log"_s)};
+        return {u"/rosout"_s, u"/robot_log"_s};
     }
     return {};
+  }
+
+  // The catalog keys of the shaped topic and of the other one.
+  [[nodiscard]] QStringList keys() const {
+    if (GetParam().family == Family::kPlot || GetParam().family == Family::kCustomWidget) {
+      return {scalarKey(shaped_topic_), scalarKey(other_topic_)};
+    }
+    return {objectKey(topicNames()[0]), objectKey(topicNames()[1])};
+  }
+
+  // Each tab of `layout` names the shaped topic and the other one once each: every drop landed.
+  void expectEachTopicOncePerTab(const QByteArray& layout) const {
+    QDomDocument doc;
+    ASSERT_TRUE(doc.setContent(layout));
+    const QDomNodeList tabs = doc.elementsByTagName(u"Tab"_s);
+    ASSERT_EQ(tabs.size(), 2);
+    for (int t = 0; t < tabs.size(); ++t) {
+      for (const QString& topic : topicNames()) {
+        EXPECT_EQ(timesNamed(tabs.at(t).toElement(), topic), 1) << "tab " << t << " names " << topic.toStdString();
+      }
+    }
+  }
+
+  // How many elements under `parent` name `topic`, by `topic` or `topic_name`.
+  static int timesNamed(const QDomElement& parent, const QString& topic) {
+    int named = 0;
+    for (QDomElement child = parent.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
+      named += (child.attribute(u"topic"_s) == topic ? 1 : 0) + (child.attribute(u"topic_name"_s) == topic ? 1 : 0) +
+               timesNamed(child, topic);
+    }
+    return named;
+  }
+
+  // Every restored dock shows its topic: nothing waits in the binder or in a dock, no Custom Widget is a placeholder or
+  // holds a pending wire, and each plot has its curve. An unresolved restore would save back the same bytes.
+  void expectEveryDockBound() {
+    EXPECT_EQ(PresetTestPeer::pendingBindings(*window_), 0) << "a binding waits for data that is loaded";
+    int docks = 0;
+    tabs()->forEachDocker([&](PJ::PlotDocker* docker) {
+      for (int i = 0; i < docker->plotCount(); ++i) {
+        PJ::DockWidget* dock = docker->plotAt(i);
+        ++docks;
+        EXPECT_TRUE(dock->unresolvedRestores().isEmpty()) << dock->unresolvedRestores().join(u"; "_s).toStdString();
+        if (GetParam().family == Family::kPlot) {
+          EXPECT_TRUE(dock->plotWidget() != nullptr && dock->plotWidget()->curveList().size() == 1)
+              << "a plot lost its curve";
+        } else if (GetParam().family == Family::kCustomWidget) {
+          PJ::IDataWidget* widget = dock->objectWidget();
+          auto* custom = widget != nullptr ? qobject_cast<PJ::CustomWidgetDockWidget*>(widget->widget()) : nullptr;
+          EXPECT_TRUE(custom != nullptr && !custom->isMissing() && !custom->hasPendingWires())
+              << "a Custom Widget restored missing or with a pending wire";
+        } else {
+          EXPECT_NE(dock->objectWidget(), nullptr) << "a dock restored without its widget";
+        }
+      }
+    });
+    EXPECT_EQ(docks, 4);
   }
 
   // Fills the empty dock `dock` with the family's widget showing `key`, as the user does: a drop on the empty dock,
@@ -391,15 +449,18 @@ class SavedStateFamiliesTest : public ::testing::TestWithParam<Case> {
     tabs()->focusTab(first);
     flushQueuedEvents();
     PresetTestPeer::saveLayoutFile(*window_, layout, /*include_data_source=*/false);
+    ASSERT_NO_FATAL_FAILURE(expectEachTopicOncePerTab(readFile(layout)));
   }
 
-  // File > Load Layout of `layout` into the current window, once the restore settled.
+  // `layout` loaded unattended into the current window, as --layout loads it, once the restore settled; every dock
+  // bound again.
   void loadLayout(const QString& layout) {
     QSignalSpy settled(window_.get(), &PJ::MainWindow::layoutRestoreSettled);
     PresetTestPeer::loadLayoutFile(*window_, layout);
     ASSERT_TRUE(pumpUntil([&] { return !settled.isEmpty(); })) << "the layout load never settled";
     EXPECT_TRUE(settled.front().front().toBool()) << "the layout load failed";
     flushQueuedEvents();
+    expectEveryDockBound();
   }
 
   [[nodiscard]] QByteArray save(const QString& name) {
@@ -408,7 +469,7 @@ class SavedStateFamiliesTest : public ::testing::TestWithParam<Case> {
   }
 
   // The two layouts are the same bytes, the known defect's splitter sizes aside (withoutSplitterSizes), which are
-  // noted for skipKnownDefect.
+  // noted for skipKnownDefect. Only for a window never shown.
   void expectSame(const QByteArray& expected, const QByteArray& actual, const char* what) {
     const QString changed = PJ::audit::firstDifference(withoutSplitterSizes(expected), withoutSplitterSizes(actual));
     EXPECT_TRUE(changed.isEmpty()) << what << ": " << changed.toStdString();
@@ -439,8 +500,9 @@ TEST_P(SavedStateFamiliesTest, ARestartSavesTheSameLayout) {
 
   ASSERT_NO_FATAL_FAILURE(startWindow(/*shown=*/true));
   ASSERT_NO_FATAL_FAILURE(loadLayout(built));
-  expectSame(before, save(u"restarted.pj4.xml"_s), "the layout saved after a restart changed");
-  skipKnownDefect();
+  const QByteArray after = save(u"restarted.pj4.xml"_s);
+  EXPECT_TRUE(before == after) << "the layout saved after a restart changed: "
+                               << PJ::audit::firstDifference(before, after).toStdString();
 }
 
 TEST_P(SavedStateFamiliesTest, DocksNeverShownSaveWhatTheySaveOnceShown) {
@@ -450,6 +512,7 @@ TEST_P(SavedStateFamiliesTest, DocksNeverShownSaveWhatTheySaveOnceShown) {
   ASSERT_NO_FATAL_FAILURE(startWindow(/*shown=*/false));
   ASSERT_NO_FATAL_FAILURE(loadLayout(built));
   const QByteArray never_shown = save(u"never_shown.pj4.xml"_s);
+  expectSame(readFile(built), never_shown, "a window never shown saved another layout than it loaded");
 
   window_->show();
   flushQueuedEvents();
