@@ -1317,6 +1317,28 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
     (`kMaterializationSliceBudget`), or move it off the GUI thread without holding the engine lock across
     `scheduleAll`; a ring buffer with a running sum for moving_average and its windowed siblings; incremental
     marker staging. Each needs a stream-safety check: a live stream must still advance every row before it trims.
+- **Follow-up design 2026-12-07 (reviewed by a skeptic, not built): slice the flush advance.**
+  - Shape: a service-side backlog of node ids. `publishDatasetRows` marks readers dirty, runs one
+    `kMaterializationSliceBudget` slice inline in `topologicalOrder()`, and arms the existing materialization timer;
+    the engine lock is taken per node step (`materializeStep`). `materializationPending` and the
+    `awaitCompleteSeries` barrier cover backlog plus deferred nodes. Stream ticks, stream end, resume, previews and
+    edits call `scheduleActive` over the nodes with an input in that dataset instead of `scheduleAll`, so streams
+    keep push-before-trim. A refill clears its dataset's backlog and dirty flags (both paths replay at the end).
+  - Skeptic findings the build must meet: step a MIMO node only when none of its producers is pending (a hold join
+    over a lagging filter emits stale held values, then each upstream slice triggers a full replay: quadratic);
+    every path that clears `dirty` clears the backlog entry; the deadline is read after the lock; Python nodes check
+    the clock every row; the inline slice returns its outputs instead of announcing twice.
+  - The contract change: today a filter is current when the load's terminal arrives (`ProducerConformanceTest`
+    contract A, `ProgressivePublishTest`). Sliced, that holds only by timing. Needs a named "derived settled" state,
+    contract A restated as terminal and settled, surfaced in the progress strip, `get_status`/`wait_for`, the layout
+    settle behind `--exit-after-layout`, and the browser filter probe; tests wait on it through a calculate-call
+    budget seam, never wall time.
+  - What it does not buy: total compute is unchanged (about 49 s of GUI time for 50 filters over 100×1e6 rows runs
+    after the load); only responsiveness and loader throughput improve. Faster filters attack the cost itself.
+  - Not covered: reload end, merge and undo replay under one lock (`recomputeBatch`); out-of-order loads regress at
+    every flush and replay undeadlined (coalesce resets while an ingest is active).
+  - Effort, reasoning: about 3 to 5 days with tests; marker incremental staging about 2 more; a worker-thread advance
+    rejected for now (engine state read unlocked, GUI-thread-only `FilterInstance`, Python GIL lane, barrier).
 
 ### Stage 7. Move protocols out of `MainWindow`
 
