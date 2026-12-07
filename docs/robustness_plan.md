@@ -7,7 +7,7 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
 
 - **Status.** Stage 1 is done. Defects 1, 3, 5, 13 and 16 are fixed on `main`, and issue #1782 was fixed by #1784.
   [Stage 1 record](#stage-1-record) lists the PRs, the rulings made on the maintainer's behalf, and what was found and
-  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808); Stage 4 is under way.
+  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808). Stage 4 is under way: #1809, #1811 and #1813 merged, #1814 open.
 - **Base.** The study read PlotJuggler `7187feb5`, `plotjuggler_sdk` 1.2.0 (`7f827f4`) and `pj-official-plugins`
   `11ff266`; counts and "today" in the study sections refer to those commits. The defect list and the sections on
   publication, dataset removal and the streaming pause were brought up to date with `main` at `c12f17bc` plus #1787.
@@ -18,8 +18,10 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
   agent, the sanitizer lanes dispatched by hand.
 - **Where to start.** [Stage
   4](#stage-4-stop-regressions-at-the-merge-and-one-ingest-contract-at-every-producer) is under way: the ledger and
-  the review gates are in `ship-check`, the stricter fail-on-base and the lifecycle browser suite in #1809, and the
-  producer conformance suite with its fixes in the next PR. The driver additions follow.
+  the review gates are in `ship-check`, the stricter fail-on-base and the lifecycle browser suite in #1809, the
+  producer conformance suite and its four fixes in #1811, the driver's new operations, value oracle and nightly seeds
+  in #1813. Left: #1814 (a finding of the driver), the open findings under Stage 4, and the ledger review that closes
+  it.
 - **What to distrust.** Every claim carries a label, explained under [How to read this](#how-to-read-this). Only three
   of thirteen seams were challenged by a skeptic. Re-check a **Reported** claim against the code before acting on it.
 - **What needs a decision.** [Open questions](#open-questions) lists them, with the decisions already made. The
@@ -406,7 +408,7 @@ first step for each is a test that fails.
 The code path is real; whether a user reaches it was not traced.
 
 - **2. Filters and transforms are not advanced by producers other than a running stream.** Fixed for file loads by
-  #1804; the toolbox write API and merge variants go with Stage 4's producer conformance.
+  #1804, for the toolbox write API and merge by #1811.
    - Steps: open a large file that loads progressively, apply a filter to a growing topic while the progress row runs,
      let the load finish.
    - Effect: the filtered curve stops at the rows present when the filter was created, with no stale mark. Statistics,
@@ -435,7 +437,7 @@ The code path is real; whether a user reaches it was not traced.
    single-file loads only. A curve bound during the load ends early until the user zooms.
 - **8. Marker rules are not re-marked stale while a file load grows or when it finishes.** Fixed by #1804. Markers cover only the part
    loaded when the rule last ran.
-- **9. A dataset merge runs no filter step.** The filtered curve keeps its pre-merge output while the raw curve shows
+- **9. A dataset merge runs no filter step.** Fixed by #1811. The filtered curve keeps its pre-merge output while the raw curve shows
   the
    merged data.
 - **10. A robot model layer keeps a raw object topic id after "Remove all"** and re-binds to whatever topic reuses the
@@ -456,7 +458,8 @@ The code path is real; whether a user reaches it was not traced.
 - **15.** Object topics registered through `pj.source_object_write.v1` have no twin in the paused store. No official
   streaming
     plugin does this today.
-- **17.** A toolbox that appends to an already plotted topic and calls `notifyDataChanged` announces no ingest.
+- **17.** A toolbox that appends to an already plotted topic and calls `notifyDataChanged` announces no ingest. Fixed by
+  #1811.
 - **18.** A toolbox import running across "Remove all" may push object entries into a topic of the next dataset. Not
   traced to the end. `pj_app` ARCHITECTURE lists loads in flight across "Remove all" as a known gap.
 
@@ -1165,6 +1168,27 @@ Driver:
 **Exit:** the ledger exists and has had its first review; fail-on-base refuses a red that is only a build failure;
 producer conformance and the value oracle run in CI, every row green or tagged; every regression found during the
 stage has its gate fixed.
+
+**Progress** (2026-12-07):
+
+- Done: the process gates (`ship-check`, #1809); producer conformance with four fixes (#1811: nothing published for a
+  removed dataset, a toolbox's rows outside a progress tick, a merge replaying the anchor's filters, marker input
+  stamps kept with no rule installed); the driver's reload, failing reload, growing load and merge, the value oracle,
+  refusal counts and the nightly ASan seeds (#1813), with three fixes (a reloading dataset's Source Timeline bar, the
+  bar following a load or reload end, a merge refused while a selected dataset is still written).
+- Open PR: #1814, save, load, save keeps the layout, and a merge moves its sources' filters and transforms (driver
+  seed 2).
+- Found, not fixed:
+  - After reloading a merge anchor, a marker rule over a merged-in dataset's topic shows neither stale nor error,
+    while a fresh run reports the series missing (driver seeds 4 and 6; tagged in the driver).
+  - Removing a dataset while its first load runs fails the load with "topic not found", shown as "Could not load".
+  - During an open load the catalog rebuild lags up to 1 s; a dataset-bound marker run in that window can miss a
+    topic not listed yet (#1811's review; narrow).
+  - A marker brake run can repeat its last run's input once when rows land between a tick and its staging
+    (`pj_runtime` Known gaps; harmless).
+- Gates in this stage stopped, before merge: duplicate rule runs on macOS (#1811), a nightly budget the per-case
+  timeout overrode, a machine-dependent replay and two merge-during-load windows (#1813's reviews), and a refused
+  merge that left processors with new ids (#1814's reviews). No regression reached `main` since #1805.
 
 ### Stage 5. Pause, removal and saved state: owners keep their invariants
 
