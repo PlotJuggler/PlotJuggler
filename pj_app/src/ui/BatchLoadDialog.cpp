@@ -114,7 +114,8 @@ void BatchLoadDialog::ask(
     }
     on_done(
         Answer{
-            .batch = std::make_shared<LoadBatch>(LoadBatch{.mode = mode, .prompted = {}, .cancelled = {}}),
+            .batch = std::make_shared<LoadBatch>(
+                LoadBatch{.mode = mode, .prompted = {}, .cancelled = {}, .chosen_loaders = {}}),
             .compared = dialog->checkedPaths(),
         });
   });

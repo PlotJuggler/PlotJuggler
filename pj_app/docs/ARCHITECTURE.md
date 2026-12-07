@@ -150,6 +150,13 @@ it after the load; when the layout cannot be copied and several were checked, it
 shows. The browser picker stages one file per pick, so it never
 forms a batch. Tests: `BatchLoadTest`.
 
+**Several loaders for one file type.** When more than one installed loader claims a file's extension, an interactive
+load (one with a dialog parent, a policy other than `kNever`, and hints that name no plugin) asks which one reads the
+file (`LoaderChoiceDialog`, injected with `setLoaderChooser`), before the loader's own dialog; Cancel cancels the
+load. A batch asks once per extension (`LoadBatch::chosen_loaders`). Hints that name a plugin (layout replay, reload)
+and loads without a parent (layout import, agents) take the named plugin or the first match, as does every load when
+no chooser is injected. The choice is not remembered across loads. Tests: `FileLoaderTest.LoaderChooser*`.
+
 **Object ingest policy.** `FileLoader::applyDefaultIngestPolicies` loads object topics as
 `kLazyObjectsEagerScalars` by default: each payload is read once at ingest for its scalar fields (so header-bearing
 topics expose their header and timestamp series), then dropped, so clouds, images and grids are never resident. Video

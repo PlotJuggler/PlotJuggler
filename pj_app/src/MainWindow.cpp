@@ -256,6 +256,7 @@
 #include "ui/DiagnosticsDialog.h"
 #include "ui/LayoutDatasetDialog.h"
 #include "ui/LeftPanel.h"
+#include "ui/LoaderChoiceDialog.h"
 #include "ui/McpJobsDialog.h"
 #ifdef PJ_WITH_SCENE2D
 #include "ui/Scene2DConfigPanel.h"
@@ -1680,6 +1681,9 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
         [done = std::move(done)](std::optional<BatchLoadDialog::Answer> answer) {
           done(answer.has_value() ? answer->batch : nullptr);
         });
+  });
+  file_loader_->setLoaderChooser([](QWidget* dialog_parent, const QString& file_name, const auto& choices, auto done) {
+    LoaderChoiceDialog::ask(dialog_parent, file_name, choices, std::move(done));
   });
   // Reload/Replace only for file-backed datasets.
   ui_->curveListPanel->setDatasetSourcePathResolver(

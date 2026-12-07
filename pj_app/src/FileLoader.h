@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 #include "DialogWatch.h"
 #include "LoadInput.h"
@@ -75,6 +76,8 @@ struct LoadBatch {
   BatchDialogMode mode = BatchDialogMode::kShowFirst;
   QSet<QString> prompted;   // manifest ids of the loaders whose dialog this batch accepted (their settings saved)
   QSet<QString> cancelled;  // manifest ids of the loaders whose dialog was cancelled: their other files are cancelled
+  // Extension -> manifest id picked in the loader chooser: asked once per batch.
+  QHash<QString, QString> chosen_loaders;
 };
 
 // For callers that already know the plugin and its config (layout replay, Replace, agents).
@@ -202,6 +205,21 @@ class FileLoader : public QObject {
       QWidget* parent, const QStringList& paths, std::function<void(std::shared_ptr<LoadBatch>)> done)>;
   void setBatchAsker(BatchAsker asker) {
     batch_asker_ = std::move(asker);
+  }
+
+  // One installed loader offered by the LoaderChooser.
+  struct LoaderChoice {
+    QString manifest_id;
+    QString name;
+  };
+  // Asked when several loaders claim a file's extension and neither the hints nor the batch name one: `done` receives
+  // the picked manifest id, or nullopt to cancel the load. Never asked for a load without a dialog parent (layout
+  // import, agents). The shell injects LoaderChoiceDialog. Unset: the first match loads.
+  using LoaderChooser = std::function<void(
+      QWidget* parent, const QString& file_name, const std::vector<LoaderChoice>& choices,
+      std::function<void(std::optional<QString>)> done)>;
+  void setLoaderChooser(LoaderChooser chooser) {
+    loader_chooser_ = std::move(chooser);
   }
 
   // Receives load failures and the plugin's messages; unset logs only. A load in flight keeps the sink it started with.
@@ -396,6 +414,7 @@ class FileLoader : public QObject {
   CatalogModel& catalog_;
   FilePicker file_picker_;
   BatchAsker batch_asker_;
+  LoaderChooser loader_chooser_;
   DiagnosticSink diagnostic_sink_;
   std::shared_ptr<BrowserFileStore> browser_file_store_;
   QHash<QString, QString> browser_content_sha256_;

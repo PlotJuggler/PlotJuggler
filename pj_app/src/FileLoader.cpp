@@ -223,6 +223,67 @@ class DataSourceDialogAwaiter {
   dialog_presenter::DialogCancelFn cancel_dialog_;
 };
 
+// Awaits the injected LoaderChooser, which may also answer synchronously. The shared state keeps a late answer off a
+// coroutine frame destroyed during shutdown.
+class LoaderChoiceAwaiter {
+ public:
+  LoaderChoiceAwaiter(
+      FileLoader::LoaderChooser chooser, QWidget* parent, QString file_name,
+      std::vector<FileLoader::LoaderChoice> choices)
+      : chooser_(std::move(chooser)),
+        parent_(parent),
+        file_name_(std::move(file_name)),
+        choices_(std::move(choices)),
+        state_(std::make_shared<State>()) {}
+
+  LoaderChoiceAwaiter(const LoaderChoiceAwaiter&) = delete;
+  LoaderChoiceAwaiter& operator=(const LoaderChoiceAwaiter&) = delete;
+
+  ~LoaderChoiceAwaiter() {
+    state_->alive = false;
+  }
+
+  [[nodiscard]] bool await_ready() const noexcept {
+    return false;
+  }
+
+  bool await_suspend(std::coroutine_handle<> continuation) {
+    state_->continuation = continuation;
+    state_->inside_await_suspend = true;
+    chooser_(parent_, file_name_, choices_, [state = state_](std::optional<QString> picked) {
+      if (!state->alive || state->completed) {
+        return;
+      }
+      state->picked = std::move(picked);
+      state->completed = true;
+      if (!state->inside_await_suspend) {
+        state->continuation.resume();
+      }
+    });
+    state_->inside_await_suspend = false;
+    return !state_->completed;
+  }
+
+  std::optional<QString> await_resume() {
+    return std::move(state_->picked);
+  }
+
+ private:
+  struct State {
+    std::optional<QString> picked;
+    std::coroutine_handle<> continuation;
+    bool inside_await_suspend = false;
+    bool completed = false;
+    bool alive = true;
+  };
+
+  FileLoader::LoaderChooser chooser_;
+  QWidget* parent_;
+  QString file_name_;
+  std::vector<FileLoader::LoaderChoice> choices_;
+  std::shared_ptr<State> state_;
+};
+
 // Runs a blocking importer body on a QThread and resumes the coroutine on the GUI thread after QThread::finished.
 // The FileLoader owns both the QThread and the frame, so shutdown joins first, then drops the continuation.
 class GuiResumingWorkerAwaiter {
@@ -1219,17 +1280,62 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
     co_return;
   }
 
-  const auto matches = extensions_.findSourcesForExtension(ext);
+  auto matches = extensions_.findSourcesForExtension(ext);
   if (matches.empty()) {
     (void)fail(tr("No DataSource plugin handles %1 files. Install one from the Marketplace.").arg(ext));
     co_return;
   }
-
-  // The first match, unless the hints name an installed plugin: another match could parse the same bytes differently.
-  // `source` points into the GUI-owned catalog, which a marketplace reload can reallocate: use it only before the
-  // dialog suspends; after that, the snapshots below (the handle pins the DSO).
-  const LoadedDataSource* source = matches.front();
   const bool names_plugin = !hints.expected_manifest_id.isEmpty() || !hints.expected_plugin_id.isEmpty();
+
+  // Several loaders claim the extension and nothing names one: an interactive load asks which, once per batch.
+  QString chosen_manifest_id;
+  if (matches.size() > 1 && !names_plugin && !hints.require_expected_plugin &&
+      hints.dialog_policy != DialogPolicy::kNever && loader_chooser_ && !dialog_parent.isNull()) {
+    if (hints.batch != nullptr) {
+      chosen_manifest_id = hints.batch->chosen_loaders.value(ext);
+    }
+    if (chosen_manifest_id.isEmpty()) {
+      std::vector<LoaderChoice> choices;
+      choices.reserve(matches.size());
+      for (const LoadedDataSource* match : matches) {
+        choices.push_back(
+            {.manifest_id = QString::fromStdString(match->id), .name = QString::fromStdString(match->name)});
+      }
+      // A named local, not a co_await temporary: see the plugin dialog's awaiter below.
+      LoaderChoiceAwaiter choice_awaiter(loader_chooser_, dialog_parent.data(), input.display_name, std::move(choices));
+      std::optional<QString> picked = co_await std::move(choice_awaiter);
+      if (!picked.has_value() || picked->isEmpty()) {
+        erase_created_live_dataset();
+        rollback_tombstones();
+        emitLoadFinished(ticket, LoadOutcome::kCancelled, source_identity, 0);
+        co_return;
+      }
+      if (disallowed()) {
+        co_return;
+      }
+      chosen_manifest_id = *picked;
+      if (hints.batch != nullptr) {
+        hints.batch->chosen_loaders.insert(ext, chosen_manifest_id);
+      }
+      // A marketplace reload while the chooser was open can reallocate the catalog the old matches pointed into.
+      matches = extensions_.findSourcesForExtension(ext);
+    }
+  }
+
+  // The first match, unless the user chose one or the hints name an installed plugin: another match could parse the
+  // same bytes differently. `source` points into the GUI-owned catalog, which a marketplace reload can reallocate: use
+  // it only before the dialog suspends; after that, the snapshots below (the handle pins the DSO).
+  const LoadedDataSource* source = matches.empty() ? nullptr : matches.front();
+  if (!chosen_manifest_id.isEmpty()) {
+    const auto chosen = std::ranges::find_if(matches, [&](const LoadedDataSource* match) {
+      return QString::fromStdString(match->id) == chosen_manifest_id;
+    });
+    source = chosen != matches.end() ? *chosen : nullptr;
+  }
+  if (source == nullptr) {
+    (void)fail(tr("DataSource plugin '%1' is no longer installed for %2 files.").arg(chosen_manifest_id, ext));
+    co_return;
+  }
   if (names_plugin || hints.require_expected_plugin) {
     const LoadedDataSource* expected =
         findDataSourceByIdentity(matches, hints.expected_manifest_id, hints.expected_plugin_id);

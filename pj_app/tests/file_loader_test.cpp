@@ -699,6 +699,140 @@ TEST_F(FileLoaderTest, NamedPluginIsSelectedWhenInstalledEvenIfNotRequired) {
   EXPECT_EQ(selected_plugin, u"Alternate Mock File Source"_s);
 }
 
+struct ChooserLoad {
+  PJ::LoadOutcome outcome = PJ::LoadOutcome::kFailed;
+  QString plugin_id;  // fileLoaded's plugin, empty when none loaded
+};
+
+// loadAndWait with a dialog parent (the chooser is asked only for interactive loads), waiting for loadFinished so a
+// cancel is seen too.
+ChooserLoad loadWithParent(PJ::FileLoader& loader, const QString& path, QWidget* parent, const PJ::LoadHints& hints) {
+  QEventLoop loop;
+  ChooserLoad result;
+  bool done = false;
+  const auto loaded = QObject::connect(
+      &loader, &PJ::FileLoader::fileLoaded, &loop,
+      [&](const QString&, const QString&, const QString& plugin_id, const QString&, const QString&) {
+        result.plugin_id = plugin_id;
+      });
+  const auto finished = QObject::connect(
+      &loader, &PJ::FileLoader::loadFinished, &loop,
+      [&](quint64, PJ::LoadOutcome outcome, const QString&, PJ::DatasetId, const QVector<PJ::DatasetId>&,
+          const QString&) {
+        result.outcome = outcome;
+        done = true;
+        loop.quit();
+      });
+  loader.loadFile(PJ::LoadInput::fromNativePath(path), parent, hints);
+  if (!done) {
+    QTimer::singleShot(10000, &loop, [&loop]() { loop.quit(); });  // safety: fail, don't hang CI
+    loop.exec();
+  }
+  QObject::disconnect(loaded);
+  QObject::disconnect(finished);
+  return result;
+}
+
+// Two loaders claim .mock and nothing names one: the chooser lists both in catalog order and its pick loads, also
+// when it answers after the load suspended.
+TEST_F(FileLoaderTest, LoaderChooserPicksAmongSeveralLoadersForTheExtension) {
+  auto& extensions = app_session_->extensionCatalog();
+  const auto original_matches = extensions.findSourcesForExtension(u".mock"_s);
+  ASSERT_EQ(original_matches.size(), 1u);
+  ASSERT_TRUE(extensions.pluginCatalog().registerStaticDataSource(
+      alternateMockSourceVtable(original_matches.front()->library.vtable())));
+
+  std::vector<PJ::FileLoader::LoaderChoice> offered;
+  QString offered_file;
+  loader_->setLoaderChooser([&](QWidget*, const QString& file_name, const auto& choices, auto done) {
+    offered = choices;
+    offered_file = file_name;
+    QTimer::singleShot(0, [done = std::move(done)]() { done(u"alternate-mock-file-source"_s); });
+  });
+  QWidget parent;
+  const ChooserLoad run = loadWithParent(*loader_, mock_path_, &parent, PJ::LoadHints{});
+
+  EXPECT_EQ(run.outcome, PJ::LoadOutcome::kLoaded);
+  EXPECT_EQ(run.plugin_id, u"Alternate Mock File Source"_s);
+  ASSERT_EQ(offered.size(), 2u);
+  EXPECT_EQ(offered[0].name, u"Mock File Source"_s);
+  EXPECT_EQ(offered[1].manifest_id, u"alternate-mock-file-source"_s);
+  EXPECT_EQ(offered_file, QFileInfo(mock_path_).fileName());
+}
+
+TEST_F(FileLoaderTest, CancelledLoaderChooserLoadsNothing) {
+  auto& extensions = app_session_->extensionCatalog();
+  const auto original_matches = extensions.findSourcesForExtension(u".mock"_s);
+  ASSERT_EQ(original_matches.size(), 1u);
+  ASSERT_TRUE(extensions.pluginCatalog().registerStaticDataSource(
+      alternateMockSourceVtable(original_matches.front()->library.vtable())));
+
+  loader_->setLoaderChooser([](QWidget*, const QString&, const auto&, auto done) { done(std::nullopt); });
+  QWidget parent;
+  const ChooserLoad run = loadWithParent(*loader_, mock_path_, &parent, PJ::LoadHints{});
+
+  EXPECT_EQ(run.outcome, PJ::LoadOutcome::kCancelled);
+  EXPECT_TRUE(run.plugin_id.isEmpty());
+  EXPECT_TRUE(session().createReader().listDatasets().empty());
+}
+
+// The chooser is not asked when there is nothing to choose or nobody to ask: a single match, hints that name the
+// plugin (layout replay, reload), a load without a dialog parent (layout import, agents).
+TEST_F(FileLoaderTest, LoaderChooserIsNotAskedWithoutAChoiceOrAParent) {
+  int asked = 0;
+  loader_->setLoaderChooser([&asked](QWidget*, const QString&, const auto&, auto done) {
+    ++asked;
+    done(std::nullopt);
+  });
+  QWidget parent;
+  EXPECT_EQ(
+      loadWithParent(*loader_, makeMockFile(u"single.mock"_s), &parent, PJ::LoadHints{}).plugin_id,
+      u"Mock File Source"_s);
+  EXPECT_EQ(asked, 0) << "a single match never asks";
+
+  auto& extensions = app_session_->extensionCatalog();
+  const auto original_matches = extensions.findSourcesForExtension(u".mock"_s);
+  ASSERT_EQ(original_matches.size(), 1u);
+  ASSERT_TRUE(extensions.pluginCatalog().registerStaticDataSource(
+      alternateMockSourceVtable(original_matches.front()->library.vtable())));
+
+  PJ::LoadHints named;
+  named.expected_manifest_id = u"alternate-mock-file-source"_s;
+  EXPECT_EQ(
+      loadWithParent(*loader_, makeMockFile(u"named.mock"_s), &parent, named).plugin_id,
+      u"Alternate Mock File Source"_s);
+  EXPECT_EQ(
+      loadWithParent(*loader_, makeMockFile(u"headless.mock"_s), nullptr, PJ::LoadHints{}).plugin_id,
+      u"Mock File Source"_s)
+      << "without a parent the first match loads, as before";
+  EXPECT_EQ(asked, 0);
+}
+
+// A batch asks once per extension; its other files take the same loader.
+TEST_F(FileLoaderTest, LoaderChooserIsAskedOncePerBatch) {
+  auto& extensions = app_session_->extensionCatalog();
+  const auto original_matches = extensions.findSourcesForExtension(u".mock"_s);
+  ASSERT_EQ(original_matches.size(), 1u);
+  ASSERT_TRUE(extensions.pluginCatalog().registerStaticDataSource(
+      alternateMockSourceVtable(original_matches.front()->library.vtable())));
+
+  int asked = 0;
+  loader_->setLoaderChooser([&asked](QWidget*, const QString&, const auto&, auto done) {
+    ++asked;
+    done(u"alternate-mock-file-source"_s);
+  });
+  PJ::LoadHints hints;
+  hints.batch = std::make_shared<PJ::LoadBatch>();
+  QWidget parent;
+  EXPECT_EQ(
+      loadWithParent(*loader_, makeMockFile(u"first.mock"_s), &parent, hints).plugin_id,
+      u"Alternate Mock File Source"_s);
+  EXPECT_EQ(
+      loadWithParent(*loader_, makeMockFile(u"second.mock"_s), &parent, hints).plugin_id,
+      u"Alternate Mock File Source"_s);
+  EXPECT_EQ(asked, 1);
+}
+
 // With kNever, a preset written for a plugin that is not installed is not replayed into the plugin that loads instead:
 // that one gets a bare filepath configuration.
 TEST_F(FileLoaderTest, NeverPolicyDoesNotReplayAnotherPluginsPreset) {
