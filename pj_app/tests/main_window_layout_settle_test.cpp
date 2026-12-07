@@ -463,6 +463,37 @@ return {}
   EXPECT_EQ(derivedEntries(savedLayout(window(), project_dir_->path())), saved_order);
 }
 
+// Filters are saved by output name as std::string, by UTF-8 bytes: "\uFF21" (EF BC A1) before "\U0001F600"
+// (F0 9F 98 80), although UTF-16 puts the emoji's surrogate (D83D) first. A kept filter lands there too.
+TEST_F(MainWindowLayoutSettleTest, AKeptFilterIsPlacedByTheUtf8BytesOfItsName) {
+  const PJ::DatasetId dataset = pj_test::createDataset(appSession(), "names.csv", /*own_time_domain=*/true);
+  ASSERT_NE(dataset, 0u);
+  ASSERT_NE(pj_test::addScalarTopic(appSession(), dataset, "/cosine", 1'000, 2'000), 0u);
+  appSession().catalogModel().rebuildFromDatastore();
+  const std::string emoji = "\xF0\x9F\x98\x80";
+  const std::string fullwidth = "\xEF\xBC\xA1";
+  const auto filter = [](const QString& input, const std::string& output) {
+    return uR"(<processor input_topic="%1" input_field="value" processor_id="absolute" output_name="%2"><![CDATA[{}]]></processor>)"_s
+        .arg(input, QString::fromStdString(output));
+  };
+  QDomDocument doc = fake::buildGenericCurveLayoutDoc(QStringLiteral("/cosine"));
+  QDomDocument processors;
+  ASSERT_TRUE(
+      static_cast<bool>(processors.setContent(
+          u"<data_processors>"_s + filter(u"/sine"_s, fullwidth) + filter(u"/cosine"_s, emoji) +
+          u"</data_processors>"_s)));
+  doc.documentElement().appendChild(doc.importNode(processors.documentElement(), true));
+  const QString layout_path = project_dir_->filePath(QStringLiteral("kept-names.pj4.xml"));
+  ASSERT_TRUE(fake::writeLayoutFile(layout_path, doc));
+
+  Peer::loadLayout(window(), layout_path, /*interactive=*/false);
+  flushQueuedEvents();
+  ASSERT_EQ(appSession().sessionManager().dataProcessorService().recipes().size(), 1u) << "there is no /sine";
+
+  EXPECT_EQ(
+      derivedEntries(savedLayout(window(), project_dir_->path())), "processor:" + fullwidth + ",processor:" + emoji);
+}
+
 // An on-demand recipe's topic is "<owner>/<id>/<output>": a kept one sharing only the bare output name with a live one
 // writes another topic, so it is saved.
 TEST_F(MainWindowLayoutSettleTest, AKeptOnDemandRecipeSharingOnlyTheOutputNameIsSaved) {
