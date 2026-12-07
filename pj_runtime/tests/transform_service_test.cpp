@@ -1338,6 +1338,27 @@ TEST(TransformService, DroppedOrInvalidatedPausedTransformsNeverReturn) {
   EXPECT_TRUE(resolves(*service.transformBuffer(3), "f0", "f1", 100)) << "a dataset never paused stopped taking TF";
 }
 
+// A merge rebuilds its anchor's TF (invalidate, then ingest) while that anchor may be a paused stream: it stays
+// paused, so later taps reach the 3D view only at the resume.
+TEST(TransformService, RebuildingAPausedDatasetKeepsItPaused) {
+  PJ::SessionManager session;
+  const auto topic = registerMockTfTopic(session, /*dataset_id=*/1, "/tf", /*vary_translation=*/true);
+  TransformService service(session);
+  service.activateIngestTap();
+  invokeTfTap(session, topic, /*dataset_id=*/1, 100, edgePayload(/*parent=*/0, /*child=*/1));
+  service.pauseDataset(/*dataset_id=*/1);
+
+  service.invalidateDataset(/*dataset_id=*/1);
+  service.ingestFrameTransformsForDataset(/*dataset_id=*/1);
+  const std::shared_ptr<TransformBuffer> active = service.transformBuffer(/*dataset_id=*/1);
+  const uint64_t revision = active->revision();
+  invokeTfTap(session, topic, /*dataset_id=*/1, 300, edgePayload(/*parent=*/0, /*child=*/1));
+  EXPECT_EQ(active->revision(), revision) << "the rebuild unfroze the paused view";
+
+  service.resumePausedDatasets();
+  EXPECT_TRUE(resolves(*active, "f0", "f1", 300)) << "the tail tapped after the rebuild never arrived";
+}
+
 // Snapshots (docs/derived_objects/ARCHITECTURE.md "TF"): what scripts read.
 
 // The f0<-f1 translation x a snapshot resolves at `stamp_ns`, or nullopt.

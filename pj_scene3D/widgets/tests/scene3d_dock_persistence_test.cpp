@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDomDocument>
 #include <QDomElement>
@@ -28,6 +29,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -1308,6 +1310,33 @@ TEST(Scene3DDockPersistence, RobotTopicLayerPrunesWithItsSourceTopic) {
   session.objectStore().clear();
   (void)dock.revalidateObjects();
   EXPECT_TRUE(dock.layers().empty()) << "the robot layer outlived its source topic";
+}
+
+// A robot layer the user switches to a topic source while no description topic is loaded has no source yet: it is not
+// pruned as if its topic had gone.
+TEST(Scene3DDockPersistence, RobotLayerSwitchedToATopicSourceWithNoneLoadedStays) {
+  PJ::SessionManager session;
+  PJ::TransformService transform_service(session);
+  PJ::Scene3DDockWidget dock;
+  dock.setSessionManager(&session);
+  dock.setTransformService(&transform_service);
+  const auto layer_id = dock.addRobotModelLayer();
+  ASSERT_NE(layer_id.id, 0U);
+  auto* robot = dynamic_cast<pj::scene3d::RobotModelLayer*>(dock.layerFor(layer_id));
+  ASSERT_NE(robot, nullptr);
+  std::unique_ptr<QWidget> config(robot->createConfigWidget(nullptr));
+  QComboBox* source = nullptr;
+  for (auto* combo : config->findChildren<QComboBox*>()) {
+    if (combo->findText(u"URL"_s) >= 0) {
+      source = combo;
+    }
+  }
+  ASSERT_NE(source, nullptr);
+  source->setCurrentIndex(source->findText(u"Topic"_s));
+  ASSERT_EQ(robot->sourceType(), pj::scene3d::RobotModelLayer::SourceType::kTopic);
+
+  (void)dock.revalidateObjects();
+  EXPECT_EQ(dock.layers().size(), 1U) << "the layer being configured was deleted";
 }
 
 TEST(Scene3DDockPersistence, DeferredNestedRobotWrongTypeIsSkipped) {
