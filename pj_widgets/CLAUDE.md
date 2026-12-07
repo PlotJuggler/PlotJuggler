@@ -45,7 +45,7 @@ Dialogs, chrome and feedback:
 | `OwnedMenu.h` | `showOwnedMenu`: the one way to show a context menu. Self-deleting, modal on desktop and non-blocking in the browser; act through signal handlers, never read results after the call. |
 | `RecentFilesMenu.h` | Persistent MRU menu; `enabledChanged` is not emitted by the constructor, seed it via `isEmpty()`. |
 | `RenderingWarningLabel.h` | Hidden themed warning label the 2D/3D docks show while their GPU view cannot render; `setRenderingWarningSubtle()` turns it into a small muted notice for a reduced-quality mode. |
-| `AppSettings.h` | `appSettings()` / `appSetting()`: the per-thread default `QSettings` (a constructed one reads from memory, which matters in the browser, where constructing one costs 2-3 ms), and `valuePrecision()`, the app-wide value-text precision. Fix the format and path before the first call (the browser switches the default format at startup). |
+| `AppSettings.h` | `appSettings()` / `appSetting()`: the per-thread default `QSettings` (a constructed one reads from memory, which matters in the browser, where constructing one costs 2-3 ms), and `valuePrecision()` / `setValuePrecision()`, the app-wide value-text precision, read once and cached (write it only through the setter). Fix the format and path before the first call (the browser switches the default format at startup). |
 
 Inputs and small controls:
 

@@ -96,6 +96,70 @@ function Integral:calculate(t, v)
   return self.acc
 end
 
+-- The windowed filters below keep the last `w` values in a fixed ring with running sums of d = x - k and of d^2 over
+-- its finite values, so a sample costs O(1) whatever the window. The sums are rebuilt from the ring, k re-centred on
+-- the window's mean, every `w` evictions (rounding drift stays bounded) and whenever cancellation could cost digits:
+-- the mean drifting far from k, or the squares falling far below their peak since the last rebuild (a large value
+-- that left the window). A value that is not finite, or so large that its square overflows, stays out of the sums
+-- and is counted in `bad`; while one is in the window the filter re-sums it the plain way, oldest first, so a NaN or
+-- Inf reaches exactly the outputs whose window holds it, as it would with no running sums.
+local SUMMABLE = 1e150
+
+local function initWindow(self, w)
+  self.w, self.buf, self.n, self.pos = w, {}, 0, 0
+  self.k, self.s, self.q, self.qmax, self.bad, self.evicted = 0.0, 0.0, 0.0, 0.0, 0, 0
+  return self
+end
+
+local function rebuildWindow(self)
+  local buf, n = self.buf, self.n
+  local total, finite = 0.0, 0
+  for i = 1, n do
+    local x = buf[i]
+    if math.abs(x) <= SUMMABLE then total += x; finite += 1 end
+  end
+  local k = (finite > 0) and total / finite or 0.0
+  local s, q = 0.0, 0.0
+  for i = 1, n do
+    local x = buf[i]
+    if math.abs(x) <= SUMMABLE then local d = x - k; s += d; q += d * d end
+  end
+  self.k, self.s, self.q, self.qmax, self.evicted = k, s, q, q, 0
+end
+
+-- The slot of the window's i-th oldest value (i from 1 to n).
+local function ageSlot(self, i)
+  return (self.n == self.w) and (self.pos + i - 1) % self.n + 1 or i
+end
+
+-- Appends v, evicting the oldest value once the window is full; returns the slot v went to.
+local function pushWindow(self, v)
+  local w, buf, k = self.w, self.buf, self.k
+  local s, q = self.s, self.q
+  local slot = self.pos % w + 1
+  self.pos = slot
+  if self.n == w then
+    local old = buf[slot]
+    if math.abs(old) <= SUMMABLE then local d = old - k; s -= d; q -= d * d else self.bad -= 1 end
+    self.evicted += 1
+  else
+    self.n += 1
+  end
+  buf[slot] = v
+  if math.abs(v) <= SUMMABLE then local d = v - k; s += d; q += d * d else self.bad += 1 end
+  self.s, self.q = s, q
+  if q > self.qmax then self.qmax = q end
+  -- s^2 > 0.9 m q: the mean sits further than 3 standard deviations from k. The second test ignores a mean within
+  -- 1e-12 of k: a constant window that is not dyadic (0.1) leaves k a few ulps off it, every d the same, and the first
+  -- test true at every sample.
+  local m = self.n - self.bad
+  if self.evicted >= w or (s * s > 0.9 * m * q and math.abs(s) > m * 1e-12 * math.abs(k))
+      or q < self.qmax * 1e-3 then
+    rebuildWindow(self)
+  end
+  return slot
+end
+
 -- moving_average: boxcar over `window`, PJ3 "pad-with-current" quirk (divide by
 -- the full window, missing slots padded with the current value). Optional
 -- de-phase: center the output timestamp on the buffered span.
@@ -108,19 +172,26 @@ local MovingAverage = {
 }
 MovingAverage.__index = MovingAverage
 function MovingAverage.create(p)
-  return setmetatable({ window = p.window, compensate = p.compensate_time_offset, bt = {}, bv = {} }, MovingAverage)
+  return setmetatable(
+    initWindow({ compensate = p.compensate_time_offset, bt = {} }, clampWindow(p.window)),
+    MovingAverage)
 end
-function MovingAverage:reset() self.bt, self.bv = {}, {} end
+function MovingAverage:reset() initWindow(self, self.w); self.bt = {} end
 function MovingAverage:calculate(t, v)
-  local w = clampWindow(self.window)
-  local bt, bv = self.bt, self.bv
-  bt[#bt + 1] = t; bv[#bv + 1] = v
-  while #bt > w do table.remove(bt, 1); table.remove(bv, 1) end
-  local total = v * (w - #bv)
-  for i = 1, #bv do total = total + bv[i] end
+  local slot = pushWindow(self, v)
+  local bt, w, n = self.bt, self.w, self.n
+  bt[slot] = t
+  local total = v * (w - n)
+  if self.bad > 0 then
+    local buf = self.buf
+    for i = 1, n do total += buf[ageSlot(self, i)] end
+  else
+    total += self.s + n * self.k
+  end
   local avg = total / w
-  if self.compensate and #bt > 1 then
-    return bt[1] + (bt[#bt] - bt[1]) / 2, avg
+  if self.compensate and n > 1 then
+    local oldest = (n < w) and bt[1] or bt[slot % w + 1]
+    return oldest + (t - oldest) / 2, avg
   end
   return avg
 end
@@ -131,15 +202,19 @@ local MovingRms = {
   parameters = { { name = "window", type = "integer", default = 100, min = 1, label = "Window" } },
 }
 MovingRms.__index = MovingRms
-function MovingRms.create(p) return setmetatable({ window = p.window, buf = {} }, MovingRms) end
-function MovingRms:reset() self.buf = {} end
+function MovingRms.create(p) return setmetatable(initWindow({}, clampWindow(p.window)), MovingRms) end
+function MovingRms:reset() initWindow(self, self.w) end
 function MovingRms:calculate(_, v)
-  local w = clampWindow(self.window)
-  local buf = self.buf
-  buf[#buf + 1] = v
-  while #buf > w do table.remove(buf, 1) end
-  local total = (v * v) * (w - #buf)
-  for i = 1, #buf do total = total + buf[i] * buf[i] end
+  pushWindow(self, v)
+  local w, n = self.w, self.n
+  local total = (v * v) * (w - n)
+  if self.bad > 0 then
+    local buf = self.buf
+    for i = 1, n do local x = buf[ageSlot(self, i)]; total += x * x end
+  else
+    local k = self.k
+    total += math.max(self.q + 2.0 * k * self.s + n * k * k, 0.0)
+  end
   return math.sqrt(total / w)
 end
 
@@ -152,20 +227,28 @@ local MovingVariance = {
   },
 }
 MovingVariance.__index = MovingVariance
-function MovingVariance.create(p) return setmetatable({ window = p.window, want_std = p.std_dev, buf = {} }, MovingVariance) end
-function MovingVariance:reset() self.buf = {} end
+function MovingVariance.create(p)
+  return setmetatable(initWindow({ want_std = p.std_dev }, clampWindow(p.window)), MovingVariance)
+end
+function MovingVariance:reset() initWindow(self, self.w) end
 function MovingVariance:calculate(_, v)
-  local w = clampWindow(self.window)
-  local buf = self.buf
-  buf[#buf + 1] = v
-  while #buf > w do table.remove(buf, 1) end
-  local pad = w - #buf
-  local total = v * pad
-  for i = 1, #buf do total = total + buf[i] end
-  local avg = total / w
-  local total_sqr = (v - avg) * (v - avg) * pad
-  for i = 1, #buf do local d = buf[i] - avg; total_sqr = total_sqr + d * d end
-  local var = total_sqr / w
+  pushWindow(self, v)
+  local w, n = self.w, self.n
+  local pad = w - n
+  local var
+  if self.bad > 0 then
+    local buf = self.buf
+    local total = v * pad
+    for i = 1, n do total += buf[ageSlot(self, i)] end
+    local avg = total / w
+    local total_sqr = (v - avg) * (v - avg) * pad
+    for i = 1, n do local d = buf[ageSlot(self, i)] - avg; total_sqr += d * d end
+    var = total_sqr / w
+  else
+    local dv = v - self.k
+    local mean = (self.s + dv * pad) / w
+    var = math.max((self.q + dv * dv * pad) / w - mean * mean, 0.0)
+  end
   return self.want_std and math.sqrt(var) or var
 end
 
@@ -188,15 +271,17 @@ local OutlierRemoval = {
   parameters = { { name = "outlier_factor", type = "number", default = 100.0, min = 0.0, label = "Factor" } },
 }
 OutlierRemoval.__index = OutlierRemoval
-function OutlierRemoval.create(p) return setmetatable({ factor = p.outlier_factor, rt = {}, rv = {} }, OutlierRemoval) end
-function OutlierRemoval:reset() self.rt, self.rv = {}, {} end
+-- The last three values, oldest first, are v1 .. v3; pt is v3's time.
+function OutlierRemoval.create(p)
+  return setmetatable({ factor = p.outlier_factor, seen = 0, v1 = 0.0, v2 = 0.0, v3 = 0.0, pt = 0.0 }, OutlierRemoval)
+end
+function OutlierRemoval:reset() self.seen = 0 end
 function OutlierRemoval:calculate(t, v)
-  local rt, rv = self.rt, self.rv
-  rt[#rt + 1] = t; rv[#rv + 1] = v
-  while #rt > 4 do table.remove(rt, 1); table.remove(rv, 1) end
-  if #rt < 4 then return t, v end                 -- not enough look-back: pass through
-  if isOutlier(self.factor, rv[1], rv[2], rv[3], rv[4]) then return nil end
-  return rt[3], rv[3]                             -- emit the previous sample (i-1)
+  local v1, v2, v3, pt = self.v1, self.v2, self.v3, self.pt
+  self.v1, self.v2, self.v3, self.pt = v2, v3, v, t
+  if self.seen < 3 then self.seen += 1; return t, v end  -- not enough look-back: pass through
+  if isOutlier(self.factor, v1, v2, v3, v) then return nil end
+  return pt, v3                                           -- emit the previous sample (i-1)
 end
 
 -- samples_counter: how many samples fall in the trailing `samples_ms` window.

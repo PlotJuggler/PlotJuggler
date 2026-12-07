@@ -119,20 +119,30 @@ TEST_P(AppSettingsTest, SeesThePluginSettingsService) {
   });
 }
 
-// The hot readers built on it: a theme or precision change saved the way the
-// Preferences dialog and Theme save it (a plain QSettings) is read back at once.
-TEST_P(AppSettingsTest, ThemeAndPrecisionFollowPlainWrites) {
+// The hot reader built on it: a theme change saved the way Theme saves it (a plain QSettings) is read back at once.
+TEST_P(AppSettingsTest, ThemeFollowsPlainWrites) {
   onFreshThread([] {
     QSettings().setValue(QString::fromLatin1(PJ::kThemeSettingsKey), u"dark"_s);
-    QSettings().setValue(QString::fromLatin1(PJ::kPrecisionSettingsKey), 6);
     EXPECT_EQ(PJ::currentTheme(), u"dark"_s);
-    EXPECT_EQ(PJ::valuePrecision(), 6);
     EXPECT_EQ(PJ::appSettings().value(QString::fromLatin1(PJ::kThemeSettingsKey)).toString(), u"dark"_s);
     QSettings().setValue(QString::fromLatin1(PJ::kThemeSettingsKey), u"light"_s);
-    QSettings().remove(QString::fromLatin1(PJ::kPrecisionSettingsKey));
     EXPECT_EQ(PJ::currentTheme(), u"light"_s);
+  });
+}
+
+// The value precision is cached: setValuePrecision() saves it and is read back at once, a plain write is not.
+TEST_P(AppSettingsTest, ValuePrecisionFollowsItsSetterOnly) {
+  onFreshThread([] {
+    const QString key = QString::fromLatin1(PJ::kPrecisionSettingsKey);
+    PJ::setValuePrecision(6);
+    EXPECT_EQ(PJ::valuePrecision(), 6);
+    EXPECT_EQ(PJ::appSettings().value(key).toInt(), 6);
+    QSettings().setValue(key, 2);
+    EXPECT_EQ(PJ::valuePrecision(), 6);
+    PJ::setValuePrecision(3);
     EXPECT_EQ(PJ::valuePrecision(), 3);
-    EXPECT_FALSE(PJ::appSettings().contains(QString::fromLatin1(PJ::kPrecisionSettingsKey)));
+    EXPECT_EQ(QSettings().value(key).toInt(), 3);
+    QSettings().remove(key);
   });
 }
 

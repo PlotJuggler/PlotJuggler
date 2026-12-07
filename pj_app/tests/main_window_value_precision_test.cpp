@@ -41,7 +41,7 @@ class MainWindowValuePrecisionTestPeer {
 namespace {
 
 TEST(MainWindowValuePrecisionTest, OkInPreferencesRedrawsTheTrackerWithTheNewPrecision) {
-  QSettings().setValue(QString::fromLatin1(PJ::kPrecisionSettingsKey), 3);
+  PJ::setValuePrecision(3);
   QTemporaryDir extensions_dir;
   ASSERT_TRUE(extensions_dir.isValid());
   PJ::MainWindow window(extensions_dir.path());
@@ -78,6 +78,8 @@ TEST(MainWindowValuePrecisionTest, OkInPreferencesRedrawsTheTrackerWithTheNewPre
   EXPECT_TRUE(
       QTest::qWaitFor([plot] { return plot->trackerValueBoxRows().back().text.trimmed() == u"1.23457"_s; }, 2000))
       << plot->trackerValueBoxText().toStdString();
+  EXPECT_EQ(PJ::valuePrecision(), 5);
+  PJ::setValuePrecision(3);
   QSettings().remove(QString::fromLatin1(PJ::kPrecisionSettingsKey));
 }
 

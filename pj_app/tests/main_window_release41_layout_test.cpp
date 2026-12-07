@@ -368,8 +368,9 @@ class MainWindowRelease41LayoutTest : public ::testing::Test {
   }
 
   // Saving the restored session again writes the fixture's <data_processors> block,
-  // modulo attribute order and the reminted dataset ids. A generic resave also strips
-  // the dataset qualifiers release-4.1 left on its generic layout's generators.
+  // modulo attribute order, the reminted dataset ids and the bundled filter module. A
+  // generic resave also strips the dataset qualifiers release-4.1 left on its generic
+  // layout's generators.
   void expectResavedProcessorsMatch(const QString& fixture, bool include_data_source) const {
     const QString resaved = QDir(work_dir_.path()).filePath(u"layouts/resaved.pj4.xml"_s);
     Peer::saveLayout(*window_, resaved, include_data_source);
@@ -377,10 +378,27 @@ class MainWindowRelease41LayoutTest : public ::testing::Test {
         {QString::number(dataset_a_), u"1"_s}, {QString::number(dataset_b_), u"2"_s}};
     const std::map<QString, QString> identity{{u"1"_s, u"1"_s}, {u"2"_s, u"2"_s}};
     QByteArray expected = relocatedFixture(fixture);
-    if (!include_data_source) {
+    {
       QDomDocument doc;
       ASSERT_TRUE(static_cast<bool>(doc.setContent(expected)));
-      PJ::layout_xml::removeDatasetQualifiersForGenericLayout(doc);
+      if (!include_data_source) {
+        PJ::layout_xml::removeDatasetQualifiersForGenericLayout(doc);
+      }
+      // Every fixture filter is a bundled one: the restore runs the catalogue's class by id and a resave embeds that
+      // class's module, the bundled file as it is now, not the copy release-4.1 embedded.
+      QFile bundled(u":/filters/builtin_filters.luau"_s);
+      ASSERT_TRUE(bundled.open(QIODevice::ReadOnly));
+      const QString bundled_source = QString::fromUtf8(bundled.readAll());
+      const QDomElement block = doc.documentElement().firstChildElement(u"data_processors"_s);
+      for (QDomElement entry = block.firstChildElement(); !entry.isNull(); entry = entry.nextSiblingElement()) {
+        QDomElement fallback = entry.firstChildElement(u"source_fallback"_s);
+        if (!fallback.isNull()) {
+          while (fallback.hasChildNodes()) {
+            fallback.removeChild(fallback.firstChild());
+          }
+          fallback.appendChild(doc.createCDATASection(bundled_source));
+        }
+      }
       expected = doc.toByteArray();
     }
     const std::vector<QString> saved_by_release41 = processorEntries(expected, identity);

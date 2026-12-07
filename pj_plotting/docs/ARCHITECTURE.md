@@ -114,7 +114,7 @@ replot). `onChangeCurveColor` likewise emits `curveColorChanged`; its caller (th
   cursor and a direct Qwt call all reach the value box at the next replot. Not at once: a curve just added has no window
   yet, and sampling it would copy its whole series. What the key leaves out re-samples itself: the cursor
   (`setTrackerPosition`), the reference, the display parameter, the theme (`changeEvent`), the value precision (the
-  shell re-seeds on `valuePrecisionChanged`, since reading it costs a `QSettings` read) and the enabled state
+  shell re-seeds on `valuePrecisionChanged`) and the enabled state
   (`setTrackerEnabled` clears the recorded key: enabling shows the box and every dot before they are sampled, so a
   restore that leaves the key equal would keep a box with nothing in view). A curve whose data is not a
   `RevisionedSeries` (a plugin dialog's chart preview, plain `QwtPointSeriesData` from `pj_dialog_host`) re-samples at
