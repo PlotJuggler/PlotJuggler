@@ -70,6 +70,14 @@ not moved since the previous nightly run (`main-changed.yml`), and on manual
 dispatch. It uses the same `ubuntu-22.04` runner as `linux-ci.yml`,
 restoring its Qt and Conan caches; each lane has its own ccache key so
 instrumented objects cannot seed another lane, and only nightly runs save it.
+After its suite, the ASan lane runs the operation driver
+(`pj_app/tests/operation_driver_test.cpp`) on seeds that change every run,
+through `scripts/ci/operation_driver_seeds.sh`: the test binary with
+`test.sh`'s environment and a time budget per seed, since ctest's per-case
+timeout is shorter than a long sequence under ASan. A failing seed, or one
+whose run did not reach the driver's closing line, is reported with the
+`PJ_DRIVER_SEED` and `PJ_DRIVER_STEPS` values that replay it:
+`scripts/ci/operation_driver_seeds.sh asan <seed> 1 <steps>`.
 
 Modern host kernels can give sanitizer runtimes an incompatible address-space
 layout, causing startup aborts before any test runs. The sanitizer CI job

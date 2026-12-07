@@ -115,7 +115,8 @@ class AppSession : public QObject {
 
   // RAW absolute-ns [min,max] across a dataset's catalog-visible topics (scalar + object), nullopt when none has
   // time-bearing data. Pre-offset (the caller applies displayOffset). Shared by the Timeline bars and the range
-  // computation.
+  // computation. A dataset under refill counts with the extent it had when the refill began, unioned with what the
+  // refill has published.
   [[nodiscard]] std::optional<PJ::Range<PJ::Timestamp>> datasetRawTimeRange(PJ::DatasetId dataset_id) const;
 
   // Recomputes the playback RANGE from the offset-adjusted union of visible topics, for the live Timeline drag path
@@ -147,8 +148,13 @@ class AppSession : public QObject {
   // shifted into it by their relative display offset. The anchor's topics keep their ids (curve keys survive); the
   // others are consumed and removed from the catalog; the anchor is relabelled "<name>_merged". Object topics fold by
   // shared name, or are reparented when source-only. Not undoable. Returns the anchor's DatasetId, or 0 on a no-op
-  // (fewer than two selected datasets carry time-bearing data).
+  // (fewer than two selected datasets carry time-bearing data) or a refusal: a live stream, an object-topic conflict,
+  // or a dataset still written (anyStillWritten).
   PJ::DatasetId mergeDatasets(const std::vector<PJ::DatasetId>& selected);
+
+  // Whether a load (SessionManager::ingestActive) or a refill (SessionManager::refillOpen) still writes into one of
+  // `datasets`: a merge would consume or re-anchor a dataset its rows still arrive in.
+  [[nodiscard]] bool anyStillWritten(const std::vector<PJ::DatasetId>& datasets) const;
 
   // Shared-name conflicts (canonical object type, payload format, marker description) in the merge plan
   // mergeDatasets() would use. Pure preflight; mutates nothing.

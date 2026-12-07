@@ -44,6 +44,8 @@ struct FanoutProbeState {
   std::condition_variable release_cv;
   bool release_cancel_entry = false;
   int released_progress_step = 0;
+  // How long a "progressive" load waits for each release before it fails; resetFanoutProbe keeps it.
+  std::chrono::milliseconds progress_timeout = std::chrono::seconds(5);
   std::thread::id main_thread;
   std::vector<FanoutProbeCall> calls;
 };
@@ -99,11 +101,19 @@ inline void releaseFanoutProbeProgressStep(int step) {
   state.release_cv.notify_all();
 }
 
+// A caller that releases steps between operations of unbounded length (the operation driver) waits longer than the
+// default, which keeps a forgotten release from hanging other tests.
+inline void setFanoutProbeProgressTimeout(std::chrono::milliseconds timeout) {
+  FanoutProbeState& state = fanoutProbeState();
+  const std::lock_guard lock(state.mutex);
+  state.progress_timeout = timeout;
+}
+
 inline bool waitForFanoutProbeProgressStep(int step) {
   FanoutProbeState& state = fanoutProbeState();
   std::unique_lock lock(state.mutex);
   return state.release_cv.wait_for(
-      lock, std::chrono::seconds(5), [&state, step]() { return state.released_progress_step >= step; });
+      lock, state.progress_timeout, [&state, step]() { return state.released_progress_step >= step; });
 }
 
 inline std::vector<std::string> fanoutProbeStartedSuffixes() {

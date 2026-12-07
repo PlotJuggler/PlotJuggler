@@ -84,7 +84,8 @@ does not link it.
   ("Bindings" under Marker rules). The consumed datasets keep their labels, which now
   address the anchor, but are listed nowhere (`DataEngine::isMergedAway`) and are never a load's target: `FileLoader`
   opens a consumed file again as a new dataset. `objectMergeConflicts(selected)` is the builtin-object-type preflight (it also
-  reports same-named marker topics whose scope, target or owner differ); a successful merge
+  reports same-named marker topics whose scope, target or owner differ). It refuses a followed live stream, such a
+  conflict, and a dataset a load or a refill still writes into (`anyStillWritten`); a successful merge
   emits `datasetsMerged(anchor, consumed)`.
 - **On-demand wiring** (derived_objects "The on-demand pipeline", "Streaming"): requests every demanded recipe at the
   playhead in its dataset's raw time; forwards the demand tracker's active sets

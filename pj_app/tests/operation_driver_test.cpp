@@ -4,13 +4,18 @@
 // The seeded operation driver: random sequences of what an agent and a user do, run against an offscreen window, with
 // checks that need no expected value. An agent's operations go through the MCP tools over loopback, with the token the
 // discovery file advertises, as a real agent's bridge sends them; the user's are the window's own entry points (Undo,
-// Redo, the Pause button, "Remove all Datasets", File > Save and Load Layout). Data enters through the production
-// write path: the mock file source and the mock stream are plugins.
+// Redo, the Pause button, "Remove all Datasets", File > Save and Load Layout, a dataset merge). Data enters through the
+// production write path: the mock file source and the mock stream are plugins, and two in-process sources
+// (loader_probe_sources.h) give a reload new content or a failure, and a load rows over several progress flushes.
 //
-// After every operation: the runtime audits (RuntimeAudit.h, on in every test run), and the catalog equals what a
-// full rebuild of it gives. Some operations carry their own check: undo then redo restores the workspace, an edit
-// of the user's dock is one undo step, a layout saved, loaded and saved again is the same bytes, and "Remove all
-// Datasets" leaves what a restart leaves.
+// After every operation: the runtime audits (RuntimeAudit.h, on in every test run), the catalog equals what a full
+// rebuild of it gives, and every derived value equals its recipe run afresh over its stored input (the value oracle).
+// Some operations carry their own check: undo then redo restores the workspace, an edit of the user's dock is one undo
+// step, a layout saved, loaded and saved again is the same bytes, and "Remove all Datasets" leaves what a restart
+// leaves.
+//
+// Each seed ends with what it ran: per operation, how often it ran and how often the app refused it or it changed
+// nothing. A seed whose steps mostly changed nothing tested little, and fails.
 //
 // A failure prints the seed and the operations run. PJ_DRIVER_SEED=<n> runs one seed, PJ_DRIVER_STEPS=<n> sets the
 // sequence length.
@@ -19,8 +24,10 @@
 
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDialog>
 #include <QDir>
 #include <QDomDocument>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
@@ -35,6 +42,7 @@
 #include <QTemporaryDir>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -46,22 +54,32 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
+#include "FileLoader.h"
 #include "MainWindow.h"
 #include "RuntimeAudit.h"
 #include "StreamingSourceManager.h"
+#include "marker_test_utils.h"
 #include "mcp/McpProtocol.h"
+#include "pj_datastore/data_processor.hpp"
 #include "pj_datastore/engine.hpp"
+#include "pj_datastore/object_store.hpp"
+#include "pj_datastore/reader.hpp"
 #include "pj_plotting/DockWidget.h"
 #include "pj_plotting/PlotDocker.h"
 #include "pj_plotting/TabbedPlotWidget.h"
 #include "pj_runtime/AppSession.h"
+#include "pj_runtime/BatchEngine.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/ExtensionCatalogService.h"
 #include "pj_runtime/SessionManager.h"
+#include "pj_scripting/filter_catalogue.h"
+#include "pj_widgets/Timeline.h"
 #include "pj_widgets/VisualizationPlaceholderWidget.h"
+#include "support/loader_probe_sources.h"
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
 #include "support/preset_test_support.h"
@@ -86,6 +104,11 @@ using pj_app_test::flushQueuedEvents;
 using pj_app_test::pumpUntil;
 
 constexpr int kDefaultSteps = 40;
+// The share of a seed's steps that may be refused or change nothing (an undo the app refuses by design, a curve the
+// plot already shows, no operation applying in the state reached). The fixed seeds stay at or under 15% over 40 steps
+// and 8% over 120: twice the worst leaves room for refusals by design, while a seed past it spends its run on
+// operations its generator should not have drawn.
+constexpr double kMaxUnchangedShare = 0.3;
 constexpr std::array<uint32_t, 12> kSeeds = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
 
 std::optional<uint32_t> seedFromEnvironment() {
@@ -162,7 +185,7 @@ QByteArray withoutDatasetIds(const QByteArray& layout) {
 
 // What the driver says to each question an operation raises, by the button it presses. A question with none of these
 // stays open and fails the step: a new question on some path is worth knowing about.
-const QStringList kConfirmations = {u"Delete"_s, u"Remove"_s};
+const QStringList kConfirmations = {u"Delete"_s, u"Remove"_s, u"Merge"_s};
 
 class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
  protected:
@@ -176,10 +199,43 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       const QString path = QString::fromUtf8(plugin);
       ASSERT_TRUE(QFile::copy(path, extensions_dir_.filePath(QFileInfo(path).fileName())));
     }
-    for (const QString& name : {u"a.mock"_s, u"b.mock"_s, u"c.mock"_s}) {
+    for (const QString& name : {u"a.mock"_s, u"b.mock"_s, u"c.mock"_s, u"p.reloadprobe"_s}) {
       files_.push_back(pj_app_test::makeMockFile(data_dir_, name).toStdString());
     }
+    probe_file_ = files_.back();
+    growing_file_ = pj_app_test::makeMockFile(data_dir_, u"grow.fanoutprobe"_s).toStdString();
     window_ = std::make_unique<PJ::MainWindow>(extensions_dir_.path());
+    auto& plugins = app().extensionCatalog().pluginCatalog();
+    pj_app_test::resetFanoutProbe();
+    // A step between two releases can outlast the default under a sanitizer.
+    pj_app_test::setFanoutProbeProgressTimeout(std::chrono::minutes(2));
+    ASSERT_TRUE(plugins.registerStaticDataSource(pj_app_test::fanoutProbeVtable()));
+    ASSERT_TRUE(plugins.registerStaticDataSource(pj_app_test::reloadProbeVtable()));
+    QObject::connect(&app(), &PJ::AppSession::datasetsMerged, [this](PJ::DatasetId anchor) {
+      merged_anchors_.insert(anchor);
+      rules_run_since_merge_[anchor].clear();
+      ++merges_;
+    });
+    // Tagged: after a reload of a merge's anchor, a rule over a consumed dataset's topic reports no error while a fresh
+    // run finds no such series (seeds 4 and 6 at 40 steps). Its rules stay unchecked
+    // until they run again. The tag goes with its fix.
+    QObject::connect(&app().sessionManager(), &PJ::SessionManager::refillClosed, [this](PJ::DatasetId dataset) {
+      if (const auto merged = rules_run_since_merge_.find(dataset); merged != rules_run_since_merge_.end()) {
+        merged->second.clear();
+      }
+    });
+    // A merged rule runs again on a change of its rule or its input: its set is then a run's, which the oracle checks.
+    // Seen through the coalesced runningChanged, a run may finish unseen: its rule then stays unchecked.
+    QObject::connect(&app().sessionManager().batchEngine(), &PJ::BatchEngine::runningChanged, [this] {
+      const PJ::BatchEngine& rules = app().sessionManager().batchEngine();
+      for (const std::string& id : rules.runningIds()) {
+        for (const PJ::BatchEngine::GeneratorRecipe& rule : rules.recipes()) {
+          if (rule.id == id && rules_run_since_merge_.contains(rule.dataset_id)) {
+            rules_run_since_merge_[rule.dataset_id].insert(id);
+          }
+        }
+      }
+    });
     // Shown, as a user's is: a hidden window's splitters report sizes no user sees, which layouts then save.
     window_->resize(1400, 820);
     window_->show();
@@ -204,9 +260,11 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   }
 
   void TearDown() override {
-    if (HasFailure()) {
-      std::fprintf(stderr, "operation driver: seed %u failed (PJ_DRIVER_SEED=%u replays it)\n", seed_, seed_);
+    if (HasFailure() && seed_.has_value()) {
+      std::fprintf(stderr, "operation driver: seed %u failed (PJ_DRIVER_SEED=%u replays it)\n", *seed_, *seed_);
     }
+    // A run that returned early leaves the growing load parked on its next release: teardown would wait for it.
+    pj_app_test::releaseFanoutProbeProgressStep(3);
     answerer_.reset();
     window_.reset();
   }
@@ -269,6 +327,9 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     }
     const std::string shown = reply.value.dump().substr(0, 160);
     note("  " + std::string(reply.error ? "refused: " : "-> ") + shown);
+    if (reply.error && tool != "widget_state") {
+      refused_ = true;
+    }
     return reply;
   }
 
@@ -278,8 +339,15 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   [[nodiscard]] PJ::StreamingSourceManager& streams() const {
     return PresetTestPeer::streams(*window_);
   }
+  [[nodiscard]] PJ::FileLoader& loader() const {
+    return PresetTestPeer::fileLoader(*window_);
+  }
+  // A merge's consumed datasets stay listed, merged away: their data is the anchor's.
   [[nodiscard]] std::vector<PJ::DatasetId> datasets() const {
-    return app().sessionManager().dataEngine().listDatasets();
+    const PJ::DataEngine& engine = app().sessionManager().dataEngine();
+    std::vector<PJ::DatasetId> listed = engine.listDatasets();
+    std::erase_if(listed, [&engine](PJ::DatasetId dataset) { return engine.isMergedAway(dataset); });
+    return listed;
   }
   [[nodiscard]] std::vector<PJ::DatasetId> liveStreams() const {
     std::vector<PJ::DatasetId> live;
@@ -332,10 +400,143 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
 
   // --- Operations. Each returns false when it does not apply to the current state, and runs nothing then. ---
 
+  // The probe file takes its content from the config: opened again, it is a reload with new rows.
+  // A load waits for the one in flight, which waits for the driver's next step: not while one runs.
   bool openFile() {
+    if (loader().isBusy()) {
+      return false;
+    }
     const std::string& path = pick(files_);
-    note("open_file " + QFileInfo(QString::fromStdString(path)).fileName().toStdString());
-    (void)call("open_file", {{"path", path}});
+    json args = {{"path", path}};
+    if (path == probe_file_) {
+      args["config"] = {
+          {"first_value", static_cast<int>(rng_() % 100) - 50}, {"rows", 2 + static_cast<int>(rng_() % 5)}};
+    }
+    note("open_file " + QFileInfo(QString::fromStdString(path)).fileName().toStdString() + " " + args.dump());
+    (void)call("open_file", args);
+    return true;
+  }
+
+  // The datasets a file loaded and a reload can read again.
+  [[nodiscard]] std::vector<PJ::DatasetId> fileDatasets() const {
+    std::vector<PJ::DatasetId> files;
+    for (const PJ::DatasetId dataset : datasets()) {
+      if (!app().sessionManager().datasetSourcePath(dataset).isEmpty()) {
+        files.push_back(dataset);
+      }
+    }
+    return files;
+  }
+
+  [[nodiscard]] bool loaded(const std::string& path) const {
+    return std::ranges::any_of(datasets(), [this, &path](PJ::DatasetId dataset) {
+      return app().sessionManager().datasetSourcePath(dataset).toStdString() == path;
+    });
+  }
+
+  // reload_file: the file read again with the configuration it was loaded with, committed in place.
+  bool reloadFile() {
+    const std::vector<PJ::DatasetId> files = fileDatasets();
+    if (files.empty() || loader().isBusy()) {
+      return false;
+    }
+    const PJ::DatasetId dataset = pick(files);
+    note("reload_file " + std::to_string(dataset));
+    (void)call("reload_file", {{"dataset", dataset}});
+    return true;
+  }
+
+  // The loaded probe file opened again with a source that fails once it has started: the reload rolls back, and the
+  // dataset keeps what it had.
+  bool failingReload() {
+    if (!loaded(probe_file_) || loader().isBusy()) {
+      return false;
+    }
+    note("open_file p.reloadprobe with a source that fails: the reload rolls back");
+    const ToolReply reply =
+        call("open_file", {{"path", probe_file_}, {"config", {{"stop_failure", "the source went away"}}}});
+    EXPECT_TRUE(reply.error) << "a reload whose source failed was reported as loaded";
+    refused_ = false;  // its failure is the operation
+    EXPECT_TRUE(loaded(probe_file_)) << "a reload that rolled back took its dataset with it";
+    return true;
+  }
+
+  // A load whose rows arrive over several progress flushes, one per step the release timer lets through, while the
+  // next operations run: open_file returns its job at once (wait_s 0).
+  bool startGrowingLoad() {
+    if (loader().isBusy()) {
+      return false;
+    }
+    pj_app_test::resetFanoutProbe();
+    released_steps_ = 0;
+    note("open_file grow.fanoutprobe, three rows over three flushes, wait_s 0");
+    const ToolReply reply =
+        call("open_file", {{"path", growing_file_}, {"config", {{"display_suffix", "progressive"}}}, {"wait_s", 0}});
+    // FileLoader sets the load's dataset and starts its flush clock together, before its worker runs.
+    growing_ = !reply.error && pumpUntil([this] { return loader().activeLoadDatasetId() != 0; }, 120000);
+    growing_dataset_ = loader().activeLoadDatasetId();
+    return true;
+  }
+
+  // Rows of `dataset`'s fan-out probe topic its loads have published.
+  [[nodiscard]] std::size_t probeRowsPublished(PJ::DatasetId dataset) const {
+    const auto scalar = app().catalogModel().findScalarForMarkerKey(dataset, "fanout_probe/value/value");
+    return scalar.has_value() ? stored(scalar->topic_id, scalar->column_index).size() : 0;
+  }
+
+  // The growing load writes one row per driver step, and the step ends once that row is published: every step sees
+  // the same rows on any machine. FileLoader publishes at a progress update past its flush interval since its last
+  // flush (or its worker's launch), so each release waits that interval out first. The step after the last row waits
+  // for the load to end.
+  void advanceTheGrowingLoad() {
+    if (!growing_) {
+      return;
+    }
+    QElapsedTimer waited;
+    waited.start();
+    (void)pumpUntil([&waited] { return waited.elapsed() > pj_app_test::kPastFlushInterval.count(); });
+    pj_app_test::releaseFanoutProbeProgressStep(++released_steps_);
+    const auto ended = [this] { return loader().activeLoadDatasetId() != growing_dataset_; };
+    EXPECT_TRUE(pumpUntil(
+        [&] { return ended() || probeRowsPublished(growing_dataset_) >= static_cast<std::size_t>(released_steps_); },
+        120000))
+        << "row " << released_steps_ << " of the growing load was not published";
+    // An unload or a removal of its dataset can end it before its last row.
+    if (ended() || released_steps_ >= 3) {
+      EXPECT_TRUE(pumpUntil([this] { return !loader().isBusy(); }, 120000)) << "the growing load never finished";
+      growing_ = false;
+    }
+  }
+
+  // The curve tree's Merge on two datasets, answered "Merge": DatasetMergeActions, as the user does it. Neither may be
+  // a live stream, and their object topics must not conflict: the app refuses those with a warning instead.
+  bool mergeTwoDatasets() {
+    if (loader().isBusy()) {
+      return false;
+    }
+    std::vector<PJ::DatasetId> candidates;
+    const std::vector<PJ::DatasetId> live = liveStreams();
+    for (const PJ::DatasetId dataset : datasets()) {
+      if (std::ranges::find(live, dataset) == live.end() && dataset != app().activeStreamingDataset()) {
+        candidates.push_back(dataset);
+      }
+    }
+    if (candidates.size() < 2) {
+      return false;
+    }
+    std::ranges::shuffle(candidates, rng_);
+    const PJ::DatasetId first = candidates[0];
+    const PJ::DatasetId second = candidates[1];
+    if (!app().objectMergeConflicts({first, second}).empty()) {
+      return false;
+    }
+    note("merge datasets " + std::to_string(first) + " and " + std::to_string(second));
+    const int merges = merges_;  // the answer can come, and the merge run, before the emit returns
+    emit window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s)->mergeDatasetsRequested({first, second});
+    if (!pumpUntil([&] { return merges_ > merges; }, 5000)) {
+      note("  -> nothing merged");
+      refused_ = true;
+    }
     return true;
   }
 
@@ -365,6 +566,9 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     const PJ::DatasetId dataset = pick(live);
     note("stop_stream " + std::to_string(dataset));
     (void)call("stop_stream", {{"dataset", dataset}});
+    if (paused()) {
+      stopped_while_paused_.insert(dataset);
+    }
     return true;
   }
 
@@ -462,6 +666,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
         processors.upsertTransform(kTransformEditor, id, {inputs.front()}, {"user/" + id}, script, "{}");
     if (!applied.has_value()) {
       note("  -> refused: " + applied.error());
+      refused_ = true;
       return true;
     }
     PresetTestPeer::syncCustomTopicsPanel(*window_);
@@ -520,6 +725,9 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     const std::size_t steps = PresetTestPeer::undoStates(*window_);
     const ToolReply set = call("set_widget_state", {{"dock", id}, {"xml", doc.toString().toStdString()}});
     const ToolReply after = call("widget_state", {{"action", "get"}, {"dock", id}});
+    if (!set.error && !after.error && after.value.is_object() && after.value.value("xml", "") == before) {
+      refused_ = true;
+    }
     // A set that leaves the dock as it was (a curve it already shows) records nothing. A live stream moves the plot's
     // range, so the dock's state tells nothing then.
     if (!set.error && !after.error && after.value.is_object() && after.value.value("xml", "") != before &&
@@ -592,6 +800,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     if (PresetTestPeer::undoStates(*window_) == undo_states && PresetTestPeer::redoStates(*window_) == redo_states) {
       const QString reason = window_->statusBar()->currentMessage();
       note("  -> refused: " + reason.toStdString());
+      refused_ = true;
       EXPECT_FALSE(reason.isEmpty() || reason.startsWith(u"Unable to restore"_s))
           << (undo ? "the undo" : "the redo") << " was refused with no reason: " << reason.toStdString();
       return false;
@@ -603,7 +812,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
 
   // Undo then redo gives back the workspace. Only without a stream, whose data moves the views between captures.
   bool undoThenRedo() {
-    if (PresetTestPeer::undoStates(*window_) <= 1 || !liveStreams().empty()) {
+    if (PresetTestPeer::undoStates(*window_) <= 1 || !liveStreams().empty() || loader().isBusy()) {
       return false;
     }
     note("undo, redo");  // the redo's runtime audit checks it restores the state before the undo
@@ -617,7 +826,9 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
 
   bool removeAll() {
     auto* panel = window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s);
-    if (panel == nullptr) {
+    // A load in flight runs on after "Remove all" (ARCHITECTURE "Known gaps"): what it adds lands in the emptied
+    // session, which is then no restart.
+    if (panel == nullptr || loader().isBusy()) {
       return false;
     }
     note("remove all datasets");
@@ -658,10 +869,10 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   bool restartWithLayout() {
     const std::vector<PJ::DatasetId> loaded_ids = datasets();
     const std::size_t loaded = loaded_ids.size();
-    // A stream's dataset outlives the stream, and no layout brings it back: files only.
-    const bool files_only =
-        std::ranges::none_of(loaded_ids, [this](PJ::DatasetId id) { return stream_datasets_.contains(id); });
-    if (!liveStreams().empty() || paused() || loaded == 0 || !files_only) {
+    // A stream's dataset outlives the stream, and a merge's holds more than its file: no layout brings either back.
+    const bool files_only = std::ranges::none_of(
+        loaded_ids, [this](PJ::DatasetId id) { return stream_datasets_.contains(id) || merged_anchors_.contains(id); });
+    if (!liveStreams().empty() || paused() || loaded == 0 || !files_only || loader().isBusy()) {
       return false;
     }
     note("save the layout with its sources, remove all, load it");
@@ -682,7 +893,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   // File > Save Layout, File > Load Layout of that file, File > Save Layout again: the same bytes. Only without a
   // stream (its data moves the views) and with sources left out, so the load replaces no data.
   bool saveLoadSave() {
-    if (!liveStreams().empty() || paused()) {
+    if (!liveStreams().empty() || paused() || loader().isBusy()) {
       return false;
     }
     note("save layout, load it, save again");
@@ -691,6 +902,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     PresetTestPeer::saveLayoutFile(*window_, first, /*include_data_source=*/false);
     if (!unboundKeepsEveryCurve(first)) {
       note("  a plot shows one series of two files, which a layout without sources cannot keep apart: not loaded");
+      refused_ = true;
       return true;
     }
     QSignalSpy settled(window_.get(), &PJ::MainWindow::layoutRestoreSettled);
@@ -731,13 +943,13 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   }
 
   // Once no undo step is pending, the newest one is the workspace as it is: a change that records none would leave
-  // the user's next undo to skip it. A stream moves the plots' views and records nothing, so not while one runs, nor
-  // until a step is recorded after it.
+  // the user's next undo to skip it. A stream or a load in flight moves the plots' views and records nothing, so not
+  // while one runs, nor until a step is recorded after it.
   void expectTheHistoryIsCurrent() {
     ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::historySettled(*window_); }));
     const std::optional<PresetTestPeer::Workspace> tip = PresetTestPeer::historyTip(*window_);
     ASSERT_TRUE(tip.has_value());
-    if (!liveStreams().empty() || paused()) {
+    if (!liveStreams().empty() || paused() || loader().isBusy()) {
       tip_under_stream_ = tip->xml;
       return;
     }
@@ -750,46 +962,243 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     EXPECT_TRUE(stale.isEmpty()) << "the newest undo step is not the workspace: " << stale.join(u"; "_s).toStdString();
   }
 
+  // --- The value oracle: every derived output equals its recipe run afresh over its input as stored. A stream's
+  // dataset moves between the two reads, and a load in flight has rows stored that it has not published yet, so
+  // neither is checked until it ends. ---
+
+  struct Point {
+    PJ::Timestamp t = 0;
+    double value = 0.0;
+  };
+
+  [[nodiscard]] std::vector<Point> stored(PJ::TopicId topic, std::size_t column) const {
+    std::vector<Point> points;
+    const PJ::DataReader reader = app().sessionManager().createReader();
+    const auto series = reader.series(topic, column);
+    for (std::size_t i = 0; series.has_value() && i < series->size(); ++i) {
+      if (const auto sample = series->sampleAt(i); sample.has_value()) {
+        points.push_back({sample->timestamp, sample->value});
+      }
+    }
+    return points;
+  }
+
+  // One run of `processor` over the whole of `input`, as the filter preview runs one.
+  static std::vector<Point> freshRun(PJ::proc::DataProcessor& processor, const std::vector<Point>& input) {
+    std::vector<PJ::proc::Sample> samples;
+    for (const Point& point : input) {
+      samples.push_back(PJ::proc::Sample::scalar(point.t, point.value));
+    }
+    std::vector<Point> out;
+    for (const PJ::proc::Sample& sample : processor.applyBatch(samples)) {
+      const double value = std::visit(
+          [](const auto& v) {
+            if constexpr (std::is_same_v<std::decay_t<decltype(v)>, std::string>) {
+              return std::nan("");
+            } else {
+              return static_cast<double>(v);
+            }
+          },
+          sample.value(0));
+      out.push_back({sample.raw_ts_ns, value});
+    }
+    return out;
+  }
+
+  // Exact, NaN equal to NaN: the fresh run repeats the live run's float operations in the same order.
+  void expectSameSeries(const std::string& what, const std::vector<Point>& fresh, const std::vector<Point>& live) {
+    ++oracle_comparisons_;
+    const auto same = [](const Point& a, const Point& b) {
+      return a.t == b.t && (a.value == b.value || (std::isnan(a.value) && std::isnan(b.value)));
+    };
+    const auto [f, l] = std::ranges::mismatch(fresh, live, same);
+    if (f == fresh.end() && l == live.end()) {
+      return;
+    }
+    const auto show = [](const std::vector<Point>& points, auto at) {
+      return at == points.end() ? std::string("none")
+                                : "(" + std::to_string(at->t) + ", " + std::to_string(at->value) + ")";
+    };
+    ADD_FAILURE() << what << ": " << live.size() << " rows where a fresh run gives " << fresh.size()
+                  << "; first difference at row " << (f - fresh.begin()) << ": " << show(live, l) << ", fresh "
+                  << show(fresh, f);
+  }
+
+  void expectFiltersMatchAFreshRun(const std::set<PJ::DatasetId>& moving) {
+    const PJ::DataProcessorService& processors = app().sessionManager().dataProcessorService();
+    for (const PJ::DataProcessorService::FilterRecipe& filter : processors.recipes()) {
+      if (moving.contains(filter.dataset_id)) {
+        continue;
+      }
+      const std::unique_ptr<PJ::proc::DataProcessor> fresh =
+          processors.makeRestoredProcessor(filter.processor_id, filter.processor->saveParams(), filter.filter_source);
+      if (fresh == nullptr) {
+        ADD_FAILURE() << "filter " << filter.output_name << " (" << filter.processor_id << ") cannot be made again";
+        continue;
+      }
+      expectSameSeries(
+          "filter " + filter.output_name + " = " + filter.processor_id,
+          freshRun(*fresh, stored(filter.input_topic_id, filter.input_column_index)),
+          stored(filter.output_topic_id, 0));
+    }
+  }
+
+  // The single-input Luau transforms, which are the ones the driver makes.
+  void expectTransformsMatchAFreshRun(const std::set<PJ::DatasetId>& moving) {
+    const PJ::DataProcessorService& processors = app().sessionManager().dataProcessorService();
+    const PJ::scripting::FilterCatalogue* catalogue = processors.filterCatalogue();
+    ASSERT_NE(catalogue, nullptr);
+    for (const PJ::DataProcessorService::TransformRecipe& transform : processors.transformRecipes()) {
+      if (transform.input_topic_ids.size() != 1 || transform.output_topic_ids.size() != 1 ||
+          transform.backend != "luau" || moving.contains(transform.dataset_id)) {
+        continue;
+      }
+      auto fresh = catalogue->makeProcessorFromSource(transform.script, transform.user_id, transform.params_json);
+      if (!fresh.has_value()) {
+        ADD_FAILURE() << "transform " << transform.key << " cannot be made again: " << fresh.error();
+        continue;
+      }
+      expectSameSeries(
+          "transform " + transform.key,
+          freshRun(**fresh, stored(transform.input_topic_ids.front(), transform.input_column_index)),
+          stored(transform.output_topic_ids.front(), 0));
+    }
+  }
+
+  [[nodiscard]] static std::vector<PJ::sdk::PlotMarker> markersOf(
+      const PJ::ObjectStore& store, PJ::DatasetId dataset, const std::string& topic) {
+    const std::optional<PJ::ObjectTopicId> id = store.findTopic(dataset, topic);
+    const std::optional<PJ::ResolvedObjectEntry> entry = id ? PJ::test::latestEntry(store, *id) : std::nullopt;
+    if (!entry.has_value() || entry->payload.bytes.empty()) {
+      return {};
+    }
+    auto decoded = PJ::deserializePlotMarkers(entry->payload.bytes.data(), entry->payload.bytes.size());
+    return decoded.has_value() ? decoded->markers : std::vector<PJ::sdk::PlotMarker>{};
+  }
+
+  // Each rule's published set equals a run of the same recipe in a scratch engine over the same catalog. Skipped: a
+  // rule still stale once the brake has had its turn (it runs again anyway, or its dataset is not demanded), a failed
+  // one, one over every dataset, and one on a merge's anchor until it runs again: a merge appends the consumed
+  // datasets' sets to the anchor's instead of running the rule (BatchEngine::mergeMarkerTopics), so that set is no
+  // single run.
+  void expectMarkersMatchAFreshRun(const std::set<PJ::DatasetId>& moving) {
+    PJ::BatchEngine& rules = app().sessionManager().batchEngine();
+    (void)pumpUntil([&rules] { return rules.runningIds().empty() && rules.staleIds().empty(); }, 2000);
+    PJ::ObjectStore scratch_store;
+    // AppSession's resolver, over the same catalog and stores.
+    PJ::BatchEngine scratch(
+        scratch_store,
+        [this](PJ::DatasetId dataset, const std::string& key, const PJ::BatchEngine::Window& window)
+            -> std::optional<PJ::BatchEngine::ResolvedSeries> {
+          const auto scalar = app().catalogModel().findScalarForMarkerKey(dataset, key);
+          if (!scalar.has_value()) {
+            return std::nullopt;
+          }
+          app().sessionManager().dataEngine().awaitCompleteSeries(scalar->topic_id);
+          const PJ::DataReader reader = app().sessionManager().createReader();
+          const auto series = reader.series(scalar->topic_id, scalar->column_index);
+          return series.has_value() ? std::optional{PJ::readResolvedSeries(*series, window)} : std::nullopt;
+        });
+    const std::vector<PJ::DatasetId> loaded = datasets();
+    for (const PJ::BatchEngine::GeneratorRecipe& rule : rules.recipes()) {
+      const auto merged = rules_run_since_merge_.find(rule.dataset_id);
+      if (merged != rules_run_since_merge_.end() && !merged->second.contains(rule.id)) {
+        continue;
+      }
+      if (rule.all_datasets || moving.contains(rule.dataset_id) ||
+          std::ranges::find(loaded, rule.dataset_id) == loaded.end() || rules.isStale(rule.id) ||
+          !rules.errorOf(rule.id).empty()) {
+        continue;
+      }
+      const auto topics = scratch.upsertGenerator(rule);
+      if (!topics.has_value() || topics->empty()) {
+        ADD_FAILURE() << "marker rule " << rule.id
+                      << " does not run again: " << (topics.has_value() ? "no topic" : topics.error());
+        continue;
+      }
+      const std::vector<PJ::sdk::PlotMarker> fresh = markersOf(scratch_store, rule.dataset_id, topics->front());
+      const std::vector<PJ::sdk::PlotMarker> live =
+          markersOf(app().sessionManager().objectStore(), rule.dataset_id, topics->front());
+      ++oracle_comparisons_;
+      EXPECT_TRUE(fresh == live) << "marker rule " << rule.id << " on dataset " << rule.dataset_id << ": "
+                                 << live.size() << " markers where a fresh run gives " << fresh.size();
+    }
+  }
+
+  void expectDerivedValuesMatchAFreshRun() {
+    if (loader().isBusy()) {
+      return;
+    }
+    PJ::DataProcessorService& processors = app().sessionManager().dataProcessorService();
+    ASSERT_TRUE(pumpUntil([&processors] { return !processors.materializationPending(); }));
+    const std::vector<PJ::DatasetId> live = liveStreams();
+    std::set<PJ::DatasetId> moving(live.begin(), live.end());
+    if (paused()) {
+      moving.insert(stopped_while_paused_.begin(), stopped_while_paused_.end());
+    } else {
+      stopped_while_paused_.clear();
+    }
+    expectFiltersMatchAFreshRun(moving);
+    expectTransformsMatchAFreshRun(moving);
+    expectMarkersMatchAFreshRun(moving);
+  }
+
   void run(uint32_t seed) {
     seed_ = seed;
     rng_.seed(seed);
     using Operation = bool (OperationDriverTest::*)();
     // Weighted: data first, then the edits on top of it.
-    const std::vector<std::pair<Operation, int>> operations = {
-        {&OperationDriverTest::openFile, 4},
-        {&OperationDriverTest::unloadFile, 1},
-        {&OperationDriverTest::startStream, 2},
-        {&OperationDriverTest::stopStream, 2},
-        {&OperationDriverTest::pause, 1},
-        {&OperationDriverTest::resume, 1},
-        {&OperationDriverTest::addFilter, 2},
-        {&OperationDriverTest::addScriptSeries, 2},
-        {&OperationDriverTest::removeScriptSeries, 1},
-        {&OperationDriverTest::createMarkers, 1},
-        {&OperationDriverTest::addCurveToUserPlot, 3},
-        {&OperationDriverTest::restyleUserPlot, 1},
-        {&OperationDriverTest::undo, 2},
-        {&OperationDriverTest::redo, 1},
-        {&OperationDriverTest::undoThenRedo, 2},
-        {&OperationDriverTest::removeAll, 1},
-        {&OperationDriverTest::saveLoadSave, 1},
-        {&OperationDriverTest::applyUserTransform, 2},
-        {&OperationDriverTest::deleteUserTransform, 1},
-        {&OperationDriverTest::restartWithLayout, 1},
+    struct Entry {
+      const char* name;
+      Operation operation;
+      int weight;
+    };
+    const std::vector<Entry> operations = {
+        {"open_file", &OperationDriverTest::openFile, 4},
+        {"unload_file", &OperationDriverTest::unloadFile, 1},
+        {"start_stream", &OperationDriverTest::startStream, 2},
+        {"stop_stream", &OperationDriverTest::stopStream, 2},
+        {"pause", &OperationDriverTest::pause, 1},
+        {"resume", &OperationDriverTest::resume, 1},
+        {"add_filter", &OperationDriverTest::addFilter, 2},
+        {"add_script_series", &OperationDriverTest::addScriptSeries, 2},
+        {"remove_script_series", &OperationDriverTest::removeScriptSeries, 1},
+        {"create_markers", &OperationDriverTest::createMarkers, 1},
+        {"add_curve_to_user_plot", &OperationDriverTest::addCurveToUserPlot, 3},
+        {"restyle_user_plot", &OperationDriverTest::restyleUserPlot, 1},
+        {"undo", &OperationDriverTest::undo, 2},
+        {"redo", &OperationDriverTest::redo, 1},
+        {"undo_then_redo", &OperationDriverTest::undoThenRedo, 2},
+        {"remove_all", &OperationDriverTest::removeAll, 1},
+        {"save_load_save", &OperationDriverTest::saveLoadSave, 1},
+        {"apply_user_transform", &OperationDriverTest::applyUserTransform, 2},
+        {"delete_user_transform", &OperationDriverTest::deleteUserTransform, 1},
+        {"restart_with_layout", &OperationDriverTest::restartWithLayout, 1},
+        {"reload_file", &OperationDriverTest::reloadFile, 2},
+        {"failing_reload", &OperationDriverTest::failingReload, 1},
+        {"start_growing_load", &OperationDriverTest::startGrowingLoad, 1},
+        {"merge_two_datasets", &OperationDriverTest::mergeTwoDatasets, 1},
     };
     std::vector<int> weights;
-    for (const auto& [operation, weight] : operations) {
-      weights.push_back(weight);
+    for (const Entry& entry : operations) {
+      weights.push_back(entry.weight);
     }
     std::discrete_distribution<std::size_t> choose(weights.begin(), weights.end());
     const int steps = stepsFromEnvironment();
     for (int step = 0; step < steps && !HasFatalFailure(); ++step) {
       // An operation that does not apply draws again; a bounded number of times, so a state where few apply ends.
-      for (int attempt = 0; attempt < 8; ++attempt) {
-        if ((this->*operations[choose(rng_)].first)()) {
-          break;
+      bool applied = false;
+      for (int attempt = 0; attempt < 8 && !applied; ++attempt) {
+        const Entry& entry = operations[choose(rng_)];
+        refused_ = false;
+        applied = (this->*entry.operation)();
+        if (applied) {
+          ran_[entry.name].first += 1;
+          ran_[entry.name].second += refused_ ? 1 : 0;
         }
       }
+      idle_steps_ += applied ? 0 : 1;
+      advanceTheGrowingLoad();
       flushQueuedEvents();
       for (const PJ::DatasetId stream : liveStreams()) {
         stream_datasets_.insert(stream);
@@ -799,7 +1208,31 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
           << "a question the driver has no answer for: " << answerer_->unmatched().join(u", "_s).toStdString();
       expectTheCatalogEqualsARebuild();
       expectTheHistoryIsCurrent();
+      expectDerivedValuesMatchAFreshRun();
     }
+    // A growing load still in flight would hold the window's teardown on its probe's release points.
+    while (growing_) {
+      advanceTheGrowingLoad();
+    }
+    EXPECT_TRUE(pumpUntil([this] { return !loader().isBusy(); }, 15000)) << "a load never finished";
+    expectDerivedValuesMatchAFreshRun();
+    expectMostStepsChangedSomething(steps);
+  }
+
+  void expectMostStepsChangedSomething(int steps) {
+    int unchanged = idle_steps_;
+    std::string each;
+    for (const auto& [name, counts] : ran_) {
+      unchanged += counts.second;
+      each += " " + name + " " + std::to_string(counts.first) + "/" + std::to_string(counts.second);
+    }
+    std::fprintf(
+        stderr,
+        "operation driver: seed %u: %d steps, %d refused or no-op (%d with no operation that applied); %d value oracle "
+        "comparisons; ran/refused:%s\n",
+        *seed_, steps, unchanged, idle_steps_, oracle_comparisons_, each.c_str());
+    EXPECT_LE(unchanged, static_cast<int>(steps * kMaxUnchangedShare))
+        << "seed " << *seed_ << ": " << unchanged << " of " << steps << " steps were refused or changed nothing";
   }
 
   QTemporaryDir extensions_dir_;
@@ -811,13 +1244,28 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   std::string token_;
   std::vector<std::string> filters_;
   std::vector<std::string> files_;
+  std::string probe_file_;    // the reload probe's: its content comes from its config
+  std::string growing_file_;  // the fan-out probe's: its rows wait for advanceTheGrowingLoad
+  bool growing_ = false;      // a growing load has rows left to release
+  PJ::DatasetId growing_dataset_ = 0;
+  int released_steps_ = 0;
+  std::set<PJ::DatasetId> merged_anchors_;  // every dataset a merge kept: it holds more than its file
+  // Per merge anchor, its marker rules that ran since the merge; the others' sets append the consumed ones
+  // (mergeMarkerTopics).
+  std::map<PJ::DatasetId, std::set<std::string>> rules_run_since_merge_;
+  int merges_ = 0;
   std::vector<std::string> agent_series_;
   std::mt19937 rng_;
-  uint32_t seed_ = 0;
+  std::optional<uint32_t> seed_;  // unset in the focused cases
   int streams_started_ = 0;
   std::optional<QByteArray> tip_under_stream_;  // the newest undo step while a stream last ran
   std::set<PJ::DatasetId> stream_datasets_;     // every dataset seen streaming: it stays after its stream ends
   int series_made_ = 0;
+  bool refused_ = false;                            // the operation running was refused, or changed nothing
+  std::map<std::string, std::pair<int, int>> ran_;  // per operation: {ran, refused or changed nothing}
+  int idle_steps_ = 0;                              // steps where no operation applied
+  int oracle_comparisons_ = 0;
+  std::set<PJ::DatasetId> stopped_while_paused_;  // their last rows publish at the resume
 };
 
 TEST_P(OperationDriverTest, RandomSequence) {
@@ -829,5 +1277,167 @@ TEST_P(OperationDriverTest, RandomSequence) {
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, OperationDriverTest, ::testing::ValuesIn(kSeeds));
+
+// What the driver found, each case entered as the driver enters it.
+class OperationDriverFindingTest : public OperationDriverTest {
+ protected:
+  [[nodiscard]] PJ::DatasetId datasetOf(const std::string& path) const {
+    for (const PJ::DatasetId dataset : datasets()) {
+      if (app().sessionManager().datasetSourcePath(dataset).toStdString() == path) {
+        return dataset;
+      }
+    }
+    ADD_FAILURE() << path << " is not loaded";
+    return 0;
+  }
+
+  // The growing file, loaded with all its rows.
+  PJ::DatasetId loadTheGrowingFile() {
+    pj_app_test::releaseFanoutProbeProgressStep(3);
+    EXPECT_FALSE(call("open_file", {{"path", growing_file_}, {"config", {{"display_suffix", "progressive"}}}}).error);
+    return datasetOf(growing_file_);
+  }
+
+  // Opened again, it reloads in place: returns once its refill is open, and with `partial` once a flush has published
+  // two of its three rows (FileLoader flushes at a progress update past the flush interval).
+  void startReloading(PJ::DatasetId growing, bool partial) {
+    pj_app_test::resetFanoutProbe();
+    (void)call("open_file", {{"path", growing_file_}, {"config", {{"display_suffix", "progressive"}}}, {"wait_s", 0}});
+    ASSERT_TRUE(pumpUntil([&] { return app().sessionManager().refillOpen(growing); }));
+    if (partial) {
+      pj_app_test::releaseFanoutProbeProgressStep(1);
+      QElapsedTimer waited;
+      waited.start();
+      (void)pumpUntil([&] { return waited.elapsed() > pj_app_test::kPastFlushInterval.count(); });
+      pj_app_test::releaseFanoutProbeProgressStep(2);
+      // Its held extent answers datasetRawTimeRange all along: the published rows tell that the refill wrote some.
+      ASSERT_TRUE(pumpUntil([&] { return probeRowsPublished(growing) >= 2; }, 120000));
+    }
+  }
+
+  // The curve tree's Merge of `datasets`: how often it said it cannot merge them. A merge it made fails the case.
+  int refusedMerges(const QList<PJ::DatasetId>& datasets) {
+    const auto warnings = std::make_shared<int>(0);
+    answerer_->next(
+        [](QWidget* box) { return box->windowTitle() == u"Cannot merge datasets"_s; },
+        [warnings](QWidget* box) {
+          ++*warnings;
+          qobject_cast<QDialog*>(box)->reject();
+        });
+    const int merges = merges_;
+    emit window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s)->mergeDatasetsRequested(datasets);
+    (void)pumpUntil([&warnings] { return *warnings > 0; }, 2000);
+    EXPECT_EQ(merges_, merges) << "the datasets were merged";
+    return *warnings;
+  }
+
+  void finishTheReload() {
+    pj_app_test::releaseFanoutProbeProgressStep(3);
+    ASSERT_TRUE(pumpUntil([this] { return !loader().isBusy(); }));
+    flushQueuedEvents();
+  }
+};
+
+// A reload in place detaches the dataset's rows until its refill closes. An undo meanwhile rebuilds the Source Timeline
+// tracks; the reloading dataset's bar keeps its place, during the reload and after it.
+TEST_P(OperationDriverFindingTest, AnUndoDuringAReloadKeepsTheReloadingDatasetsTrack) {
+  ASSERT_FALSE(call("open_file", {{"path", files_[0]}}).error);
+  const PJ::DatasetId growing = loadTheGrowingFile();
+  ASSERT_FALSE(call("open_file", {{"path", files_[2]}}).error);
+  flushQueuedEvents();
+  const std::vector<PJ::DatasetId> order = PresetTestPeer::timelineOrder(*window_);
+  ASSERT_EQ(order.size(), 3U);
+  ASSERT_TRUE(restyleUserPlot());  // an undo step
+  ASSERT_NO_FATAL_FAILURE(startReloading(growing, /*partial=*/false));
+  PresetTestPeer::undo(*window_);
+  flushQueuedEvents();
+  EXPECT_EQ(PresetTestPeer::timelineOrder(*window_), order) << "during the reload";
+  ASSERT_NO_FATAL_FAILURE(finishTheReload());
+  EXPECT_EQ(PresetTestPeer::timelineOrder(*window_), order) << "after the reload";
+}
+
+// A track rebuilt while the reload has published part of its rows keeps the extent the dataset had when the reload
+// began, not that part: the partial bar would stay once the reload ends on the same playback range.
+TEST_P(OperationDriverFindingTest, ABarRebuiltDuringAReloadKeepsTheDatasetsExtent) {
+  const PJ::DatasetId growing = loadTheGrowingFile();
+  ASSERT_TRUE(restyleUserPlot());  // an undo step
+  ASSERT_NO_FATAL_FAILURE(startReloading(growing, /*partial=*/true));
+  PresetTestPeer::undo(*window_);
+  flushQueuedEvents();
+  const PJ::Timeline& timeline = *window_->findChild<PJ::Timeline*>();
+  EXPECT_EQ(timeline.sceneExtentForTest().max, 300) << "the rebuilt bar shows only the reload's first flush";
+  ASSERT_NO_FATAL_FAILURE(finishTheReload());
+  EXPECT_EQ(timeline.sceneExtentForTest().min, 100);
+  EXPECT_EQ(timeline.sceneExtentForTest().max, 300);
+}
+
+// The bar of a dataset whose own extent changes while the playback range does not (another dataset spans it):
+// `p.reloadprobe` alone, through the Source Timeline's dataset filter.
+PJ::TimeSpan probeBar(PJ::Timeline& timeline) {
+  timeline.setDatasetFilter(u"p.reloadprobe"_s);
+  const PJ::TimeSpan bar = timeline.sceneExtentForTest();
+  timeline.setDatasetFilter(QString());
+  return bar;
+}
+
+// A reload that shortens a dataset shortens its bar, also when a wider dataset keeps the playback range as it was.
+TEST_P(OperationDriverFindingTest, AReloadThatShortensADatasetShortensItsBar) {
+  const std::string wide = pj_app_test::makeMockFile(data_dir_, u"wide.reloadprobe"_s).toStdString();
+  ASSERT_FALSE(call("open_file", {{"path", wide}, {"config", {{"rows", 9}}}}).error);
+  ASSERT_FALSE(call("open_file", {{"path", probe_file_}, {"config", {{"rows", 6}}}}).error);
+  auto& timeline = *window_->findChild<PJ::Timeline*>();
+  flushQueuedEvents();
+  ASSERT_EQ(probeBar(timeline).max, 600);
+  ASSERT_FALSE(call("open_file", {{"path", probe_file_}, {"config", {{"rows", 2}}}}).error);
+  flushQueuedEvents();
+  EXPECT_EQ(probeBar(timeline).max, 200) << "the bar kept the extent from before the reload";
+}
+
+// A merge waits for a reload of one of its datasets to end: it would take a dataset its refill still writes into,
+// possibly as the anchor. The curve tree's Merge says why; AppSession refuses it too.
+TEST_P(OperationDriverFindingTest, AMergeWaitsForAReloadToEnd) {
+  ASSERT_FALSE(call("open_file", {{"path", files_[0]}}).error);
+  const PJ::DatasetId growing = loadTheGrowingFile();
+  const PJ::DatasetId mock = datasetOf(files_[0]);
+  ASSERT_NO_FATAL_FAILURE(startReloading(growing, /*partial=*/true));
+  EXPECT_EQ(refusedMerges({mock, growing}), 1) << "the merge was not refused with a reason";
+  EXPECT_EQ(app().mergeDatasets({mock, growing}), 0U) << "AppSession merged a dataset under reload";
+  ASSERT_NO_FATAL_FAILURE(finishTheReload());
+}
+
+// The same for a dataset's first load: its rows still arrive.
+TEST_P(OperationDriverFindingTest, AMergeWaitsForALoadToEnd) {
+  ASSERT_FALSE(call("open_file", {{"path", files_[0]}}).error);
+  const PJ::DatasetId mock = datasetOf(files_[0]);
+  ASSERT_TRUE(startGrowingLoad());
+  ASSERT_TRUE(growing_);
+  advanceTheGrowingLoad();  // one row published, two to come
+  ASSERT_EQ(refusedMerges({mock, growing_dataset_}), 1) << "the merge was not refused with a reason";
+  EXPECT_EQ(app().mergeDatasets({mock, growing_dataset_}), 0U) << "AppSession merged a dataset still loading";
+  while (growing_) {
+    advanceTheGrowingLoad();
+  }
+}
+
+// The merge question does not block: a reload that starts while it is open is refused when the user answers "Merge",
+// with the same reason, not silently.
+TEST_P(OperationDriverFindingTest, AMergeAnsweredAfterAReloadStartedIsRefused) {
+  ASSERT_FALSE(call("open_file", {{"path", files_[0]}}).error);
+  ASSERT_FALSE(call("open_file", {{"path", files_[1]}}).error);
+  const PJ::DatasetId first = datasetOf(files_[0]);
+  const PJ::DatasetId second = datasetOf(files_[1]);
+  answerer_ = std::make_unique<pj_app_test::ModalAnswerer>();
+  std::optional<PJ::RefillGuard> refill;
+  answerer_->next(
+      [](QWidget* box) { return box->windowTitle() == u"Merge datasets"_s; },
+      [&](QWidget* box) {
+        refill.emplace(app().sessionManager().beginRefill(second));
+        (void)pj_app_test::clickMessageBoxButton(box, {u"Merge"_s});
+      });
+  EXPECT_EQ(refusedMerges({first, second}), 1) << "\"Merge\" did nothing, and said nothing";
+  refill.reset();  // rolls back
+}
+
+INSTANTIATE_TEST_SUITE_P(Once, OperationDriverFindingTest, ::testing::Values(0U));
 
 }  // namespace

@@ -191,6 +191,12 @@ jobs:
         if: matrix.lane == 'asan'
         run: ./test.sh --sanitize asan --timeout 120
 
+      - name: Operation driver, rotating seeds
+        # The fixed seeds run in the suite above; these change every run (the run number picks them) and run 120
+        # steps, up to 600 s each.
+        if: matrix.lane == 'asan'
+        run: scripts/ci/operation_driver_seeds.sh asan $((100000 + GITHUB_RUN_NUMBER * 4)) 4 120 600
+
       - name: Save ccache
         # Scheduled runs only: the SHA-keyed entry is never an exact hit, so
         # every saving run writes a new blob of up to max_size per lane into

@@ -358,6 +358,13 @@ std::optional<PJ::Range<PJ::Timestamp>> AppSession::datasetRawTimeRange(DatasetI
     raw_min = raw_min ? std::min(*raw_min, topic_min) : topic_min;
     raw_max = raw_max ? std::max(*raw_max, topic_max) : topic_max;
   });
+  // A reloading dataset's rows are detached until its refill closes: it keeps the extent it had when the refill began,
+  // or a Timeline rebuild meanwhile drops its bar, which nothing brings back when the reload lands on the same range.
+  if (const auto held = refill_held_raw_ranges_.find(dataset_id);
+      held != refill_held_raw_ranges_.end() && session_manager_->refillOpen(dataset_id)) {
+    raw_min = raw_min ? std::min(*raw_min, held->second.min) : held->second.min;
+    raw_max = raw_max ? std::max(*raw_max, held->second.max) : held->second.max;
+  }
   if (!raw_min) {
     return std::nullopt;  // no time-bearing data for this dataset
   }
@@ -392,7 +399,7 @@ std::optional<DisplaySeconds> AppSession::recomputeRange() {
     new_max = new_max ? std::max(*new_max, ds_max) : ds_max;
   });
   // A reloading dataset is empty until its refill closes: without its held extent the range would shrink to the other
-  // datasets and clamp the playhead there for good. One removed or merged away meanwhile no longer counts.
+  // datasets and clamp the playhead there for good. One removed meanwhile no longer counts.
   const std::vector<DatasetId> shown =
       refill_held_raw_ranges_.empty() ? std::vector<DatasetId>{} : catalog_model_->datasetIds();
   for (const auto& [dataset_id, raw] : refill_held_raw_ranges_) {
@@ -532,6 +539,12 @@ std::vector<ObjectMergeConflict> AppSession::objectMergeConflicts(const std::vec
   return conflicts;
 }
 
+bool AppSession::anyStillWritten(const std::vector<DatasetId>& datasets) const {
+  return std::ranges::any_of(datasets, [this](DatasetId id) {
+    return session_manager_->refillOpen(id) || session_manager_->ingestActive(id);
+  });
+}
+
 DatasetId AppSession::mergeDatasets(const std::vector<DatasetId>& selected) {
   std::optional<MergePlan> plan = planMerge(selected);
   if (!plan.has_value()) {
@@ -546,6 +559,10 @@ DatasetId AppSession::mergeDatasets(const std::vector<DatasetId>& selected) {
   }
   if (!objectMergeConflicts(selected).empty()) {
     qCWarning(lcAppSession) << "mergeDatasets: refused: object-topic canonical-type conflict";
+    return 0;
+  }
+  if (anyStillWritten(selected)) {
+    qCWarning(lcAppSession) << "mergeDatasets: refused: a selected dataset is loading or reloading";
     return 0;
   }
 

@@ -1531,8 +1531,9 @@ TEST(AppSessionTest, RefillDoesNotHoldTheExtentOfTheReloadingDatasetOnceRemoved)
   refill.commit();
 }
 
-// Merged away mid-refill, the reloading dataset leaves the catalog and stops counting.
-TEST(AppSessionTest, RefillDoesNotHoldTheExtentOfADatasetMergedAway) {
+// A merge waits for a refill: it would consume or re-anchor the dataset the refill writes into. Refused, the reloading
+// dataset keeps counting with its held extent.
+TEST(AppSessionTest, AMergeOfADatasetUnderRefillIsRefused) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());
   PJ::AppSession session(dir.path());
@@ -1543,9 +1544,9 @@ TEST(AppSessionTest, RefillDoesNotHoldTheExtentOfADatasetMergedAway) {
   ASSERT_TRUE(session.seedPlaybackFromSession());
 
   PJ::RefillGuard refill = session.sessionManager().beginRefill(reloaded);
-  ASSERT_EQ(session.mergeDatasets({anchor, reloaded}), anchor);
+  EXPECT_EQ(session.mergeDatasets({anchor, reloaded}), 0U);
   ASSERT_TRUE(session.seedPlaybackFromSession());
-  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMax().value, 2.0);
+  EXPECT_DOUBLE_EQ(session.playbackEngine().rangeMax().value, 1000.0);
   refill.commit();
 }
 
