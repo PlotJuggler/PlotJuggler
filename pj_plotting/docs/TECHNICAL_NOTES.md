@@ -46,9 +46,15 @@ canvas performance baseline is in `pj_scene3D/docs/TECHNICAL_NOTES.md` "Performa
   re-sampled once per tick, at the axis move; it still does. With a still view and a still cursor, new samples now
   re-sample once per data replot where they used to leave the box stale: about 12 ms of CPU per second at 60 Hz, per
   plot.
-- **What the code does:** compares the key at every replot, re-samples only when it moved.
+- **Measured, hidden plots (same machine and harness):** a chunked file load into plots with a fixed window in a hidden
+  container of a shown window, 4 curves per plot, a non-live commit of 250 samples per topic per flush
+  (`kFileLoadFlushInterval`). Re-sampling the hidden plots at every commit took 1.65, 3.3 and 4.9 ms per commit for 10,
+  20 and 30 plots, against 0.57, 1.05 and 1.54 ms without it: about 110 µs per hidden plot per commit, 2.2 ms (13% of a
+  60 Hz frame) for 20 plots. With the skip below: 0.56, 1.04 and 1.53 ms, the cost without the reconcile.
+- **What the code does:** compares the key at every replot, re-samples only when it moved; a plot hidden in a shown
+  window skips the comparison until `showEvent`.
 - **Re-test:** if the tracker's re-sample gets cheaper (`valuePrecision()` cached), or if a key input becomes costly to
-  read.
+  read: the hidden-plot skip may then be unnecessary.
 
 ## Canvas vertex budgets
 

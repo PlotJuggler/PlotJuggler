@@ -113,9 +113,17 @@ replot). `onChangeCurveColor` likewise emits `curveColorChanged`; its caller (th
   path has to announce a change: a curve added or removed, a zoom, a recolour, a restore, new samples under a still
   cursor and a direct Qwt call all reach the value box at the next replot. Not at once: a curve just added has no window
   yet, and sampling it would copy its whole series. What the key leaves out re-samples itself: the cursor
-  (`setTrackerPosition`), the reference, the display parameter, the theme (`changeEvent`) and the value precision (the
-  shell re-seeds on `valuePrecisionChanged`, since reading it costs a `QSettings` read). A curve whose data is not a
-  `RevisionedSeries` (the Filter Editor preview's) re-samples at every replot.
+  (`setTrackerPosition`), the reference, the display parameter, the theme (`changeEvent`), the value precision (the
+  shell re-seeds on `valuePrecisionChanged`, since reading it costs a `QSettings` read) and the enabled state
+  (`setTrackerEnabled` clears the recorded key: enabling shows the box and every dot before they are sampled, so a
+  restore that leaves the key equal would keep a box with nothing in view). A curve whose data is not a
+  `RevisionedSeries` (a plugin dialog's chart preview, plain `QwtPointSeriesData` from `pj_dialog_host`) re-samples at
+  every replot.
+- **A hidden plot in a shown window skips the reconcile** (another tab, a closed dock): every non-live commit replots
+  every plot, and re-sampling the hidden ones cost more than the commit itself (TECHNICAL_NOTES "Tracker reconcile
+  key"). It leaves the recorded key alone, and `PlotWidget::showEvent` replots the overlays when the key moved: the raster
+  canvas does not replot on show. A plot whose window was never shown (tests) always reconciles. The MCP `ui_plot`
+  tool reads visible plots only.
 - **XY markers ride the same pass.** An XY plot has no tracker line: each curve's dot (`CurveInfo::marker`) is placed on
   the sample at the last tracker time by `updateXYMarkers`, which `setTrackerPosition` and the reconcile pass
   (`redrawTrackers`) both run. It reads the curve's visibility and pen at that moment (the fill follows the pen through

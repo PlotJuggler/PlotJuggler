@@ -278,6 +278,8 @@ class PlotWidget : public PlotWidgetBase {
   bool eventFilter(QObject* obj, QEvent* event) override;
   // A theme switch redraws the tracker boxes: they take their ink and veil from the theme only when drawn.
   void changeEvent(QEvent* event) override;
+  // Catches up the trackers a hidden plot skipped (beforeCanvasReplot): a raster canvas does not replot on show.
+  void showEvent(QShowEvent* event) override;
 
  private slots:
   // Copies this plot's XML state to the widget clipboard.
@@ -297,7 +299,9 @@ class PlotWidget : public PlotWidgetBase {
   // with the curve's current colour. Does not replot.
   void updateXYMarkers(double display_time_sec);
   // Re-samples the trackers when trackerInputs() differs from the last re-sample's. Here, not where an input changes: a
-  // curve just added has no window yet, and sampling it would copy its whole series.
+  // curve just added has no window yet, and sampling it would copy its whole series. Skipped, the inputs left
+  // unrecorded, while the plot is hidden in a shown window (another tab, a closed dock): every non-live commit replots
+  // every plot. showEvent catches up.
   void beforeCanvasReplot() override;
   // Everything redrawTrackers() reads that a replot can change: both canvas maps, the X label format, and per curve its
   // identity, content revision, visibility, pen colour and title. A curve whose data is not a RevisionedSeries gets a

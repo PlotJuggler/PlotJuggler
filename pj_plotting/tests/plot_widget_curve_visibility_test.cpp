@@ -498,3 +498,58 @@ TEST(PlotTrackerReconcile, SamplesAppendedUnderAFixedTrackerReachTheValueBox) {
   ASSERT_EQ(after.size(), 2u) << plot.trackerValueBoxText().toStdString();
   EXPECT_EQ(after[1].text.toStdString(), "12.000");
 }
+
+// Re-enabling the tracker (a restore does, through setTrackerEnabled) shows its box and dots before anything is
+// sampled: a restore that leaves every tracker input as it was must still re-sample, or a box with nothing in view
+// stays shown.
+TEST(PlotTrackerReconcile, RestoringTheSameStateKeepsAnEmptyViewsBoxHidden) {
+  TrackerFixture fixture;
+  fixture.plot->setZoomRectangle(QRectF(0.0, 100.0, 10.0, -10.0), false);  // no sample in view
+  fixture.plot->replot();
+  ASSERT_FALSE(fixture.plot->trackerValueBoxVisible()) << fixture.plot->trackerValueBoxText().toStdString();
+
+  QDomDocument doc;
+  QDomElement state = fixture.plot->xmlSaveState(doc);
+  fixture.plot->stampLiveCurveKeys(state);  // the curves are kept, not re-added
+  ASSERT_TRUE(fixture.plot->xmlLoadState(state, /*autozoom=*/true));
+  fixture.plot->replot();
+  EXPECT_FALSE(fixture.plot->trackerValueBoxVisible()) << fixture.plot->trackerValueBoxText().toStdString();
+}
+
+// A plot in a hidden tab of a shown window skips the tracker re-sample at each commit and catches up when it is shown.
+TEST(PlotTrackerReconcile, AHiddenPlotCatchesUpWhenShown) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "grow.csv"});
+  ASSERT_TRUE(dataset.has_value());
+  PJ::DataWriter writer = session.dataEngine().createWriter();
+  auto handle = writer.registerScalarSeries(*dataset, "/grow", PJ::NumericType::kFloat64);
+  ASSERT_TRUE(handle.has_value());
+  const auto append_seconds = [&](int first, int last) {
+    for (int k = first; k <= last; ++k) {
+      writer.appendScalar(*handle, static_cast<PJ::Timestamp>(k) * 1'000'000'000, static_cast<double>(k));
+    }
+    ASSERT_FALSE(session.commitChunks(writer.flushAll()).empty());
+    QApplication::processEvents();
+  };
+  append_seconds(0, 10);
+  QWidget window;
+  window.resize(400, 300);
+  auto* tab = new QWidget(&window);
+  auto* plot = new VisibilityPlot(&session, &catalog, tab);
+  plot->setTrackerParameter(PJ::CurveTracker::kValue);
+  ASSERT_NE(plot->addCurve(keyForTopic(catalog, handle->topic_id)), nullptr);
+  plot->setZoomRectangle(QRectF(0.0, 25.0, 20.0, -25.0), false);
+  plot->setTrackerPosition(12.0);
+  window.show();
+  ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+  ASSERT_EQ(plot->trackerValueBoxRows().back().text.toStdString(), "10.000");
+
+  tab->hide();
+  append_seconds(11, 20);
+  plot->replot();
+  EXPECT_EQ(plot->trackerValueBoxRows().back().text.toStdString(), "10.000") << "a hidden plot re-sampled";
+
+  tab->show();
+  EXPECT_EQ(plot->trackerValueBoxRows().back().text.toStdString(), "12.000");
+}

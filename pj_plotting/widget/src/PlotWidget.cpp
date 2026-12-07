@@ -28,6 +28,7 @@
 #include <QPen>
 #include <QScopedValueRollback>
 #include <QSettings>
+#include <QShowEvent>
 #include <QStringView>
 #include <QTextDocument>
 #include <QToolTip>
@@ -645,6 +646,8 @@ void PlotWidget::setTrackerEnabled(bool enabled) {
   if (tracker_ != nullptr) {
     tracker_->setEnabled(enabled && !isXYPlot());
   }
+  // setEnabled shows the box and every dot unsampled: re-sample at this replot even if no tracker input moved.
+  tracker_inputs_.clear();
   replot();
 }
 
@@ -687,6 +690,10 @@ bool PlotWidget::trackerValueBoxGliding() const noexcept {
 }
 
 void PlotWidget::beforeCanvasReplot() {
+  // A plot that was never shown (a test, an off-screen use) has no showEvent to catch up on, so it reconciles always.
+  if (!isVisible() && window()->isVisible()) {
+    return;
+  }
   std::vector<std::uint64_t> inputs = trackerInputs();
   if (inputs != tracker_inputs_) {
     tracker_inputs_ = std::move(inputs);
@@ -698,6 +705,13 @@ void PlotWidget::changeEvent(QEvent* event) {
   PlotWidgetBase::changeEvent(event);  // re-derives the canvas colour first
   if (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::PaletteChange) {
     redrawTrackers();
+  }
+}
+
+void PlotWidget::showEvent(QShowEvent* event) {
+  PlotWidgetBase::showEvent(event);
+  if (trackerInputs() != tracker_inputs_) {
+    replotOverlays();
   }
 }
 
