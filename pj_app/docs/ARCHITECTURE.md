@@ -909,11 +909,16 @@ apply while a load is in flight, since "Remove all" does not stop one (Known gap
 catalog equals a full rebuild of it, and once no step is pending the newest undo step is the workspace (not while a
 stream or a load in flight moves the views). Undo then redo restores the workspace (the redo's audit checks it); save,
 load and save, and a restart, give the same layout; "Remove all" leaves what a restart leaves (`restart_check.h`). The
+streams publish only the rows the driver releases: the mock stream's `budget_file` holds how many, `release_rows` raises
+it and waits until the rows are stored and, running, announced by an ingest tick, so a stream holds still between
+releases and its derived values are checked like a file's. The pause equivalence checks after each step that each
+stream's dataset holds exactly the released rows (the n-th valued n, 1 ms apart), those released since a pause in the
+paused buffer until the resume, and none of those once a stop while paused dropped them. The
 value oracle checks the derived values after each step: every eager filter's and every single-input transform's output
 equals the same recipe run once, afresh, over its input as stored (`DataProcessorService::makeRestoredProcessor`, the
 filter catalogue's `makeProcessorFromSource`), exactly, NaN equal to NaN, since both runs make the same float operations
 in the same order; every marker rule's published set equals a run of the same recipe in a scratch `BatchEngine` over the
-same catalog. It skips a live stream's dataset, one stopped while paused until the resume publishes its last rows, and
+same catalog. It skips a dataset stopped while paused until the resume publishes its last rows, and
 every dataset while a load is in flight (the run's end waits for it), all of which have stored rows not yet published; a
 rule still stale or failed, a rule over every dataset, and a rule of a merge's anchor until it runs again: a merge
 appends the consumed sets instead of running the rule (`BatchEngine::mergeMarkerTopics`). No check needs an expected
