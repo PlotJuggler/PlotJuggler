@@ -191,8 +191,8 @@ class DataProcessorService {
 
   /// The persistent filters and transforms a merge carries from its sources to the anchor.
   struct DetachedProcessors {
-    std::vector<DatasetId> datasets;  ///< the merge's sources
-    /// Each filter with its input as a name: "<topic>/<field path>", or the topic for a field without a path.
+    /// Each filter with its input as a name: "<topic>/<field path>", or the topic for a field without a path. In the
+    /// sources' order, then by output name.
     std::vector<std::pair<std::string, PersistedFilter>> filters;
     std::vector<TransformRecipe> transforms;
   };
@@ -201,11 +201,11 @@ class DataProcessorService {
   /// the topics the merge retires, and their outputs would fold into the anchor as plain data that a re-install of
   /// the same name then collides with.
   [[nodiscard]] DetachedProcessors detachProcessorsOf(const std::vector<DatasetId>& datasets);
-  /// Installs `detached` again, producers before readers, each input of a source bound to `anchor` by its topic and
-  /// field name (no anchor: left where it was, for a merge the engine refused). A filter whose output name its
-  /// dataset already has is not installed: the anchor's own filter wins, as its own marker rule does. Each entry that
-  /// no longer installs is reported as a warning `Diagnostic` (to the diagnostic sink, else logged).
-  void reattachProcessors(DetachedProcessors detached, std::optional<DatasetId> anchor);
+  /// Installs `detached` again where its datasets' data is now (`DataEngine::mergeDestination`), each input found by
+  /// its topic and field name, producers before readers. A filter whose output name that dataset already has is not
+  /// installed: the anchor's own filter wins, as its own marker rule does, then the earlier source's. Each entry not
+  /// installed is reported as a warning `Diagnostic` (to the diagnostic sink, else logged).
+  void reattachProcessors(DetachedProcessors detached);
 
   /// Reload path: re-resolves inputs by their semantic fields in place, keeping node and output ids, then replays the
   /// affected graph once.

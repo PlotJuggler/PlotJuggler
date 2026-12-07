@@ -1744,7 +1744,7 @@ void DataProcessorService::clearTransformsForDataset(DatasetId dataset_id) {
 
 DataProcessorService::DetachedProcessors DataProcessorService::detachProcessorsOf(
     const std::vector<DatasetId>& datasets) {
-  DetachedProcessors detached{.datasets = datasets};
+  DetachedProcessors detached;
   std::vector<TopicId> topics;
   for (const DatasetId dataset : datasets) {
     const std::vector<TopicId> listed = engine_.listTopics(dataset);
@@ -1774,6 +1774,11 @@ DataProcessorService::DetachedProcessors DataProcessorService::detachProcessorsO
           });
     }
   }
+  // In `datasets` order, then by output name: of two sources' filters of one name, the first source's is kept.
+  const auto rank = [&datasets](DatasetId dataset) { return std::ranges::find(datasets, dataset) - datasets.begin(); };
+  std::ranges::sort(detached.filters, {}, [&rank](const auto& entry) {
+    return std::pair(rank(entry.second.dataset_id), entry.second.output_name);
+  });
   for (const auto& [key, recipe] : transform_recipes_) {
     (void)key;
     if (!recipe.ephemeral && std::any_of(
@@ -1788,66 +1793,55 @@ DataProcessorService::DetachedProcessors DataProcessorService::detachProcessorsO
   return detached;
 }
 
-void DataProcessorService::reattachProcessors(DetachedProcessors detached, std::optional<DatasetId> anchor) {
-  const auto moves = [&](DatasetId dataset) {
-    return anchor.has_value() &&
-           std::find(detached.datasets.begin(), detached.datasets.end(), dataset) != detached.datasets.end();
-  };
-  std::string anchor_source;
-  if (const DatasetInfo* info = anchor.has_value() ? engine_.getDataset(*anchor) : nullptr) {
-    anchor_source = info->source_name;
-  }
-  for (TransformRecipe& recipe : detached.transforms) {
-    for (TransformInputBinding& binding : recipe.input_bindings) {
-      if (moves(binding.dataset_id)) {
-        binding.dataset_id = *anchor;
-        binding.dataset_source = anchor_source;
-      }
-    }
-  }
+void DataProcessorService::reattachProcessors(DetachedProcessors detached) {
+  // A filter goes where its dataset's data is now (DataEngine::mergeDestination); a transform's bindings resolve
+  // there through SessionManager::resolveDatasetIdentity, and installTransform records what they resolved to.
+  std::map<std::pair<DatasetId, std::string>, std::string> filter_failures;
+  std::map<std::string, std::string> transform_failures;
   // A filter may read a transform's output and the other way round: install what resolves until nothing more does.
-  std::map<std::string, std::string> failures;
   for (bool progress = true; progress;) {
     progress = false;
     for (auto entry = detached.filters.begin(); entry != detached.filters.end();) {
       const auto& [input, filter] = *entry;
-      const DatasetId dataset = moves(filter.dataset_id) ? *anchor : filter.dataset_id;
-      const std::string name = "filter '" + filter.output_name + "'";
-      Status installed = PJ::okStatus();  // the anchor's own filter of that name wins
-      if (!isFilterLive(dataset, filter.output_name)) {
-        installed = PJ::unexpected("input " + input + " not found");
-        if (const std::optional<ResolvedInput> resolved = resolveInputField(input, dataset); resolved.has_value()) {
-          if (auto processor = makeRestoredProcessor(filter.processor_id, filter.params_json, filter.filter_source)) {
-            const auto applied =
-                applyFilter(resolved->topic_id, dataset, std::move(processor), filter.output_name, resolved->column);
-            installed = applied.has_value() ? PJ::okStatus() : Status(PJ::unexpected(applied.error()));
-          } else {
-            installed = PJ::unexpected("unknown filter " + filter.processor_id);
-          }
+      const DatasetId dataset = engine_.mergeDestination(filter.dataset_id).value_or(filter.dataset_id);
+      const std::pair failure_key{dataset, filter.output_name};
+      if (isFilterLive(dataset, filter.output_name)) {
+        // The anchor's own filter of that name, or an earlier source's, wins.
+        filter_failures[failure_key] = "the merged dataset has a filter of that name";
+        entry = detached.filters.erase(entry);
+        continue;
+      }
+      Status installed = PJ::unexpected("input " + input + " not found");
+      if (const std::optional<ResolvedInput> resolved = resolveInputField(input, dataset); resolved.has_value()) {
+        if (auto processor = makeRestoredProcessor(filter.processor_id, filter.params_json, filter.filter_source)) {
+          const auto applied =
+              applyFilter(resolved->topic_id, dataset, std::move(processor), filter.output_name, resolved->column);
+          installed = applied.has_value() ? PJ::okStatus() : Status(PJ::unexpected(applied.error()));
+        } else {
+          installed = PJ::unexpected("unknown filter " + filter.processor_id);
         }
       }
       if (installed.has_value()) {
-        failures.erase(name);
+        filter_failures.erase(failure_key);
         entry = detached.filters.erase(entry);
         progress = true;
       } else {
-        failures[name] = installed.error();
+        filter_failures[failure_key] = installed.error();
         ++entry;
       }
     }
     for (auto recipe = detached.transforms.begin(); recipe != detached.transforms.end();) {
-      const std::string name = "transform '" + recipe->key + "'";
       if (const auto restored = restoreTransform(*recipe); restored.has_value()) {
-        failures.erase(name);
+        transform_failures.erase(recipe->key);
         recipe = detached.transforms.erase(recipe);
         progress = true;
       } else {
-        failures[name] = restored.error();
+        transform_failures[recipe->key] = restored.error();
         ++recipe;
       }
     }
   }
-  for (const auto& [name, reason] : failures) {
+  const auto report = [this](const std::string& name, const std::string& reason) {
     const std::string message =
         "The merge removed " + name + ", which no longer installs on the merged dataset: " + reason;
     if (diagnostic_sink_) {
@@ -1856,6 +1850,12 @@ void DataProcessorService::reattachProcessors(DetachedProcessors detached, std::
     } else {
       qWarning().noquote() << QString::fromStdString(message);
     }
+  };
+  for (const auto& [key, reason] : filter_failures) {
+    report("filter '" + key.second + "'", reason);
+  }
+  for (const auto& [key, reason] : transform_failures) {
+    report("transform '" + key + "'", reason);
   }
 }
 

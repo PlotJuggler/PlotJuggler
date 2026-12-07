@@ -1601,7 +1601,8 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
     suspendOnDemand(dataset);
   }
 
-  // (1b) The sources' filters and transforms leave the graph across the fold and come back on the anchor (3a).
+  // (1b) Every processor reading a source leaves the graph across the fold; the persistent ones come back on the anchor
+  // after (4)'s replay.
   std::vector<DatasetId> source_ids;
   for (const auto& source : sources) {
     source_ids.push_back(source.dataset_id);
@@ -1614,7 +1615,7 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
     report = std::move(*result);
   } else {
     qCWarning(lcSession).noquote() << "mergeDatasets:" << QString::fromStdString(result.error());
-    processor_service_->reattachProcessors(std::move(detached), std::nullopt);
+    processor_service_->reattachProcessors(std::move(detached));
     for (const DatasetId dataset : contributors) {
       resumeOnDemandLater(dataset);
     }
@@ -1683,8 +1684,9 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
   for (const TopicId t : report.added_topics) {
     changed.push_back(t);
   }
-  // The consumed rows interleave with the anchor's: its eager filters replay their inputs, as after a reload. The
-  // marker rules do not re-run: (3b) concatenated their sets.
+  // The consumed rows interleave with the anchor's: its eager filters and transforms replay their inputs, as after a
+  // reload. Marker rules are not run here: (3b) concatenated their sets and marked the anchor's stale, so they re-run
+  // once, coalesced, from the batch engine.
   if (processor_service_ && !report.modified_topics.empty()) {
     if (auto outputs = processor_service_->rebindAndRecomputeForReplacedSources(report.modified_topics);
         outputs.has_value()) {
@@ -1693,9 +1695,9 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
       qCWarning(lcSession).noquote() << "mergeDatasets (processors):" << QString::fromStdString(outputs.error());
     }
   }
-  // After the replay, which would otherwise run them a second time: the detached filters and transforms, re-bound to
-  // the anchor by input name, replay over the merged rows as they install.
-  processor_service_->reattachProcessors(std::move(detached), anchor);
+  // After the replay, which would otherwise run them a second time: the detached filters and transforms, bound to the
+  // anchor by input name, replay over the merged rows as they install, and announce their new outputs themselves.
+  processor_service_->reattachProcessors(std::move(detached));
   notifyIngest(std::move(changed), /*live=*/false);
   return report;
 }
