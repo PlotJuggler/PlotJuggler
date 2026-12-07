@@ -1223,6 +1223,15 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   object topic ids are never reused (defects 6 and 10). Decided 2026-12-07: the pause freezes TF too, so a paused 3D
   view reads the paused snapshot and the resume merges it (defect 11); stopping a paused stream drops its paused rows on
   every path, so `stop_stream`'s description says so and a killed stream job drops them too (defect 14).
+  Status 2026-12-07: defects 6, 10, 11 and 14 fixed in #1819 (in CI). Its reviews left two bugs that were on main
+  before it, each for its own test-first PR: `ingestFrameTransformsForDataset` clears the active TF buffer outside the
+  tap mutex, so a running stream's sample tapped during a merge rebuild is lost; a merged-away stream is invalidated
+  before it stops, so it keeps tapping into a TF buffer nothing erases. Known gap, recorded in pj_scene3D
+  ARCHITECTURE: a merge rebuilding a paused anchor loses the TF tapped since the pause (main loses it too).
+  Process lesson: TF unit tests calling the new pause API cannot build on the base, so the fail-on-base gate would
+  have refused the PR; the pause moved into `applyWriteTargetsForCurrentPauseState` and its tests drive
+  `StreamingSourceManager` with main's API. A first version of that test pushed identical transforms, which the TF
+  buffer skips as repeats, so it could not fail on the base: test data for a "nothing changed" assertion must change.
 - **Pause in the driver, with an equivalence oracle.** The same sequence with and without a pause and resume gives the
   same stored rows and derived values. A test stream plugin emits rows when the test says so, so a seed fixes timing
   too: the seed-5 failure took about 14 runs to show.
