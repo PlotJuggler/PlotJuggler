@@ -970,6 +970,9 @@ each has a panel row, and clicking it binds the Settings host to the layer's con
   for a static transform and would step.
 - A SceneEntities mesh model is placed at the cursor, not at its entity's stamp like the entity's primitives: with TF
   faster than the entities, a model and a primitive of one entity drift apart in a world-fixed frame.
+- A merge that rebuilds a dataset's TF (`ingestFrameTransformsForDataset`) loses the TF its stream's tap delivered and
+  the drain cannot re-read: with the stream paused, everything it sent since the pause, a once-published static
+  frame included; running, a sample tapped while the rebuild clears the buffer.
 - Movable URDF joints are not articulated from `JointState`; `axis`, `limit` and `mimic` are not parsed.
 - A share the user chose but that is reached through `UrlFetcher` is refused: a robot URL source `file://nas/r.urdf`,
   a SceneEntities `package://` model under a search root on a share.

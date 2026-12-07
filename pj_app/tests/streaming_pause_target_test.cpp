@@ -102,14 +102,14 @@ struct PausedTfRig {
     tf_topic = *topic;
   }
 
-  // One world<-base edge stamped `stamp`, through the ingest tap as the host's push thread delivers it.
+  // One world<-base edge stamped `stamp`, at x = stamp, through the ingest tap as the host's push thread delivers it.
   void pushTf(Timestamp stamp) {
     sdk::FrameTransforms message;
     message.transforms.push_back(
         {.timestamp_ns = stamp,
          .parent_frame_id = "world",
          .child_frame_id = "base",
-         .translation = {},
+         .translation = {.x = static_cast<double>(stamp), .y = 0.0, .z = 0.0},  // distinct: a repeat is skipped
          .rotation = {}});
     auto bytes = serializeBuiltinObject(sdk::BuiltinObject(message));
     ASSERT_TRUE(bytes.has_value()) << bytes.error();

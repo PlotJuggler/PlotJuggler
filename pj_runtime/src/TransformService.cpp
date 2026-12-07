@@ -385,8 +385,8 @@ void TransformService::ingestFrameTransformsForDataset(PJ::DatasetId dataset_id)
     std::lock_guard lock(tap_mutex_);
     BufferSlot& slot = transform_buffers_[dataset_id];
     if (slot.paused != nullptr) {
-      // The rebuild wrote the active buffer; a paused dataset's tail continues from it. TF tapped into the paused
-      // buffer since the invalidation is lost (it sits in the paused store, which the drain skips for tapped topics).
+      // The rebuild wrote the active buffer; a paused dataset's tail continues from it. The TF tapped since the pause
+      // began is lost: it sits in the paused store, which the drain never reads (pj_scene3D ARCHITECTURE "Known gaps").
       slot.paused->adoptStateOf(*ensureActiveLocked(slot));
       ++slot.routing_generation;
     }
