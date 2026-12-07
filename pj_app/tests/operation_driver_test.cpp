@@ -1405,6 +1405,39 @@ TEST_P(OperationDriverFindingTest, AMergeWaitsForAReloadToEnd) {
   ASSERT_NO_FATAL_FAILURE(finishTheReload());
 }
 
+// The same for a dataset's first load: its rows still arrive.
+TEST_P(OperationDriverFindingTest, AMergeWaitsForALoadToEnd) {
+  ASSERT_FALSE(call("open_file", {{"path", files_[0]}}).error);
+  const PJ::DatasetId mock = datasetOf(files_[0]);
+  ASSERT_TRUE(startGrowingLoad());
+  ASSERT_TRUE(growing_);
+  advanceTheGrowingLoad();  // one row published, two to come
+  ASSERT_EQ(refusedMerges({mock, growing_dataset_}), 1) << "the merge was not refused with a reason";
+  EXPECT_EQ(app().mergeDatasets({mock, growing_dataset_}), 0U) << "AppSession merged a dataset still loading";
+  while (growing_) {
+    advanceTheGrowingLoad();
+  }
+}
+
+// The merge question does not block: a reload that starts while it is open is refused when the user answers "Merge",
+// with the same reason, not silently.
+TEST_P(OperationDriverFindingTest, AMergeAnsweredAfterAReloadStartedIsRefused) {
+  ASSERT_FALSE(call("open_file", {{"path", files_[0]}}).error);
+  ASSERT_FALSE(call("open_file", {{"path", files_[1]}}).error);
+  const PJ::DatasetId first = datasetOf(files_[0]);
+  const PJ::DatasetId second = datasetOf(files_[1]);
+  answerer_ = std::make_unique<pj_app_test::ModalAnswerer>();
+  std::optional<PJ::RefillGuard> refill;
+  answerer_->next(
+      [](QWidget* box) { return box->windowTitle() == u"Merge datasets"_s; },
+      [&](QWidget* box) {
+        refill.emplace(app().sessionManager().beginRefill(second));
+        (void)pj_app_test::clickMessageBoxButton(box, {u"Merge"_s});
+      });
+  EXPECT_EQ(refusedMerges({first, second}), 1) << "\"Merge\" did nothing, and said nothing";
+  refill.reset();  // rolls back
+}
+
 INSTANTIATE_TEST_SUITE_P(Once, OperationDriverFindingTest, ::testing::Values(0U));
 
 }  // namespace
