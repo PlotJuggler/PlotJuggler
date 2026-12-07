@@ -82,6 +82,39 @@ def code_part(line: str) -> str:
     return line.split('//', 1)[0]
 
 
+_RAW_STRING_SPAN = re.compile(r'R"([^(\s]*)\(.*?\)\1"', re.DOTALL)
+_TRAILING_IDENTIFIER = re.compile(r'([A-Za-z_]\w*)\s*$')
+RAW_STRING_IN_MACRO = (
+    "MSVC 14.4x misreads a raw string literal holding \\\" inside a macro argument (C2017): "
+    "bind the string to a local before the macro (ASSERT_*/EXPECT_*...) and pass the local"
+)
+
+
+def raw_strings_in_macro_args(text: str) -> List[int]:
+    """Lines of raw strings holding \\" that sit inside the arguments of an ALL_CAPS (macro) call."""
+    lines = []
+    for match in _RAW_STRING_SPAN.finditer(text):
+        if '\\"' not in match.group(0):
+            continue
+        depth = 0
+        # ponytail: the backward scan does not skip parentheses inside other literals or comments, and stops at a
+        # `{` (a lambda body inside the macro argument is not seen); exact tokenizing if that ever misses a case.
+        for i in range(match.start() - 1, -1, -1):
+            c = text[i]
+            if c == ')':
+                depth += 1
+            elif c == '(' and depth > 0:
+                depth -= 1
+            elif c == '(':
+                name = _TRAILING_IDENTIFIER.search(text, 0, i)
+                if name and name.group(1).isupper():
+                    lines.append(text.count('\n', 0, match.start()) + 1)
+                    break
+            elif c in ';{}' and depth == 0:
+                break
+    return lines
+
+
 def check_file(filepath: str) -> List[Tuple[int, str, str]]:
     """
     Check a file for forbidden patterns.
@@ -101,21 +134,27 @@ def check_file(filepath: str) -> List[Tuple[int, str, str]]:
         and not any(fragment in posix_path for fragment in exempt_paths)
     ]
 
-    if not applicable_patterns:
+    if path.suffix not in CPP_EXTENSIONS:
         return []
 
     violations = []
     try:
         with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-            for line_num, line in enumerate(f, start=1):
-                code = code_part(line)
-                for pattern, message, code_only in applicable_patterns:
-                    if re.search(pattern, code if code_only else line):
-                        violations.append((line_num, message, line.rstrip()))
+            text = f.read()
     except Exception as e:
         print(f"Error reading {filepath}: {e}", file=sys.stderr)
+        return []
 
-    return violations
+    lines = text.splitlines()
+    for line_num, line in enumerate(lines, start=1):
+        code = code_part(line)
+        for pattern, message, code_only in applicable_patterns:
+            if re.search(pattern, code if code_only else line):
+                violations.append((line_num, message, line.rstrip()))
+    for line_num in raw_strings_in_macro_args(text):
+        violations.append((line_num, RAW_STRING_IN_MACRO, lines[line_num - 1].rstrip()))
+
+    return sorted(violations)
 
 
 def main(argv: List[str] = None) -> int:

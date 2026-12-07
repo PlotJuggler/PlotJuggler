@@ -5,12 +5,15 @@ when clean.
 
 ## `check-forbidden-patterns.py`
 
-Regex checks for constructs that break a shipped platform:
+Checks for constructs that break a shipped platform:
 
 - `std::getenv()`: not portable (MSVC C4996); use `sdk::getEnv()`.
 - Identifiers named `near` / `far`: empty macros in `windows.h`.
 - `path::string()`: narrows through the ANSI code page on Windows; use `PJ::pathToUtf8`.
 - `std::filesystem::path(qstring.toStdString())`: decodes UTF-8 through the ANSI code page; use `toStdU16String()`.
+- A raw string literal holding `\"` inside the arguments of an ALL_CAPS (macro) call, such as `ASSERT_TRUE(f(R"(..\"..)"))`:
+  MSVC 14.4x fails with C2017. Bind the string to a local before the macro. This check reads the whole file, since such
+  a call spans lines; it finds the enclosing call by a backward parenthesis scan that stops at `;`, `{` or `}`.
 
 To add a check, append a tuple to `FORBIDDEN_PATTERNS` in the script: the regex, the message, the file extensions it
 applies to, `code_only` (ignore comments and string literals, for words that also occur in prose) and `skip_tests`
