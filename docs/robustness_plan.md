@@ -1343,7 +1343,7 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
 - **Built 2026-12-07.**
   - Windowed builtin filters cost O(1) per sample: #1827, merged. moving_average at window 1000 went from 12.5 to
     0.36 µs per sample, and outlier_removal from 0.36 to 0.21.
-  - The sliced flush advance with a derived-settled state: #1829. Its worst flush stall is 8.5 ms against 0.45 s to
+  - The sliced flush advance with a derived-settled state: #1829, merged. Its worst flush stall is 8.5 ms against 0.45 s to
     2.36 s before. Loads finish near their no-filter time (100×1e6 rows: 10.2 s against 54.6 s). The derived series
     settle 42.3 s later, the same total work.
   - Its reviews found eight defects, all fixed with tests: readers in other datasets left dirty, spurious
