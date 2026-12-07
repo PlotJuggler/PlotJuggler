@@ -1397,26 +1397,27 @@ These are product and ownership decisions the code cannot answer; each one block
   which keeps the fields (issues #31 and #104). Agreed, not built.
 - **Mixing file loads and streaming in one session is unusual**, since their timestamps rarely line up. Fix the bugs
   it shows only with a change that is safe and has no side effects elsewhere.
+- **Protocols move out of `MainWindow` to where they can be tested.** The maintainer's answer (2026-12-07):
+  publication, removal, `TransformService` and the other protocols Stage 7 lists move into `AppSession` or
+  `pj_runtime`, which matches the root placement rule that `pj_app` is a shell only.
 - **Process changes to the agents' skills go straight to `main`**, under the repository's documentation exception. The
   `ship-check` additions landed that way.
 
 ### Decisions for the maintainer
 
-1. **May publication, removal and `TransformService` move into `AppSession`?** The root placement rules say `pj_app` is
-   a shell only, but the protocols live there today. Stage 7 depends on a yes.
-2. **Is the pause mirror a requirement, or one way to meet it?** The assumed requirement is: while paused, views stay
+1. **Is the pause mirror a requirement, or one way to meet it?** The assumed requirement is: while paused, views stay
    frozen and no data is lost. If that is all, the mirror can stay and only needs to keep its own invariant.
-3. **Should filters and markers stay current during a file load, or only at its end?** The first costs GUI time during
+2. **Should filters and markers stay current during a file load, or only at its end?** The first costs GUI time during
    bulk flushes; the second leaves derived series stale while progress is shown.
-4. **May `IDataWidget` grow required hooks?** Every family and every custom-widget plugin host then has to implement
+3. **May `IDataWidget` grow required hooks?** Every family and every custom-widget plugin host then has to implement
    them. The alternative is a conformance test that tolerates the defaults.
-5. **Which released hosts and layout versions must keep working?** This sets the size of the layout fixture set and the
+4. **Which released hosts and layout versions must keep working?** This sets the size of the layout fixture set and the
    SDK contract-probe matrix.
-6. **May ASan and TSan run on every PR?** CI time is not the constraint, and their slowness is the only reason the
+5. **May ASan and TSan run on every PR?** CI time is not the constraint, and their slowness is the only reason the
    workflow gives for running them nightly.
-7. **Is the raster canvas a supported path or a fallback?** If supported, it needs the same family conformance run as
+6. **Is the raster canvas a supported path or a fallback?** If supported, it needs the same family conformance run as
    the GPU canvas.
-8. **Which rows go in the playhead and time-origin decision table?** Answered 2026-12-05: see Stage 3. The rules
+7. **Which rows go in the playhead and time-origin decision table?** Answered 2026-12-05: see Stage 3. The rules
    move into `AppSession` so one table covers every row.
 
 ### What is still unverified
