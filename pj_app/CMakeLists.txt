@@ -713,6 +713,11 @@ if(PJ_BUILD_TESTS)
     list(APPEND PJ_APP_GUI_TEST_SOURCES
         tests/main_window_log_panel_test.cpp)
 
+    # Every widget family's saved state: the same bytes after a restart, after showing docks never shown, and over
+    # degenerate data (no rows, one sample, a constant). Uses the in-process plugin of pj_custom_widgets.
+    list(APPEND PJ_APP_GUI_TEST_SOURCES
+        tests/saved_state_families_test.cpp)
+
     # "Remove all Datasets" is a restart: a drop waiting for the removed data does not bind to the next data.
     list(APPEND PJ_APP_GUI_TEST_SOURCES
         tests/main_window_remove_all_test.cpp)

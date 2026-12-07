@@ -935,6 +935,16 @@ generator avoids it, or the comparison takes its difference out. Each tag names 
 questions are answered by named button through `ModalAnswerer`, and one no rule answers fails the step. It does not
 reach curves that bind in separate turns as their files arrive: the mock files load within one.
 
+`SavedStateFamiliesTest` (`tests/saved_state_families_test.cpp`) pins the saved state of every widget family (plot, 2D
+scene, 3D scene, Log panel, Custom Widget with the in-process plugin of `pj_custom_widgets`). Each case builds a layout
+as a user does: drops on empty docks (the Custom Widget through its picker and a wire), a split dragged off centre, a
+second tab. It saves the layout without its sources and restarts with a fresh `MainWindow`, the same in-memory data and
+File > Load Layout. Saved again, the layout is the same bytes; a window never shown saves what it saves once shown, and
+once its second tab has been shown. Each case runs again over degenerate data: a topic with no rows, one sample, and a
+constant value for the scalar families. A known defect is tagged in the comparison: a splitter never laid out saves the
+sizes it has before its first layout (the docks' `DockSplitter`, the main and right toolbar splitters), so the sizes
+are taken out and a case where only they differ is skipped, naming the difference.
+
 Suites with their own executable and ctest entry, and why:
 
 - `rhi_dock_lifecycle_test`, `rhi_mixed_dock_test`: `QRhiWidget`s in ADS docks through float/redock, split, tab
