@@ -1460,12 +1460,17 @@ void DataProcessorService::armMaterializationTimer() {
     materialize_timer_->setInterval(0);
     QObject::connect(materialize_timer_.get(), &QTimer::timeout, materialize_timer_.get(), [this]() {
       if (!stepMaterialization()) {
-        materialize_timer_->start();
+        materialize_timer_->start(materializationInterval());
       }
     });
   }
-  materialize_timer_->start();
+  materialize_timer_->start(materializationInterval());
   notifySettledIfChanged();
+}
+
+std::chrono::milliseconds DataProcessorService::materializationInterval() const {
+  const bool loading = session_ != nullptr && !session_->activeIngests().empty();
+  return loading ? kMaterializationWriterGap : std::chrono::milliseconds{0};
 }
 
 bool DataProcessorService::materializationPending() const {

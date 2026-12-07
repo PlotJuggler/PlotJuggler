@@ -600,7 +600,9 @@ The optional settings store (SDK `SettingsStoreService` / `SettingsView`; host s
   node's first replay is sliced ([Known gaps](#known-gaps)).
 - **Sliced flush advance.** `SessionManager::publishDatasetRows` (a load's progress and end) calls `advanceSliced`: the
   nodes reading the published topics join a backlog, one `kMaterializationSliceBudget` slice runs inline and the
-  materialization timer runs the rest, in topological order. A slice's budget counts from when it holds the engine
+  materialization timer runs the rest, in topological order, `kMaterializationWriterGap` apart while an ingest is
+  active (back to back, the ticks starve the loader's writer of the engine lock; TECHNICAL_NOTES "A load's flush
+  advance"). A slice's budget counts from when it holds the engine
   lock and is checked every 16 rows (every row for a Python node), so a loader's commit waits at most one slice. The
   readers of a node a slice advanced join the backlog. A multi-input node steps only when nothing upstream of it has
   work left, and a multi-input transform created over one finishes its inputs first (`finishPendingMaterialization`):

@@ -52,6 +52,10 @@ class DataProcessorService {
   /// Least interval between two announcements of a growing replay's rows: each makes every plot showing the output
   /// re-read it.
   static constexpr std::chrono::milliseconds kMaterializationNotifyInterval{66};
+  /// Pause between two materialization ticks while a load runs: back to back, the ticks hold the engine lock nearly
+  /// all the time and the loader's writer, which locks it for every builder it fits, barely progresses
+  /// (TECHNICAL_NOTES.md "A load's flush advance").
+  static constexpr std::chrono::milliseconds kMaterializationWriterGap{2};
 
   struct FilterHandle {
     NodeId node_id = 0;
@@ -424,6 +428,7 @@ class DataProcessorService {
   /// The upsert and restore install path; `time_sliced` replays only the first slice here.
   [[nodiscard]] Expected<TransformRecipe> installTransform(TransformRecipe recipe, bool time_sliced = false);
   /// Without a Qt application tests step by hand.
+  [[nodiscard]] std::chrono::milliseconds materializationInterval() const;
   void armMaterializationTimer();
   /// `dependents` receives the chained processors' node ids, oldest first.
   [[nodiscard]] std::vector<TopicId> outputsWithDependents(

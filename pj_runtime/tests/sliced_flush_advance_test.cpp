@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "event_pump_test_utils.h"
 #include "pj_base/dataset.hpp"
 #include "pj_base/types.hpp"
 #include "pj_datastore/data_processor.hpp"
@@ -168,14 +169,10 @@ class SlicedFlushTest : public ::testing::Test {
     return filter.has_value() ? *filter : DataProcessorService::FilterHandle{};
   }
 
-  /// Pumps the event loop until the derived outputs settle; counts passes, not time.
+  /// Pumps the event loop until the derived outputs settle. While a load runs the ticks are kMaterializationWriterGap
+  /// apart, so this waits on the clock; the slices themselves are bounded by rows.
   [[nodiscard]] bool pumpUntilSettled() {
-    for (int pass = 0; pass < 1'000'000; ++pass) {
-      if (manager().derivedSettled()) {
-        return true;
-      }
-      QCoreApplication::processEvents(QEventLoop::AllEvents);
-    }
+    PJ::test::pumpUntil([this] { return manager().derivedSettled(); }, 60'000);
     return manager().derivedSettled();
   }
 
