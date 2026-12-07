@@ -66,6 +66,7 @@ class DatastoreCurveAdapter : public QwtSeriesData<QPointF>, public RevisionedSe
   };
 
   void ensureSampleWindow() const;
+  void appendSamples(const SeriesReader& series, Range<Timestamp> range) const;
   // Absorbs the series delta since the build (trims the retention-evicted prefix, appends the strictly in-order new
   // samples) without a rebuild. Valid only when the reader's series generation equals built_series_generation_; false
   // when the cache emptied and a full rebuild is needed.

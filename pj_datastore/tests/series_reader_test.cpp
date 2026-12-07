@@ -433,8 +433,8 @@ TEST(SeriesReaderBounds, MatchesAFullScan) {
 }
 
 // forEachRun() against forEach(), sample for sample, over overlapping chunks holding nulls, NaN and timestamp ties
-// between chunks (passes 0 and 2 write the same timestamps), for random windows and retention floors; a bool and a
-// string column read as forEach() reads them.
+// between chunks (passes 0 and 2 write the same timestamps), and a growing last chunk, for random windows and retention
+// floors; a bool and a string column read as forEach() reads them.
 TEST(SeriesCursorRuns, MatchForEach) {
   DataEngine engine;
   auto dataset = engine.createDataset(DatasetDescriptor{.source_name = "runs"});
@@ -478,6 +478,22 @@ TEST(SeriesCursorRuns, MatchForEach) {
     }
     ASSERT_FALSE(engine.commitChunks(writer.flushAll()).empty());
   }
+  // A live stream's tail: rows committed into the topic's last chunk in place, which then is not sealed.
+  for (int i = 0; i < 30; ++i) {
+    ASSERT_TRUE(writer.beginRow(*topic, static_cast<Timestamp>(400 + i)).has_value());
+    if (i % 7 == 0) {
+      writer.setNull(*topic, 0);
+    } else {
+      writer.set(*topic, 0, i % 5 == 0 ? std::numeric_limits<double>::quiet_NaN() : static_cast<double>(5000 + i));
+    }
+    writer.set(*topic, 1, i % 2 == 0);
+    writer.set(*topic, 2, std::string_view(i % 3 == 0 ? "a" : "b"));
+    ASSERT_TRUE(writer.finishRow(*topic).has_value());
+    if (i % 4 == 3) {
+      ASSERT_FALSE(writer.commitRows().empty());
+    }
+  }
+  ASSERT_FALSE(writer.commitRows().empty());
 
   const auto lock = engine.lockEngine();
   const TopicStorage* storage = engine.getTopicStorage(*topic);
@@ -486,8 +502,8 @@ TEST(SeriesCursorRuns, MatchForEach) {
     for (int trial = 0; trial < 300; ++trial) {
       const Timestamp floor = trial % 3 == 0 ? static_cast<Timestamp>(rng() % 400) : kNoRetentionFloor;
       const SeriesReader series(storage->sealedChunks(), column, floor);
-      const auto a = static_cast<Timestamp>(rng() % 420) - 10;
-      const auto b = static_cast<Timestamp>(rng() % 420) - 10;
+      const auto a = static_cast<Timestamp>(rng() % 450) - 10;
+      const auto b = static_cast<Timestamp>(rng() % 450) - 10;
       const Range<Timestamp> window =
           trial % 10 == 0
               ? Range<

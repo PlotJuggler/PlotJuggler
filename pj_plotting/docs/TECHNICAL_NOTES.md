@@ -9,9 +9,12 @@ canvas performance baseline is in `pj_scene3D/docs/TECHNICAL_NOTES.md` "Performa
 - **Observed (profiles, no numbers kept):** re-walking the engine on every zoom or pan step was the top GUI-thread cost
   while zooming, and resolving the display offset per sample (two `DataEngine` lookups each) dominated per-curve paint
   cost.
+- **Measured (2026-12-07, i7-13700H, Release, one core, a local bench over one float64 series of 1M rows):** a full
+  window rebuild took 42 ms on the GUI thread through `SeriesCursor::forEach`, and 10.6 ms through
+  `SeriesCursor::forEachRun`, which decodes a chunk's run of rows in bulk.
 - **What the code does:** `DatastoreCurveAdapter` materializes the visible span widened by one span per side and
   re-narrows it by binary search, and caches the display offset until an invalidation. A commit that only appended in
-  order is absorbed in place.
+  order is absorbed in place. Both the rebuild and the absorb copy with `forEachRun`.
 - **Re-test:** when the adapter's read path or the engine's per-sample cost changes.
 
 ## Max zoom area on a layout restore

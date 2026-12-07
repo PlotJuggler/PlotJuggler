@@ -277,7 +277,8 @@ void SeriesCursor::forEachRun(const std::function<void(Span<const Timestamp>, Sp
     const auto& descriptor = chunk.columns[column_index_].descriptor;
     const PrimitiveType type = descriptor ? descriptor->logical_type : PrimitiveType::kUnspecified;
     if (type == PrimitiveType::kBool || type == PrimitiveType::kString || type == PrimitiveType::kUnspecified) {
-      for (std::size_t i = 0; i < count; ++i) {  // as forEach() reads them: bools 0/1, anything else 0
+      // As forEach() reads them: bools 0/1, strings 0, an untyped column its float64 value.
+      for (std::size_t i = 0; i < count; ++i) {
         values[i] = readSeriesValue(chunk, column_index_, first + i).value_or(0.0);
       }
     } else {
