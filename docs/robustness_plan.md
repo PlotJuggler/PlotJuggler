@@ -7,7 +7,7 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
 
 - **Status.** Stage 1 is done. Defects 1, 3, 5, 13 and 16 are fixed on `main`, and issue #1782 was fixed by #1784.
   [Stage 1 record](#stage-1-record) lists the PRs, the rulings made on the maintainer's behalf, and what was found and
-  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808). Stage 4 is done (#1809 to #1815). Stage 5 is done (#1817 to #1824); the TF merge-rebuild gap awaits a decision, and zoom limits and side-panel pages remain of its GUI projections.
+  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808). Stage 4 is done (#1809 to #1815). Stage 5 is done (#1817 to #1824); the TF merge-rebuild loss stays a known gap, and zoom limits and side-panel pages remain of its GUI projections.
 - **Base.** The study read PlotJuggler `7187feb5`, `plotjuggler_sdk` 1.2.0 (`7f827f4`) and `pj-official-plugins`
   `11ff266`; counts and "today" in the study sections refer to those commits. The defect list and the sections on
   publication, dataset removal and the streaming pause were brought up to date with `main` at `c12f17bc` plus #1787.
@@ -1254,7 +1254,7 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
     not yet in the store its drain reads, and the tap does not retry. A routing-generation swap does not close it (the
     tap has finished); the rebuild would have to keep tapped state instead of clearing. Needs a running stream as the
     anchor of a merge (only the active stream is refused) and the race; a lost static transform stays lost.
-    Recommendation: record as a known gap unless the maintainer wants the rebuild redesigned. Awaiting a decision.
+    Decided 2026-12-07: a known gap, recorded in pj_scene3D ARCHITECTURE "Known gaps"; no redesign.
   - A merged-away running stream is invalidated before it stops, so its last taps recreate a TF buffer for its dead
     id. Ids are never reused since #1819, so nothing reads it: a small leak bounded by the cache window. Skipped
     (improbable, harmless); the fix is to stop consumed streams before invalidating their TF. Known gap, recorded in pj_scene3D
