@@ -216,14 +216,6 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
       rules_run_since_merge_[anchor].clear();
       ++merges_;
     });
-    // Tagged: after a reload of a merge's anchor, a rule over a consumed dataset's topic reports no error while a fresh
-    // run finds no such series (seeds 4 and 6 at 40 steps). Its rules stay unchecked
-    // until they run again. The tag goes with its fix.
-    QObject::connect(&app().sessionManager(), &PJ::SessionManager::refillClosed, [this](PJ::DatasetId dataset) {
-      if (const auto merged = rules_run_since_merge_.find(dataset); merged != rules_run_since_merge_.end()) {
-        merged->second.clear();
-      }
-    });
     // A merged rule runs again on a change of its rule or its input: its set is then a run's, which the oracle checks.
     // Seen through the coalesced runningChanged, a run may finish unseen: its rule then stays unchecked.
     QObject::connect(&app().sessionManager().batchEngine(), &PJ::BatchEngine::runningChanged, [this] {

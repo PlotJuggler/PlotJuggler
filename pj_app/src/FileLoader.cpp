@@ -2238,8 +2238,9 @@ void FileLoader::onWorkerFinished(std::uint64_t generation) {
         if (cancel == 0) {
           ctx_->refill_guard->pruneVanishedTopics();
         }
-        // The write host notifies nothing, and the commit recomputes the playback range from the catalog: show the
-        // topics the reload added first, or the range misses them and clamps the playhead.
+        // The write host notifies nothing, and the commit recomputes the playback range and re-runs the marker rules
+        // from the catalog: show the topics the reload added and drop the pruned ones first, or the range misses them
+        // and clamps the playhead, and a rule over a dropped topic reads it as empty instead of failing.
         catalog_.rebuildFromDatastore();
         // Before finishLoadOnGui(), which resets ctx_: an uncommitted guard would roll back over the new data.
         ctx_->refill_guard->commit();
