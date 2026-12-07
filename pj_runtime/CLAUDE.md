@@ -59,8 +59,8 @@ derived-data design (on-demand, batch and series engines, scheduling, TF) is in
 One line each; the header holds the contract, [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) the wiring.
 
 Session, catalog and time:
-- `AppSession.h`: the central runtime object `pj_app` creates once; owns the services, the playback range, dataset
-  merge, and the on-demand demand/playhead wiring.
+- `AppSession.h`: the central runtime object `pj_app` creates once; owns the services (the `TransformService` once
+  enabled), the playback range, dataset merge, and the on-demand demand/playhead wiring.
 - `SessionManager.h`: session and dataset lifecycle, display-offset model, dataset identity registry, token-addressed
   progressive ingest, loader metadata; owns the pool, the budget and the derived engines. Its two `displayOffsetChanged`
   overloads need `qOverload<>` / `qOverload<PJ::DatasetId>`.

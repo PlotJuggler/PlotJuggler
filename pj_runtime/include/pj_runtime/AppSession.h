@@ -27,6 +27,7 @@ class ExtensionCatalogService;
 class PlaybackEngine;
 class SessionManager;
 class TopicDemandTracker;
+class TransformService;
 struct StaticPluginSet;
 
 struct ObjectMergeConflict {
@@ -66,6 +67,15 @@ class AppSession : public QObject {
 
   SessionManager& sessionManager() const {
     return *session_manager_;
+  }
+
+  // Creates the TransformService (the TF trees the 3D views read), claims the FrameTransforms ingest tap and hands it
+  // to the SessionManager for on-demand runs. Call it once, before a load or a stream starts, or their transforms are
+  // missed. Without it transformService() is null.
+  void enableTransforms();
+
+  [[nodiscard]] TransformService* transformService() const noexcept {
+    return transform_service_.get();
   }
 
   PlaybackEngine& playbackEngine() const {
@@ -201,6 +211,8 @@ class AppSession : public QObject {
   std::unique_ptr<PlaybackEngine> playback_engine_;
   std::unique_ptr<CatalogModel> catalog_model_;
   std::unique_ptr<TopicDemandTracker> topic_demand_tracker_;
+  // Reset first in the destructor: it holds a SessionManager& and its ingest tap captures it.
+  std::unique_ptr<TransformService> transform_service_;
   // Declared last: its ctor hits disk (scan + load) and must run after the
   // other services are alive. The destructor resets services explicitly so
   // session-owned plugin handles die before loaded plugin libraries unload.

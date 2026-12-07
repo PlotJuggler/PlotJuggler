@@ -77,8 +77,6 @@ class FixedFrameMemory;
 
 namespace PJ {
 
-class TransformService;
-
 class AppSession;
 struct CatalogItem;
 struct CustomTopicDeleteRefusal;
@@ -1481,9 +1479,7 @@ class MainWindow : public QMainWindow {
   // pj.plot_tabs.v1 / pj.viewport.v1 for the toolbox runtime hosts.
   std::unique_ptr<PluginPlotTabsController> plugin_plot_tabs_;
   std::unique_ptr<IngestProgressController> ingest_progress_controller_;
-  // Declared after session_ so it dies first: it holds a reference into session_.
 #ifdef PJ_WITH_SCENE3D
-  std::unique_ptr<PJ::TransformService> transform_service_;
   // The 3D docks' shared "last manual fixed frame" preference.
   std::unique_ptr<pj::scene3d::FixedFrameMemory> fixed_frame_memory_;
 #endif

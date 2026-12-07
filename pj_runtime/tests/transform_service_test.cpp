@@ -290,7 +290,7 @@ std::vector<uint8_t> canonicalEdgePayload(
 // A source folded into the anchor with a non-zero raw shift (the Source-Timeline arrangement case) has its TF moved in
 // time like its scalar samples and object-entry timestamps. The merge shifts the entry timestamp and records the slide
 // in the entry's payload_stamp_shift, which ingest adds to the serialized per-transform stamp. Drives the post-merge
-// rebuild of MainWindow's datasetsMerged handler: invalidate the consumed source, invalidate the anchor, bulk re-ingest
+// rebuild AppSession::mergeDatasets runs: invalidate the consumed source, invalidate the anchor, bulk re-ingest
 // the anchor. A TF lookup strictly before an edge's first sample returns nothing, so the EXPECT_FALSE shows the edge
 // moved.
 TEST(TransformService, MergeShiftMovesCanonicalTfInTime) {

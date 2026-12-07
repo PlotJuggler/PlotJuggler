@@ -28,6 +28,7 @@
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/Time.h"
 #include "pj_runtime/TopicDemandTracker.h"
+#include "pj_runtime/TransformService.h"
 using namespace Qt::StringLiterals;
 
 namespace PJ {
@@ -275,12 +276,22 @@ void AppSession::requestOnDemandAtPlayhead(const std::string& key) {
 }
 
 AppSession::~AppSession() {
+  transform_service_.reset();
   playback_engine_->setExternalSeekRefusal({});  // it reads session_manager_, destroyed first
   topic_demand_tracker_.reset();
   catalog_model_.reset();
   session_manager_.reset();
   playback_engine_.reset();
   extension_catalog_.reset();
+}
+
+void AppSession::enableTransforms() {
+  if (transform_service_ != nullptr) {
+    return;
+  }
+  transform_service_ = std::make_unique<TransformService>(*session_manager_);
+  transform_service_->activateIngestTap();
+  session_manager_->setTransformService(transform_service_.get());
 }
 
 void AppSession::forEachVisibleRawRange(
@@ -591,6 +602,14 @@ DatasetId AppSession::mergeDatasets(const std::vector<DatasetId>& selected) {
   QList<DatasetId> consumed;
   for (const DatasetMergeSource& source : plan->sources) {
     consumed.push_back(source.dataset_id);
+  }
+  // The consumed datasets' trees are gone and the anchor's is rebuilt from its merged, time-shifted objects.
+  if (transform_service_ != nullptr) {
+    for (const DatasetId id : consumed) {
+      transform_service_->invalidateDataset(id);
+    }
+    transform_service_->invalidateDataset(plan->anchor);
+    transform_service_->ingestFrameTransformsForDataset(plan->anchor);
   }
   emit datasetsMerged(plan->anchor, consumed);
   return plan->anchor;

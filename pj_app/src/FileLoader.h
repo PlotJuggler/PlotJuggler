@@ -40,7 +40,6 @@ class ObjectIngestPolicyResolver;
 
 namespace PJ {
 
-class TransformService;
 class CatalogModel;
 class BrowserFileStore;
 class DataSourceRuntimeHost;
@@ -258,13 +257,6 @@ class FileLoader : public QObject {
   // Call before the session or datastore is torn down; the destructor calls it too. The loader stays reusable.
   void joinForShutdown();
 
-  // Unset: no TF ingest.
-#ifdef PJ_WITH_SCENE3D
-  void setTransformService(PJ::TransformService* service) {
-    transform_service_ = service;
-  }
-#endif
-
   // The source identity a dataset was loaded from, from SessionManager's registry; empty for datasets no load
   // tracked (streaming, tests, untracked ids).
   [[nodiscard]] QString sourcePathForDataset(DatasetId dataset_id) const;
@@ -420,9 +412,6 @@ class FileLoader : public QObject {
   // Every staged browser upload's identity (loaded or picked in a plugin dialog), by backing path: a failed read
   // reports the path. Removed at its first failed read.
   QHash<QString, QString> browser_identity_by_path_;
-#ifdef PJ_WITH_SCENE3D
-  PJ::TransformService* transform_service_ = nullptr;
-#endif
 
   std::deque<LoadRequest> queue_;
   std::unique_ptr<BeginLoadTask> begin_load_task_;
