@@ -18,6 +18,10 @@ Recorded failure modes at the finish line: shipping with a stalled recompile, mi
 ./test.sh                                    # headless; never bare ctest, it opens windows on the desktop
 ```
 
+CI lanes a PR does not trigger by path still apply: the macOS lane runs on PRs only for build and rendering paths, so for a
+change to ingest, marker rules, streams or other timing, start it by hand before the merge
+(`gh workflow run "macOS CI" --ref <branch>`). Its slower runner found a duplicate rule run the Linux lanes passed.
+
 ## Gate 2 — Red-test triage (decision procedure, not judgment)
 
 1. **Pre-existing?** Reproduce on clean `origin/main` (primary checkout or fresh worktree). Red there too → pre-existing: **report it, don't fix it** unless asked, don't let it block.
@@ -131,6 +135,7 @@ Then commit and push your own branch; **stop and ask** before any Gate 0 action 
 | Squash-merge | Verify every intended commit landed: `git log --oneline <merge-commit>` |
 | Merge from `origin/main` | Grep that feature entry points still have production callers — modify/delete conflicts drop wiring while CI stays green |
 | `gh pr edit` GraphQL error | Fall back to `gh api repos/…/pulls/<n> -X PATCH -f …` |
+| PR stacked on an unmerged PR | Once the lower PR is squash-merged, the upper one is unmergeable wherever both touched the same lines, and its rebase reruns CI. To test the tree that lands, use an integration branch over PRs that each target `main` |
 
 ## Reading CI
 
