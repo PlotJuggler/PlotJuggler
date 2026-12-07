@@ -34,6 +34,7 @@
 #include <QUuid>
 #include <QVector>
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -49,8 +50,10 @@
 #include "pj_plotting/PlotCurve.h"
 #include "pj_plotting/PlotLegend.h"
 #include "pj_plotting/PlotMarkersItem.h"
+#include "pj_plotting/PlotScaleDraw.h"
 #include "pj_plotting/PlotXml.h"
 #include "pj_plotting/PointSeriesXY.h"
+#include "pj_plotting/RevisionedSeries.h"
 #include "pj_plotting/XYCurveDialog.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/CurveColorRegistry.h"
@@ -278,12 +281,6 @@ PlotWidget::PlotWidget(SessionManager* session, CatalogModel* catalog, QWidget* 
   connect(
       qwtPlot()->axisWidget(QwtPlot::xBottom), &QwtScaleWidget::scaleDivChanged, this,
       &PlotWidget::visibleXRangeChanged);
-  // A tracker hides the samples outside the view only when it is positioned: re-sample after every axis change, or a
-  // zoom back over the tracker leaves its box hidden until the next seek. Not here: the curves still serve the
-  // previous window when the signal fires (see beforeCanvasReplot).
-  for (const QwtAxisId axis : {QwtAxisId(QwtPlot::xBottom), QwtAxisId(QwtPlot::yLeft)}) {
-    connect(qwtPlot()->axisWidget(axis), &QwtScaleWidget::scaleDivChanged, this, [this]() { trackers_stale_ = true; });
-  }
   gesture_undo_debounce_.setSingleShot(true);
   gesture_undo_debounce_.setInterval(kGestureUndoDebounceMs);
   connect(&gesture_undo_debounce_, &QTimer::timeout, this, [this]() {
@@ -302,9 +299,6 @@ PlotWidget::PlotWidget(SessionManager* session, CatalogModel* catalog, QWidget* 
     pruneHiddenMarkerScopes();
     (void)refreshMarkerScopeRowSet();  // curveListChanged itself is the rebuild trigger
     emit markerTargetsChanged();
-    // A removed curve's row and dot leave the tracker at the next replot, not the next seek. Not now: a curve just
-    // added has no window yet, and sampling it would copy its whole series.
-    trackers_stale_ = true;
   });
   connect(this, &PlotWidgetBase::dragEnterSignal, this, &PlotWidget::onDragEnterEvent);
   connect(this, &PlotWidgetBase::dragLeaveSignal, this, &PlotWidget::onDragLeaveEvent);
@@ -693,8 +687,9 @@ bool PlotWidget::trackerValueBoxGliding() const noexcept {
 }
 
 void PlotWidget::beforeCanvasReplot() {
-  if (trackers_stale_) {
-    trackers_stale_ = false;
+  std::vector<std::uint64_t> inputs = trackerInputs();
+  if (inputs != tracker_inputs_) {
+    tracker_inputs_ = std::move(inputs);
     redrawTrackers();
   }
 }
@@ -716,6 +711,28 @@ void PlotWidget::redrawTrackers() {
   if (reference_tracker_ != nullptr) {
     reference_tracker_->redraw();
   }
+}
+
+std::vector<std::uint64_t> PlotWidget::trackerInputs() {
+  const QwtPlot* plot = qwtPlot();
+  std::vector<std::uint64_t> inputs;
+  for (const QwtAxisId axis : {QwtAxisId(QwtPlot::xBottom), QwtAxisId(QwtPlot::yLeft)}) {
+    const QwtScaleMap map = plot->canvasMap(axis);
+    for (const double value : {map.s1(), map.s2(), map.p1(), map.p2()}) {
+      inputs.push_back(std::bit_cast<std::uint64_t>(value));
+    }
+  }
+  const auto* time_draw = dynamic_cast<const PlotTimeScaleDraw*>(plot->axisScaleDraw(QwtPlot::xBottom));
+  inputs.push_back(time_draw != nullptr ? 1U + static_cast<std::uint64_t>(time_draw->format()) : 0U);
+  for (const QwtPlotItem* item : plot->itemList(QwtPlotItem::Rtti_PlotCurve)) {
+    const auto* curve = static_cast<const QwtPlotCurve*>(item);
+    const auto* series = dynamic_cast<const RevisionedSeries*>(curve->data());
+    inputs.push_back(reinterpret_cast<std::uintptr_t>(curve));
+    inputs.push_back(series != nullptr ? series->contentRevision() : ++unrevisioned_serial_);
+    inputs.push_back((std::uint64_t{curve->pen().color().rgba()} << 1U) | (curve->isVisible() ? 1U : 0U));
+    inputs.push_back(qHash(curve->title().text()));
+  }
+  return inputs;
 }
 
 std::vector<ValueBoxRow> PlotWidget::trackerValueBoxRows() const {
@@ -1323,7 +1340,6 @@ PlotWidget::CurveInfo* PlotWidget::applyParsedCurve(const ParsedCurve& parsed, b
   // Style and width are plot-level (restored once in xmlLoadState); only colour and visibility are per curve.
   if (loaded_curve != nullptr) {
     loaded_curve->curve->setVisible(parsed.visible);
-    trackers_stale_ = true;  // a kept curve's colour or visibility may have changed; the caller replots
     loaded_curve->show_markers = parsed.markers_visible;
   }
   return loaded_curve;
@@ -1415,7 +1431,6 @@ void PlotWidget::onChangeCurveColor(const QString& curve_name, QColor new_color)
       registry->setColor(info->source_name, new_color.name());
     }
     emit curveColorChanged(info->source_name, new_color);
-    trackers_stale_ = true;
     replot();
   }
 }
@@ -1450,7 +1465,6 @@ void PlotWidget::setCurveVisible(const QString& curve_name, bool visible) {
     return;
   }
   const QString source_name = info->source_name;
-  trackers_stale_ = true;
   PlotWidgetBase::setCurveVisible(curve_name, visible);
   emit curveVisibilityChanged(source_name, visible);
   emit undoableChange();

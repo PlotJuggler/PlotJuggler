@@ -445,3 +445,56 @@ TEST(PlotCurveVisibility, SourceNameWinsOverAnEarlierCurvesTitle) {
   EXPECT_TRUE(first->curve->isVisible());
   EXPECT_FALSE(second->curve->isVisible());
 }
+
+// The tracker reconciles against the curves at every replot, so a change made around PlotWidget's own setters (Qwt
+// called directly here) still reaches the value box at the next replot.
+TEST(PlotTrackerReconcile, PenAndVisibilitySetOnTheQwtCurveReachTheValueBoxAtTheNextReplot) {
+  TrackerFixture fixture;
+  QwtPlotCurve* curve = fixture.plot->curveFromTitle(fixture.toggled)->curve;
+  const QColor red(Qt::red);
+  ASSERT_NE(fixture.rowInk(fixture.toggled), red);
+
+  curve->setPen(red, curve->pen().widthF());
+  fixture.plot->replot();
+  EXPECT_EQ(fixture.rowInk(fixture.toggled).value_or(QColor()).name().toStdString(), red.name().toStdString());
+
+  curve->setVisible(false);
+  fixture.plot->replot();
+  EXPECT_FALSE(fixture.boxNames(fixture.toggled)) << fixture.plot->trackerValueBoxText().toStdString();
+  EXPECT_TRUE(fixture.boxNames(fixture.kept));
+}
+
+// Samples committed under a tracker that does not move (a paused file load) reach the value box at the replot that
+// draws them, not at the next seek.
+TEST(PlotTrackerReconcile, SamplesAppendedUnderAFixedTrackerReachTheValueBox) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "grow.csv"});
+  ASSERT_TRUE(dataset.has_value());
+  PJ::DataWriter writer = session.dataEngine().createWriter();
+  auto handle = writer.registerScalarSeries(*dataset, "/grow", PJ::NumericType::kFloat64);
+  ASSERT_TRUE(handle.has_value());
+  const auto append_seconds = [&](int first, int last) {
+    for (int k = first; k <= last; ++k) {
+      writer.appendScalar(*handle, static_cast<PJ::Timestamp>(k) * 1'000'000'000, static_cast<double>(k));
+    }
+    ASSERT_FALSE(session.commitChunks(writer.flushAll()).empty());
+    QApplication::processEvents();
+  };
+  append_seconds(0, 10);
+  const QString key = keyForTopic(catalog, handle->topic_id);
+  VisibilityPlot plot(&session, &catalog);
+  plot.setTrackerParameter(PJ::CurveTracker::kValue);
+  ASSERT_NE(plot.addCurve(key), nullptr);
+  plot.setZoomRectangle(QRectF(0.0, 25.0, 20.0, -25.0), false);
+  plot.setTrackerPosition(12.0);
+  const std::vector<PJ::ValueBoxRow> before = plot.trackerValueBoxRows();
+  ASSERT_EQ(before.size(), 2u) << plot.trackerValueBoxText().toStdString();
+  ASSERT_EQ(before[1].text.toStdString(), "10.000");
+
+  append_seconds(11, 20);
+  plot.replot();
+  const std::vector<PJ::ValueBoxRow> after = plot.trackerValueBoxRows();
+  ASSERT_EQ(after.size(), 2u) << plot.trackerValueBoxText().toStdString();
+  EXPECT_EQ(after[1].text.toStdString(), "12.000");
+}

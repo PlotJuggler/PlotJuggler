@@ -296,10 +296,13 @@ class PlotWidget : public PlotWidgetBase {
   // XY plots: puts each curve's marker on its sample at `display_time_sec`, shown only for a visible curve and filled
   // with the curve's current colour. Does not replot.
   void updateXYMarkers(double display_time_sec);
+  // Re-samples the trackers when trackerInputs() differs from the last re-sample's. Here, not where an input changes: a
+  // curve just added has no window yet, and sampling it would copy its whole series.
   void beforeCanvasReplot() override;
-  void timeAxisFormatChanged() override {
-    trackers_stale_ = true;  // the tracker's time line reads the axis format
-  }
+  // Everything redrawTrackers() reads that a replot can change: both canvas maps, the X label format, and per curve its
+  // identity, content revision, visibility, pen colour and title. A curve whose data is not a RevisionedSeries gets a
+  // fresh value each call, so the trackers re-sample at every replot, as the GPU canvas rebuilds such a curve.
+  [[nodiscard]] std::vector<std::uint64_t> trackerInputs();
   // Vertical-only auto-fit when a curve is added or removed, gated by Preferences::auto_zoom_plots: rescales Y to the
   // data over the current X window; the shared time axis (and sibling plots) is never touched. No-op during layout
   // restore (the saved range wins), when empty and for XY plots (no shared time axis).
@@ -396,8 +399,8 @@ class PlotWidget : public PlotWidgetBase {
   // True while xmlLoadState swaps the curve set or restoreCurveOrder reorders it: the curveListChanged handler leaves
   // the max zoom area alone, the caller recomputing it (xmlLoadState) or the bounds being unchanged (a reorder).
   bool restoring_curves_ = false;
-  // An axis scale or the curve list changed since the trackers last sampled the curves.
-  bool trackers_stale_ = false;
+  std::vector<std::uint64_t> tracker_inputs_;  // trackerInputs() at the last re-sample
+  std::uint64_t unrevisioned_serial_ = 0;
   // A zoomOut that found no curve data (an on-demand series computes only once shown) stays armed and re-runs on every
   // non-live ingest, so a series computed in chunks stays framed whole until the user frames the view. An external X
   // window (zoom link) narrows it to Y. Never armed when data existed at fit time.

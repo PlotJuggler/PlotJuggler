@@ -36,6 +36,20 @@ canvas performance baseline is in `pj_scene3D/docs/TECHNICAL_NOTES.md` "Performa
 - **Re-test:** if the value box needs more than one colour per row or a proportional layout: measure before going back
   to rich text.
 
+## Tracker reconcile key
+
+- **Measured (2026-12-07, i7-13700H, Qt 6.12.0, offscreen, Release, a throwaway gtest timing `beforeCanvasReplot` and
+  `redrawTrackers` with `QElapsedTimer`):** one plot of 8 curves of 10k samples, 600 ticks of 2 samples per curve.
+  Building and comparing `PlotWidget::trackerInputs()` costs 1.7 µs per replot on a hidden plot and 5.7 µs on a shown
+  one (playback of a static file: no re-sample). A re-sample of both trackers costs 190 to 310 µs, about 60 µs of it
+  the two `valuePrecision()` calls (a fresh `QSettings` read, 28 µs each). Following a live stream, the plot already
+  re-sampled once per tick, at the axis move; it still does. With a still view and a still cursor, new samples now
+  re-sample once per data replot where they used to leave the box stale: about 12 ms of CPU per second at 60 Hz, per
+  plot.
+- **What the code does:** compares the key at every replot, re-samples only when it moved.
+- **Re-test:** if the tracker's re-sample gets cheaper (`valuePrecision()` cached), or if a key input becomes costly to
+  read.
+
 ## Canvas vertex budgets
 
 - **Reasoning, not measured:** 1,000,000 vertices at 16 B (about 16 MB, plus at most three 4 B indices per vertex) is a
