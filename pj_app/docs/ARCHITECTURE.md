@@ -969,6 +969,10 @@ Suites with their own executable and ctest entry, and why:
 
 ## Known gaps
 
+- A layout saved from a window never shown writes the sizes its splitters have before their first layout: 50/50 for
+  each dock split (`PlotDocker`), placeholders for the main and right toolbar splitters (`saveChromeState`,
+  `saveRightPanelState`). No path saves from such a window today, since `main.cpp` shows the window before it loads
+  anything, and a hidden tab of a shown window is laid out; `SavedStateFamiliesTest` skips on it, naming the difference.
 - A kept transform restored into the history states (`addToHistoryStates`) is ordered by `DerivedObjects::orderEntries`
   over the state's entries, which leave out history-exempt transforms: where a non-exempt transform reads an exempt
   one's output, that order can differ from a `kHistory` capture's, which orders with the exempt one present.
