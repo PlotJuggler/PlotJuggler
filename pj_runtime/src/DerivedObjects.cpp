@@ -476,11 +476,13 @@ void DerivedObjects::orderEntries(QDomElement& data_processors) {
   // Each kind sorted as `save` lists its live recipes: filters by output name and dataset (`recipes()`), transforms
   // by key (`transformRecipes()`), marker rules by id (`BatchEngine::recipes()`), on-demand recipes by key
   // (`RecipeGraph::keys()`); then producers first.
+  // Names compare as std::string, by UTF-8 bytes: as QString (UTF-16) a character outside the BMP sorts elsewhere.
   std::ranges::stable_sort(processors, {}, [](const QDomElement& entry) {
-    return std::pair(entry.attribute(u"output_name"_s), entry.attribute(u"input_dataset_id"_s).toUInt());
+    return std::pair(entry.attribute(u"output_name"_s).toStdString(), entry.attribute(u"input_dataset_id"_s).toUInt());
   });
   std::ranges::stable_sort(transforms, {}, [](const auto& entry) { return entry.first.key; });
-  std::ranges::stable_sort(generators, {}, [](const QDomElement& entry) { return entry.attribute(u"id"_s); });
+  std::ranges::stable_sort(
+      generators, {}, [](const QDomElement& entry) { return entry.attribute(u"id"_s).toStdString(); });
   std::ranges::stable_sort(on_demand, {}, [](const WantedOnDemand& entry) { return entry.recipe.key(); });
   orderOnDemandByDependency(on_demand);
   std::vector<DataProcessorService::TransformRecipe> transform_recipes;
