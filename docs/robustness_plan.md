@@ -1220,8 +1220,9 @@ The other two clusters: the pause buffer (#1785, #1789, #1786, #1790, #1787, the
 state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807).
 
 - **Pause.** The paused stores reconcile against the primary themselves; a failed `flushTo` is reported to the user;
-  object topic ids are never reused (defects 6 and 10). Defects 11 (the pause does not freeze the TF buffer) and 14
-  (`stop_stream` while paused drops the paused rows) need the maintainer's decision first.
+  object topic ids are never reused (defects 6 and 10). Decided 2026-12-07: the pause freezes TF too, so a paused 3D
+  view reads the paused snapshot and the resume merges it (defect 11); stopping a paused stream drops its paused rows on
+  every path, so `stop_stream`'s description says so and a killed stream job drops them too (defect 14).
 - **Pause in the driver, with an equivalence oracle.** The same sequence with and without a pause and resume gives the
   same stored rows and derived values. A test stream plugin emits rows when the test says so, so a seed fixes timing
   too: the seed-5 failure took about 14 runs to show.
