@@ -1340,6 +1340,20 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   - Effort, reasoning: about 3 to 5 days with tests; marker incremental staging about 2 more; a worker-thread advance
     rejected for now (engine state read unlocked, GUI-thread-only `FilterInstance`, Python GIL lane, barrier).
 
+- **Built 2026-12-07.**
+  - Windowed builtin filters cost O(1) per sample: #1827, merged. moving_average at window 1000 went from 12.5 to
+    0.36 µs per sample, and outlier_removal from 0.36 to 0.21.
+  - The sliced flush advance with a derived-settled state: #1829. Its worst flush stall is 8.5 ms against 0.45 s to
+    2.36 s before. Loads finish near their no-filter time (100×1e6 rows: 10.2 s against 54.6 s). The derived series
+    settle 42.3 s later, the same total work.
+  - Its reviews found eight defects, all fixed with tests: readers in other datasets left dirty, spurious
+    announcements, a stream tick finishing a sliced create, and a reload dropping work it never replays.
+  - CI caught two misses of the local gates, both from running named suites instead of every runner:
+    - #1827 changed a bundled resource that a layout fixture embeds byte for byte;
+    - #1829's new MCP parameter overran the tool-schema budget, checked in `pj_agent_tools_tests`.
+  - Not done yet: incremental marker staging (5 rules over 100×1e6 rows cost 4.2 s of GUI time), and the browser
+    measurement.
+
 ### Stage 7. Move protocols out of `MainWindow`
 
 - One protocol at a time, in the order the driver and the suites point to: candidates are `TransformService`, the paused
