@@ -5,6 +5,7 @@
 #include <QSettings>
 #include <QString>
 #include <QVariant>
+#include <atomic>
 
 namespace PJ {
 
@@ -37,9 +38,27 @@ namespace PJ {
 
 inline constexpr const char* kPrecisionSettingsKey = "Preferences::precision";
 
-// Significant digits for value text (tracker, hover, curve list).
+namespace detail {
+inline std::atomic<int> value_precision{-1};  // -1: not read from the settings yet
+}  // namespace detail
+
+// Significant digits for value text (tracker, hover, curve list). Read from the settings once per process, then
+// cached: a desktop read costs a fresh QSettings (about 17-28 µs), twice per tracker re-sample. Change it only through
+// setValuePrecision(): a plain QSettings write, or one saved by another running PlotJuggler, reaches it at the next
+// start.
 [[nodiscard]] inline int valuePrecision() {
-  return appSetting(QString::fromLatin1(kPrecisionSettingsKey), 3).toInt();
+  int digits = detail::value_precision.load(std::memory_order_relaxed);
+  if (digits < 0) {
+    digits = appSetting(QString::fromLatin1(kPrecisionSettingsKey), 3).toInt();
+    detail::value_precision.store(digits, std::memory_order_relaxed);
+  }
+  return digits;
+}
+
+// Saves the precision and updates the value valuePrecision() returns.
+inline void setValuePrecision(int digits) {
+  QSettings().setValue(QString::fromLatin1(kPrecisionSettingsKey), digits);
+  detail::value_precision.store(digits, std::memory_order_relaxed);
 }
 
 }  // namespace PJ

@@ -41,20 +41,25 @@ canvas performance baseline is in `pj_scene3D/docs/TECHNICAL_NOTES.md` "Performa
 - **Measured (2026-12-07, i7-13700H, Qt 6.12.0, offscreen, Release, a throwaway gtest timing `beforeCanvasReplot` and
   `redrawTrackers` with `QElapsedTimer`):** one plot of 8 curves of 10k samples, 600 ticks of 2 samples per curve.
   Building and comparing `PlotWidget::trackerInputs()` costs 1.7 µs per replot on a hidden plot and 5.7 µs on a shown
-  one (playback of a static file: no re-sample). A re-sample of both trackers costs 190 to 310 µs, about 60 µs of it
-  the two `valuePrecision()` calls (a fresh `QSettings` read, 28 µs each). Following a live stream, the plot already
-  re-sampled once per tick, at the axis move; it still does. With a still view and a still cursor, new samples now
-  re-sample once per data replot where they used to leave the box stale: about 12 ms of CPU per second at 60 Hz, per
-  plot.
+  one (playback of a static file: no re-sample). A re-sample of both trackers cost 190 to 310 µs, about 60 µs of it
+  the two `valuePrecision()` calls, then a fresh `QSettings` read (28 µs each), since cached (below). Following a live
+  stream, the plot already re-sampled once per tick, at the axis move; it still does. With a still view and a still
+  cursor, new samples now re-sample once per data replot where they used to leave the box stale: about 12 ms of CPU
+  per second at 60 Hz, per plot.
 - **Measured, hidden plots (same machine and harness):** a chunked file load into plots with a fixed window in a hidden
   container of a shown window, 4 curves per plot, a non-live commit of 250 samples per topic per flush
   (`kFileLoadFlushInterval`). Re-sampling the hidden plots at every commit took 1.65, 3.3 and 4.9 ms per commit for 10,
   20 and 30 plots, against 0.57, 1.05 and 1.54 ms without it: about 110 µs per hidden plot per commit, 2.2 ms (13% of a
   60 Hz frame) for 20 plots. With the skip below: 0.56, 1.04 and 1.53 ms, the cost without the reconcile.
+- **Measured, value precision (2026-12-07, same machine, Release, offscreen, a throwaway gtest: one plot of 8 curves
+  of 10k samples, 2000 `setTrackerPosition` calls, median of three):** a re-sample cost 129.7 µs while
+  `valuePrecision()` read a fresh `QSettings` (16.9 µs per read against the test's small settings file) and 111.8 µs
+  with the value cached (about 1 ns per read). `valuePrecision()` now reads the settings once per process;
+  `setValuePrecision()` is the only writer.
 - **What the code does:** compares the key at every replot, re-samples only when it moved; a plot hidden in a shown
   window skips the comparison until `showEvent`.
-- **Re-test:** if the tracker's re-sample gets cheaper (`valuePrecision()` cached), or if a key input becomes costly to
-  read: the hidden-plot skip may then be unnecessary.
+- **Re-test:** if the tracker's re-sample gets much cheaper, or if a key input becomes costly to read: the hidden-plot
+  skip may then be unnecessary.
 
 ## Canvas vertex budgets
 
