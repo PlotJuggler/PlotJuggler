@@ -943,6 +943,18 @@ generator avoids it, or the comparison takes its difference out. Each tag names 
 questions are answered by named button through `ModalAnswerer`, and one no rule answers fails the step. It does not
 reach curves that bind in separate turns as their files arrive: the mock files load within one.
 
+`SavedStateFamiliesTest` (`tests/saved_state_families_test.cpp`) pins the saved state of every widget family (plot, 2D
+scene, 3D scene, Log panel, Custom Widget with the in-process plugin of `pj_custom_widgets`). Each case builds a layout
+as a user does: drops on empty docks (the Custom Widget through its picker and a wire), a split dragged off centre, a
+second tab; the saved file names each topic once per tab. It saves the layout without its sources and restarts with a
+fresh `MainWindow`, the same in-memory data and the layout loaded unattended, as `--layout` loads it. After each load
+every dock is bound again (nothing in the pending binder, no unresolved restore, no missing Custom Widget or pending
+wire, a curve in every plot): an unresolved restore is written back verbatim, so the bytes alone would not see it.
+Saved again in a shown window, the layout is the same bytes, splitter sizes included. A window never shown saves the
+layout it loaded, what it saves once shown, and what it saves once its second tab has been shown. Each case runs again
+over degenerate data: a topic with no rows, one sample, and a constant value for the scalar families. The never-shown
+comparisons take the splitter sizes out and skip a case where only they differ, naming the difference (Known gaps).
+
 Suites with their own executable and ctest entry, and why:
 
 - `rhi_dock_lifecycle_test`, `rhi_mixed_dock_test`: `QRhiWidget`s in ADS docks through float/redock, split, tab
@@ -967,6 +979,11 @@ Suites with their own executable and ctest entry, and why:
 
 ## Known gaps
 
+- A layout saved from a window never shown writes the sizes its splitters have before their first layout: 50/50 for
+  each dock split (`PlotDocker`), placeholders for the main and right toolbar splitters (`saveChromeState`,
+  `saveRightPanelState`). No path saves from such a window today, since `main.cpp` shows the window before it loads
+  anything, and a tab of a shown window saves its split right without being visited (the restart case of
+  `SavedStateFamiliesTest` compares raw bytes); its never-shown cases skip on it, naming the difference.
 - A kept transform restored into the history states (`addToHistoryStates`) is ordered by `DerivedObjects::orderEntries`
   over the state's entries, which leave out history-exempt transforms: where a non-exempt transform reads an exempt
   one's output, that order can differ from a `kHistory` capture's, which orders with the exempt one present.
