@@ -42,7 +42,8 @@ Derived series reach this module as ordinary datastore topics through the catalo
   canvas reducer); decimating in an adapter breaks zoom.
 - **A series the canvas should cache is a `RevisionedSeries` and calls `bumpContentRevision()` on every change** to
   what it serves (commit, clear, display-offset move, filter change, new rect of interest). A missed bump draws stale
-  curves; plain Qwt data rebuilds the curve layer on every replot. Tracker-only updates go through
+  curves and leaves a stale tracker value box (the tracker re-samples when a revision moves); plain Qwt data rebuilds
+  the curve layer and re-samples the tracker on every replot. Tracker-only updates go through
   `PlotWidgetBase::replotOverlays()` so the curve layer is not rebuilt.
 - **Keep the `Preferences::use_opengl` gate** ("GPU canvas", `--disable-opengl`), which selects the raster
   `QwtPlotCanvas` on desktop; the browser always uses `PlotRhiCanvas`. Reasoning, not measured here: software-raster

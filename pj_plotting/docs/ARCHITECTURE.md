@@ -101,24 +101,36 @@ markers" (`PJ::kAllDatasetsMarkerTopic`, `__all__`), each shown only when its to
 
 Every interactive change of a curve's visibility goes through one function, `PlotWidgetBase::setCurveVisible`
 (virtual): the curve editor's eye and a legend click (`PlotWidgetBase::eventFilter`). `PlotWidget`'s override adds what
-depends on the visible set: it marks the trackers stale, emits `curveVisibilityChanged(source_name, visible)` (the curve
-editor re-checks that row's eye, as `curveColorChanged` does for the swatch) and emits `undoableChange`. A call that
-changes nothing is a no-op with no undo step, which also stops the editor's eye, re-checked by the signal, from calling
-back into the plot. Calling `QwtPlotCurve::setVisible` directly leaves the tracker's value box, the editor and the undo
-history out of date. `onChangeCurveColor` likewise marks the trackers stale and emits `curveColorChanged`; its caller
-(the editor's picker) emits the undo step.
+depends on the visible set: it emits `curveVisibilityChanged(source_name, visible)` (the curve editor re-checks that
+row's eye, as `curveColorChanged` does for the swatch) and emits `undoableChange`. A call that changes nothing is a no-op
+with no undo step, which also stops the editor's eye, re-checked by the signal, from calling back into the plot. Calling
+`QwtPlotCurve::setVisible` directly leaves the editor and the undo history out of date (the tracker follows at the next
+replot). `onChangeCurveColor` likewise emits `curveColorChanged`; its caller (the editor's picker) emits the undo step.
 
-- **Trackers re-sample only when `trackers_stale_` is set** (curve-list and axis changes, a visibility or colour change,
-  a layout restore, an X-axis label format change: the date-time toggle can keep the tick division, so
-  `scaleDivChanged` alone misses it), at the next replot (`beforeCanvasReplot`), not at once: a curve just added has no window yet and
-  sampling it would copy its whole series. A path that changes what a tracker reads (a curve's visibility or pen) must
-  set the flag before it replots.
+- **Trackers reconcile at every replot.** `beforeCanvasReplot` builds `PlotWidget::trackerInputs()`, a key of what the
+  trackers read (both canvas maps, the X label format, and per curve its identity, `RevisionedSeries` content revision,
+  visibility, pen colour and title), and re-samples (`redrawTrackers`) when it differs from the last re-sample's. No
+  path has to announce a change: a curve added or removed, a zoom, a recolour, a restore, new samples under a still
+  cursor and a direct Qwt call all reach the value box at the next replot. Not at once: a curve just added has no window
+  yet, and sampling it would copy its whole series. What the key leaves out re-samples itself: the cursor
+  (`setTrackerPosition`), the reference, the display parameter, the theme (`changeEvent`), the value precision (the
+  shell re-seeds on `valuePrecisionChanged`, since reading it costs a `QSettings` read) and the enabled state
+  (`setTrackerEnabled` clears the recorded key: enabling shows the box and every dot before they are sampled, so a
+  restore that leaves the key equal would keep a box with nothing in view). A curve whose data is not a
+  `RevisionedSeries` (a plugin dialog's chart preview, plain `QwtPointSeriesData` from `pj_dialog_host`) re-samples at
+  every replot.
+- **A hidden plot in a shown window skips the reconcile** (another tab, a closed dock): every non-live commit replots
+  every plot, and re-sampling the hidden ones cost more than the commit itself (TECHNICAL_NOTES "Tracker reconcile
+  key"). It leaves the recorded key alone, and `PlotWidget::showEvent` replots the overlays when the key moved: the raster
+  canvas does not replot on show. A plot whose window was never shown (tests) always reconciles. The MCP `ui_plot`
+  tool reads visible plots only.
 - **XY markers ride the same pass.** An XY plot has no tracker line: each curve's dot (`CurveInfo::marker`) is placed on
-  the sample at the last tracker time by `updateXYMarkers`, which `setTrackerPosition` and the stale pass
+  the sample at the last tracker time by `updateXYMarkers`, which `setTrackerPosition` and the reconcile pass
   (`redrawTrackers`) both run. It reads the curve's visibility and pen at that moment (the fill follows the pen through
   `PlotWidgetBase::syncMarkerColor`), so a hide, a recolour or a restore needs no refresh of its own.
 - **A layout restore** sets the pens and visibility of the curves it keeps directly (`applyCurveElement`): no per-curve
-  replot, signal or undo step. It marks the trackers stale; the shell refreshes a bound curve editor on re-bind.
+  replot, signal or undo step; the trackers follow at the caller's replot, and the shell refreshes a bound curve editor
+  on re-bind.
 
 ## Viewport persistence and the display offset
 
