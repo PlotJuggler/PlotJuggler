@@ -732,5 +732,21 @@ TEST(DerivedObjectsTest, ARefusedMergeLeavesTheSourcesFiltersInPlace) {
   EXPECT_EQ(processors.recipes().front().output_topic_id, output);
 }
 
+// A recipe a merge cannot move to the anchor is reported, not only logged: here a filter over a source topic without
+// rows, which the merge does not carry over.
+TEST(DerivedObjectsTest, AMergeReportsARecipeItCouldNotMove) {
+  Session fixture;
+  const auto [other, empty] = fixture.addDataset("other.mcap", "/empty", {});
+  DataProcessorService& processors = fixture.session().dataProcessorService();
+  ASSERT_TRUE(processors.applyFilter(empty, other, "absolute", "empty_abs").has_value());
+  std::vector<Diagnostic> diagnostics;
+  processors.setDiagnosticSink([&diagnostics](const Diagnostic& diagnostic) { diagnostics.push_back(diagnostic); });
+
+  ASSERT_EQ(fixture.app().mergeDatasets({fixture.dataset(), other}), fixture.dataset());
+  EXPECT_TRUE(processors.recipes().empty());
+  ASSERT_EQ(diagnostics.size(), 1U);
+  EXPECT_NE(diagnostics.front().message.find("empty_abs"), std::string::npos) << diagnostics.front().message;
+}
+
 }  // namespace
 }  // namespace PJ
