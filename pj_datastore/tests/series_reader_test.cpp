@@ -432,5 +432,90 @@ TEST(SeriesReaderBounds, MatchesAFullScan) {
   }
 }
 
+// forEachRun() against forEach(), sample for sample, over overlapping chunks holding nulls, NaN and timestamp ties
+// between chunks (passes 0 and 2 write the same timestamps), for random windows and retention floors; a bool and a
+// string column read as forEach() reads them.
+TEST(SeriesCursorRuns, MatchForEach) {
+  DataEngine engine;
+  auto dataset = engine.createDataset(DatasetDescriptor{.source_name = "runs"});
+  ASSERT_TRUE(dataset.has_value());
+  DataWriter writer = engine.createWriter();
+  auto schema = writer.registerSchema(
+      "row", makeStruct(
+                 "row", {makePrimitive("v", PrimitiveType::kFloat64), makePrimitive("b", PrimitiveType::kBool),
+                         makePrimitive("s", PrimitiveType::kString)}));
+  ASSERT_TRUE(schema.has_value());
+  TopicDescriptor descriptor;
+  descriptor.name = "/t";
+  descriptor.schema_id = *schema;
+  descriptor.max_chunk_rows = 7;
+  auto topic = writer.registerTopic(*dataset, descriptor);
+  ASSERT_TRUE(topic.has_value());
+
+  std::mt19937 rng(11);
+  for (int pass = 0; pass < 3; ++pass) {
+    for (int i = 0; i < 200; ++i) {
+      ASSERT_TRUE(writer.beginRow(*topic, static_cast<Timestamp>(i * 2 + (pass == 1 ? 1 : 0))).has_value());
+      const int roll = static_cast<int>(rng() % 10);
+      if (roll == 0) {
+        writer.setNull(*topic, 0);
+      } else if (roll == 1) {
+        writer.set(*topic, 0, std::numeric_limits<double>::quiet_NaN());
+      } else {
+        writer.set(*topic, 0, static_cast<double>(pass * 1000 + i));
+      }
+      if (roll == 2) {
+        writer.setNull(*topic, 1);
+      } else {
+        writer.set(*topic, 1, (rng() & 1U) != 0);
+      }
+      if (roll == 3) {
+        writer.setNull(*topic, 2);
+      } else {
+        writer.set(*topic, 2, std::string_view(roll % 2 == 0 ? "a" : "b"));
+      }
+      ASSERT_TRUE(writer.finishRow(*topic).has_value());
+    }
+    ASSERT_FALSE(engine.commitChunks(writer.flushAll()).empty());
+  }
+
+  const auto lock = engine.lockEngine();
+  const TopicStorage* storage = engine.getTopicStorage(*topic);
+  ASSERT_NE(storage, nullptr);
+  for (const std::size_t column : {std::size_t{0}, std::size_t{1}, std::size_t{2}}) {
+    for (int trial = 0; trial < 300; ++trial) {
+      const Timestamp floor = trial % 3 == 0 ? static_cast<Timestamp>(rng() % 400) : kNoRetentionFloor;
+      const SeriesReader series(storage->sealedChunks(), column, floor);
+      const auto a = static_cast<Timestamp>(rng() % 420) - 10;
+      const auto b = static_cast<Timestamp>(rng() % 420) - 10;
+      const Range<Timestamp> window =
+          trial % 10 == 0
+              ? Range<
+                    Timestamp>{.min = std::numeric_limits<Timestamp>::min(), .max = std::numeric_limits<Timestamp>::max()}
+              : Range<Timestamp>{.min = a, .max = b};
+      std::vector<Timestamp> expected_stamps;
+      std::vector<double> expected_values;
+      series.samples(window).forEach([&](const SeriesSample& sample) {
+        expected_stamps.push_back(sample.timestamp);
+        expected_values.push_back(sample.value);
+      });
+      std::vector<Timestamp> stamps;
+      std::vector<double> values;
+      series.samples(window).forEachRun([&](Span<const Timestamp> run_stamps, Span<const double> run_values) {
+        ASSERT_EQ(run_stamps.size(), run_values.size());
+        stamps.insert(stamps.end(), run_stamps.begin(), run_stamps.end());
+        values.insert(values.end(), run_values.begin(), run_values.end());
+      });
+      ASSERT_EQ(stamps, expected_stamps) << "column " << column << " trial " << trial;
+      ASSERT_EQ(values.size(), expected_values.size());
+      for (std::size_t i = 0; i < values.size(); ++i) {
+        // The same sample, not just the same timestamp: values tell the tied chunks apart; NaN matches NaN.
+        ASSERT_TRUE(values[i] == expected_values[i] || (std::isnan(values[i]) && std::isnan(expected_values[i])))
+            << "column " << column << " trial " << trial << " sample " << i;
+      }
+    }
+  }
+}
+
 }  // namespace
 }  // namespace PJ

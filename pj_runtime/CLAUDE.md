@@ -212,7 +212,7 @@ like the code). Whole module:
 
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): link surface and per-subsystem wiring and contracts.
 - [docs/TECHNICAL_NOTES.md](./docs/TECHNICAL_NOTES.md): evidence: the browser network backend, the browser payload pool,
-  time-sliced replay in the browser, a load's flush advance.
+  time-sliced replay in the browser, a load's flush advance, staging a marker rule's inputs.
 - [docs/derived_objects/README.md](../docs/derived_objects/README.md): the derived-data engines (start there, then
   ARCHITECTURE.md; "Changing it" has recipes for common changes).
 - [docs/RECORDING_AND_CACHING.md](../docs/RECORDING_AND_CACHING.md): recording and the source cache.

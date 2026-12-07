@@ -1325,13 +1325,13 @@ BatchEngine::ResolvedSeries readResolvedSeries(const SeriesReader& series, const
                                                           .min = std::numeric_limits<Timestamp>::min(),
                                                           .max = std::numeric_limits<Timestamp>::max()};
   BatchEngine::ResolvedSeries out;
-  if (!window.has_value()) {  // a window may keep far fewer samples than the series holds
-    out.timestamps.reserve(series.size());
-    out.values.reserve(series.size());
-  }
-  series.samples(range).forEach([&out](const SeriesSample& sample) {
-    out.timestamps.push_back(static_cast<double>(sample.timestamp));
-    out.values.push_back(sample.value);
+  series.samples(range).forEachRun([&out](Span<const Timestamp> stamps, Span<const double> values) {
+    const std::size_t at = out.timestamps.size();
+    out.timestamps.resize(at + stamps.size());
+    std::transform(
+        stamps.begin(), stamps.end(), out.timestamps.begin() + static_cast<std::ptrdiff_t>(at),
+        [](Timestamp t) { return static_cast<double>(t); });
+    out.values.insert(out.values.end(), values.begin(), values.end());
   });
   return out;
 }

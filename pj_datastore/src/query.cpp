@@ -74,6 +74,31 @@ void replaceHeapTop(std::vector<CursorFrontier>& heap, const CursorFrontier& nex
   }
 }
 
+struct PoppedRun {
+  std::size_t chunk_index = 0;
+  ChunkRowRange rows;
+};
+
+// Pops the earliest frontier and returns the rows of its chunk, up to `t_max`, that come before the next frontier in
+// (ts, chunk) order: a tie goes to the lower chunk index. The popped chunk's frontier is not pushed back.
+PoppedRun popRun(std::vector<CursorFrontier>& heap, const std::deque<TopicChunk>& chunks, Timestamp t_max) {
+  std::pop_heap(heap.begin(), heap.end(), frontierAfter);
+  const CursorFrontier top = heap.back();
+  heap.pop_back();
+  const TopicChunk& chunk = chunks[top.chunk];
+  const auto ts_begin = chunk.timestamps.begin();
+  const auto run_begin = ts_begin + static_cast<std::ptrdiff_t>(top.row);
+  auto run_end = std::upper_bound(run_begin, ts_begin + static_cast<std::ptrdiff_t>(chunk.stats.row_count), t_max);
+  if (!heap.empty()) {
+    const CursorFrontier& next = heap.front();
+    run_end = top.chunk < next.chunk ? std::upper_bound(run_begin, run_end, next.ts)
+                                     : std::lower_bound(run_begin, run_end, next.ts);
+  }
+  const auto row_end = static_cast<std::size_t>(run_end - ts_begin);
+  assert(row_end > top.row);
+  return PoppedRun{top.chunk, ChunkRowRange{&chunk, top.row, row_end}};
+}
+
 }  // namespace
 
 RangeCursor::RangeCursor(const std::deque<TopicChunk>& chunks, Timestamp t_min, Timestamp t_max)
@@ -139,26 +164,15 @@ void RangeCursor::forEachChunk(std::function<void(const ChunkRowRange&)> callbac
 
 void RangeCursor::forEachOrderedRun(const std::function<void(const ChunkRowRange&)>& callback) {
   while (valid()) {
-    std::pop_heap(frontiers_.begin(), frontiers_.end(), frontierAfter);
-    const CursorFrontier top = frontiers_.back();
-    frontiers_.pop_back();
-    const TopicChunk& chunk = (*chunks_)[top.chunk];
-    const auto ts_begin = chunk.timestamps.begin();
-    const auto run_begin = ts_begin + static_cast<std::ptrdiff_t>(top.row);
-    auto run_end = std::upper_bound(run_begin, ts_begin + static_cast<std::ptrdiff_t>(chunk.stats.row_count), t_max_);
-    const bool more = !frontiers_.empty();
-    if (more) {
-      // The rows that come before the next frontier in (ts, chunk) order: a tie goes to the lower chunk index.
-      const CursorFrontier& next = frontiers_.front();
-      run_end = top.chunk < next.chunk ? std::upper_bound(run_begin, run_end, next.ts)
-                                       : std::lower_bound(run_begin, run_end, next.ts);
-    }
-    const auto row_end = static_cast<std::size_t>(run_end - ts_begin);
-    assert(row_end > top.row);
-    callback(ChunkRowRange{&chunk, top.row, row_end});
-    if (more && row_end < chunk.stats.row_count && *run_end <= t_max_) {
-      frontiers_.push_back(CursorFrontier{*run_end, top.chunk, row_end});
-      std::push_heap(frontiers_.begin(), frontiers_.end(), frontierAfter);
+    const PoppedRun run = popRun(frontiers_, *chunks_, t_max_);
+    callback(run.rows);
+    const TopicChunk& chunk = *run.rows.chunk;
+    if (!frontiers_.empty() && run.rows.row_end < chunk.stats.row_count) {
+      const Timestamp next_ts = chunk.timestamps[run.rows.row_end];
+      if (next_ts <= t_max_) {
+        frontiers_.push_back(CursorFrontier{next_ts, run.chunk_index, run.rows.row_end});
+        std::push_heap(frontiers_.begin(), frontiers_.end(), frontierAfter);
+      }
     }
   }
 }
@@ -248,6 +262,47 @@ void SeriesCursor::forEach(std::function<void(const SeriesSample&)> callback) {
   while (valid()) {
     callback(current());
     advance();
+  }
+}
+
+void SeriesCursor::forEachRun(const std::function<void(Span<const Timestamp>, Span<const double>)>& callback) {
+  std::vector<Timestamp> stamps;
+  std::vector<double> values;
+  while (valid()) {
+    const PoppedRun run = popRun(frontiers_, *chunks_, time_range_.max);
+    const TopicChunk& chunk = *run.rows.chunk;
+    const std::size_t first = run.rows.row_start;
+    const std::size_t count = run.rows.row_end - first;
+    values.resize(count);
+    const auto& descriptor = chunk.columns[column_index_].descriptor;
+    const PrimitiveType type = descriptor ? descriptor->logical_type : PrimitiveType::kUnspecified;
+    if (type == PrimitiveType::kBool || type == PrimitiveType::kString || type == PrimitiveType::kUnspecified) {
+      for (std::size_t i = 0; i < count; ++i) {  // as forEach() reads them: bools 0/1, anything else 0
+        values[i] = readSeriesValue(chunk, column_index_, first + i).value_or(0.0);
+      }
+    } else {
+      chunk.readColumnAsDoubles(column_index_, Span<double>(values.data(), count), first);
+    }
+    Span<const Timestamp> run_stamps(chunk.timestamps.data() + first, count);
+    const auto& validity = chunk.columns[column_index_].validity_bitmap;
+    if (validity.has_value() && !validity->empty()) {
+      stamps.clear();
+      std::size_t kept = 0;
+      for (std::size_t i = 0; i < count; ++i) {
+        if (validity->isValid(first + i)) {
+          stamps.push_back(run_stamps[i]);
+          values[kept++] = values[i];
+        }
+      }
+      values.resize(kept);
+      run_stamps = Span<const Timestamp>(stamps);
+    }
+    callback(run_stamps, Span<const double>(values));
+    CursorFrontier rest{0, run.chunk_index, run.rows.row_end};
+    if (!frontiers_.empty() && nextSample(rest)) {
+      frontiers_.push_back(rest);
+      std::push_heap(frontiers_.begin(), frontiers_.end(), frontierAfter);
+    }
   }
 }
 

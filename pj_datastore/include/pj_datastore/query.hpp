@@ -144,6 +144,10 @@ class SeriesCursor {
 
   void forEach(std::function<void(const SeriesSample&)> callback);
 
+  /// forEach()'s samples as maximal runs of one chunk, a numeric column decoded in bulk: parallel timestamps and
+  /// values, valid only during the call. Exhausts the cursor.
+  void forEachRun(const std::function<void(Span<const Timestamp>, Span<const double>)>& callback);
+
  private:
   const std::deque<TopicChunk>* chunks_;
   std::size_t column_index_ = 0;
