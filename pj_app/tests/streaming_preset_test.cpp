@@ -29,6 +29,7 @@
 #include <QUrl>
 #include <QWidget>
 #include <algorithm>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -40,6 +41,10 @@
 #include "SourceTimelineController.h"
 #include "StreamingSourceManager.h"
 #include "dataset_test_helpers.h"
+#include "pj_base/buffer_anchor.hpp"
+#include "pj_base/builtin/builtin_object_codec.hpp"
+#include "pj_base/builtin/frame_transforms.hpp"
+#include "pj_base/sdk/object_topic_metadata.hpp"
 #include "pj_datastore/engine.hpp"
 #include "pj_datastore/reader.hpp"
 #include "pj_marketplace/qt_diagnostic_bridge.hpp"
@@ -51,6 +56,8 @@
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/Time.h"
 #include "pj_runtime/TopicDemandTracker.h"
+#include "pj_runtime/TransformService.h"
+#include "pj_tf/tf_buffer.h"
 #include "pj_widgets/IntScrubber.h"
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
@@ -556,6 +563,57 @@ TEST_F(StreamingPresetTest, RemovingADatasetDropsThePausedRowsOfItsEndedStream) 
   window_->removeDatasets({dataset});
   const auto merged = paused.flushTo(sessionManager().dataEngine());
   EXPECT_TRUE(merged.has_value()) << merged.error();
+}
+
+// Stopping a paused stream drops its paused rows on every path: a stop the host requests without waiting (an agent's
+// job_kill) ends like stop_stream's joined stop: its end empties the paused buffer of it. Only a stream that ends by
+// itself leaves its paused rows for the resume.
+TEST_F(StreamingPresetTest, ARequestedStopOfAPausedStreamDropsItsPausedRows) {
+  ASSERT_EQ(
+      loadPreset(
+          u"live"_s, streamLayout(
+                         {{u"plot1"_s, streamCurve(u"robot/data"_s, u"robot"_s)}},
+                         {{u"robot"_s, uR"({"topic":"robot/data"})"_s}})),
+      u"ok"_s);
+  PJ::StreamingSourceManager& streams = PresetTestPeer::streams(*window_);
+  const PJ::DatasetId dataset = streamSessions().value(u"robot"_s);
+  ASSERT_NE(dataset, 0U);
+
+  streams.onPauseToggled(true);
+  PJ::DataEngine& paused = streams.secondaryEngineForTests();
+  ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(paused, dataset) > 0; }));
+  // TF the stream delivered during the pause, through the ingest tap as its push thread would (desktop builds with
+  // Scene3D own a TransformService).
+  PJ::TransformService* const transforms = sessionManager().transformService();
+  if (transforms != nullptr) {
+    const auto metadata =
+        PJ::sdk::ObjectTopicMetadataBuilder().builtinObjectType(PJ::sdk::BuiltinObjectType::kFrameTransforms).build();
+    ASSERT_TRUE(metadata.has_value());
+    const auto tf_topic = sessionManager().objectStore().registerTopic(
+        {.dataset_id = dataset, .topic_name = "/tf", .metadata_json = *metadata});
+    ASSERT_TRUE(tf_topic.has_value()) << tf_topic.error();
+    PJ::sdk::FrameTransforms message;
+    message.transforms.push_back(
+        {.timestamp_ns = 100, .parent_frame_id = "world", .child_frame_id = "base", .translation = {}, .rotation = {}});
+    auto bytes = PJ::serializeBuiltinObject(PJ::sdk::BuiltinObject(message));
+    ASSERT_TRUE(bytes.has_value()) << bytes.error();
+    ASSERT_TRUE(
+        sessionManager().ingestTaps().invoke(
+            PJ::sdk::BuiltinObjectType::kFrameTransforms, *tf_topic, dataset, 100,
+            PJ::sdk::makePayloadView(std::move(*bytes))));
+  }
+  QSignalSpy stopped(&streams, &PJ::StreamingSourceManager::streamStopped);
+  ASSERT_TRUE(streams.requestStopDataset(dataset, u"stopped by the test"_s));
+  ASSERT_TRUE(pumpUntil([&] { return !stopped.isEmpty(); }));
+  EXPECT_EQ(datasetRowCount(paused, dataset), 0U) << "a stopped paused stream kept its paused rows";
+  if (transforms != nullptr) {
+    streams.onPauseToggled(false);
+    EXPECT_FALSE(transforms->transformBuffer(dataset)
+                     ->tryLookupTransform(
+                         "world", "base", pj::tf::TimePoint{std::chrono::nanoseconds(100)}, pj::tf::Clock::kHeader)
+                     .has_value())
+        << "a stopped paused stream's TF came back at the resume";
+  }
 }
 
 // A stream that ends while streaming is paused leaves its paused rows and no session. The resume merges them with the

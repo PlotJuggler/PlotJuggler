@@ -788,7 +788,8 @@ An `sdk::MeshMap` (navigation, cost and semantic meshes with named face and vert
   publishes, idempotent, and self-healing after a reload clears the buffer. A dock with only local robots gets a
   private buffer (`ensureLocalTransformBuffer`) for them.
 - **Sources:** a `kRobotDescription` topic (decoded through its parser: the payload is CDR-framed, never a string),
-  a file or a URL; file and URL layers are dock-local with synthetic ids. A layout stores a file source relative to
+  a file or a URL. A dropped description topic keys its layer by the topic's id; file and URL layers are dock-local
+  with synthetic ids, and one switched to a topic source is pruned with that topic, like a pose trail with its source. A layout stores a file source relative to
   its folder when the URDF lies beneath it (`layout_resources.h`), so a URDF and its meshes move with the layout.
 - **Mesh loading** is async and bounded: each layer's `MeshLoadQueue` overlaps downloads and bounds assimp imports
   (`mesh_load_queue.h`), each completion repainting; the GUI thread never blocks. The layer keeps the policy (what to
@@ -894,6 +895,14 @@ retention (`MainWindow` calls `setLiveCacheWindow`).
 - In-place reload: `beginReplacingLoad` routes tap writes to a staging buffer; `commitReplacingLoad` makes the
   active buffer adopt the staging state in O(1) (`adoptStateOf`), so every holder reads the reload without a
   rebind; `abortReplacingLoad` drops staging with no ObjectStore reads.
+- Streaming pause: `pauseDataset` routes a paused stream's tap writes to a paused buffer seeded from the active one
+  (O(1), copied on the first write), so the TF every dock holds stays as the pause found it, and retention trims only
+  the paused buffer. The resume (`resumePausedDatasets`, after the stores' flush and before the live announcement)
+  makes the active buffer adopt the paused state and applies the window; a stopped or removed stream's paused TF is
+  dropped with its paused rows (`dropPausedTransforms`); a merge's rebuild of a paused anchor keeps it paused and
+  re-seeds the tail from the rebuilt tree. Every target switch bumps the slot's routing generation under the tap's
+  mutex, and a tap write is written again into the current target until the generation holds still (a repeat is a
+  skipped repeat), so no adopt loses it.
 - `ingestFrameTransformsForDataset` is the explicit full-store rebuild, used for dataset merge (merged entries carry
   `payload_stamp_shift`, which only the durable entry records). Per-flush and streaming paths never call it while
   the tap is active.
@@ -961,6 +970,9 @@ each has a panel row, and clicking it binds the Settings host to the layer's con
   for a static transform and would step.
 - A SceneEntities mesh model is placed at the cursor, not at its entity's stamp like the entity's primitives: with TF
   faster than the entities, a model and a primitive of one entity drift apart in a world-fixed frame.
+- A merge that rebuilds a dataset's TF (`ingestFrameTransformsForDataset`) loses the TF its stream's tap delivered and
+  the drain cannot re-read: with the stream paused, everything it sent since the pause, a once-published static
+  frame included; running, a sample tapped while the rebuild clears the buffer.
 - Movable URDF joints are not articulated from `JointState`; `axis`, `limit` and `mimic` are not parsed.
 - A share the user chose but that is reached through `UrlFetcher` is refused: a robot URL source `file://nas/r.urdf`,
   a SceneEntities `package://` model under a search root on a share.

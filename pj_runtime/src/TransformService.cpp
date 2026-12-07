@@ -150,11 +150,67 @@ std::shared_ptr<TransformBuffer> TransformService::transformBuffer(PJ::DatasetId
   return ensureActiveLocked(slot);
 }
 
-std::shared_ptr<TransformBuffer> TransformService::transformBufferForTap(PJ::DatasetId dataset_id) {
+TransformService::TapTarget TransformService::transformBufferForTap(PJ::DatasetId dataset_id) {
   std::lock_guard lock(tap_mutex_);
   BufferSlot& slot = transform_buffers_[dataset_id];
   const std::shared_ptr<TransformBuffer> active = ensureActiveLocked(slot);
-  return slot.staging != nullptr ? slot.staging : active;
+  if (slot.staging != nullptr) {
+    return {slot.staging, slot.routing_generation};
+  }
+  return {slot.paused != nullptr ? slot.paused : active, slot.routing_generation};
+}
+
+void TransformService::pauseDataset(PJ::DatasetId dataset_id) {
+  Q_ASSERT(QThread::currentThread() == thread());
+  if (!tap_active_) {
+    return;
+  }
+  std::lock_guard lock(tap_mutex_);
+  BufferSlot& slot = transform_buffers_[dataset_id];
+  if (slot.paused == nullptr) {
+    slot.paused = std::make_shared<TransformBuffer>(slot.cache_window);
+    slot.paused->adoptStateOf(*ensureActiveLocked(slot));
+    ++slot.routing_generation;
+  }
+}
+
+void TransformService::resumePausedDatasets() {
+  Q_ASSERT(QThread::currentThread() == thread());
+  struct Resumed {
+    PJ::DatasetId dataset_id;
+    std::shared_ptr<TransformBuffer> active;
+    std::chrono::nanoseconds window;
+  };
+  std::vector<Resumed> resumed;
+  {
+    // Under tap_mutex_, so the routing switch and the adopt are one step for the tap (see ingestTappedObject).
+    std::lock_guard lock(tap_mutex_);
+    for (auto& [dataset_id, slot] : transform_buffers_) {
+      if (slot.paused == nullptr) {
+        continue;
+      }
+      const std::shared_ptr<TransformBuffer> active = ensureActiveLocked(slot);
+      active->adoptStateOf(*slot.paused);
+      slot.paused.reset();
+      ++slot.routing_generation;
+      resumed.push_back({dataset_id, active, slot.cache_window});
+    }
+  }
+  // Outside the lock, and once the paused buffer let go of the shared state, so the trim does not copy it while every
+  // tap writer waits.
+  for (const Resumed& dataset : resumed) {
+    dataset.active->setCacheWindow(dataset.window);
+    emit datasetTransformsReady(dataset.dataset_id);
+  }
+}
+
+void TransformService::dropPausedTransforms(PJ::DatasetId dataset_id) {
+  Q_ASSERT(QThread::currentThread() == thread());
+  std::lock_guard lock(tap_mutex_);
+  if (auto it = transform_buffers_.find(dataset_id); it != transform_buffers_.end() && it->second.paused != nullptr) {
+    it->second.paused.reset();
+    ++it->second.routing_generation;
+  }
 }
 
 void TransformService::resetDrainState(PJ::DatasetId dataset_id) {
@@ -186,9 +242,16 @@ void TransformService::invalidateDataset(PJ::DatasetId dataset_id) {
   {
     std::lock_guard lock(tap_mutex_);
     if (auto it = transform_buffers_.find(dataset_id); it != transform_buffers_.end()) {
-      active = it->second.active;
-      it->second.staging.reset();
-      it->second.replacement_in_progress = false;
+      BufferSlot& slot = it->second;
+      active = slot.active;
+      slot.staging.reset();
+      // A paused dataset stays paused (a merge rebuilds a paused stream's anchor): its tail starts over, and
+      // ingestFrameTransformsForDataset seeds it from the rebuilt tree.
+      if (slot.paused != nullptr) {
+        slot.paused = std::make_shared<TransformBuffer>(slot.cache_window);
+      }
+      slot.replacement_in_progress = false;
+      ++slot.routing_generation;
     }
   }
   if (active != nullptr) {
@@ -202,14 +265,21 @@ void TransformService::setLiveCacheWindow(PJ::DatasetId dataset_id, std::chrono:
   Q_ASSERT(QThread::currentThread() == thread());
   std::shared_ptr<TransformBuffer> active;
   std::shared_ptr<TransformBuffer> staging;
+  std::shared_ptr<TransformBuffer> paused;
   {
     std::lock_guard lock(tap_mutex_);
     BufferSlot& slot = transform_buffers_[dataset_id];
     slot.cache_window = window;
     active = ensureActiveLocked(slot);
     staging = slot.staging;
+    paused = slot.paused;
   }
-  active->setCacheWindow(window);
+  // While paused the active buffer stays as the pause found it; the resume applies the window to it.
+  if (paused == nullptr) {
+    active->setCacheWindow(window);
+  } else {
+    paused->setCacheWindow(window);
+  }
   if (staging != nullptr) {
     staging->setCacheWindow(window);
   }
@@ -233,7 +303,9 @@ void TransformService::invalidateAll() {
         buffers.push_back(slot.staging);
         slot.staging.reset();
       }
+      slot.paused.reset();
       slot.replacement_in_progress = false;
+      ++slot.routing_generation;
     }
   }
   for (const auto& buffer : buffers) {
@@ -251,6 +323,7 @@ void TransformService::beginReplacingLoad(PJ::DatasetId dataset_id) {
   }
   (void)ensureActiveLocked(slot);
   slot.staging = std::make_shared<TransformBuffer>(slot.cache_window);
+  ++slot.routing_generation;
 }
 
 void TransformService::commitReplacingLoad(PJ::DatasetId dataset_id) {
@@ -271,6 +344,7 @@ void TransformService::commitReplacingLoad(PJ::DatasetId dataset_id) {
       // staged state; dropping the staging buffer leaves that state unshared.
       ensureActiveLocked(slot)->adoptStateOf(*slot.staging);
       slot.staging.reset();
+      ++slot.routing_generation;
     }
     slot.replacement_in_progress = false;
   }
@@ -289,6 +363,7 @@ void TransformService::abortReplacingLoad(PJ::DatasetId dataset_id) {
     it->second.replacement_in_progress = false;
     if (tap_active_) {
       it->second.staging.reset();
+      ++it->second.routing_generation;
       return;
     }
   }
@@ -306,6 +381,16 @@ void TransformService::ingestFrameTransformsForDataset(PJ::DatasetId dataset_id)
   // this ingests the whole history in one pass (file load); ingestNewerThanCursor
   // creates the buffer. datasetTransformsReady tells 3D docks the tree is ready.
   ingestNewerThanCursor(dataset_id, /*skip_parser_backed=*/false);
+  {
+    std::lock_guard lock(tap_mutex_);
+    BufferSlot& slot = transform_buffers_[dataset_id];
+    if (slot.paused != nullptr) {
+      // The rebuild wrote the active buffer; a paused dataset's tail continues from it. The TF tapped since the pause
+      // began is lost: it sits in the paused store, which the drain never reads (pj_scene3D ARCHITECTURE "Known gaps").
+      slot.paused->adoptStateOf(*ensureActiveLocked(slot));
+      ++slot.routing_generation;
+    }
+  }
   emit datasetTransformsReady(dataset_id);
 }
 
@@ -343,10 +428,21 @@ std::shared_ptr<const pj::tf::TransformSnapshot> TransformService::snapshot(PJ::
 void TransformService::ingestTappedObject(
     PJ::ObjectTopicId topic_id, PJ::DatasetId dataset_id, PJ::Timestamp store_ts, PJ::sdk::PayloadView bytes) {
   const auto parser_binding = session_.parserBindingForObjectTopic(topic_id);
-  const std::shared_ptr<TransformBuffer> buffer = transformBufferForTap(dataset_id);
   IngestStats stats;
   if (!bytes.bytes.empty()) {
-    (void)ingestEntry(store_ts, bytes, /*payload_stamp_shift=*/0, parser_binding, *buffer, stats);
+    // The target can change while this write runs (a pause, a resume, a reload commit): one that adopted its state
+    // before the write landed would lose it. Write again into the current target until the routing generation holds
+    // still; a repeated sample is a skipped repeat, so a write that did reach it changes nothing.
+    TapTarget target = transformBufferForTap(dataset_id);
+    while (true) {
+      stats = {};
+      (void)ingestEntry(store_ts, bytes, /*payload_stamp_shift=*/0, parser_binding, *target.buffer, stats);
+      TapTarget current = transformBufferForTap(dataset_id);
+      if (current.generation == target.generation) {
+        break;
+      }
+      target = std::move(current);
+    }
   }
 
   warnDroppedEdges("ingest tap", dataset_id, stats);

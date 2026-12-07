@@ -1033,7 +1033,7 @@ void McpServer::followStream(quint64 job, DatasetId id) {
         if (!failure.isEmpty()) {
           finishJob(job, fail("the stream failed: " + failure.toStdString()));
         } else if (*killed) {
-          finishJob(job, fail("the stream was stopped; its data stays loaded"));
+          finishJob(job, fail("the stream was stopped; its published data stays loaded"));
         } else {
           finishJob(job, ok({{"stopped", id}, {"note", "the stream ended; its data stays loaded"}}));
         }
@@ -1046,7 +1046,11 @@ void McpServer::stopStream(const json& args, const Caller&, Reply reply) {
     reply(fail("no live stream matches (get_status marks live ones with stream)"));
     return;
   }
-  reply(ok({{"stopped", id}, {"note", "its data stays loaded; unload_file removes it"}}));
+  reply(
+      ok({{"stopped", id},
+          {"note",
+           "its published data stays loaded (rows held back by a pause are dropped); "
+           "unload_file removes it"}}));
 }
 
 void McpServer::exportSeries(const json& args, const Caller& caller, Reply reply) {

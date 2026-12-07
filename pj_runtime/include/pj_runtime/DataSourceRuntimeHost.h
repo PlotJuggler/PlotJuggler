@@ -205,6 +205,10 @@ class DataSourceRuntimeHost {
   // this source lossy. Any thread; meaningful once ingest has stopped.
   [[nodiscard]] std::string stopFailure() const;
 
+  [[nodiscard]] DatasetId datasetId() const {
+    return dataset_id_;
+  }
+
   // stopFailure(), else the last callback failure (possibly recovered from). Only after ingest stopped: last_error_ is
   // written unsynchronized on the stream thread.
   [[nodiscard]] std::string lastError() const;

@@ -1259,8 +1259,10 @@ TEST(SessionManagerRefillGuardTest, RollbackSkipsParserRestoreForTopicsRemovedDu
   EXPECT_EQ(boundParserHandle(session, fixture.topic), nullptr)
       << "no parser may be restored for a topic whose series is gone";
 
+  // A requested id (a mirroring store's) can take a dead one; auto-assigned ids never do.
   auto reused = session.objectStore().registerTopic(
-      PJ::ObjectTopicDescriptor{.dataset_id = fixture.dataset, .topic_name = "/other", .metadata_json = "{}"});
+      PJ::ObjectTopicDescriptor{.dataset_id = fixture.dataset, .topic_name = "/other", .metadata_json = "{}"},
+      fixture.topic);
   ASSERT_TRUE(reused.has_value()) << reused.error();
   ASSERT_EQ(reused->id, fixture.topic.id) << "premise: the raw id is reused";
   EXPECT_EQ(boundParserHandle(session, *reused), nullptr) << "the reused id must not inherit the stale parser";

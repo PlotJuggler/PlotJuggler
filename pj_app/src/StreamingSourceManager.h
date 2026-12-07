@@ -111,9 +111,9 @@ class StreamingSourceManager : public QObject {
   bool stopDatasetAndWait(DatasetId dataset_id, const QString& reason);
 
   // Drops what `dataset_id` holds in the secondary (paused) buffers. A stopped or discarded stream's teardown does
-  // it; whoever erases a dataset must too: a stream that ended on its own while paused leaves its rows behind, and
-  // rows of a dataset the primary no longer has make every later resume (DataEngine::flushTo) merge nothing, for
-  // every stream.
+  // it, a stop requested without waiting included; whoever erases a dataset must too: a stream that ended on its own
+  // while paused leaves its rows behind, and rows of a dataset the primary no longer has make every later resume
+  // (DataEngine::flushTo) merge nothing, for every stream.
   void removeSecondaryDataset(DatasetId dataset_id);
 
   // Asks the session streaming into `dataset_id` to stop, without waiting: streamStopped follows from the event loop
@@ -133,8 +133,8 @@ class StreamingSourceManager : public QObject {
   // recording's ended-session counters.
   [[nodiscard]] RecordingTargets recordingTargets();
 
-  // Points `host`'s write targets at the primary or the secondary tail buffer according to the pause state: the one
-  // place that decides, for onPauseToggled and launchSession.
+  // Points `host`'s write targets, and while paused its dataset's TF, at the primary or the secondary tail buffer
+  // according to the pause state: the one place that decides, for onPauseToggled and launchSession.
   void applyWriteTargetsForCurrentPauseState(DataSourceRuntimeHost& host);
 
   // The runtime audit of the pause buffer (RuntimeAudit.h): each paused topic holding rows or entries needs a topic of

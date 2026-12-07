@@ -38,6 +38,7 @@
 #include "pj_runtime/QSettingsBackend.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/TopicDemandTracker.h"
+#include "pj_runtime/TransformService.h"
 #include "pj_runtime/TsanAnnotations.h"
 #include "pj_runtime/UsageCounters.h"
 using namespace Qt::StringLiterals;
@@ -82,6 +83,8 @@ struct StreamingSourceManager::StreamingSession {
   /// once the source runs, so every later gate (per-topic pause, recordability) reads this copy.
   uint64_t capabilities = 0;
   std::unique_ptr<QThread> worker;
+  /// The host asked it to stop (requestStopDataset): its end drops its paused rows, as a joined stop does. GUI thread.
+  bool stop_requested = false;
 
   explicit StreamingSession(DataSourceHandle&& h) : handle(std::move(h)) {}
 };
@@ -187,6 +190,7 @@ bool StreamingSourceManager::requestStopDataset(DatasetId dataset_id, const QStr
   // Flag-only: a requested stop is orderly, not a failure, so it records no reason (`reason` belongs
   // to the log). Whoever does not join the worker hears of the end through onWorkerFinished.
   qCInfo(lcStream) << "stopping stream" << dataset_id << ":" << reason;
+  it->second->stop_requested = true;
   it->second->runtime_host->requestStop();
   return true;
 }
@@ -270,7 +274,11 @@ void StreamingSourceManager::onStartRequested(const QString& plugin_id) {
 
 void StreamingSourceManager::applyWriteTargetsForCurrentPauseState(DataSourceRuntimeHost& host) {
   if (paused_) {
-    // The primary, which the views read, stays frozen because nothing writes to it.
+    // The primary, which the views read, stays frozen because nothing writes to it. TF first, so no push that already
+    // writes the paused stores still reaches the TF the 3D view reads.
+    if (TransformService* const transforms = session_manager_.transformService(); transforms != nullptr) {
+      transforms->pauseDataset(host.datasetId());
+    }
     host.setObjectStoreTarget(secondary_object_store_.get());
     host.setDataEngineTarget(secondary_data_engine_.get());
   } else {
@@ -308,6 +316,10 @@ void StreamingSourceManager::onPauseToggled(bool paused) {
   }
   flushSecondaryIntoPrimary();
   flushSecondaryDataEngineIntoPrimary();
+  // After the flush and before the announcements below, so the 3D docks' live tick finds the merged TF tree.
+  if (TransformService* const transforms = session_manager_.transformService(); transforms != nullptr) {
+    transforms->resumePausedDatasets();
+  }
   // Catch the eager filters up on the merged tail BEFORE re-trimming, so a stateful node (an integral) consumes the
   // interval about to be evicted.
   for (const Merged& dataset : merged) {
@@ -532,6 +544,9 @@ void StreamingSourceManager::removeSecondaryDataset(DatasetId dataset_id) {
     secondary_object_store_->removeTopic(topic_id);
   }
   secondary_data_engine_->removeDataset(dataset_id);
+  if (session_manager_.transformService() != nullptr) {
+    session_manager_.transformService()->dropPausedTransforms(dataset_id);
+  }
 }
 
 void StreamingSourceManager::discardDataset(DatasetId dataset_id) {
@@ -932,8 +947,14 @@ void StreamingSourceManager::onWorkerFinished(DatasetId dataset_id) {
   // stays in the log. Read after the join, once every writer of it has stopped.
   const QString reason = QString::fromStdString(sess->runtime_host->stopFailure());
 
+  const bool stop_requested = sess->stop_requested;
   rememberSkippedLazy(*sess);
   sessions_.erase(it);
+  // A stopped stream's paused rows go with it on every stop path; only a stream that ended by itself leaves them for
+  // the resume to merge.
+  if (stop_requested) {
+    removeSecondaryDataset(dataset_id);
+  }
   catalog_.setPerTopicPauseCapable(dataset_id, false);  // before clearDataset: see stopDatasetAndWait
   topic_demand_tracker_.clearDataset(dataset_id);
   catalog_.clearAdvertisedTopics(dataset_id);

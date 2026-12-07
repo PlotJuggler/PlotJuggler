@@ -136,6 +136,10 @@ class RobotModelLayer : public Scene3DLayer, public ModelRenderable {
   [[nodiscard]] QString sourceValue() const {
     return source_value_;
   }
+  /// The robot-description topic of a SourceType::kTopic source; meaningless for the other sources.
+  [[nodiscard]] PJ::ObjectTopicId sourceTopicId() const {
+    return source_topic_id_;
+  }
   [[nodiscard]] QString framePrefix() const {
     return frame_prefix_;
   }

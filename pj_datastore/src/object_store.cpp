@@ -1209,8 +1209,8 @@ void ObjectStore::reattachDataset(DatasetId dataset_id, ObjectDatasetSnapshot&& 
   for (auto& [raw_id, series_snapshot] : snapshot.series) {
     ObjectSeries* series = findSeries(ObjectTopicId{raw_id});
     if (series == nullptr || series->descriptor.dataset_id != dataset_id) {
-      // Removed while detached. clear() restarts the ids, so the raw id may now name another dataset's topic: the
-      // entries are dropped.
+      // Removed while detached. A requested id (a mirroring store's) can take a dead id, so the raw id may now name
+      // another dataset's topic: the entries are dropped.
       for (ObjectEntry& entry : series_snapshot.entries) {
         graveyard.entries.push_back(std::move(entry));
       }
@@ -1253,7 +1253,6 @@ void ObjectStore::clear() {
   }
   topics_.clear();
   series_index_.clear();
-  next_id_ = 1;
 }
 
 // --- Private helpers ---

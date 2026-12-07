@@ -1889,6 +1889,22 @@ TEST(ObjectStoreIndexTest, ClearThenReregister) {
   EXPECT_EQ(store.findTopic(1, "topic/x")->id, id_new->id);
 }
 
+// Ids are never reused, a wipe included: a holder of a dead id (a paused store's twin, a scene layer) must find
+// nothing under it, never a later topic.
+TEST(ObjectStoreIndexTest, ClearNeverReusesAnId) {
+  ObjectStore store;
+  auto old_id = store.registerTopic({.dataset_id = 1, .topic_name = "topic/x", .metadata_json = "{}"});
+  ASSERT_TRUE(old_id.has_value());
+  store.clear();
+  auto registered = store.registerTopic({.dataset_id = 2, .topic_name = "topic/y", .metadata_json = "{}"});
+  auto found = store.findOrRegisterTopic({.dataset_id = 2, .topic_name = "topic/z", .metadata_json = "{}"});
+  ASSERT_TRUE(registered.has_value());
+  ASSERT_TRUE(found.has_value());
+  EXPECT_NE(registered->id, old_id->id);
+  EXPECT_NE(found->id, old_id->id);
+  EXPECT_TRUE(store.descriptor(*old_id).topic_name.empty());
+}
+
 // A slow lazy resolve must not hold the series lock: a concurrent push to the same series has to complete while
 // the resolve is in flight. Holding it deadlocks: the resolve holds the shared series lock, the push blocks on the
 // exclusive lock, and the resolve waits for the push forever (bounded here by wait_for so a failure surfaces
@@ -2519,7 +2535,11 @@ TEST(ObjectStoreTest, ContentIdentityMovesOnReplacementAndEviction) {
   EXPECT_NE(replaced.removal, removed.removal) << "a replacement removes";
 
   store.clear();
-  const auto reused = registerTestTopic(store);
+  // Auto-assigned ids are never reused; a requested id (a mirroring store's) can still take a dead one.
+  const auto reused_or =
+      store.registerTopic({.dataset_id = 1, .topic_name = "test/topic", .metadata_json = "{}"}, topic);
+  ASSERT_TRUE(reused_or.has_value());
+  const ObjectTopicId reused = *reused_or;
   ASSERT_EQ(reused, topic);
   ASSERT_TRUE(store.pushOwned(reused, 100, {1}).has_value());
   const auto again = store.contentIdentity(reused);
