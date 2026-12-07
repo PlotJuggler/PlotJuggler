@@ -106,7 +106,8 @@ locks").
   wins. The values are copied out under the lock, so no chunk pointer escapes.
 - **Series.** `series(topic, column)` gives a `SeriesReader` over one numeric or bool column, as the samples that hold a
   value: null rows and chunks without the column are skipped. The time-based calls merge across overlapping chunks.
-  The index-based ones do not (see "Known gaps").
+  The index-based ones do not (see "Known gaps"). A whole-series copy reads `SeriesCursor::forEachRun`: the same
+  samples, by runs of one chunk decoded in bulk.
 - A topic's time range is computed over all its chunks, never read from the first and last chunk.
 - **Whole-series snapshots** (the toolbox `read_series_arrow`, its windowed variant and the value scan, which the
   exporters and the MCP tools use) first call `DataEngine::awaitCompleteSeries()`, so a derived series still being
