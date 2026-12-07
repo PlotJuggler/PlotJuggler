@@ -1359,7 +1359,8 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
       reference numbers were stale (re-measured).
   - Not done yet:
     - incremental staging of only the appended rows (via `seriesGeneration`);
-    - the plot adapter's own per-sample window copy (`DatastoreCurveAdapter`; asked);
+    - the plot adapter's per-sample window copy: measured 42 ms per 1M-sample rebuild on the GUI thread, 10.6 ms
+      through `forEachRun`; #1831 (reviewed, no defects; its test now covers a growing last chunk);
     - the browser measurement.
 
 ### Stage 7. Move protocols out of `MainWindow`
@@ -1368,6 +1369,17 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   stores, the publication helper, the removal owner, a layout restore session, and the marketplace install queue.
 - **Exit per extraction:** the driver and the suites are unchanged and green, and the structural ratchets have gone
   down.
+- Status 2026-12-08: the maintainer approved the move (Open questions, Decided). The first extraction is #1832:
+  `AppSession::enableTransforms()` owns the `TransformService`, and `mergeDatasets()` rebuilds TF before it emits
+  `datasetsMerged`; `FileLoader` reads the service from the `SessionManager`. Reviewed: no functional defect, three
+  comments fixed. Full suite green; TSan and ASan runs pending.
+  - Order after it: the TF publish step into `publishDatasetRows` (the five sites differ in order: before the
+    announcement at a progress tick, after it at a load's finish, `commitReplacingLoad` on a reload; a conformance
+    check of TF at each comes first), the paused stores into a `pj_runtime` class, the removal storage core, a layout
+    restore session inside `pj_app`, the marketplace queue into `ExtensionManager`.
+  - Already on main, seen by the review: a tap callback running while the lease is released is not waited for; a
+    worker mid-callback at shutdown would reach a destroyed service. #1832 makes it rarer (the service now outlives
+    every producer `MainWindow` owns).
 
 ### In parallel, at any time
 
