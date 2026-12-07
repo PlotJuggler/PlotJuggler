@@ -21,8 +21,9 @@
 //   "remember":"<text>"  loadConfig() appends "settings <stored value>" to the probe (the value of its
 //                     pj.settings.v1 key "remembered", "(absent)" without it, "settings (unbound)" without a
 //                     store), then stores <text> there unless it is empty
-//   "budget_file":"<path>"  publish only while the samples published are fewer than the integer that file holds
-//                     (none without the file), each sample's value its number (1, 2, ...): the test releases rows
+//   "budget_file":"<path>"  publish to "topic" only while the samples published there are fewer than the integer that
+//                     file holds (none without the file), each sample's value its number (1, 2, ...) instead of
+//                     "value": the test releases rows. quiet_topic, late_file and sample_on_stop samples do not count
 //   "remember_on_poll":"<text>"  the first poll stores <text> under "remembered" from the poll thread and appends
 //                     "poll settings stored", "poll settings failed" or "poll settings unbound"
 // Each loadConfig/start/stop appends one line ("load <config>", "start",

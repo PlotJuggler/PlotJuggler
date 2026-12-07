@@ -913,18 +913,19 @@ streams publish only the rows the driver releases: the mock stream's `budget_fil
 it and waits until the rows are stored and, running, announced by an ingest tick, so a stream holds still between
 releases and its derived values are checked like a file's. The pause equivalence checks after each step that each
 stream's dataset holds exactly the released rows (the n-th valued n, 1 ms apart), those released since a pause in the
-paused buffer until the resume, and none of those once a stop while paused dropped them. The
+paused buffer until the resume, and none of those once a stop while paused dropped them; the counts, the pause and the
+datasets removed are the driver's own record, so a dataset gone or a pause ended that the driver did not cause fails. The
 value oracle checks the derived values after each step: every eager filter's and every single-input transform's output
 equals the same recipe run once, afresh, over its input as stored (`DataProcessorService::makeRestoredProcessor`, the
 filter catalogue's `makeProcessorFromSource`), exactly, NaN equal to NaN, since both runs make the same float operations
 in the same order; every marker rule's published set equals a run of the same recipe in a scratch `BatchEngine` over the
-same catalog. It skips a dataset stopped while paused until the resume publishes its last rows, and
-every dataset while a load is in flight (the run's end waits for it), all of which have stored rows not yet published; a
+same catalog. It skips every dataset while a load is in flight (the run's end waits for it), which has stored rows not
+yet published; a
 rule still stale or failed, a rule over every dataset, and a rule of a merge's anchor until it runs again: a merge
-appends the consumed sets instead of running the rule (`BatchEngine::mergeMarkerTopics`). No check needs an expected
-value, so a new operation adds coverage without new assertions. Each seed ends with a line of what it ran: per
+appends the consumed sets instead of running the rule (`BatchEngine::mergeMarkerTopics`). Apart from the released row
+counts, no check needs an expected value, so a new operation adds coverage without new assertions. Each seed ends with a line of what it ran: per
 operation, how often it ran and how often the app refused it or it changed nothing (an undo refused by design, a curve
-the plot already shows, a step where no operation applied), and how many values the oracle compared. A seed with more
+the plot already shows, a step where no operation applied), and how many comparisons the oracles made. A seed with more
 than `kMaxUnchangedShare` of its steps refused or unchanged fails: it spent its run on operations its generator should
 not have drawn. Twelve fixed seeds of 40 steps run in CI; `PJ_DRIVER_SEED` replays one seed and `PJ_DRIVER_STEPS`
 lengthens the run, which is worth doing after a change to undo, layouts or streaming. The nightly ASan lane
