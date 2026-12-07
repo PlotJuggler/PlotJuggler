@@ -38,6 +38,7 @@
 #include "pj_runtime/QSettingsBackend.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/TopicDemandTracker.h"
+#include "pj_runtime/TransformService.h"
 #include "pj_runtime/TsanAnnotations.h"
 #include "pj_runtime/UsageCounters.h"
 using namespace Qt::StringLiterals;
@@ -284,9 +285,13 @@ void StreamingSourceManager::applyWriteTargetsForCurrentPauseState(DataSourceRun
 
 void StreamingSourceManager::onPauseToggled(bool paused) {
   paused_ = paused;
+  TransformService* const transforms = session_manager_.transformService();
   if (paused) {
-    for (auto& [_id, sess] : sessions_) {
+    for (auto& [dataset_id, sess] : sessions_) {
       applyWriteTargetsForCurrentPauseState(*sess->runtime_host);
+      if (transforms != nullptr) {
+        transforms->pauseDataset(dataset_id);  // the TF the 3D view reads freezes with the stores
+      }
     }
     return;
   }
@@ -311,6 +316,10 @@ void StreamingSourceManager::onPauseToggled(bool paused) {
   }
   flushSecondaryIntoPrimary();
   flushSecondaryDataEngineIntoPrimary();
+  // After the flush and before the announcements below, so the 3D docks' live tick finds the merged TF tree.
+  if (transforms != nullptr) {
+    transforms->resumePausedDatasets();
+  }
   // Catch the eager filters up on the merged tail BEFORE re-trimming, so a stateful node (an integral) consumes the
   // interval about to be evicted.
   for (const Merged& dataset : merged) {
@@ -535,6 +544,9 @@ void StreamingSourceManager::removeSecondaryDataset(DatasetId dataset_id) {
     secondary_object_store_->removeTopic(topic_id);
   }
   secondary_data_engine_->removeDataset(dataset_id);
+  if (session_manager_.transformService() != nullptr) {
+    session_manager_.transformService()->dropPausedTransforms(dataset_id);
+  }
 }
 
 void StreamingSourceManager::discardDataset(DatasetId dataset_id) {
@@ -738,6 +750,9 @@ bool StreamingSourceManager::launchSession(std::unique_ptr<StreamingSession> ses
   // toggled pause. From here to the worker's start nothing runs the event loop, so paused_ cannot change;
   // onPauseToggled keeps every live session in step afterwards.
   applyWriteTargetsForCurrentPauseState(*session->runtime_host);
+  if (paused_ && session_manager_.transformService() != nullptr) {
+    session_manager_.transformService()->pauseDataset(dataset_id);
+  }
 
   if (auto status = session->handle.start(); !status) {
     error = tr("Plugin '%1': start failed: %2")

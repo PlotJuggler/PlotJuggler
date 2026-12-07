@@ -1280,6 +1280,60 @@ TEST(TransformService, LiveWindowDropsOldKeepsNewAndStatic) {
   EXPECT_TRUE(resolves(*buffer, "f0", "f2", 300)) << "static+dynamic compose at the live edge";
 }
 
+// A streaming pause freezes the TF the 3D docks read, as it freezes the stores: tap writes during the pause leave the
+// active buffer as it was (a 50 ns window would otherwise trim the paused view's poses), and the resume gives it the
+// paused state, retention applied, under the same identity.
+TEST(TransformService, APauseFreezesTheActiveBufferAndTheResumeMergesItsTail) {
+  PJ::SessionManager session;
+  const auto topic = registerMockTfTopic(session, /*dataset_id=*/1, "/tf", /*vary_translation=*/true);
+  TransformService service(session);
+  service.activateIngestTap();
+  service.setLiveCacheWindow(/*dataset_id=*/1, std::chrono::nanoseconds(50));
+  invokeTfTap(session, topic, /*dataset_id=*/1, 100, edgePayload(/*parent=*/0, /*child=*/1));
+  const std::shared_ptr<TransformBuffer> active = service.transformBuffer(/*dataset_id=*/1);
+  const uint64_t revision = active->revision();
+  int ready = 0;
+  QObject::connect(&service, &TransformService::datasetTransformsReady, [&ready](PJ::DatasetId) { ++ready; });
+
+  service.pauseDataset(/*dataset_id=*/1);
+  for (int64_t stamp = 125; stamp <= 400; stamp += 25) {
+    invokeTfTap(session, topic, /*dataset_id=*/1, stamp, edgePayload(/*parent=*/0, /*child=*/1));
+  }
+  EXPECT_EQ(active->revision(), revision) << "the paused view's TF changed";
+  EXPECT_TRUE(resolves(*active, "f0", "f1", 100)) << "the paused view lost its pose";
+
+  service.resumePausedDatasets();
+  EXPECT_EQ(service.transformBuffer(/*dataset_id=*/1), active) << "the docks would hold a stale buffer";
+  EXPECT_TRUE(resolves(*active, "f0", "f1", 400)) << "the paused tail did not reach the active buffer";
+  EXPECT_FALSE(resolves(*active, "f0", "f1", 100)) << "the resume skipped retention";
+  EXPECT_EQ(ready, 1);
+}
+
+// What a pause holds goes with the stream's paused rows (a stop, a removal) and with an invalidation (a wipe): the
+// resume then brings none of it back. A dataset that was not paused (a file load) keeps taking writes.
+TEST(TransformService, DroppedOrInvalidatedPausedTransformsNeverReturn) {
+  PJ::SessionManager session;
+  const auto dropped = registerMockTfTopic(session, /*dataset_id=*/1, "/tf", /*vary_translation=*/true);
+  const auto wiped = registerMockTfTopic(session, /*dataset_id=*/2, "/tf", /*vary_translation=*/true);
+  const auto loading = registerMockTfTopic(session, /*dataset_id=*/3, "/tf", /*vary_translation=*/true);
+  TransformService service(session);
+  service.activateIngestTap();
+  for (const auto& [topic, dataset] : {std::pair{dropped, PJ::DatasetId{1}}, std::pair{wiped, PJ::DatasetId{2}}}) {
+    invokeTfTap(session, topic, dataset, 100, edgePayload(/*parent=*/0, /*child=*/1));
+    service.pauseDataset(dataset);
+    invokeTfTap(session, topic, dataset, 200, edgePayload(/*parent=*/0, /*child=*/1));
+  }
+  const uint64_t dropped_revision = service.transformBuffer(1)->revision();
+  service.dropPausedTransforms(/*dataset_id=*/1);
+  service.invalidateDataset(/*dataset_id=*/2);
+  invokeTfTap(session, loading, /*dataset_id=*/3, 100, edgePayload(/*parent=*/0, /*child=*/1));
+
+  service.resumePausedDatasets();
+  EXPECT_EQ(service.transformBuffer(1)->revision(), dropped_revision) << "dropped paused TF came back";
+  EXPECT_TRUE(service.transformBuffer(2)->getAllFrames().empty()) << "wiped paused TF came back";
+  EXPECT_TRUE(resolves(*service.transformBuffer(3), "f0", "f1", 100)) << "a dataset never paused stopped taking TF";
+}
+
 // Snapshots (docs/derived_objects/ARCHITECTURE.md "TF"): what scripts read.
 
 // The f0<-f1 translation x a snapshot resolves at `stamp_ns`, or nullopt.

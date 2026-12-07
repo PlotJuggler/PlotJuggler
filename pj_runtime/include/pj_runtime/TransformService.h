@@ -82,6 +82,17 @@ class TransformService : public QObject {
   // sites.
   void invalidateAll();
 
+  // Streaming pause, as the stores have it: from pauseDataset() the tap writes the dataset's transforms into a paused
+  // buffer seeded from the active one (O(1), copy on first write), so the active buffer every 3D dock and layer holds
+  // stops changing; retention trims only the paused buffer. resumePausedDatasets() gives each active buffer its paused
+  // state (keeping its identity), applies its cache window and emits datasetTransformsReady; call it after the stores'
+  // flush and before the resume's ingest announcement, so the docks' live tick finds the merged tree.
+  // dropPausedTransforms() discards a paused buffer, with the stream's paused rows; invalidation drops it too. Only
+  // with the tap active: without it, TF comes from the primary store, which the pause already freezes. GUI thread.
+  void pauseDataset(PJ::DatasetId dataset_id);
+  void resumePausedDatasets();
+  void dropPausedTransforms(PJ::DatasetId dataset_id);
+
   /// Starts an in-place reload generation without disturbing the active buffer.
   /// A repeated begin discards the unfinished staging generation and starts fresh.
   void beginReplacingLoad(PJ::DatasetId dataset_id);
@@ -156,6 +167,7 @@ class TransformService : public QObject {
   struct BufferSlot {
     std::shared_ptr<pj::tf::TransformBuffer> active;
     std::shared_ptr<pj::tf::TransformBuffer> staging;
+    std::shared_ptr<pj::tf::TransformBuffer> paused;  ///< the tap's target during a streaming pause
     std::chrono::nanoseconds cache_window = std::chrono::nanoseconds::max();
     bool replacement_in_progress = false;
   };

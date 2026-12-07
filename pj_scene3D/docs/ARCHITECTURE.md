@@ -895,6 +895,12 @@ retention (`MainWindow` calls `setLiveCacheWindow`).
 - In-place reload: `beginReplacingLoad` routes tap writes to a staging buffer; `commitReplacingLoad` makes the
   active buffer adopt the staging state in O(1) (`adoptStateOf`), so every holder reads the reload without a
   rebind; `abortReplacingLoad` drops staging with no ObjectStore reads.
+- Streaming pause: `pauseDataset` routes a paused stream's tap writes to a paused buffer seeded from the active one
+  (O(1), copied on the first write), so the TF every dock holds stays as the pause found it, and retention trims only
+  the paused buffer. The resume (`resumePausedDatasets`, after the stores' flush and before the live announcement)
+  makes the active buffer adopt the paused state and applies the window; a stopped or removed stream's paused TF is
+  dropped with its paused rows (`dropPausedTransforms`). A tap write that races a target switch is written again into
+  the new target (a repeat is a skipped repeat), so no adopt loses it.
 - `ingestFrameTransformsForDataset` is the explicit full-store rebuild, used for dataset merge (merged entries carry
   `payload_stamp_shift`, which only the durable entry records). Per-flush and streaming paths never call it while
   the tap is active.

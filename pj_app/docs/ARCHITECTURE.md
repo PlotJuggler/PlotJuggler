@@ -299,7 +299,9 @@ Streams the layout starts itself run with the previous window until that commit.
 
 **Pause and resume.** While paused, each session writes to the secondary engine and object store. Resume swaps the write
 targets back first (a push already in flight finishes on the secondary, the next lands on the primary; flushing first
-would race new arrivals), then moves the secondary chunks and entries into the primary without copying. Every dataset
+would race new arrivals), then moves the secondary chunks and entries into the primary without copying. TF follows the same pause through
+`TransformService` (`pauseDataset`, then `resumePausedDatasets` after the move; pj_scene3D ARCHITECTURE "Streaming and
+TF ingest"). Every dataset
 the move merged into is caught up: the eager processors and marker rules on the merged tail, then a re-trim (the engine
 flush does not trim), then a live ingest announcement, so follow-live consumers (plot auto-fit, the Scene2D latest
 frame, the 3D view's TF drain, on-demand recipes and series) land on the merged edge. That includes a stream that ended
