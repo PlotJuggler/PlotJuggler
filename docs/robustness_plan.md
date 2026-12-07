@@ -1298,6 +1298,25 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
 - Measure the GUI-thread cost of advancing filters during a bulk file flush, on desktop and in the browser.
 - Write the per-topic revision design for file loads, toolboxes and headless sessions, and run a skeptic on it.
 - **Exit:** a go or no-go with a number behind it.
+- **Result 2026-12-07, desktop (measured): no-go for pull on cost grounds.** A bench with a real `AppSession` wrote
+  100 float64 topics at 1 kHz through a `DataWriter`, flushing every `kFileLoadFlushInterval` as `FileLoader` does,
+  with N eager filters from the bundled catalogue and K threshold marker rules (i7-13700H, Release, main 6aa2e0198).
+  - The push itself is negligible: announcing a flush and marking the rules costs 0.02 to 0.2 ms per flush. Pull
+    would save at most that (reasoning: the filter work is the same whichever side drives it).
+  - The filter advance is the cost: `advanceOnCommit` runs `scheduleAll` synchronously on the GUI thread, unsliced,
+    about 1.76 µs per sample for moving_average (window 100; O(window) per sample in its Luau) and 0.23 µs for
+    derivative. 100×1e5 rows: one flush stalls the GUI 0.45 s with 10 filters, 2.3 s with 50; filters take 64% to 89%
+    of the GUI time of the load. The advance holds the engine lock, so the loader waits: 100×1e6 rows load in 5.5 s
+    without filters, 54.6 s with 50. At 1 M scalars/s, 10 filters still stall 26 ms per flush.
+  - Marker rules stall separately: the brake stages a full copy of each rule's growing series on the GUI thread; 5
+    rules over 100×1e6 rows cost 4.2 s of a 9.3 s load (5.5 s without), 365 ms worst pass.
+  - When it happens: only when filters or rules already exist on the dataset while it loads (added mid-load, or a
+    layout restored before its data finishes loading). An in-place reload replays processors once at its end; that
+    replay was not measured. Browser not measured.
+  - Follow-up levers, all compatible with push: time-slice the flush advance as the create-time replay already is
+    (`kMaterializationSliceBudget`), or move it off the GUI thread without holding the engine lock across
+    `scheduleAll`; a ring buffer with a running sum for moving_average and its windowed siblings; incremental
+    marker staging. Each needs a stream-safety check: a live stream must still advance every row before it trims.
 
 ### Stage 7. Move protocols out of `MainWindow`
 
