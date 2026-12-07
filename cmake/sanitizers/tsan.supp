@@ -122,8 +122,6 @@ race:QtConcurrent::StoredFunctionCall<PJ::DownloadManager::onReplyFinished
 # Queued lambdas posted from provider, ingest or plugin worker threads: their
 # captures, first read on the GUI thread.
 race:QtPrivate::QCallableObject<PJ::HeadlessDescriptorProviderSession::startImport
-race:QtPrivate::QCallableObject<PJ::FileLoader::beginLoad
-race:QtPrivate::QCallableObject<PJ::FileLoader::runIngestOnWorker
 race:QtPrivate::QCallableObject<PJ::ToolboxRuntimeHost::onCreateParserIngest
 race:QtPrivate::QCallableObject<PJ::ToolboxRuntimeHost::postIngestFinished
 race:QtPrivate::QCallableObject<PJ::ToolboxRuntimeHost::onNotifyDataChanged
