@@ -111,3 +111,21 @@ allocation-cap overhead) are in `docs/derived_objects/ARCHITECTURE.md` "Referenc
   Freed blocks are reused within a run and emptied at its end.
 - **`downsample` sorts points by cube,** the main cost of the operation ("Reference numbers" in the derived-objects
   architecture); a radix sort over the key bits the cloud's extent uses is the upgrade if it shows in a profile.
+
+## Windowed builtin filters
+
+- **Measured (2026-12-07, i7-13700H, Linux, Release, `WindowedFiltersBench.NsPerSample` with `PJ_BENCH=1`: 200k
+  samples through `LuaSisoTransform::calculateNextPoint`):** with running sums `moving_average`, `moving_rms` and
+  `moving_variance` cost 360-380 ns per sample at window 100 and at window 1000, against 141 ns for `derivative`. The
+  re-summing implementation they replace (kept in `builtin_golden_test.cpp` as the oracle) cost 1.6, 2.2 and 3.1 µs
+  per sample at window 100 and 12.5, 18.6 and 27.7 µs at window 1000; `outlier_removal` went from 360 to 214 ns. Eager
+  filters advance on the GUI thread at every flush of a file load, so this was GUI time.
+- **Numerical traps, and what the code does (`builtin_filters.luau`, the comment above `initWindow`):** sums are
+  shifted by a centre `k` and rebuilt from the ring every `window` evictions, when the mean drifts more than three
+  standard deviations from `k`, and when the sum of squares falls below a thousandth of its peak since the last rebuild.
+  Without the last two, a step of 1e6 over noise of 1e-3 left the variance off by 2% (the equivalence test fails);
+  without any rebuild, drift fails it too. Values that are not finite or whose square overflows stay out of the sums,
+  and the window is re-summed while one is in it, so NaN and Inf outputs match the re-sum exactly.
+- **Re-test:** if the filter node's per-call overhead changes (the 140 ns floor dominates now), or if a signal shape
+  shows a mismatch against the oracle: `WindowedFiltersEquivalence.*` compares within 1e-9 plus the oracle's own
+  rounding floor.

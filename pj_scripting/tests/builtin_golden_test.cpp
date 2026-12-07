@@ -2,20 +2,27 @@
 // SPDX-License-Identifier: MPL-2.0
 //
 // Golden behaviour of the bundled Luau filters (builtin_filters.luau): each test drives one class over fixed inputs
-// and asserts the expected values, hand-traced where the comment says so.
+// and asserts the expected values, hand-traced where the comment says so. The windowed filters are also compared with
+// the plain re-summing implementation they replace, over random signals ("windowed filters" below).
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <variant>
 #include <vector>
 
+#include "pj_base/sdk/platform.hpp"
 #include "pj_base/span.hpp"
 #include "pj_datastore/column_buffer.hpp"   // PJ::StorageKind
 #include "pj_datastore/data_processor.hpp"  // PJ::proc::DataProcessor, Sample
@@ -1214,4 +1221,348 @@ TEST(GoldenParamsJson, MalformedJsonKeepsDefaults) {
   ASSERT_TRUE(out.has_value());
   EXPECT_DOUBLE_EQ(dval(out), 9.0);
   EXPECT_EQ(out->raw_ts_ns, kOneSecondNs);
+}
+
+// --------------------- windowed filters: equivalence with the plain re-sum ---------------------
+// moving_average, moving_rms and moving_variance keep running sums and outlier_removal a fixed look-back. The plain
+// implementation below (it re-sums the whole window at every sample) is the oracle: every output of the bundled
+// filter must match it within a tight tolerance, NaN and Inf outputs exactly, over random signals that stress
+// running sums (large offsets, steps far larger than the noise, non-finite bursts, irregular and repeated stamps).
+namespace {
+
+constexpr const char* kPlainWindowedFilters = R"luau(-- pj-filter: luau
+local function clampWindow(w)
+  w = math.floor(w or 1)
+  if w < 1 then return 1 end
+  return w
+end
+
+-- moving_average: boxcar over `window`, PJ3 "pad-with-current" quirk (divide by
+-- the full window, missing slots padded with the current value). Optional
+-- de-phase: center the output timestamp on the buffered span.
+local MovingAverage = {
+  id = "moving_average", name = "Moving Average", description = "Boxcar moving average.",
+  parameters = {
+    { name = "window", type = "integer", default = 100, min = 1, label = "Window" },
+    { name = "compensate_time_offset", type = "boolean", default = false, label = "Center timestamp" },
+  },
+}
+MovingAverage.__index = MovingAverage
+function MovingAverage.create(p)
+  return setmetatable({ window = p.window, compensate = p.compensate_time_offset, bt = {}, bv = {} }, MovingAverage)
+end
+function MovingAverage:reset() self.bt, self.bv = {}, {} end
+function MovingAverage:calculate(t, v)
+  local w = clampWindow(self.window)
+  local bt, bv = self.bt, self.bv
+  bt[#bt + 1] = t; bv[#bv + 1] = v
+  while #bt > w do table.remove(bt, 1); table.remove(bv, 1) end
+  local total = v * (w - #bv)
+  for i = 1, #bv do total = total + bv[i] end
+  local avg = total / w
+  if self.compensate and #bt > 1 then
+    return bt[1] + (bt[#bt] - bt[1]) / 2, avg
+  end
+  return avg
+end
+
+-- moving_rms: sqrt(mean of squares) over `window`, pad-with-current.
+local MovingRms = {
+  id = "moving_rms", name = "Moving Root Mean Squared", description = "Moving RMS over a window.",
+  parameters = { { name = "window", type = "integer", default = 100, min = 1, label = "Window" } },
+}
+MovingRms.__index = MovingRms
+function MovingRms.create(p) return setmetatable({ window = p.window, buf = {} }, MovingRms) end
+function MovingRms:reset() self.buf = {} end
+function MovingRms:calculate(_, v)
+  local w = clampWindow(self.window)
+  local buf = self.buf
+  buf[#buf + 1] = v
+  while #buf > w do table.remove(buf, 1) end
+  local total = (v * v) * (w - #buf)
+  for i = 1, #buf do total = total + buf[i] * buf[i] end
+  return math.sqrt(total / w)
+end
+
+-- moving_variance: variance (or stdev) over `window`, pad-with-current.
+local MovingVariance = {
+  id = "moving_variance", name = "Moving Variance / Stdev", description = "Moving variance or standard deviation.",
+  parameters = {
+    { name = "window", type = "integer", default = 100, min = 1, label = "Window" },
+    { name = "std_dev", type = "boolean", default = false, label = "Standard deviation" },
+  },
+}
+MovingVariance.__index = MovingVariance
+function MovingVariance.create(p) return setmetatable({ window = p.window, want_std = p.std_dev, buf = {} }, MovingVariance) end
+function MovingVariance:reset() self.buf = {} end
+function MovingVariance:calculate(_, v)
+  local w = clampWindow(self.window)
+  local buf = self.buf
+  buf[#buf + 1] = v
+  while #buf > w do table.remove(buf, 1) end
+  local pad = w - #buf
+  local total = v * pad
+  for i = 1, #buf do total = total + buf[i] end
+  local avg = total / w
+  local total_sqr = (v - avg) * (v - avg) * pad
+  for i = 1, #buf do local d = buf[i] - avg; total_sqr = total_sqr + d * d end
+  local var = total_sqr / w
+  return self.want_std and math.sqrt(var) or var
+end
+
+-- outlier_removal: drop a one-sample spike (PJ3 4-sample ring). Emits the
+-- PREVIOUS sample (one-sample delay) or suppresses; value passed through.
+local function isOutlier(factor, y0, y1, y2, y3)
+  local d1, d2 = y1 - y2, y2 - y3
+  if d1 * d2 < 0 then
+    local d0 = y0 - y1
+    local jump = math.max(math.abs(d1), math.abs(d2))
+    local ratio = (d0 == 0.0) and math.huge or (jump / math.abs(d0))
+    if ratio > factor then return true end
+  end
+  return false
+end
+
+local OutlierRemoval = {
+  id = "outlier_removal", name = "Outlier Removal", description = "Drop single-sample spikes.",
+  output = "same",
+  parameters = { { name = "outlier_factor", type = "number", default = 100.0, min = 0.0, label = "Factor" } },
+}
+OutlierRemoval.__index = OutlierRemoval
+function OutlierRemoval.create(p) return setmetatable({ factor = p.outlier_factor, rt = {}, rv = {} }, OutlierRemoval) end
+function OutlierRemoval:reset() self.rt, self.rv = {}, {} end
+function OutlierRemoval:calculate(t, v)
+  local rt, rv = self.rt, self.rv
+  rt[#rt + 1] = t; rv[#rv + 1] = v
+  while #rt > 4 do table.remove(rt, 1); table.remove(rv, 1) end
+  if #rt < 4 then return t, v end                 -- not enough look-back: pass through
+  if isOutlier(self.factor, rv[1], rv[2], rv[3], rv[4]) then return nil end
+  return rt[3], rv[3]                             -- emit the previous sample (i-1)
+end
+
+return { MovingAverage, MovingRms, MovingVariance, OutlierRemoval }
+)luau";
+
+std::unique_ptr<PJ::scripting::LuaSisoTransform> makePlain(const std::string& id, const std::string& params_json) {
+  static const std::vector<PJ::scripting::FilterClass> classes = [] {
+    auto r = engine().inspectModule(kPlainWindowedFilters, "plain");
+    EXPECT_TRUE(r.has_value()) << (r.has_value() ? "" : r.error());
+    return r.has_value() ? r.value() : std::vector<PJ::scripting::FilterClass>{};
+  }();
+  for (const auto& c : classes) {
+    if (c.id == id) {
+      return std::make_unique<PJ::scripting::LuaSisoTransform>(
+          std::shared_ptr<PJ::scripting::ScriptEngine>(&engine(), [](auto*) {}), c, params_json);
+    }
+  }
+  ADD_FAILURE() << "no plain class with id " << id;
+  return nullptr;
+}
+
+struct SignalShape {
+  double offset = 0.0;
+  double noise = 1.0;
+  double step = 0.0;        // a level jump of up to this size every few hundred samples
+  bool non_finite = false;  // bursts of NaN, +-Inf and squares that overflow
+  bool irregular = false;   // random gaps, repeated stamps included
+};
+
+std::vector<Sample> makeSignal(std::uint64_t seed, std::size_t count, const SignalShape& shape) {
+  std::mt19937_64 rng(seed);
+  std::normal_distribution<double> noise(0.0, shape.noise);
+  std::uniform_real_distribution<double> unit(0.0, 1.0);
+  std::vector<Sample> out;
+  out.reserve(count);
+  double level = shape.offset;
+  std::int64_t ts = 1'700'000'000LL * kOneSecondNs;
+  int burst = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    if (shape.step > 0.0 && unit(rng) < 0.003) {
+      level = shape.offset + shape.step * (unit(rng) - 0.5);
+    }
+    double v = level + noise(rng);
+    if (shape.non_finite && burst == 0 && unit(rng) < 0.01) {
+      burst = 1 + static_cast<int>(unit(rng) * 5);
+    }
+    if (burst > 0) {
+      --burst;
+      constexpr double kWild[] = {
+          std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+          -std::numeric_limits<double>::infinity(), 1e200};
+      v = kWild[static_cast<std::size_t>(unit(rng) * 4) % 4];
+    }
+    out.push_back(S(ts, v));
+    ts += shape.irregular ? static_cast<std::int64_t>(unit(rng) < 0.1 ? 0.0 : unit(rng) * 1e9) : 10 * kMs;
+  }
+  return out;
+}
+
+// |got - want| within `rel` of want plus `floor`; non-finite outputs must be identical.
+::testing::AssertionResult close(double got, double want, double rel, double floor) {
+  if (std::isnan(want) || std::isnan(got)) {
+    return std::isnan(want) && std::isnan(got) ? ::testing::AssertionSuccess()
+                                               : ::testing::AssertionFailure() << got << " vs " << want;
+  }
+  if (!std::isfinite(want) || !std::isfinite(got)) {
+    return got == want ? ::testing::AssertionSuccess() : ::testing::AssertionFailure() << got << " vs " << want;
+  }
+  const double tol = rel * std::abs(want) + floor;
+  if (std::abs(got - want) <= tol) {
+    return ::testing::AssertionSuccess();
+  }
+  return ::testing::AssertionFailure() << got << " vs " << want << " (error " << std::abs(got - want) << ", tolerance "
+                                       << tol << ")";
+}
+
+// Runs the bundled and the plain filter over `in`; returns the number of compared outputs. Each output must match
+// within 1e-9 of its value plus `floor`, the absolute error the plain oracle itself can make (floorFor).
+std::size_t expectEquivalent(
+    const std::string& id, const std::string& params, const std::vector<Sample>& in, double floor) {
+  auto fast = makeLuau(id, params);
+  auto plain = makePlain(id, params);
+  EXPECT_FALSE(fast->failed()) << fast->error();
+  EXPECT_FALSE(plain->failed()) << plain->error();
+  std::size_t compared = 0;
+  int failures = 0;
+  for (std::size_t i = 0; i < in.size() && failures < 5; ++i) {
+    const auto a = fast->calculateNextPoint(in[i]);
+    const auto b = plain->calculateNextPoint(in[i]);
+    if (a.has_value() != b.has_value()) {
+      ADD_FAILURE() << id << " " << params << " sample " << i << ": emitted " << a.has_value() << " vs "
+                    << b.has_value();
+      ++failures;
+      continue;
+    }
+    if (!a) {
+      continue;
+    }
+    ++compared;
+    if (a->raw_ts_ns != b->raw_ts_ns) {
+      ADD_FAILURE() << id << " " << params << " sample " << i << ": ts " << a->raw_ts_ns << " vs " << b->raw_ts_ns;
+      ++failures;
+    }
+    const auto r = close(std::get<double>(a->value()), std::get<double>(b->value()), 1e-9, floor);
+    if (!r) {
+      ADD_FAILURE() << id << " " << params << " sample " << i << ": " << r.message();
+      ++failures;
+    }
+  }
+  EXPECT_FALSE(fast->failed()) << fast->error();
+  return compared;
+}
+
+const std::vector<SignalShape>& shapes() {
+  static const std::vector<SignalShape> all = {
+      {.offset = 0.0, .noise = 1.0},
+      {.offset = 1e6, .noise = 1e-3},
+      {.offset = 0.0, .noise = 1e-3, .step = 1e6},
+      {.offset = 5.0, .noise = 1.0, .non_finite = true},
+      {.offset = 1e6, .noise = 1e-3, .step = 1e6, .non_finite = true, .irregular = true},
+      {.offset = -3.0, .noise = 0.5, .irregular = true},
+  };
+  return all;
+}
+
+// The oracle's own error floor over values of magnitude m: an average can cross zero, so it is held to 1e-12 of m.
+// The plain two-pass variance rounds its mean by up to half an ulp of m (about 1.1e-16 m), which adds that error
+// squared to the variance and about its size to the standard deviation; RMS sums positive terms and needs no floor.
+double floorFor(const std::string& id, const std::string& params, const SignalShape& shape) {
+  const double m = std::abs(shape.offset) + shape.step + shape.noise;
+  const double mean_rounding = 4.0 * std::numeric_limits<double>::epsilon() * m;
+  if (id == "moving_average") {
+    return 1e-12 * m;
+  }
+  if (id == "moving_variance") {
+    return params.find("std_dev") != std::string::npos ? mean_rounding : mean_rounding * mean_rounding;
+  }
+  return 0.0;
+}
+
+std::size_t expectEquivalent(
+    const std::string& id, const std::string& params, const std::vector<Sample>& in, const SignalShape& shape) {
+  return expectEquivalent(id, params, in, floorFor(id, params, shape));
+}
+
+}  // namespace
+
+TEST(WindowedFiltersEquivalence, MatchPlainResumOverRandomSignals) {
+  for (const int window : {1, 2, 3, 7, 100, 1000}) {
+    for (std::size_t k = 0; k < shapes().size(); ++k) {
+      const SignalShape& shape = shapes()[k];
+      SCOPED_TRACE("window " + std::to_string(window) + ", shape " + std::to_string(k));
+      const auto in = makeSignal(1000 * static_cast<std::uint64_t>(window) + k, 6000, shape);
+      const std::string w = std::to_string(window);
+      EXPECT_GT(expectEquivalent("moving_average", R"({"window":)" + w + "}", in, shape), 0u);
+      EXPECT_GT(
+          expectEquivalent("moving_average", R"({"compensate_time_offset":true,"window":)" + w + "}", in, shape), 0u);
+      EXPECT_GT(expectEquivalent("moving_rms", R"({"window":)" + w + "}", in, shape), 0u);
+      EXPECT_GT(expectEquivalent("moving_variance", R"({"window":)" + w + "}", in, shape), 0u);
+      EXPECT_GT(expectEquivalent("moving_variance", R"({"std_dev":true,"window":)" + w + "}", in, shape), 0u);
+    }
+  }
+}
+
+// A fractional or non-positive window is clamped the same way.
+TEST(WindowedFiltersEquivalence, ClampedWindows) {
+  const auto in = makeSignal(7, 500, shapes()[3]);
+  for (const char* window : {"0", "-4", "2.7", "1.0"}) {
+    SCOPED_TRACE(window);
+    const std::string params = std::string(R"({"window":)") + window + "}";
+    expectEquivalent("moving_average", params, in, shapes()[3]);
+    expectEquivalent("moving_rms", params, in, shapes()[3]);
+    expectEquivalent("moving_variance", params, in, shapes()[3]);
+  }
+}
+
+// A million samples: the running sums must not drift from the re-sum, across steps a billion times the noise.
+TEST(WindowedFiltersEquivalence, NoDriftOverAMillionSamples) {
+  const SignalShape shape{.offset = 1e6, .noise = 1e-3, .step = 1e6};
+  const auto in = makeSignal(42, 1'000'000, shape);
+  EXPECT_EQ(expectEquivalent("moving_average", R"({"window":100})", in, shape), in.size());
+  EXPECT_EQ(expectEquivalent("moving_rms", R"({"window":100})", in, shape), in.size());
+  EXPECT_EQ(expectEquivalent("moving_variance", R"({"window":100})", in, shape), in.size());
+}
+
+TEST(WindowedFiltersEquivalence, OutlierRemovalIsIdentical) {
+  for (std::size_t k = 0; k < shapes().size(); ++k) {
+    SCOPED_TRACE("shape " + std::to_string(k));
+    auto in = makeSignal(k, 5000, shapes()[k]);
+    for (std::size_t i = 7; i < in.size(); i += 37) {  // single-sample spikes
+      in[i] =
+          S(in[i].raw_ts_ns,
+            std::get<double>(in[i].value()) + 1e3 * (std::abs(shapes()[k].offset) + shapes()[k].step + 1.0));
+    }
+    for (const char* factor : {"0.5", "5.0", "100.0"}) {
+      expectEquivalent("outlier_removal", std::string(R"({"outlier_factor":)") + factor + "}", in, shapes()[k]);
+    }
+  }
+}
+
+// PJ_BENCH=1 prints the ns per sample of each windowed filter, bundled and plain, through LuaSisoTransform (the
+// filter node the engine runs), with derivative as the floor of a trivial filter.
+TEST(WindowedFiltersBench, NsPerSample) {
+  if (!PJ::sdk::getEnv("PJ_BENCH")) {
+    GTEST_SKIP() << "set PJ_BENCH=1";
+  }
+  const auto in = makeSignal(1, 200'000, {.offset = 10.0, .noise = 1.0});
+  const auto time = [&in](PJ::proc::DataProcessor& p) {
+    const auto start = std::chrono::steady_clock::now();
+    for (const Sample& s : in) {
+      (void)p.calculateNextPoint(s);
+    }
+    return std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() /
+           static_cast<double>(in.size());
+  };
+  std::printf("derivative: %.0f ns per sample\n", time(*makeLuau("derivative", "{}")));
+  for (const char* id : {"moving_average", "moving_rms", "moving_variance"}) {
+    for (const char* window : {"100", "1000"}) {
+      const std::string params = std::string(R"({"window":)") + window + "}";
+      std::printf(
+          "%s window %s: bundled %.0f ns, plain %.0f ns per sample\n", id, window, time(*makeLuau(id, params)),
+          time(*makePlain(id, params)));
+    }
+  }
+  std::printf(
+      "outlier_removal: bundled %.0f ns, plain %.0f ns per sample\n", time(*makeLuau("outlier_removal", "{}")),
+      time(*makePlain("outlier_removal", "{}")));
 }
