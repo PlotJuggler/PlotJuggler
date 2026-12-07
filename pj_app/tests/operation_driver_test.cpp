@@ -1438,6 +1438,38 @@ TEST_P(OperationDriverFindingTest, AMergeAnsweredAfterAReloadStartedIsRefused) {
   refill.reset();  // rolls back
 }
 
+// A reload of a merge's anchor reads the anchor's own file again: the topics the merge brought in go. A marker rule
+// over one of them ends as a fresh run of it does, failed for want of its input, not drawing nothing as if it ran.
+TEST_P(OperationDriverFindingTest, AReloadOfAMergeAnchorFailsARuleOverATopicTheMergeBroughtIn) {
+  ASSERT_FALSE(call("open_file", {{"path", files_[0]}}).error);
+  ASSERT_FALSE(call("open_file", {{"path", probe_file_}}).error);
+  const PJ::DatasetId mock = datasetOf(files_[0]);
+  const PJ::DatasetId probe = datasetOf(probe_file_);
+  std::map<PJ::DatasetId, std::vector<std::string>> fields;
+  for (const PJ::CurveDescriptor& curve : app().catalogModel().curves()) {
+    fields[curve.dataset_id].push_back((curve.topic_name + u'/' + curve.field_name).toStdString());
+  }
+  emit window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s)->mergeDatasetsRequested({mock, probe});
+  ASSERT_TRUE(pumpUntil([this] { return merges_ == 1; }));
+  const PJ::DatasetId anchor = *merged_anchors_.begin();
+  const PJ::DatasetId consumed = anchor == mock ? probe : mock;
+  ASSERT_FALSE(fields[consumed].empty());
+  const std::string input = fields[consumed].front();
+  const std::string anchor_label = app().catalogModel().datasetLabel(anchor).value_or(QString()).toStdString();
+  ASSERT_FALSE(
+      call("create_markers", {{"series", anchor_label + ":" + input}, {"comparison", ">"}, {"threshold", 0.5}}).error);
+  ASSERT_EQ(app().sessionManager().batchEngine().recipes().size(), 1U);
+  const std::string rule = app().sessionManager().batchEngine().recipes().front().id;
+
+  ASSERT_FALSE(call("reload_file", {{"dataset", anchor}}).error);
+  flushQueuedEvents();
+  const PJ::BatchEngine& rules = app().sessionManager().batchEngine();
+  (void)pumpUntil([&rules] { return rules.runningIds().empty() && rules.staleIds().empty(); }, 2000);
+  EXPECT_NE(rules.errorOf(rule).find("no series named"), std::string::npos)
+      << "the rule over " << input << " shows neither the error a fresh run gives nor stale: '" << rules.errorOf(rule)
+      << "'";
+}
+
 INSTANTIATE_TEST_SUITE_P(Once, OperationDriverFindingTest, ::testing::Values(0U));
 
 }  // namespace
