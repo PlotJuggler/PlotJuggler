@@ -98,3 +98,19 @@ code works is in [ARCHITECTURE.md](./ARCHITECTURE.md).
   work is the same, it now runs beside the load and after it instead of in front of it.
 - **Re-test** when the writer stops locking the engine per builder, or the incremental engine moves off the GUI
   thread; with either, the gap may go.
+
+## Staging a marker rule's inputs
+
+- **Observed (i7-13700H, Linux, Release, cores 0-9; `FilterFlushCostBench`, the uncommitted harness of the entry
+  above):** 5 threshold marker rules over its file load of 100 float64 topics x 1e6 rows. `readResolvedSeries` copied each input through
+  `SeriesCursor::forEach`: about 70 ns per sample, all of it per-sample overhead in the cursor (perf: the value decoded
+  twice, a heap step per sample, a whole extra `SeriesReader::size()` pass to reserve). One staging took up to 75 ms;
+  the GUI thread stalled up to 316 ms per brake pass and spent 2.9 s of the load staging, and the load took 7.9 s
+  against 5.5 s without rules, because the copy holds the engine lock the writer needs.
+- **What the code does:** `readResolvedSeries` copies with `SeriesCursor::forEachRun`, one bulk decode per run of one
+  chunk. Same load, three runs: one staging 14-16 ms, worst stall 56-61 ms, 0.66 s of GUI time, the load 5.8-5.9 s.
+  100 x 1e5 rows: worst stall 35.7 ms before, 5.3 ms after.
+- **Not tried:** staging only the rows appended since the last run (`SeriesReader::seriesGeneration`), which would
+  take a growing load's staging near zero at the cost of a cached copy per input.
+- **Re-test** when rules over long series still stall a load, or the remaining copy shows in a profile; finely
+  interleaved chunks (out-of-order ingest) make runs of about one sample, where the run reader is no faster.
