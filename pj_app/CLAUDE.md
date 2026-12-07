@@ -23,6 +23,9 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   refused `loadFile`. `fileLoaded` / `fileLoadFailed` stay silent on a rejected config dialog and a queued cancel, so
   wiring the button to them leaves it disabled.
 - Load progress is wired only through `wireIngestProgress()`; a hand-made copy drifts from what the tests exercise.
+- A load's flush advances the filters in time slices: code that reads derived outputs right after a load (the
+  `--exit-after-layout` exit, the browser filter probe, the producer conformance checks) waits for
+  `SessionManager::derivedSettled`, or it reads partial outputs.
   The row's X/bin goes straight to `SessionManager::requestCancel(token, keep_partial)`; the producer honours the
   flag, the shell never prompts.
 - Every DataSource plugin (file load, fan-out entry, stream) is bound with

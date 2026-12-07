@@ -51,7 +51,9 @@ void IngestProgressController::setSessionManager(SessionManager* session) {
     connect(session_, &SessionManager::ingestProgressed, this, &IngestProgressController::onIngestProgressed);
     connect(session_, &SessionManager::ingestEnded, this, &IngestProgressController::onIngestEnded);
     connect(session_, &SessionManager::ingestStopping, this, &IngestProgressController::onIngestStopping);
+    connect(session_, &SessionManager::derivedSettledChanged, this, &IngestProgressController::onDerivedSettledChanged);
   }
+  derived_settled_ = session_ == nullptr || session_->derivedSettled();
 }
 
 void IngestProgressController::setDatasetPathResolver(DatasetPathResolver resolver) {
@@ -161,11 +163,14 @@ void IngestProgressController::onIngestEnded(PJ::IngestToken token, PJ::IngestOu
 
   switch (outcome) {
     case IngestOutcome::kCompleted:
-      entry.state.state = CurveTreeView::DatasetProgress::State::kCompleted;
-      entry.state.fraction = 1.0;
-      entry.state.indeterminate = false;
-      entry.flash_phase = 0;
-      startLingerTimer(entry, kLingerMs);
+      if (derived_settled_) {
+        showCompleted(entry);
+      } else {
+        // Nothing left to stop: the load ended, only the derived series still run.
+        entry.awaiting_settled = true;
+        entry.state.indeterminate = true;
+        entry.state.cancellable = false;
+      }
       break;
 
     case IngestOutcome::kCancelled:
@@ -222,6 +227,32 @@ void IngestProgressController::onLingerOrFlashTimerTimeout() {
     }
     break;
   }
+}
+
+void IngestProgressController::onDerivedSettledChanged(bool settled) {
+  derived_settled_ = settled;
+  if (!settled) {
+    return;
+  }
+  bool changed = false;
+  for (auto& entry : ingests_) {
+    if (entry.awaiting_settled) {
+      showCompleted(entry);
+      changed = true;
+    }
+  }
+  if (changed) {
+    updateAndEmit();
+  }
+}
+
+void IngestProgressController::showCompleted(IngestEntry& entry) {
+  entry.awaiting_settled = false;
+  entry.state.state = CurveTreeView::DatasetProgress::State::kCompleted;
+  entry.state.fraction = 1.0;
+  entry.state.indeterminate = false;
+  entry.flash_phase = 0;
+  startLingerTimer(entry, kLingerMs);
 }
 
 void IngestProgressController::updateAndEmit() {

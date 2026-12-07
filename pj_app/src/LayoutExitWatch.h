@@ -5,8 +5,9 @@
 // The --exit-after-layout exit code: reports exactly one code, from the settle of the first layout load the window
 // starts after the watch is built (MainWindow::nextLayoutLoad), or the deadline, whichever comes first. Another
 // load's settle is not heard; a load that supersedes the watched restore makes it settle false. A success settles
-// only after the import batch finished, so quitting on it never tears down an active batch. main.cpp passes
-// QCoreApplication::exit.
+// only after the import batch finished, so quitting on it never tears down an active batch, and is reported only once
+// the derived series settled too (SessionManager::derivedSettled), so the run ends with its filters current. main.cpp
+// passes QCoreApplication::exit.
 
 #include <QObject>
 #include <QTimer>

@@ -17,8 +17,10 @@ namespace PJ {
 
 /// Turns SessionManager's ingest signals into CurveTreeView progress rows, one per ingest, keyed by IngestId (the row
 /// key the view reports clicks with). Terminals: completed lingers, then retires; failed flashes, lingers, retires;
-/// cancelled and unknown retire at once. An ingest whose dataset has no catalog row yet shows on a ghost row until
-/// it gets one. Unknown tokens are ignored; a new ingest on a dataset retires that dataset's old row.
+/// cancelled and unknown retire at once. A load that completes while the filters and transforms still catch up with
+/// its rows (SessionManager::derivedSettled false) keeps an indeterminate, unstoppable bar until they settle, then
+/// lingers as completed. An ingest whose dataset has no catalog row yet shows on a ghost row until it gets one. Unknown
+/// tokens are ignored; a new ingest on a dataset retires that dataset's old row.
 class IngestProgressController : public QObject {
   Q_OBJECT
 
@@ -60,6 +62,7 @@ class IngestProgressController : public QObject {
   void onIngestStopping(PJ::IngestToken token, bool keep_partial);
   void onIngestEnded(PJ::IngestToken token, PJ::IngestOutcome outcome);
   void onLingerOrFlashTimerTimeout();
+  void onDerivedSettledChanged(bool settled);
 
  private:
   struct IngestEntry {
@@ -68,6 +71,7 @@ class IngestProgressController : public QObject {
     CurveTreeView::DatasetProgress state;
     QTimer* linger_or_flash_timer = nullptr;  // one timer: repeating while flashing, single-shot while lingering
     int flash_phase = 0;                      // toggles done; flashing ends at 2 * kFlashCycles
+    bool awaiting_settled = false;            // completed; the bar runs until the derived series settle
   };
 
   void updateAndEmit();
@@ -75,11 +79,13 @@ class IngestProgressController : public QObject {
   /// Emits rowKeyChanged when the path differs from the last one emitted.
   void tryResolveDatasetPath(IngestEntry& entry);
 
+  void showCompleted(IngestEntry& entry);
   void startLingerTimer(IngestEntry& entry, int linger_ms);
   void startFlashTimer(IngestEntry& entry);
   void removeEntry(IngestId id);
 
   SessionManager* session_ = nullptr;
+  bool derived_settled_ = true;
   QHash<IngestId, IngestEntry> ingests_;
   std::function<QTimer*()> timer_factory_;
   DatasetPathResolver dataset_path_resolver_;

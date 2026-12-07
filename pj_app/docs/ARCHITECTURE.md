@@ -96,7 +96,8 @@ cancelled explicit file skips the layout and settles it false, so `--exit-after-
 restore is deferred through a window-owned timer so it never runs during teardown. `--exit-after-layout` exit codes are
 a contract for harnesses (`LayoutExitWatch`, which hears only the settle of the first load started after it is built: the startup load,
 unless another load starts while the startup data files are still loading): 0 applied, 1 load
-failed, cancelled or superseded by another load, 2 timed out, 64 usage error. With
+failed, cancelled or superseded by another load, 2 timed out, 64 usage error. A successful restore is reported once the
+derived series settled too (`SessionManager::derivedSettled`), so the run ends with its filters current. With
 `--screenshot` too, whichever quit fires first wins, and only `--exit-after-layout`'s code says whether the layout
 applied. Tests: `MainWindowStartupTest`.
 
@@ -188,7 +189,10 @@ checks. Tests and tooling wire through it, so they exercise the app's connection
 decoration. The row key is the ingest id (`IngestToken::id`), so a click on a row resolves to its ingest by lookup.
 The controller owns the row label (the dataset's name once resolvable, then kept, so a discard that deletes the
 dataset cannot rename the row mid-flight), the completion linger, the error flash, immediate retirement on cancel,
-and ghost rows for loads whose catalog entries vanished. `FileLoader` and `HeadlessDescriptorProviderSession` produce
+and ghost rows for loads whose catalog entries vanished. A load that completes while the filters still catch up with
+its rows (`SessionManager::derivedSettled` false) keeps an indeterminate bar with no stop buttons until
+`derivedSettledChanged(true)`, then lingers as completed; the row has no caption saying so, since a progress caption
+is only ever a percentage (`CurveTreeView`). `FileLoader` and `HeadlessDescriptorProviderSession` produce
 tokens on the same channel.
 
 **Keep or discard.** The row carries the choice (X keeps what arrived, the bin discards it), so the shell calls
