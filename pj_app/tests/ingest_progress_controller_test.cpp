@@ -109,6 +109,30 @@ TEST_F(IngestProgressControllerTest, ParallelIngests) {
   EXPECT_EQ(last_progress_[row_key2].state, CurveTreeView::DatasetProgress::State::kLoading);
 }
 
+// A load that completes while the filters still catch up with its rows keeps a running, unstoppable bar until they
+// settle; only then does it show completed and linger.
+TEST_F(IngestProgressControllerTest, ACompletedLoadKeepsItsBarUntilTheDerivedSeriesSettle) {
+  using State = CurveTreeView::DatasetProgress::State;
+  auto token = session_->beginIngest(DatasetId(1), "Dataset A", 100, true, [](bool) {});
+  const quint64 row_key = last_progress_.begin().key();
+  emit session_->derivedSettledChanged(false);
+  session_->endIngest(token, IngestOutcome::kCompleted);
+  ASSERT_TRUE(last_progress_.contains(row_key));
+  EXPECT_EQ(last_progress_[row_key].state, State::kLoading);
+  EXPECT_TRUE(last_progress_[row_key].indeterminate);
+  EXPECT_FALSE(last_progress_[row_key].cancellable);
+  for (QTimer* timer : timers_) {
+    EXPECT_FALSE(timer->isActive()) << "the row lingers before the derived series settled";
+  }
+
+  emit session_->derivedSettledChanged(true);
+  EXPECT_EQ(last_progress_[row_key].state, State::kCompleted);
+  EXPECT_DOUBLE_EQ(last_progress_[row_key].fraction, 1.0);
+  ASSERT_EQ(timers_.size(), 1);
+  fireTimer(timers_.front());
+  EXPECT_FALSE(last_progress_.contains(row_key));
+}
+
 // A stale token is silently ignored.
 TEST_F(IngestProgressControllerTest, StaleTokenDropped) {
   auto token1 = session_->beginIngest(DatasetId(1), "Dataset A", 100, false, [](bool) {});

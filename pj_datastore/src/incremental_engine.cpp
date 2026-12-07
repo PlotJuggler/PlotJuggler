@@ -786,9 +786,15 @@ void IncrementalEngine::onSourceCommitted(PJ::Span<const PJ::TopicId> changed_to
 
 using SteadyTimePoint = std::chrono::steady_clock::time_point;
 
-// Samples fed between two clock reads of a time-sliced step: bounds the overshoot to a few
-// calculate() calls while keeping clock reads (a JS call in the browser) off the per-row path.
-constexpr uint32_t kRowsPerDeadlineCheck = 16;
+// A time-sliced step's stop rule: IncrementalEngine::StepLimits with the deadline read once the engine lock is held,
+// and the rows fed so far.
+struct IncrementalStepStop {
+  SteadyTimePoint deadline;
+  uint32_t rows_per_clock_check = 1;
+  uint64_t max_rows = 0;
+  uint64_t rows_fed = 0;
+  bool ran = false;  // the node had something new and ran (on any path)
+};
 
 static bool isDeferred(const DerivedNode& node) {
   return node.resume_chunk_id != 0;
@@ -797,10 +803,11 @@ static bool isDeferred(const DerivedNode& node) {
 // A consumed-rows count for a chunk that is consumed whatever it holds: evicted, or given up by a failed node.
 constexpr uint32_t kAllRows = std::numeric_limits<uint32_t>::max();
 
-// Feeds the node's unprocessed input rows to its op and commits the output. With a `deadline` the per-chunk path stops
-// at the first clock check past it, leaving resume_chunk_id/row for the next call (the node is then deferred).
+// Feeds the node's unprocessed input rows to its op and commits the output. With a `stop` the per-chunk path stops at
+// the first clock check past its deadline or at its row cap, leaving resume_chunk_id/row for the next call (the node
+// is then deferred). At least one row is fed per call, so a step always makes progress.
 static PJ::Status runSisoIncremental(
-    IncrementalEngineImpl& /*impl*/, DataEngine& engine, DerivedNode& node, const SteadyTimePoint* deadline = nullptr) {
+    IncrementalEngineImpl& /*impl*/, DataEngine& engine, DerivedNode& node, IncrementalStepStop* stop = nullptr) {
   const TopicStorage* in_storage = engine.getTopicStorage(node.siso_input_topic_id);
   if (!in_storage) {
     return PJ::unexpected(fmt::format("run_siso_incremental: input topic {} not found", node.siso_input_topic_id));
@@ -855,7 +862,7 @@ static PJ::Status runSisoIncremental(
     }
   };
 
-  if (node.siso_mark.id == 0 && node.resume_chunk_id == 0 && deadline == nullptr) {
+  if (node.siso_mark.id == 0 && node.resume_chunk_id == 0 && stop == nullptr) {
     // Fresh node or post-reset replay: chunks may overlap in time (out-of-order ingest), so the merge cursor feeds the
     // rows in the ascending order transforms need.
     for (const TopicChunk& chunk : all_chunks) {
@@ -866,7 +873,7 @@ static PJ::Status runSisoIncremental(
   } else {
     // Incremental, or a time-sliced replay: the caller checked that the unprocessed chunks are time-ordered (it resets
     // and replays otherwise), so per-chunk iteration matches the merge cursor's order, ties to the earlier chunk too.
-    uint32_t rows_fed = 0;
+    uint64_t rows_this_step = 0;
     for (const TopicChunk& chunk : all_chunks) {
       if (chunk.id < node.siso_mark.id) {
         continue;
@@ -876,11 +883,16 @@ static PJ::Status runSisoIncremental(
                      : chunk.id == node.siso_mark.id  ? node.siso_mark.rows
                                                       : 0;
       for (; row < chunk.stats.row_count; ++row) {
-        if (deadline != nullptr && ++rows_fed % kRowsPerDeadlineCheck == 0 &&
-            std::chrono::steady_clock::now() >= *deadline) {
+        if (stop != nullptr && rows_this_step > 0 &&
+            (stop->rows_fed >= stop->max_rows || ((rows_this_step + 1) % stop->rows_per_clock_check == 0 &&
+                                                  std::chrono::steady_clock::now() >= stop->deadline))) {
           break;
         }
         feed_row(chunk, row);
+        ++rows_this_step;
+        if (stop != nullptr) {
+          ++stop->rows_fed;
+        }
       }
       if (row < chunk.stats.row_count) {
         resume_chunk_id = chunk.id;
@@ -1624,11 +1636,14 @@ static void markDownstreamDirty(IncrementalEngineImpl& impl, PJ::NodeId node_id)
   }
 }
 
-PJ::Status IncrementalEngine::runNodeLocked(PJ::NodeId node_id, const SteadyTimePoint* deadline) {
+PJ::Status IncrementalEngine::runNodeLocked(PJ::NodeId node_id, IncrementalStepStop* stop) {
   DerivedNode& node = impl_->nodes.at(node_id);
   if (nodeHasNothingNew(engine_, node)) {
     node.dirty = false;  // its outputs did not change, so nothing downstream is stale
     return PJ::okStatus();
+  }
+  if (stop != nullptr) {
+    stop->ran = true;
   }
   PJ::Status s = PJ::okStatus();
   const bool regressed = nodeInputRegressed(engine_, node);
@@ -1650,7 +1665,7 @@ PJ::Status IncrementalEngine::runNodeLocked(PJ::NodeId node_id, const SteadyTime
     // one go; slice it if large out-of-order creates show up.
     s = recomputeBatchLocked(node_id);  // already holding engine_.lockEngine()
   } else if (!node.is_mimo) {
-    s = runSisoIncremental(*impl_, engine_, node, deadline);
+    s = runSisoIncremental(*impl_, engine_, node, stop);
   } else {
     // ponytail: the MIMO join gathers every pending row up front, so it ignores the
     // deadline; slice it (bounded gather horizon) if large multi-input creates show up.
@@ -1680,19 +1695,56 @@ PJ::Status IncrementalEngine::runNodeLocked(PJ::NodeId node_id, const SteadyTime
 }
 
 PJ::Expected<bool> IncrementalEngine::materializeStep(PJ::NodeId node_id, std::chrono::nanoseconds budget) {
-  const SteadyTimePoint deadline = std::chrono::steady_clock::now() + budget;
+  return materializeStep(node_id, StepLimits{.budget = budget});
+}
+
+PJ::Expected<bool> IncrementalEngine::materializeStep(
+    PJ::NodeId node_id, const StepLimits& limits, uint64_t* rows_fed) {
   auto lock = engine_.lockEngine();
+  // After the lock: a step that waited for a writer's commit still gets its whole slice.
+  IncrementalStepStop stop{
+      .deadline = std::chrono::steady_clock::now() + limits.budget,
+      .rows_per_clock_check = std::max<uint32_t>(1, limits.rows_per_clock_check),
+      .max_rows = limits.max_rows};
+  const auto report_rows = [&stop, rows_fed]() {
+    if (rows_fed != nullptr) {
+      *rows_fed = stop.ran ? std::max<uint64_t>(stop.rows_fed, 1) : 0;
+    }
+  };
   auto it = impl_->nodes.find(node_id);
   if (it == impl_->nodes.end()) {
+    report_rows();
     return PJ::unexpected(fmt::format("materialize_step: node {} not found", node_id));
   }
   if (!it->second.dirty && !isDeferred(it->second)) {
+    report_rows();
     return true;  // caught up (or processed and failed): same as a scheduling pass skipping it
   }
-  if (PJ::Status s = runNodeLocked(node_id, &deadline); !s.has_value()) {
+  PJ::Status s = runNodeLocked(node_id, &stop);
+  report_rows();
+  if (!s.has_value()) {
     return PJ::unexpected(s.error());
   }
   return !isDeferred(impl_->nodes.at(node_id));
+}
+
+bool IncrementalEngine::hasPendingWork(PJ::NodeId node_id) const {
+  const auto it = impl_->nodes.find(node_id);
+  return it != impl_->nodes.end() && (it->second.dirty || isDeferred(it->second));
+}
+
+void IncrementalEngine::dropPendingWork(PJ::NodeId node_id) {
+  const auto lock = engine_.lockEngine();
+  const auto it = impl_->nodes.find(node_id);
+  if (it == impl_->nodes.end() || (!it->second.dirty && !isDeferred(it->second))) {
+    return;
+  }
+  DerivedNode& node = it.value();
+  node.dirty = false;
+  node.resume_chunk_id = 0;
+  node.resume_row = 0;
+  // Its watermarks no longer describe its output: whatever runs it next replays it from the start.
+  node.needs_full_recompute = true;
 }
 
 std::vector<PJ::NodeId> IncrementalEngine::deferredNodes() const {

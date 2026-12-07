@@ -79,6 +79,9 @@ struct ToolContext {
   // together with read_window. wait_for polls it from its cursor. Optional: unset, both read through `host`.
   std::function<PJ::Status(PJ::sdk::FieldHandle field, std::int64_t first, const ValueBlockSink& on_block)> scan_values;
   std::function<void()> notify_data_changed;  // runtimeHost().notifyDataChanged() after a create
+  // True once no filter or transform has work left (SessionManager::derivedSettled); wait_for's `until`. Optional:
+  // unset, that wait fails at once.
+  std::function<bool()> derived_settled;
 };
 
 // The value column's rows [begin, end) of `series` as doubles, whatever its numeric type. A null

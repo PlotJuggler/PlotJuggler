@@ -384,7 +384,9 @@ json appToolEntries() {
           "get_status",
           "Start here. Loaded datasets (id, name, path, loader config; live streams carry stream), the stream "
           "sources start_stream can start, time range, current time, your agent id and tabs, whether "
-          "PlotJuggler has the user's focus and any dialog the user has open. A config's secrets (passwords, "
+          "PlotJuggler has the user's focus and any dialog the user has open. derived_settled: false while filters "
+          "and transforms still catch up with rows a load wrote (their outputs then lag their inputs); wait_for "
+          "until=derived_settled waits for it. A config's secrets (passwords, "
           "tokens) read as \"<redacted>\". rendering: how many times the main window drew in the last second "
           "(frames_last_s; floating docks not counted) and ms_since_last_frame (null before the first). While "
           "playing, frames_last_s near the display or playback rate means the window draws, 0 or 1 means it is "

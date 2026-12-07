@@ -4,8 +4,9 @@
 // Producer conformance: rows reach the stores through many producers (a stream's tick, stop, error end and resume, a
 // file load, a fan-out, a reload, a toolbox import or write, a headless import provider, a dataset merge, the test
 // data). Each case enters one producer the way production does and checks one contract on what follows its rows:
-//   A. after the producer's terminal, an eager filter (abs, installed before rows that follow) equals the filter
-//      applied afresh to the stored input;
+//   A. after the producer's terminal and once the derived series settled (SessionManager::derivedSettled: a load's
+//      flush advances the filters in time slices), an eager filter (abs, installed before rows that follow) equals
+//      the filter applied afresh to the stored input;
 //   B. after pumping, an every-sample marker rule's markers equal a fresh run over the stored input;
 //   C. every stored row was announced (samplesIngested) after it became readable and before the producer's terminal;
 //   D. no rule ran twice over the same rows;
@@ -237,6 +238,8 @@ class Conformance {
   // A: the filter's output is abs() of the stored input, row for row.
   void expectFilterMatchesInput() const {
     ASSERT_NE(filter_output_, 0U) << "no filter installed";
+    ASSERT_TRUE(pj_app_test::pumpUntil([this] { return app_.sessionManager().derivedSettled(); }))
+        << "A: the derived series never settled";
     std::vector<Sample> expected = samples(topic());
     for (Sample& sample : expected) {
       sample.value = std::abs(sample.value);

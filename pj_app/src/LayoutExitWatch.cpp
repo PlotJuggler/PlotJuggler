@@ -8,6 +8,8 @@
 #include <utility>
 
 #include "MainWindow.h"
+#include "pj_runtime/AppSession.h"
+#include "pj_runtime/SessionManager.h"
 
 namespace PJ {
 
@@ -18,10 +20,20 @@ LayoutExitWatch::LayoutExitWatch(
   connect(&timeout_timer_, &QTimer::timeout, this, [this]() { decide(kExitCodeTimeout); });
   connect(
       &window, &MainWindow::layoutRestoreSettled, this,
-      [this, load = window.nextLayoutLoad()](bool success, quint64 settled) {
-        if (settled == load) {
-          decide(success ? kExitCodeSuccess : kExitCodeLoadFailed);
+      [this, &window, load = window.nextLayoutLoad()](bool success, quint64 settled) {
+        if (settled != load) {
+          return;
         }
+        SessionManager& manager = window.appSession().sessionManager();
+        if (!success || manager.derivedSettled()) {
+          decide(success ? kExitCodeSuccess : kExitCodeLoadFailed);
+          return;
+        }
+        connect(&manager, &SessionManager::derivedSettledChanged, this, [this](bool derived_settled) {
+          if (derived_settled) {
+            decide(kExitCodeSuccess);
+          }
+        });
       });
   const auto clamped_ms = std::min<std::chrono::milliseconds::rep>(timeout.count(), std::numeric_limits<int>::max());
   timeout_timer_.start(static_cast<int>(clamped_ms));

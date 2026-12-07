@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -37,7 +38,12 @@ class FilterCatalogue;
 /// `IncrementalEngine`.
 ///
 /// GUI thread only, so the recipe maps need no lock. Streaming ingest writes through the `DataEngine` and never calls
-/// in here; `StreamingSourceManager` calls `advanceOnCommit` from its GUI-thread tick.
+/// in here; `StreamingSourceManager` calls `advanceOnCommit` from its GUI-thread tick, and a load's progress
+/// (`SessionManager::publishDatasetRows`) calls `advanceSliced`.
+///
+/// Settled: no node has work left, neither a load's backlog (`advanceSliced`) nor a time-sliced create
+/// (`materializationPending` is false). Until then a filter or transform output may lag its input; a whole-series
+/// reader catches its own up through `DataEngine::awaitCompleteSeries`.
 class DataProcessorService {
  public:
   /// Wall time one materialization tick may take: half a 60 Hz frame (TECHNICAL_NOTES.md "Time-sliced replay in the
@@ -46,6 +52,10 @@ class DataProcessorService {
   /// Least interval between two announcements of a growing replay's rows: each makes every plot showing the output
   /// re-read it.
   static constexpr std::chrono::milliseconds kMaterializationNotifyInterval{66};
+  /// Pause between two materialization ticks while a load runs: back to back, the ticks hold the engine lock nearly
+  /// all the time and the loader's writer, which locks it for every builder it fits, barely progresses
+  /// (TECHNICAL_NOTES.md "A load's flush advance").
+  static constexpr std::chrono::milliseconds kMaterializationWriterGap{2};
 
   struct FilterHandle {
     NodeId node_id = 0;
@@ -179,10 +189,24 @@ class DataProcessorService {
   /// error names a text input as applyFilter's.
   [[nodiscard]] Status updateFilter(NodeId node_id, std::shared_ptr<proc::DataProcessor> processor);
 
-  /// Advances every live filter over the newly committed input and returns the filter outputs to re-notify. Call it
-  /// between the raw commit and `DataEngine::enforceRetention`: a stateful processor (integral) must consume every
-  /// sample before it is evicted. Never throws. GUI thread.
+  /// Advances every processor with an input or output in a dataset of `changed_inputs` over the newly committed input,
+  /// a load's backlog among them, and returns the processor outputs to re-notify; the other datasets' backlog, and the
+  /// readers elsewhere this dirtied, stay with the slicer. Call it between the raw commit and
+  /// `DataEngine::enforceRetention`: a stateful processor (integral) must consume every sample before it is evicted.
+  /// Never throws. GUI thread.
   [[nodiscard]] std::vector<TopicId> advanceOnCommit(const std::vector<TopicId>& changed_inputs);
+
+  /// A load's flush: marks the readers of `changed_inputs` as backlog, runs one `kMaterializationSliceBudget` slice
+  /// over the pending nodes in topological order and arms the materialization timer for the rest. Returns the outputs
+  /// the slice advanced, for the caller's announcement (the slice announces nothing itself). Without a
+  /// `QCoreApplication` there is no timer, so it runs to completion as `advanceOnCommit`. GUI thread.
+  [[nodiscard]] std::vector<TopicId> advanceSliced(const std::vector<TopicId>& changed_inputs);
+
+  /// A reload begins: drops the backlog and the pending work of the processors its end replays, the dependents of
+  /// `replaced_sources` (`rebindAndRecomputeForReplacedSources`, on commit and on rollback alike). Any other node
+  /// touching the dataset keeps its backlog: the stepper skips it while the reload holds the dataset (stepped over the
+  /// half-reloaded rows, it would compute from partial data), and the reload's end re-arms the timer. GUI thread.
+  void dropBacklogOf(const std::vector<TopicId>& replaced_sources);
 
   /// Tells the hold-join transforms that a stream writes `dataset_id` (`live`), before the tick's `advanceOnCommit`,
   /// or that it ended: `IncrementalEngine::setDatasetLive`. At the end the transforms emit the rows they held back,
@@ -256,15 +280,21 @@ class DataProcessorService {
       std::vector<std::string> outputs, std::string_view script, std::string_view params_json, bool ephemeral = false,
       std::size_t input_column_index = 0, bool history_exempt = false);
 
-  /// One tick of the pending replays (oldest first) for about `budget`; processors chained on a growing output follow
-  /// within the same budget. New rows are announced through `SessionManager::notifyIngest` at most every
-  /// `kMaterializationNotifyInterval`, and at once when a replay completes or fails. True when none is pending.
-  /// Removing, editing or recomputing a transform ends its replay. GUI thread.
+  /// One tick of the pending work (a load's backlog and the time-sliced creates) in topological order for about
+  /// `budget`; processors chained on a growing output follow within the same budget, except that a multi-input node
+  /// waits until none of its producers has work left. Nodes of a dataset being reloaded are skipped. New rows are
+  /// announced through `SessionManager::notifyIngest` at most every `kMaterializationNotifyInterval`, and at once when
+  /// a node completes or fails. True when nothing is left to step. Removing, editing or recomputing a transform ends
+  /// its replay. GUI thread.
   bool stepMaterialization(std::chrono::nanoseconds budget = kMaterializationSliceBudget);
 
-  /// Completes the pending replays whose output (or a chained processor's) is `read`. Installed as the
+  /// Completes the pending work of `read`'s producer and of everything upstream of it. Installed as the
   /// `DataEngine::awaitCompleteSeries` barrier for whole-series readers. GUI thread.
   void finishPendingMaterialization(TopicId read);
+
+  /// Caps every slice at `rows` input rows fed and lifts its wall-time budget (0 restores the budget), so a test's
+  /// slices do not depend on the machine's speed. Returns the previous cap. GUI thread.
+  static uint64_t setSliceRowBudgetForTest(uint64_t rows);
 
   /// Every transform whose node fails in a scheduling pass is reported once as an error `Diagnostic` keyed by its
   /// transform key, and again only after it recovered. Without a sink, only logged.
@@ -281,8 +311,13 @@ class DataProcessorService {
     outputs_changed_sink_ = std::move(sink);
   }
 
-  /// True while a time-sliced replay has input left.
+  /// True while a time-sliced replay or a load's backlog has input left: the derived outputs are not settled.
   [[nodiscard]] bool materializationPending() const;
+
+  /// Receives the settled state (`!materializationPending()`) each time it changes. GUI thread.
+  void setSettledSink(std::function<void(bool settled)> sink) {
+    settled_sink_ = std::move(sink);
+  }
 
   /// Anything but "luau" or "python" (empty means luau) is refused; shared by `validateScript` and the bridge.
   [[nodiscard]] static Status checkLanguage(std::string_view language);
@@ -395,6 +430,7 @@ class DataProcessorService {
   /// The upsert and restore install path; `time_sliced` replays only the first slice here.
   [[nodiscard]] Expected<TransformRecipe> installTransform(TransformRecipe recipe, bool time_sliced = false);
   /// Without a Qt application tests step by hand.
+  [[nodiscard]] std::chrono::milliseconds materializationInterval() const;
   void armMaterializationTimer();
   /// `dependents` receives the chained processors' node ids, oldest first.
   [[nodiscard]] std::vector<TopicId> outputsWithDependents(
@@ -409,8 +445,39 @@ class DataProcessorService {
   [[nodiscard]] bool readsAPreview(const std::vector<TopicId>& inputs) const;
   /// Reports transforms newly failed and forgets recovered or removed ones; called around every scheduling pass.
   void reportTransformFailures();
-  /// Runs the dirty nodes and returns every filter and transform output, for the caller to re-notify.
-  [[nodiscard]] std::vector<TopicId> runDirtyNodes();
+  /// Runs the dirty nodes touching `datasets` (a backlog node among them to completion) and returns every filter and
+  /// transform output, for the caller to re-notify.
+  [[nodiscard]] std::vector<TopicId> runDirtyNodes(const std::unordered_set<DatasetId>& datasets);
+  [[nodiscard]] Expected<std::vector<TopicId>> rebindAndRecompute(const std::vector<TopicId>& replaced_inputs);
+  [[nodiscard]] std::unordered_set<DatasetId> datasetsOf(const std::vector<TopicId>& topics) const;
+
+  /// A processor node as the recipes describe it.
+  struct NodeInfo {
+    std::vector<TopicId> inputs;
+    std::vector<TopicId> outputs;
+    std::vector<DatasetId> datasets;  ///< of its inputs and outputs
+    bool multi_input = false;
+    bool python = false;  ///< its calls wait for the GIL, so a step reads the clock every row
+  };
+  /// `IncrementalEngine::scheduleActive`, then every node it left dirty (a reader outside `active`) joins the backlog
+  /// and the timer steps it; a sliced create stays with the slicer.
+  Status scheduleActive(const std::unordered_set<NodeId>& active);
+  [[nodiscard]] std::unordered_map<NodeId, NodeInfo> nodeInfos() const;
+  /// The nodes producing `topics` and everything upstream of them.
+  [[nodiscard]] static std::unordered_set<NodeId> producersOf(
+      std::vector<TopicId> topics, const std::unordered_map<NodeId, NodeInfo>& infos);
+  /// The processors with an input or an output in one of `datasets`.
+  [[nodiscard]] std::unordered_set<NodeId> nodesTouching(const std::unordered_set<DatasetId>& datasets) const;
+
+  struct SliceResult {
+    std::vector<TopicId> stepped_outputs;  ///< may repeat
+    std::vector<TopicId> ended_outputs;    ///< of the nodes whose work completed or failed
+    bool stepped_any = false;
+  };
+  /// Steps the pending nodes (backlog and deferred) in topological order until `budget` or the test row cap runs
+  /// out; `unbounded` runs everything to completion.
+  SliceResult stepPending(std::chrono::nanoseconds budget, bool unbounded);
+  void notifySettledIfChanged();
   void installCompleteReadBarrier();
   [[nodiscard]] Status removeFilterOnly(NodeId node_id);
   [[nodiscard]] Status removeTransformOnly(std::string_view namespaced_key);
@@ -466,6 +533,12 @@ class DataProcessorService {
   OutputsChangedSink outputs_changed_sink_;
   std::unordered_set<std::string> reported_failures_;  ///< keys of failed transforms already reported
   std::unordered_set<TopicId> unannounced_outputs_;    ///< replay outputs grown since the last notify
+  /// Nodes a load's flush left behind (`advanceSliced`) and their readers. An entry whose node has no pending work
+  /// (`IncrementalEngine::hasPendingWork`) counts for nothing and is erased when next seen; a scheduling pass adds
+  /// every node it leaves with work (`scheduleActive`).
+  std::unordered_set<NodeId> backlog_;
+  std::function<void(bool)> settled_sink_;
+  bool settled_ = true;  ///< the state settled_sink_ heard last
   std::chrono::steady_clock::time_point last_announcement_{};
   /// Drives stepMaterialization(). Declared after derived_ so it dies first and never fires into a destroyed engine.
   std::unique_ptr<QTimer> materialize_timer_;

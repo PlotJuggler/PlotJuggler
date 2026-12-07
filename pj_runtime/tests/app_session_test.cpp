@@ -1817,7 +1817,8 @@ TEST(AppSessionTest, MarkerResolverReadsAMultiChunkSeriesAndItsWindow) {
 
 // A file load or a toolbox import writes its rows straight into the engine (the write host's flush), then reports
 // progress through updateIngest, which publishes them. The rows reach the eager filters and the marker rules as a
-// commitChunks would hand them, or a filter applied mid-load stops at the rows present when it was applied.
+// commitChunks would hand them, or a filter applied mid-load stops at the rows present when it was applied. The
+// filters advance in time slices, so the checks read their outputs once the derived series settled.
 class ProgressivePublishTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -1844,6 +1845,8 @@ class ProgressivePublishTest : public ::testing::Test {
     }
     (void)manager().dataEngine().commitChunks(writer_->flushAll());
     manager().updateIngest(token_, static_cast<quint64>(last), kRows);
+    PJ::test::pumpUntil([this] { return manager().derivedSettled(); });
+    ASSERT_TRUE(manager().derivedSettled());
   }
 
   // A marker on every sample of /sig.
@@ -1940,6 +1943,8 @@ TEST_F(ProgressivePublishTest, TheIngestsEndPublishesTheRowsOfItsFinalFlush) {
   }
   (void)manager().dataEngine().commitChunks(writer_->flushAll());
   manager().endIngest(token_, PJ::IngestOutcome::kCompleted);
+  PJ::test::pumpUntil([this] { return manager().derivedSettled(); });
+  ASSERT_TRUE(manager().derivedSettled());
 
   EXPECT_EQ(rows(filter->output_topic_id), 20U) << "the filtered curve misses the final flush";
   PJ::test::pumpUntil([&] { return markers() == 20U; });

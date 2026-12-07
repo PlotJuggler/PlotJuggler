@@ -786,9 +786,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_filter_editor() {
   }
 }
 
+// Reports once the derived series settled: a filter applied over a load still catching up shows partial curves.
 extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_filter_result() {
   if (auto* main_window = wasmTestMainWindow()) {
-    main_window->wasmProbeReportFilterResult();
+    PJ::SessionManager& manager = main_window->appSession().sessionManager();
+    if (manager.derivedSettled()) {
+      main_window->wasmProbeReportFilterResult();
+    } else {
+      // The next change is to settled: the signal fires only on a change.
+      QObject::connect(
+          &manager, &PJ::SessionManager::derivedSettledChanged, main_window,
+          [main_window](bool) { main_window->wasmProbeReportFilterResult(); }, Qt::SingleShotConnection);
+    }
     return;
   }
   qWarning("PJ_WASM_FILTER_RESULT_FAILED no main window");

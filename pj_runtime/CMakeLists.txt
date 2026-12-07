@@ -297,6 +297,8 @@ if(PJ_BUILD_TESTS)
         tests/usage_counters_test.cpp
         tests/usage_reporter_test.cpp
         tests/app_session_test.cpp
+        # A load's flush advances the processors in time slices; the settled state.
+        tests/sliced_flush_advance_test.cpp
         # The playhead and time-origin policy table.
         tests/playhead_policy_test.cpp
         tests/playback_engine_test.cpp

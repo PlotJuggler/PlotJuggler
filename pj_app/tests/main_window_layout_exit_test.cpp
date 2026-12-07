@@ -15,11 +15,15 @@
 #include <QTemporaryDir>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "LayoutExitWatch.h"
 #include "dataset_test_helpers.h"
+#include "pj_datastore/writer.hpp"
 #include "pj_runtime/CatalogModel.h"
+#include "pj_runtime/DataProcessorService.h"
+#include "pj_runtime/SessionManager.h"
 #include "support/layout_import_gui_support.h"
 #include "support/loader_test_support.h"
 
@@ -103,6 +107,53 @@ TEST_F(MainWindowLayoutExitTest, CommittedRestoreDecidesSuccess) {
   ASSERT_TRUE(pumpUntil([&codes]() { return !codes.empty(); }));
   ASSERT_EQ(codes.size(), 1u);
   EXPECT_EQ(codes.front(), PJ::LayoutExitWatch::kExitCodeSuccess);
+}
+
+// A committed restore reports success only once the derived series caught up: a transform reading a reloading
+// dataset is held until the reload ends, and rows another dataset's load published meanwhile keep it behind.
+TEST_F(MainWindowLayoutExitTest, SuccessWaitsUntilTheDerivedSeriesSettle) {
+  PJ::SessionManager& manager = appSession().sessionManager();
+  PJ::DataEngine& engine = manager.dataEngine();
+  PJ::DataWriter writer(engine);
+  const auto source = [&](const char* name, const std::string& topic) {
+    const PJ::DatasetId dataset = pj_test::createDataset(appSession(), name, /*own_time_domain=*/false);
+    return std::make_pair(dataset, *writer.registerScalarSeries(dataset, topic, PJ::NumericType::kFloat64));
+  };
+  const auto [loading, held] = source("held.mcap", "/held");
+  const auto [reloading, other] = source("held_other.mcap", "/held_other");
+  const auto write = [&](PJ::DatasetId dataset, const PJ::ScalarSeriesHandle& topic, int first, int last) {
+    for (int row = first; row < last; ++row) {
+      writer.appendScalar(topic, 1'000 + row, row);
+    }
+    (void)engine.commitChunks(writer.flushAll());
+    manager.publishDatasetRows(dataset);
+  };
+  write(loading, held, 0, 10);
+  write(reloading, other, 0, 100);
+  const auto sum = manager.dataProcessorService().upsertTransform(
+      "exit-test", "sum", {"/held", "/held_other"}, {"held_sum"},
+      "-- pj-script: luau\nreturn { id = \"sum\", name = \"Sum\", create = function() return { calculate = "
+      "function(t, a, b) return a + b end } end }",
+      "{}");
+  ASSERT_TRUE(sum.has_value()) << sum.error();
+  ASSERT_TRUE(pumpUntil([&] { return manager.derivedSettled(); }));
+
+  std::optional<PJ::RefillGuard> reload(manager.beginRefill(reloading));
+  write(loading, held, 10, 100);
+  ASSERT_FALSE(manager.derivedSettled());
+
+  // The settle a restore emits, without a restore: a layout would replace the session's transforms and datasets.
+  std::vector<int> codes;
+  const quint64 load = window().nextLayoutLoad();
+  PJ::LayoutExitWatch watch(window(), std::chrono::milliseconds(10'000), [&codes](int code) { codes.push_back(code); });
+  emit window().layoutRestoreSettled(true, load);
+  pumpFor(100);
+  EXPECT_TRUE(codes.empty()) << "the exit was decided while a transform was still behind";
+
+  reload.reset();
+  ASSERT_TRUE(pumpUntil([&codes]() { return !codes.empty(); }));
+  EXPECT_EQ(codes, std::vector<int>{PJ::LayoutExitWatch::kExitCodeSuccess});
+  EXPECT_TRUE(manager.derivedSettled());
 }
 
 // The watch hears only the load it was built before: another load's settle (here one that fails to open while the

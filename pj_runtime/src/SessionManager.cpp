@@ -249,6 +249,7 @@ SessionManager::SessionManager(QObject* parent)
   connect(batch_engine_.get(), &BatchEngine::markersPublished, this, &SessionManager::notifyMarkersChanged);
   // A changed transform output (edit, finished replay, removal) makes the marker rules reading it stale. A restore's
   // own changes name only the outputs it replaces, so they never touch a rule it keeps.
+  processor_service_->setSettledSink([this](bool settled) { emit derivedSettledChanged(settled); });
   processor_service_->setOutputsChangedSink([this](const std::vector<std::string>& names, DatasetId dataset) {
     if (batch_engine_ && batch_engine_->hasGenerators()) {
       (void)batch_engine_->recomputeForChangedInputs(names, dataset);
@@ -946,11 +947,15 @@ void SessionManager::publishDatasetRows(DatasetId dataset_id) {
   // compute from half-reloaded rows.
   if (!refillOpen(dataset_id)) {
     const std::vector<TopicId> outputs =
-        processor_service_ ? processor_service_->advanceOnCommit(ids) : std::vector<TopicId>{};
+        processor_service_ ? processor_service_->advanceSliced(ids) : std::vector<TopicId>{};
     recomputeMarkersForChanged(ids, dataset_id);
     ids.insert(ids.end(), outputs.begin(), outputs.end());
   }
   notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false, dataset_id);
+}
+
+bool SessionManager::derivedSettled() const {
+  return processor_service_ == nullptr || !processor_service_->materializationPending();
 }
 
 void SessionManager::notifyIngest(QVector<TopicId> ids, bool live, std::optional<DatasetId> dataset) {
@@ -1224,8 +1229,10 @@ RefillGuard::RefillGuard(SessionManager& session, DatasetId dataset_id) : sessio
   // bindings so a rollback can reinstate the parser that wrote the bytes it restores.
   object_parser_snapshot_ = session.snapshotObjectTopicParsers(prior_object_topic_ids_);
 
-  // (0) A marker run staged from the old data would publish into the refilling dataset.
+  // (0) A marker run staged from the old data would publish into the refilling dataset, and a processor stepped over
+  //     the half-reloaded rows would compute from them: both replay when the refill ends.
   session.batchEngine().cancelRunsOn(dataset_id);
+  session.dataProcessorService().dropBacklogOf(replaced_source_topic_ids_);
   //     On-demand results go before the detach, so a rollback cannot bring back one of the old meaning, and nothing is
   //     served from detached or partial data until commit or rollback.
   session.suspendOnDemand(dataset_id);

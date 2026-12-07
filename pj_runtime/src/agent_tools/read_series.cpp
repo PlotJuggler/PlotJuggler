@@ -1264,7 +1264,43 @@ struct SeriesWatch : std::enable_shared_from_this<SeriesWatch> {
 
 }  // namespace
 
+namespace {
+
+ToolResult waitUntilSettled(ToolContext& ctx, std::chrono::steady_clock::time_point started, double timeout_s) {
+  if (!ctx.derived_settled) {
+    return ToolResult::failure("the host does not report whether the derived series settled");
+  }
+  const double waited_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  if (ctx.derived_settled()) {
+    return ToolResult::success(
+        json{{"derived_settled", true}, {"waited_s", std::round(waited_s * 10.0) / 10.0}}.dump());
+  }
+  if (waited_s >= timeout_s) {
+    std::ostringstream why;
+    why << "filters and transforms were still catching up after " << timeout_s << " s";
+    return ToolResult::failure(why.str());
+  }
+  return ToolResult::deferred(
+      [started, timeout_s](ToolContext& current) { return waitUntilSettled(current, started, timeout_s); });
+}
+
+}  // namespace
+
 ToolResult waitForTool(const json& args, ToolContext& ctx) {
+  const auto timeout_arg = args.find("timeout_s");
+  const double asked_timeout =
+      timeout_arg != args.end() && timeout_arg->is_number() ? timeout_arg->get<double>() : kDefaultWaitForTimeoutS;
+  if (const auto until = args.find("until"); until != args.end()) {
+    if (!until->is_string() || until->get<std::string>() != "derived_settled") {
+      return ToolResult::failure("'until' must be \"derived_settled\"");
+    }
+    if (args.contains("series")) {
+      return ToolResult::failure("give either 'until' or 'series', not both");
+    }
+    const double timeout_s =
+        std::isfinite(asked_timeout) ? std::clamp(asked_timeout, 0.0, kMaxWaitForTimeoutS) : kDefaultWaitForTimeoutS;
+    return waitUntilSettled(ctx, std::chrono::steady_clock::now(), timeout_s);
+  }
   const std::vector<std::string> paths = requestedPaths(args, "series");
   if (paths.size() != 1) {
     return ToolResult::failure("'series' must be one topic/field path");
