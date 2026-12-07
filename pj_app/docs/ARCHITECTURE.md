@@ -306,7 +306,9 @@ frame, the 3D view's TF drain, on-demand recipes and series) land on the merged 
 during the pause: it left its rows in the secondary stores and no session, so the datasets to catch up are read before
 the move. Its announcement is the last live tick it never got, and its end is replayed after it, because its first end
 came before these rows and an on-demand series computes its tail only at an end. With no stream left running,
-`MainWindow` widens the timeline over a live ingest as over a file's.
+`MainWindow` widens the timeline over a live ingest as over a file's. A stream stopped during the pause leaves nothing
+for the resume: the joined stop (`stop_stream`, a removal, a merge) and the requested one (`requestStopDataset`, an
+agent's `job_kill`) both drop its paused rows.
 
 `StreamingSourceManager::onIngestTick` is the GUI half of each poll cycle (`ingestTickForTests` drives it): eager
 processors advance over every topic of the dataset (skipped while paused), then retention trims the engine being

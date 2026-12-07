@@ -82,6 +82,8 @@ struct StreamingSourceManager::StreamingSession {
   /// once the source runs, so every later gate (per-topic pause, recordability) reads this copy.
   uint64_t capabilities = 0;
   std::unique_ptr<QThread> worker;
+  /// The host asked it to stop (requestStopDataset): its end drops its paused rows, as a joined stop does. GUI thread.
+  bool stop_requested = false;
 
   explicit StreamingSession(DataSourceHandle&& h) : handle(std::move(h)) {}
 };
@@ -187,6 +189,7 @@ bool StreamingSourceManager::requestStopDataset(DatasetId dataset_id, const QStr
   // Flag-only: a requested stop is orderly, not a failure, so it records no reason (`reason` belongs
   // to the log). Whoever does not join the worker hears of the end through onWorkerFinished.
   qCInfo(lcStream) << "stopping stream" << dataset_id << ":" << reason;
+  it->second->stop_requested = true;
   it->second->runtime_host->requestStop();
   return true;
 }
@@ -932,8 +935,14 @@ void StreamingSourceManager::onWorkerFinished(DatasetId dataset_id) {
   // stays in the log. Read after the join, once every writer of it has stopped.
   const QString reason = QString::fromStdString(sess->runtime_host->stopFailure());
 
+  const bool stop_requested = sess->stop_requested;
   rememberSkippedLazy(*sess);
   sessions_.erase(it);
+  // A stopped stream's paused rows go with it on every stop path; only a stream that ended by itself leaves them for
+  // the resume to merge.
+  if (stop_requested) {
+    removeSecondaryDataset(dataset_id);
+  }
   catalog_.setPerTopicPauseCapable(dataset_id, false);  // before clearDataset: see stopDatasetAndWait
   topic_demand_tracker_.clearDataset(dataset_id);
   catalog_.clearAdvertisedTopics(dataset_id);

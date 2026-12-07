@@ -436,7 +436,9 @@ json appToolEntries() {
                  {"description", "source settings JSON; get_status shows a live stream's config, as a template"}}}},
               {"source"})),
       toolEntry(
-          "stop_stream", "Stop a live stream; its data stays loaded. dataset: a live stream from get_status.",
+          "stop_stream",
+          "Stop a live stream; the data it published stays loaded, and rows held back while streaming is paused are "
+          "dropped. dataset: a live stream from get_status.",
           schema({{"dataset", dataset}}, {"dataset"})),
 #ifndef PJ_TARGET_WASM
       toolEntry(

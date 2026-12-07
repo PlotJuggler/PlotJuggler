@@ -19,7 +19,7 @@ too.
    press OK or cancel).
 4. Live data: `start_stream` with a name from `get_status` `stream_sources` (ROS 2, Foxglove, MQTT...). No options
    uses what the user last set in that source's dialog; pass `config`, or `ask_user: true` to let the user set it up.
-   Topics appear while it runs: poll `list_topics`. `stop_stream` keeps the data. Ask before starting a stream the
+   Topics appear while it runs: poll `list_topics`. `stop_stream` keeps the published data. Ask before starting a stream the
    user did not mention.
 
 In the browser, `open_file` still takes a path on the agent's computer (the relay hands the file to the page),
@@ -33,7 +33,7 @@ In the browser, `open_file` still takes a path on the agent's computer (the rela
   stops it. A stopped import keeps the rows loaded so far unless you pass `keep_partial: false`; a stopped reload
   restores the data it was replacing.
 - `start_stream` returns the `job_id` of a job that lives as long as the stream: `job_kill` or `stop_stream` stops
-  it, and the data stays.
+  it, and the published data stays (rows held back by a pause are dropped).
 - `wait_for` waits for a live series to cross a threshold. Only samples that arrive after the call count: use
   `read_series` for what is already loaded.
 - The user sees your running jobs from PlotJuggler's status bar and can stop any of them. A job that reads `killed`

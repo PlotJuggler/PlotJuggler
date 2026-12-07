@@ -558,6 +558,29 @@ TEST_F(StreamingPresetTest, RemovingADatasetDropsThePausedRowsOfItsEndedStream) 
   EXPECT_TRUE(merged.has_value()) << merged.error();
 }
 
+// Stopping a paused stream drops its paused rows on every path: a stop the host requests without waiting (an agent's
+// job_kill) ends like stop_stream's joined stop, so the resume merges nothing of it. Only a stream that ends by itself
+// leaves its paused rows for the resume.
+TEST_F(StreamingPresetTest, ARequestedStopOfAPausedStreamDropsItsPausedRows) {
+  ASSERT_EQ(
+      loadPreset(
+          u"live"_s, streamLayout(
+                         {{u"plot1"_s, streamCurve(u"robot/data"_s, u"robot"_s)}},
+                         {{u"robot"_s, uR"({"topic":"robot/data"})"_s}})),
+      u"ok"_s);
+  PJ::StreamingSourceManager& streams = PresetTestPeer::streams(*window_);
+  const PJ::DatasetId dataset = streamSessions().value(u"robot"_s);
+  ASSERT_NE(dataset, 0U);
+
+  streams.onPauseToggled(true);
+  PJ::DataEngine& paused = streams.secondaryEngineForTests();
+  ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(paused, dataset) > 0; }));
+  QSignalSpy stopped(&streams, &PJ::StreamingSourceManager::streamStopped);
+  ASSERT_TRUE(streams.requestStopDataset(dataset, u"stopped by the test"_s));
+  ASSERT_TRUE(pumpUntil([&] { return !stopped.isEmpty(); }));
+  EXPECT_EQ(datasetRowCount(paused, dataset), 0U) << "a stopped paused stream kept its paused rows";
+}
+
 // A stream that ends while streaming is paused leaves its paused rows and no session. The resume merges them with the
 // catch-up a running stream's rows get, announced as the stream's last live tick would have been: the announcement
 // names its topics, so its plots redraw, and is live, so follow-live consumers (the TF drain among them) take the rows

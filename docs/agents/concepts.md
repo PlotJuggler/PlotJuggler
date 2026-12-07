@@ -80,7 +80,8 @@ removes it. Removing an agent's series that an undo step plots clears the user's
 ## Streaming
 
 - A **streaming source** (ROS 2, MQTT, ZeroMQ, UDP, Foxglove bridge, PlotJuggler Bridge, ...) is a plugin; starting
-  one creates a live dataset that grows while it runs. `stop_stream` stops it and keeps the data; in the UI, removing
+  one creates a live dataset that grows while it runs. `stop_stream` stops it and keeps the data it published (rows held back while streaming is paused are dropped); in
+  the UI, removing
   the live dataset stops the stream and deletes its data.
 - **Retention:** the buffer length (seconds) on the Stream page keeps the newest seconds of each stream and drops
   older samples. A stateful filter sees every sample before it is dropped.
