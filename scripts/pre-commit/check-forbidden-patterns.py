@@ -91,23 +91,26 @@ RAW_STRING_IN_MACRO = (
 
 
 def raw_strings_in_macro_args(text: str) -> List[int]:
-    """Lines of raw strings holding \\" that sit inside the arguments of an ALL_CAPS (macro) call."""
+    """Lines of raw strings holding \\" that sit inside the arguments of an ALL_CAPS (macro) call or of assert()."""
     lines = []
     for match in _RAW_STRING_SPAN.finditer(text):
         if '\\"' not in match.group(0):
             continue
         depth = 0
-        # ponytail: the backward scan does not skip parentheses inside other literals or comments, and stops at a
-        # `{` (a lambda body inside the macro argument is not seen); exact tokenizing if that ever misses a case.
+        # ponytail: no tokenizer, so comments and other literals are not skipped (a comment holding an unclosed R"(
+        # can hide a later raw string), and a lambda body or T{...} inside the macro argument ends the scan; tokenize
+        # if that ever misses a case.
         for i in range(match.start() - 1, -1, -1):
             c = text[i]
-            if c == ')':
+            if c in ')}':
                 depth += 1
-            elif c == '(' and depth > 0:
+            elif c in '({' and depth > 0:
                 depth -= 1
+            elif c == '{' and text[max(0, i - 256):i].rstrip()[-1:] in ('(', ','):
+                continue  # a braced initializer among the call's arguments
             elif c == '(':
-                name = _TRAILING_IDENTIFIER.search(text, 0, i)
-                if name and name.group(1).isupper():
+                name = _TRAILING_IDENTIFIER.search(text, max(0, i - 256), i)
+                if name and (name.group(1).isupper() or name.group(1) == 'assert'):
                     lines.append(text.count('\n', 0, match.start()) + 1)
                     break
             elif c in ';{}' and depth == 0:
@@ -145,7 +148,7 @@ def check_file(filepath: str) -> List[Tuple[int, str, str]]:
         print(f"Error reading {filepath}: {e}", file=sys.stderr)
         return []
 
-    lines = text.splitlines()
+    lines = text.split('\n')
     for line_num, line in enumerate(lines, start=1):
         code = code_part(line)
         for pattern, message, code_only in applicable_patterns:
@@ -154,7 +157,7 @@ def check_file(filepath: str) -> List[Tuple[int, str, str]]:
     for line_num in raw_strings_in_macro_args(text):
         violations.append((line_num, RAW_STRING_IN_MACRO, lines[line_num - 1].rstrip()))
 
-    return sorted(violations)
+    return sorted(violations, key=lambda v: v[0])
 
 
 def main(argv: List[str] = None) -> int:
