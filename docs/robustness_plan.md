@@ -1351,7 +1351,7 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   - CI caught two misses of the local gates, both from running named suites instead of every runner:
     - #1827 changed a bundled resource that a layout fixture embeds byte for byte;
     - #1829's new MCP parameter overran the tool-schema budget, checked in `pj_agent_tools_tests`.
-  - Marker staging copies by chunk runs, decoded in bulk: #1830. The old copy paid about 70 ns per sample in
+  - Marker staging copies by chunk runs, decoded in bulk: #1830, merged. The old copy paid about 70 ns per sample in
     `SeriesCursor` overhead (perf).
     - 5 rules over a 100×1e6 load: worst stall 289-316 ms before, 56-61 ms after; GUI time 2.9 s before, 0.66 s
       after; the load 7.9 s before, 5.8 s after (5.5 s without rules).
