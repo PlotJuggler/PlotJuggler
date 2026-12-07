@@ -1253,7 +1253,6 @@ void ObjectStore::clear() {
   }
   topics_.clear();
   series_index_.clear();
-  next_id_ = 1;
 }
 
 // --- Private helpers ---

@@ -278,6 +278,10 @@ topic, to be selected by time and never expanded into columns. It does not decod
 metadata JSON is kept verbatim. The one exception: registering a legacy `__markers__/<key>` name stamps the plot-marker
 metadata on it.
 
+Topic ids are never reused, `clear()` included: a holder of a dead id (a paused store's twin, a scene layer) finds
+nothing under it rather than a later topic. A secondary store that mirrors the primary registers with the primary's
+id (`registerTopic`'s requested id).
+
 **kLog series.** A topic whose metadata is canonical kLog (`isCanonicalLogMetadata`: `builtin_object_type` "kLog" and
 no wire `payload_encoding`) is stored as a `LogEntries` series instead of payloads: each log is decoded once at push
 (`pushOwned` and bundles decode before taking the lock; `pushLazy` is refused) into columns. Stamps, UIDs and the UID

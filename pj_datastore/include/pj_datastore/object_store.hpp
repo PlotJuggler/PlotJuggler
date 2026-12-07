@@ -354,6 +354,7 @@ class ObjectStore {
   /// No-op for an invalid snapshot.
   void reattachDataset(DatasetId dataset_id, ObjectDatasetSnapshot&& snapshot);
 
+  /// Drops every topic. Ids are not reused afterwards: a holder of an old id finds nothing, never a later topic.
   void clear();
 
  private:
