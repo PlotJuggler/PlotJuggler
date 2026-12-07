@@ -1644,9 +1644,8 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
       const DatasetId ingest_dataset = ctx_->dataset_id;
       const int file_index = ctx_->file_index;
       const int file_total = ctx_->file_total;
-      QMetaObject::invokeMethod(
-          this,
-          [this, generation, title, total, cancellable, determinate, ingest_dataset, file_index, file_total]() {
+      tsan::invokeQueued(
+          this, [this, generation, title, total, cancellable, determinate, ingest_dataset, file_index, file_total]() {
             if (generation != load_generation_ || ctx_ == nullptr || ctx_->dataset_id != ingest_dataset) {
               return;
             }
@@ -1660,8 +1659,7 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
                                  << "cancellable=" << cancellable;
             ctx_->ingest_token = token;
             emit ingestStarted(title, file_index, file_total, determinate);
-          },
-          Qt::QueuedConnection);
+          });
     };
     host.on_progress_update = [this, generation](uint64_t current) -> bool {
       if (ctx_ == nullptr || cancel_mode_.load() != 0) {
@@ -1674,16 +1672,13 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
       ctx_->flush_clock.restart();
       const DatasetId notify_dataset = ctx_->dataset_id;
       const uint64_t max = ctx_->progress_total;
-      QMetaObject::invokeMethod(
-          this,
-          [this, generation, notify_dataset, current, max]() {
-            // A tick can survive shutdown into a reused loader.
-            if (generation != load_generation_ || ctx_ == nullptr || ctx_->dataset_id != notify_dataset) {
-              return;
-            }
-            publishIngestProgress(notify_dataset, ctx_->ingest_token, current, max);
-          },
-          Qt::QueuedConnection);
+      tsan::invokeQueued(this, [this, generation, notify_dataset, current, max]() {
+        // A tick can survive shutdown into a reused loader.
+        if (generation != load_generation_ || ctx_ == nullptr || ctx_->dataset_id != notify_dataset) {
+          return;
+        }
+        publishIngestProgress(notify_dataset, ctx_->ingest_token, current, max);
+      });
       return true;
     };
     host.on_progress_finish = [] {};  // onWorkerFinished does the terminal flush
@@ -1798,10 +1793,9 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
                                           std::string_view label, uint64_t total, bool cancellable) {
         progress_total = total;
         const QString title = QString::fromUtf8(label.data(), static_cast<int>(label.size()));
-        QMetaObject::invokeMethod(
-            this,
-            [this, fanout_generation, iter_dataset_id, title, total, cancellable, idx, fanout_count, entry_stop,
-             determinate = total > 0]() {
+        tsan::invokeQueued(
+            this, [this, fanout_generation, iter_dataset_id, title, total, cancellable, idx, fanout_count, entry_stop,
+                   determinate = total > 0]() {
               if (fanout_generation != load_generation_) {
                 return;
               }
@@ -1818,8 +1812,7 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
                   session_.beginIngest(iter_dataset_id, title, total, cancellable, std::move(cancel_handler));
               fanout_ingest_tokens_[iter_dataset_id] = token;
               emit ingestStarted(title, static_cast<int>(idx + 1), static_cast<int>(fanout_count), determinate);
-            },
-            Qt::QueuedConnection);
+            });
       };
       iter_ingest.on_progress_update = [this, fanout_generation, &iter_ingest, &flush_clock, &progress_total,
                                         iter_dataset_id, entry_stop](uint64_t current) -> bool {
@@ -1833,18 +1826,15 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
         iter_ingest.flushPending();
         flush_clock.restart();
         const uint64_t max = progress_total;
-        QMetaObject::invokeMethod(
-            this,
-            [this, fanout_generation, iter_dataset_id, current, max]() {
-              if (fanout_generation != load_generation_) {
-                return;
-              }
-              // No token when the entry never announced a start; its rows still publish.
-              const auto token_it = fanout_ingest_tokens_.find(iter_dataset_id);
-              const IngestToken token = token_it != fanout_ingest_tokens_.end() ? token_it->second : IngestToken{};
-              publishIngestProgress(iter_dataset_id, token, current, max);
-            },
-            Qt::QueuedConnection);
+        tsan::invokeQueued(this, [this, fanout_generation, iter_dataset_id, current, max]() {
+          if (fanout_generation != load_generation_) {
+            return;
+          }
+          // No token when the entry never announced a start; its rows still publish.
+          const auto token_it = fanout_ingest_tokens_.find(iter_dataset_id);
+          const IngestToken token = token_it != fanout_ingest_tokens_.end() ? token_it->second : IngestToken{};
+          publishIngestProgress(iter_dataset_id, token, current, max);
+        });
         return true;
       };
       iter_ingest.on_progress_finish = [] {};
@@ -2157,7 +2147,7 @@ void FileLoader::runIngestOnWorker(std::uint64_t generation) {
   // ThreadSanitizer cannot see QThread::wait() (a futex inside prebuilt Qt). Released after the last worker access,
   // acquired after every wait() (onWorkerFinished, the shutdown join), so TSan sees the join's ordering.
   tsan::release(this);
-  QMetaObject::invokeMethod(this, [this, generation]() { onWorkerFinished(generation); }, Qt::QueuedConnection);
+  tsan::invokeQueued(this, [this, generation]() { onWorkerFinished(generation); });
 }
 
 void FileLoader::onWorkerFinished(std::uint64_t generation) {
