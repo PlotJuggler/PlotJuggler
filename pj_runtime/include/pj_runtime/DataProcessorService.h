@@ -497,6 +497,9 @@ class DataProcessorService {
   /// The spelling the config read-back echoes: bare, unless the bare name is ambiguous across datasets and
   /// "label:bare" (DataEngine::datasetLabel of the binding's dataset) is not shadowed by a longer label.
   [[nodiscard]] std::string readBackInputName(const std::string& bare, const TransformInputBinding& binding) const;
+  /// The refusal of a bare input `bare` that resolves in more than one dataset, naming the qualified forms that pick
+  /// each (those a longer label shadows are left out); nullopt when it resolves in at most one dataset.
+  [[nodiscard]] std::optional<std::string> severalDatasetsInputError(const std::string& bare) const;
   [[nodiscard]] Expected<ResolvedInput> resolveInputBinding(const TransformInputBinding& binding) const;
 
   /// The processors a clear or a history restore removes directly; previews end with their plugin instance, never
