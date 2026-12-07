@@ -1572,6 +1572,19 @@ void SessionManager::replaceDataset(
 
 std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
     DatasetId anchor, const std::vector<DatasetMergeSource>& sources) {
+  // (0) What the engine would refuse (unknown anchor or source, a source that is the anchor or listed twice) is
+  // refused before anything here changes: the processors detached below would come back on new output topics.
+  std::unordered_set<DatasetId> seen_sources;
+  const bool refused =
+      data_engine_.getDataset(anchor) == nullptr || std::ranges::any_of(sources, [&](const DatasetMergeSource& source) {
+        return source.dataset_id == anchor || data_engine_.getDataset(source.dataset_id) == nullptr ||
+               !seen_sources.insert(source.dataset_id).second;
+      });
+  if (refused) {
+    qCWarning(lcSession) << "mergeDatasets: refused: unknown, repeated or anchor source";
+    return std::nullopt;
+  }
+
   // (1) Adapters bound to the anchor or a source drop their caches of the old values (no event loop runs here). The
   // helper also invalidates the minimum caches, since an object-only merge may notify no scalar topic later.
   notifyDatasetAboutToBeReplaced(anchor);
@@ -1601,8 +1614,7 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
     }
   };
 
-  // (2) The engine validates the inputs (unknown, duplicate, self source) before mutating, so a failure here leaves it
-  // untouched.
+  // (2) (0) checked what the engine validates, so this succeeds; a failure is an engine invariant breaking.
   DatasetMergeReport report;
   if (auto result = data_engine_.mergeDatasets(anchor, sources); result.has_value()) {
     report = std::move(*result);
@@ -1612,7 +1624,7 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
     for (const DatasetId dataset : contributors) {
       resumeOnDemandLater(dataset);
     }
-    return std::nullopt;  // engine rejected: the store is untouched — let the caller skip the catalog update
+    return std::nullopt;
   }
 
   // The merged result is no contributor's original content: drop every contributor's provenance, the anchor's too.

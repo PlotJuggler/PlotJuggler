@@ -447,13 +447,14 @@ class SessionManager : public QObject {
   /// change belongs to no single dataset.
   void recomputeMarkersForChanged(const std::vector<TopicId>& changed, DatasetId scope = 0);
 
-  // Folds `sources` (each with a raw timestamp shift) into `anchor`. Order: datasetAboutToBeReplaced for the anchor
-  // and every source, the sources' filters and transforms detached, engine merge, object-store merge, marker merge,
-  // the anchor's own processors replayed over its merged topics, the detached ones installed on the anchor (which
-  // replays them), notifyIngest of the anchor's changed topics and the replayed outputs. nullopt when the
-  // engine rejected the merge (the store is untouched, so the caller must not remove the sources), unlike a merge
-  // that folds no topics (an empty report). The caller picks the anchor and shifts and, on success only, updates the
-  // catalog. Runs no event loop; rebuild the catalog after it returns.
+  // Folds `sources` (each with a raw timestamp shift) into `anchor`. Order: the checks the engine would refuse on,
+  // datasetAboutToBeReplaced for the anchor and every source, every processor reading a source detached, engine
+  // merge, object-store merge, marker merge, the anchor's own processors replayed over its merged topics, the detached
+  // ones installed on the anchor (which replays them), notifyIngest of the anchor's changed topics and the replayed
+  // outputs. nullopt when the merge is refused (unknown anchor or source, a source that is the anchor or listed twice):
+  // nothing changed, so the caller must not remove the sources. A merge that folds no topics gives an empty report.
+  // The caller picks the anchor and shifts and, on success only, updates the catalog. Runs no event loop; rebuild the
+  // catalog after it returns.
   std::optional<DatasetMergeReport> mergeDatasets(DatasetId anchor, const std::vector<DatasetMergeSource>& sources);
 
   // Registers or replaces one object topic's parser; called from streaming worker threads. A replaced slot is
