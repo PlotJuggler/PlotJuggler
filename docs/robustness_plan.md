@@ -1245,15 +1245,22 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   2 red. Plan: The same sequence with and without a pause and resume gives the
   same stored rows and derived values. A test stream plugin emits rows when the test says so, so a seed fixes timing
   too: the seed-5 failure took about 14 runs to show.
-- **Saved state.** Status 2026-12-07: `SavedStateFamiliesTest` written (branch test/saved-state-families, in
-  review): restart round trip green for all five families over four data shapes; the never-shown cases are skipped on
-  one known gap, a window never shown saving its splitters' pre-layout sizes, which no path reaches today. Plan: A widget-family suite over plot, 2D scene, 3D scene, log and custom widget: save, load into a fresh
+- **Saved state.** Status 2026-12-07: `SavedStateFamiliesTest` in #1822: the restart round trip compares raw bytes
+  and checks that every dock binds again (no pending bindings or unresolved restores, one curve per plot); 17 cases
+  green over five families and four data shapes. Renaming the other topics in the restarted window turns all 17 red,
+  bytes alone only 7. The 17 never-shown cases skip on one known gap, a window never shown saving its splitters'
+  pre-layout sizes (70/30 comes back 50/50), which no path reaches today: a hidden tab of a shown window saves
+  correctly. Plan: A widget-family suite over plot, 2D scene, 3D scene, log and custom widget: save, load into a fresh
   window and save again gives the same bytes; a dock never shown saves what it would after being shown; a degenerate
   view (no data, one sample, one value) saves and loads back. Layout leg equivalence joins the driver.
 - **GUI projections.** Trackers and zoom limits, which never consume rows, reconcile on their own tick, with a
   frame-rate number at streaming rate.
 - **Sanitizers stay local.** The pause seeds and every ingest or lifetime change run once under TSan and ASan before
   merge (`./build.sh --sanitize tsan`), recorded in the PR.
+  Status 2026-12-07: the pause seeds under the GCC TSan lane (main + #1819 + #1820), with the driver, pause, preset,
+  ingest, transform and Scene3D persistence suites: 45 of 45 green, 0 reports, after #1823. Before it, 23 tests
+  aborted on one false positive: FileLoader's worker posts used plain `invokeMethod`, whose hand-off TSan cannot see;
+  they now use `tsan::invokeQueued`. ASan not run yet.
 - **Exit:** the pause-equivalence seeds pass, with one local TSan run; the family suite runs in CI, every case green or
   tagged; defects 6 and 9 to 14 are fixed or struck; every regression found during the stage has its gate fixed.
 
