@@ -4,6 +4,7 @@
 #include "DatasetMergeActions.h"
 
 #include <QCoreApplication>
+#include <QPointer>
 #include <algorithm>
 #include <set>
 #include <string>
@@ -24,6 +25,12 @@ namespace {
 
 QString tr(const char* text) {
   return QCoreApplication::translate("DatasetMergeActions", text);
+}
+
+void warnStillWritten(QWidget* parent) {
+  MessageBox::warning(
+      parent, tr("Cannot merge datasets"),
+      u"<p>"_s + tr("A selected dataset is loading or reloading. Merge it once it has finished.") + u"</p>"_s);
 }
 
 }  // namespace
@@ -146,10 +153,8 @@ void confirmAndMergeDatasets(
     return;
   }
 
-  if (std::ranges::any_of(datasets, [&session](DatasetId id) { return session.sessionManager().refillOpen(id); })) {
-    MessageBox::warning(
-        parent, tr("Cannot merge datasets"),
-        u"<p>"_s + tr("A selected dataset is reloading. Merge it once the reload has finished.") + u"</p>"_s);
+  if (session.anyStillWritten(datasets)) {
+    warnStillWritten(parent);
     return;
   }
 
@@ -198,9 +203,14 @@ void confirmAndMergeDatasets(
   MessageBox::questionAsync(
       parent, tr("Merge datasets"), composeDatasetMergeWarning(session, datasets),
       {{tr("Merge"), MessageBox::kDestructiveRole}, {tr("Cancel"), MessageBox::kCancelRole}},
-      [&session, datasets, on_merged = std::move(on_merged)](int choice, bool) {
+      [&session, datasets, parent = QPointer<QWidget>(parent), on_merged = std::move(on_merged)](int choice, bool) {
         if (choice != 0) {
           return;  // Cancel / Esc
+        }
+        // The question does not block: a load can have started on one of them while it was open.
+        if (session.anyStillWritten(datasets)) {
+          warnStillWritten(parent);
+          return;
         }
         if (const DatasetId anchor = session.mergeDatasets(datasets); anchor != 0) {
           on_merged(anchor);

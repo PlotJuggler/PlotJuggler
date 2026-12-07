@@ -539,6 +539,12 @@ std::vector<ObjectMergeConflict> AppSession::objectMergeConflicts(const std::vec
   return conflicts;
 }
 
+bool AppSession::anyStillWritten(const std::vector<DatasetId>& datasets) const {
+  return std::ranges::any_of(datasets, [this](DatasetId id) {
+    return session_manager_->refillOpen(id) || session_manager_->ingestActive(id);
+  });
+}
+
 DatasetId AppSession::mergeDatasets(const std::vector<DatasetId>& selected) {
   std::optional<MergePlan> plan = planMerge(selected);
   if (!plan.has_value()) {
@@ -555,9 +561,8 @@ DatasetId AppSession::mergeDatasets(const std::vector<DatasetId>& selected) {
     qCWarning(lcAppSession) << "mergeDatasets: refused: object-topic canonical-type conflict";
     return 0;
   }
-  // A refill still writes into its dataset, which the merge would consume or re-anchor.
-  if (std::ranges::any_of(selected, [this](DatasetId id) { return session_manager_->refillOpen(id); })) {
-    qCWarning(lcAppSession) << "mergeDatasets: refused: a selected dataset is reloading";
+  if (anyStillWritten(selected)) {
+    qCWarning(lcAppSession) << "mergeDatasets: refused: a selected dataset is loading or reloading";
     return 0;
   }
 

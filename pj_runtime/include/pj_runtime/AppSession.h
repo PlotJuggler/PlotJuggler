@@ -149,8 +149,12 @@ class AppSession : public QObject {
   // others are consumed and removed from the catalog; the anchor is relabelled "<name>_merged". Object topics fold by
   // shared name, or are reparented when source-only. Not undoable. Returns the anchor's DatasetId, or 0 on a no-op
   // (fewer than two selected datasets carry time-bearing data) or a refusal: a live stream, an object-topic conflict,
-  // or a dataset under refill (SessionManager::refillOpen).
+  // or a dataset still written (anyStillWritten).
   PJ::DatasetId mergeDatasets(const std::vector<PJ::DatasetId>& selected);
+
+  // Whether a load (SessionManager::ingestActive) or a refill (SessionManager::refillOpen) still writes into one of
+  // `datasets`: a merge would consume or re-anchor a dataset its rows still arrive in.
+  [[nodiscard]] bool anyStillWritten(const std::vector<PJ::DatasetId>& datasets) const;
 
   // Shared-name conflicts (canonical object type, payload format, marker description) in the merge plan
   // mergeDatasets() would use. Pure preflight; mutates nothing.
