@@ -110,18 +110,14 @@ ToolRegistry::ToolRegistry() {
 
   add(
       {"wait_for",
-       "Wait for a live series to cross a threshold: returns the first sample that ARRIVES AFTER this call "
-       "and satisfies 'comparison' against 'threshold' (its value and display time), or fails after "
-       "'timeout_s'. For watching a stream; samples already loaded do not count (read_series finds those). "
-       "Or, with until=\"derived_settled\" instead of series/comparison/threshold, wait until every filter and "
-       "transform has caught up with the rows a load wrote (get_status derived_settled).",
+       "Wait for a live series to cross 'threshold' by 'comparison': returns the first sample ARRIVING AFTER "
+       "this call (value and display time), or fails after 'timeout_s'. Samples already loaded do not count "
+       "(read_series finds those). until=derived_settled waits instead for derived series to catch up with a load.",
        {{"type", "object"},
         {"properties",
          {{"series", {{"type", "string"}, {"description", "one topic/field path"}}},
           {"until",
-           {{"type", "string"},
-            {"enum", json::array({"derived_settled"})},
-            {"description", "a state to wait for instead of a series"}}},
+           {{"type", "string"}, {"enum", json::array({"derived_settled"})}, {"description", "instead of series"}}},
           {"comparison",
            {{"type", "string"},
             {"enum", json::array({">", "<", ">=", "<="})},
@@ -308,8 +304,8 @@ ToolRegistry::ToolRegistry() {
       {"playback",
        "Drive the transport: the time cursor, shared by every plot. action: 'state' (read it), "
        "'play', 'pause', 'seek' (to 'time_s'), 'rate' (to 'rate'; 1.0 = real time). Every call returns the whole state "
-       "- playing, current_time_s, range "
-       "{min_s, max_s}, rate - so a clamped seek shows where the cursor actually landed. Times are "
+       "(playing, current_time_s, range "
+       "{min_s, max_s}, rate): a clamped seek shows where the cursor landed. Times are "
        "DISPLAY-AXIS SECONDS, the numbers on the plot X axes: a feature found in read_series "
        "buckets sits at stats.t_start_display_s + bucket.t.",
        {{"type", "object"},
@@ -334,9 +330,9 @@ ToolRegistry::ToolRegistry() {
        "when you close yours. Your tabs are saved with the layout and stay out of the user's undo/redo.\n"
        "action: 'create' (optional 'tab' name and 'title') | 'add'/'remove' ('curves', topic/field "
        "paths) | 'zoom' ('start_s'..'end_s' display-axis seconds; omit both to fit) | 'focus' (bring it "
-       "forward, e.g. before a screenshot) | 'close' | 'list'. Every action answers with the tab as the host holds it, "
-       "so a curve that did not "
-       "land shows as missing instead of being reported as drawn. A series you made with "
+       "forward, e.g. before a screenshot) | 'close' | 'list'. Every action answers with the tab as the host holds it: "
+       "a curve that did not "
+       "land shows as missing. A series you made with "
        "create_derived_series is addressable here as 'name/value'.",
        {{"type", "object"},
         {"properties",
