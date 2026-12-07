@@ -1255,6 +1255,11 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   view (no data, one sample, one value) saves and loads back. Layout leg equivalence joins the driver.
 - **GUI projections.** Trackers and zoom limits, which never consume rows, reconcile on their own tick, with a
   frame-rate number at streaming rate.
+  Status 2026-12-07: the plot tracker in #1824. `trackers_stale_` and its six setters are gone; `beforeCanvasReplot`
+  compares a key of every tracker input (canvas maps, label format, per curve identity, content revision, pen,
+  visibility, title). Two paths were still stale on main (a still view with new samples, a pen set on the Qwt curve).
+  Cost: 5.7 µs per replot for the key; live-follow time per tick unchanged; hidden plots skip until shown, or a load
+  with 20 hidden plots would cost 3.3 ms instead of 1.05 ms per commit. Zoom limits and side-panel pages not started.
 - **Sanitizers stay local.** The pause seeds and every ingest or lifetime change run once under TSan and ASan before
   merge (`./build.sh --sanitize tsan`), recorded in the PR.
   Status 2026-12-07: the pause seeds under the GCC TSan lane (main + #1819 + #1820), with the driver, pause, preset,
