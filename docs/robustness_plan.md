@@ -1223,19 +1223,31 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   object topic ids are never reused (defects 6 and 10). Decided 2026-12-07: the pause freezes TF too, so a paused 3D
   view reads the paused snapshot and the resume merges it (defect 11); stopping a paused stream drops its paused rows on
   every path, so `stop_stream`'s description says so and a killed stream job drops them too (defect 14).
-  Status 2026-12-07: defects 6, 10, 11 and 14 fixed in #1819 (in CI). Its reviews left two bugs that were on main
-  before it, each for its own test-first PR: `ingestFrameTransformsForDataset` clears the active TF buffer outside the
-  tap mutex, so a running stream's sample tapped during a merge rebuild is lost; a merged-away stream is invalidated
-  before it stops, so it keeps tapping into a TF buffer nothing erases. Known gap, recorded in pj_scene3D
+  Status 2026-12-07: defects 6, 10, 11 and 14 fixed in #1819 (merged); defect 12 fixed in #1821 (in the train).
+  #1819's reviews left two bugs that were on main before it, traced since:
+  - A merge rebuild loses a TF sample a running stream tapped just before it. The tap runs before the store commit
+    (`DataSourceRuntimeHost`), so a sample tapped, then cleared by `ingestFrameTransformsForDataset`'s `clear()`, is
+    not yet in the store its drain reads, and the tap does not retry. A routing-generation swap does not close it (the
+    tap has finished); the rebuild would have to keep tapped state instead of clearing. Needs a running stream as the
+    anchor of a merge (only the active stream is refused) and the race; a lost static transform stays lost.
+    Recommendation: record as a known gap unless the maintainer wants the rebuild redesigned. Awaiting a decision.
+  - A merged-away running stream is invalidated before it stops, so its last taps recreate a TF buffer for its dead
+    id. Ids are never reused since #1819, so nothing reads it: a small leak bounded by the cache window. Skipped
+    (improbable, harmless); the fix is to stop consumed streams before invalidating their TF. Known gap, recorded in pj_scene3D
   ARCHITECTURE: a merge rebuilding a paused anchor loses the TF tapped since the pause (main loses it too).
   Process lesson: TF unit tests calling the new pause API cannot build on the base, so the fail-on-base gate would
   have refused the PR; the pause moved into `applyWriteTargetsForCurrentPauseState` and its tests drive
   `StreamingSourceManager` with main's API. A first version of that test pushed identical transforms, which the TF
   buffer skips as repeats, so it could not fail on the base: test data for a "nothing changed" assertion must change.
-- **Pause in the driver, with an equivalence oracle.** The same sequence with and without a pause and resume gives the
+- **Pause in the driver, with an equivalence oracle.** Status 2026-12-07: #1820 (in the train). The mock stream
+  publishes only released rows (`budget_file`), `release_rows` releases them, and after every step each stream's
+  dataset holds exactly the released rows; 12 seeds at 150 steps green, and dropping the resume's data flush turns seed
+  2 red. Plan: The same sequence with and without a pause and resume gives the
   same stored rows and derived values. A test stream plugin emits rows when the test says so, so a seed fixes timing
   too: the seed-5 failure took about 14 runs to show.
-- **Saved state.** A widget-family suite over plot, 2D scene, 3D scene, log and custom widget: save, load into a fresh
+- **Saved state.** Status 2026-12-07: `SavedStateFamiliesTest` written (branch test/saved-state-families, in
+  review): restart round trip green for all five families over four data shapes; the never-shown cases are skipped on
+  one known gap, a window never shown saving its splitters' pre-layout sizes, which no path reaches today. Plan: A widget-family suite over plot, 2D scene, 3D scene, log and custom widget: save, load into a fresh
   window and save again gives the same bytes; a dock never shown saves what it would after being shown; a degenerate
   view (no data, one sample, one value) saves and loads back. Layout leg equivalence joins the driver.
 - **GUI projections.** Trackers and zoom limits, which never consume rows, reconcile on their own tick, with a
