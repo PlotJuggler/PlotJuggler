@@ -1406,6 +1406,57 @@ TEST_F(McpServerTest, AnArgumentTheToolDoesNotTakeIsRefusedWithTheOnesItTakes) {
   EXPECT_EQ(shot.body["result"]["content"][0].value("type", ""), "image");
 }
 
+// get_status says whether the derived series caught up with what a load wrote, and wait_for until=derived_settled
+// waits for it. A transform reading two datasets, one of them reloading, is held until the reload ends, so rows the
+// other dataset's load publishes meanwhile keep it behind.
+TEST_F(McpServerTest, GetStatusAndWaitForReportWhetherTheDerivedSeriesSettled) {
+  PJ::SessionManager& manager = window_->appSession().sessionManager();
+  PJ::DataEngine& engine = manager.dataEngine();
+  const auto settled = [this] {
+    const auto [text, error] = result(call("get_status", json::object()));
+    EXPECT_FALSE(error) << text;
+    return json::parse(text, nullptr, false).value("derived_settled", json());
+  };
+  EXPECT_EQ(settled(), json(true));
+
+  PJ::DataWriter writer(engine);
+  const auto source = [&](const std::string& name, const std::string& topic) {
+    const PJ::DatasetId dataset =
+        *engine.createDataset(PJ::DatasetDescriptor{.source_name = name, .time_domain_id = 0});
+    return std::make_pair(dataset, *writer.registerScalarSeries(dataset, topic, PJ::NumericType::kFloat64));
+  };
+  const auto [loading, slow] = source("slow.mcap", "/slow");
+  const auto [reloading, other] = source("other.mcap", "/other");
+  const auto write = [&](PJ::DatasetId dataset, const PJ::ScalarSeriesHandle& topic, int first, int last) {
+    for (int row = first; row < last; ++row) {
+      writer.appendScalar(topic, row, row);
+    }
+    (void)engine.commitChunks(writer.flushAll());
+    manager.publishDatasetRows(dataset);
+  };
+  write(loading, slow, 0, 10);
+  write(reloading, other, 0, 100);
+  const auto sum = manager.dataProcessorService().upsertTransform(
+      "mcp-test", "sum", {"/slow", "/other"}, {"sum"},
+      "-- pj-script: luau\nreturn { id = \"sum\", name = \"Sum\", create = function() return { calculate = "
+      "function(t, a, b) return a + b end } end }",
+      "{}");
+  ASSERT_TRUE(sum.has_value()) << sum.error();
+  ASSERT_TRUE(pumpUntil([&] { return manager.derivedSettled(); }));
+
+  std::optional<PJ::RefillGuard> reload(manager.beginRefill(reloading));
+  write(loading, slow, 10, 100);
+  EXPECT_EQ(settled(), json(false));
+  const auto [waited, wait_error] = result(call("wait_for", {{"until", "derived_settled"}, {"timeout_s", 0}}));
+  EXPECT_TRUE(wait_error) << waited;
+
+  reload.reset();  // rolls back: the transform replays over both datasets
+  const auto [done, done_error] = result(call("wait_for", {{"until", "derived_settled"}, {"timeout_s", 30}}));
+  EXPECT_FALSE(done_error) << done;
+  EXPECT_EQ(json::parse(done, nullptr, false).value("derived_settled", false), true) << done;
+  EXPECT_EQ(settled(), json(true));
+}
+
 // get_status says whether the main window draws: a playing session whose window is stalled reads the same otherwise.
 TEST_F(McpServerTest, GetStatusCountsTheMainWindowsFrames) {
   const auto rendering = [this] {

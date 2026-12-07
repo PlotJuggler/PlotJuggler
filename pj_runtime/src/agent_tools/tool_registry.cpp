@@ -112,10 +112,16 @@ ToolRegistry::ToolRegistry() {
       {"wait_for",
        "Wait for a live series to cross a threshold: returns the first sample that ARRIVES AFTER this call "
        "and satisfies 'comparison' against 'threshold' (its value and display time), or fails after "
-       "'timeout_s'. For watching a stream; samples already loaded do not count (read_series finds those).",
+       "'timeout_s'. For watching a stream; samples already loaded do not count (read_series finds those). "
+       "Or, with until=\"derived_settled\" instead of series/comparison/threshold, wait until every filter and "
+       "transform has caught up with the rows a load wrote (get_status derived_settled).",
        {{"type", "object"},
         {"properties",
          {{"series", {{"type", "string"}, {"description", "one topic/field path"}}},
+          {"until",
+           {{"type", "string"},
+            {"enum", json::array({"derived_settled"})},
+            {"description", "a state to wait for instead of a series"}}},
           {"comparison",
            {{"type", "string"},
             {"enum", json::array({">", "<", ">=", "<="})},
@@ -127,7 +133,7 @@ ToolRegistry::ToolRegistry() {
             {"maximum", kMaxWaitForTimeoutS},
             {"default", kDefaultWaitForTimeoutS},
             {"description", "seconds to wait for it"}}}}},
-        {"required", json::array({"series", "comparison", "threshold"})}},
+        {"required", json::array()}},
        &waitForTool});
 
   add(

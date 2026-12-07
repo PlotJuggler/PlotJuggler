@@ -149,7 +149,9 @@ CSV ("Evidence"), with no package beyond numpy. `add_filter` takes its class fro
 (`grabPresentedFrame`) into the window grab, and replies when the frames arrive. `get_status`' `rendering` counts the
 `QEvent::UpdateRequest`s the main window handles (`McpServer::eventFilter`; each one paints and flushes its backing
 store, the swap included), so an agent can tell a window that stopped drawing from one that plays; floating docks are
-windows of their own and are not counted, and what the compositor then shows is out of its sight.
+windows of their own and are not counted, and what the compositor then shows is out of its sight. `get_status`'
+`derived_settled` is `SessionManager::derivedSettled`: false while filters and transforms still catch up with the
+rows a load wrote (a load's flush advances them in time slices), so their outputs lag their inputs.
 
 ## Tokens and identity
 
@@ -273,7 +275,9 @@ states: running · waiting_for_user · completed · failed · killed
 - **Watching a stream.** `wait_for` (an agent tool, so the Assistant has it too) is a job that ends with the first
   sample of one series, newer than the latest at the call, that satisfies a comparison, or fails at its timeout:
   with `start_stream` and `job_kill` it covers "start a stream, watch it, stop it". It polls through the context's
-  `scan_values` hook from its cursor (`scanSeriesValues`, where a null is a NaN), not through an Arrow read.
+  `scan_values` hook from its cursor (`scanSeriesValues`, where a null is a NaN), not through an Arrow read. With
+  `until: "derived_settled"` instead of a series it waits for `get_status`' `derived_settled`, through the context's
+  `derived_settled` hook (unset, it fails at once).
 
 ### MCP Tasks
 
