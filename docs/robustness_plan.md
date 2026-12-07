@@ -7,7 +7,7 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
 
 - **Status.** Stage 1 is done. Defects 1, 3, 5, 13 and 16 are fixed on `main`, and issue #1782 was fixed by #1784.
   [Stage 1 record](#stage-1-record) lists the PRs, the rulings made on the maintainer's behalf, and what was found and
-  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808). Stage 4 is done (#1809 to #1815).
+  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808). Stage 4 is done (#1809 to #1815). Stage 5 is done (#1817 to #1824); the TF merge-rebuild gap awaits a decision, and zoom limits and side-panel pages remain of its GUI projections.
 - **Base.** The study read PlotJuggler `7187feb5`, `plotjuggler_sdk` 1.2.0 (`7f827f4`) and `pj-official-plugins`
   `11ff266`; counts and "today" in the study sections refer to those commits. The defect list and the sections on
   publication, dataset removal and the streaming pause were brought up to date with `main` at `c12f17bc` plus #1787.
@@ -1072,6 +1072,30 @@ the regression also fixes that gate, or says why no gate can.
   - The macOS lane runs on PRs only for build and rendering paths; ingest and rule timing changes get a manual run
     before merge (#1815), since macOS timing found #1811's duplicate run.
 
+### Second review (Stage 5 exit, 2026-12-07)
+
+- **Escaped regressions:** none in the seven PRs merged since #1815 (#1817, #1819 to #1824): 0 per merged PR again,
+  15 PRs in a row since the driver and fail-on-base. #1819's reviews found two TF bugs, both on main before it.
+- **Stopped before merge in Stage 5,** by gate:
+  - Fail-on-base: #1819's first TF tests called the new pause API, so they could not build on the base; the pause
+    moved behind main's API. A test pushing identical transforms could not fail on the base (the buffer skips
+    repeats).
+  - Independent review: the saved-state suite passed vacuously for scenes, Log and Custom Widget (an unresolved
+    restore saves back the same bytes; 10 of 17 mutations passed on bytes alone) and stripped the splitter sizes it
+    was meant to check (#1822); a re-enabled tracker left an empty view's box shown, and hidden plots tripled the
+    per-commit tracker cost during a load, 3.3 ms instead of 1.05 ms for 20 plots (#1824); two dead TSan suppressions
+    (#1823).
+  - The local sanitizer lane: TSan aborted 23 loading tests on one uninstrumented Qt hand-off (FileLoader), which hid
+    every other report until #1823; after it, the pause seeds are clean under TSan and ASan+UBSan.
+- **Flakes:** one browser snapshot (`scene2d.spec.js`, Foxglove JPEG recreation, 12% of pixels) failed on #1821's
+  own run and passed on the rerun and in the train on the same tree. Retried once, not quarantined; a second
+  occurrence gets its own investigation.
+- **Process costs:**
+  - The merge train landed five PRs in two CI rounds, each landing tree byte-checked against `main` after the merges.
+    Stacking the second train on the first's tree, before the first merged, saved one more round.
+  - `git cherry-pick` takes no `-q`: a scripted train built with it pushed an unchanged tree and five wasted runs.
+    Check the commit count before dispatching.
+
 ## Suggested order of work
 
 The order assumes a continuous stream of coding agents, coarse PRs, and CI time that is not the constraint. Each stage
@@ -1245,7 +1269,7 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   2 red. Plan: The same sequence with and without a pause and resume gives the
   same stored rows and derived values. A test stream plugin emits rows when the test says so, so a seed fixes timing
   too: the seed-5 failure took about 14 runs to show.
-- **Saved state.** Status 2026-12-07: `SavedStateFamiliesTest` in #1822: the restart round trip compares raw bytes
+- **Saved state.** Status 2026-12-07: `SavedStateFamiliesTest` in #1822 (merged): the restart round trip compares raw bytes
   and checks that every dock binds again (no pending bindings or unresolved restores, one curve per plot); 17 cases
   green over five families and four data shapes. Renaming the other topics in the restarted window turns all 17 red,
   bytes alone only 7. The 17 never-shown cases skip on one known gap, a window never shown saving its splitters'
@@ -1255,7 +1279,7 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   view (no data, one sample, one value) saves and loads back. Layout leg equivalence joins the driver.
 - **GUI projections.** Trackers and zoom limits, which never consume rows, reconcile on their own tick, with a
   frame-rate number at streaming rate.
-  Status 2026-12-07: the plot tracker in #1824. `trackers_stale_` and its six setters are gone; `beforeCanvasReplot`
+  Status 2026-12-07: the plot tracker in #1824 (merged). `trackers_stale_` and its six setters are gone; `beforeCanvasReplot`
   compares a key of every tracker input (canvas maps, label format, per curve identity, content revision, pen,
   visibility, title). Two paths were still stale on main (a still view with new samples, a pen set on the Qwt curve).
   Cost: 5.7 µs per replot for the key; live-follow time per tick unchanged; hidden plots skip until shown, or a load
