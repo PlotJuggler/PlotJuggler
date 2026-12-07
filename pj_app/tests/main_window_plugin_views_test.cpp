@@ -205,16 +205,18 @@ class MainWindowPluginViewsTestPeer {
 
   /// Registers object topics of `type` directly on the ObjectStore (no parser), the
   /// registerCanonicalTopic idiom of pj_scene3D/widgets/tests/mock_parser_support.h.
+  // `first_id`, when non-zero, is the id the first topic registers under (a requested id, as a mirroring store's).
   static void registerObjectTopics(
       AppSession& app, DatasetId dataset, const std::vector<std::string>& names,
-      sdk::BuiltinObjectType type = sdk::BuiltinObjectType::kPointCloud) {
+      sdk::BuiltinObjectType type = sdk::BuiltinObjectType::kPointCloud, ObjectTopicId first_id = {}) {
     const auto metadata = sdk::ObjectTopicMetadataBuilder().builtinObjectType(type).build();
     ASSERT_TRUE(metadata.has_value());
     for (const std::string& name : names) {
       ASSERT_TRUE(app.sessionManager()
                       .objectStore()
                       .registerTopic(
-                          ObjectTopicDescriptor{.dataset_id = dataset, .topic_name = name, .metadata_json = *metadata})
+                          ObjectTopicDescriptor{.dataset_id = dataset, .topic_name = name, .metadata_json = *metadata},
+                          name == names.front() ? first_id : ObjectTopicId{})
                       .has_value());
     }
     app.catalogModel().rebuildFromDatastore();
@@ -459,9 +461,8 @@ class MainWindowPluginViewsTestPeer {
     EXPECT_EQ(scene->layers().front().topic_id.id, topic->id);
   }
 
-  // ObjectStore::clear() restarts the ids, so the id an evicted topic was attached by
-  // may name another topic later: that topic neither hides the evicted one's return
-  // nor goes when the evicted one is detached.
+  // A requested id (a mirroring store's) can take a dead one, so the id an evicted topic was attached by may name
+  // another topic later: that topic neither hides the evicted one's return nor goes when the evicted one is detached.
   static void checkEmbeddedSceneViewNeverDetachesARecycledId(MainWindow& window) {
     AppSession& app = *window.session_;
     ObjectStore& store = app.sessionManager().objectStore();
@@ -478,10 +479,11 @@ class MainWindowPluginViewsTestPeer {
 
     removeAllDatasets(app);
     const auto second = pj_test::createDataset(app, "embedded-recycle-b", true);
-    registerObjectTopics(app, second, {"/embedded-new", "/embedded-old"});
+    registerObjectTopics(
+        app, second, {"/embedded-new", "/embedded-old"}, sdk::BuiltinObjectType::kPointCloud, *old_topic);
     const auto new_topic = store.findTopic(second, "/embedded-new");
     ASSERT_TRUE(new_topic.has_value());
-    ASSERT_EQ(new_topic->id, old_topic->id) << "the fixture relies on clear() recycling the id";
+    ASSERT_EQ(new_topic->id, old_topic->id) << "the fixture relies on the id being taken again";
     ASSERT_TRUE(host.attach(scene, u"/embedded-new"_s, {}, &error)) << error;
     window.syncWidgetsToCatalog();  // as a finished load does
     EXPECT_EQ(scene->layers().size(), 2U) << "the returning topic must show beside the one holding its old id";
