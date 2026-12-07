@@ -98,6 +98,24 @@ class Session {
     return imu_;
   }
 
+  // A second file dataset `source` (path "/data/<source>") holding one scalar `topic`; no rows registers the topic
+  // only.
+  std::pair<DatasetId, TopicId> addDataset(
+      const std::string& source, std::string_view topic, const std::vector<std::pair<Timestamp, double>>& rows) {
+    DataEngine& engine = session().dataEngine();
+    const DatasetId dataset = *engine.createDataset(DatasetDescriptor{.source_name = source});
+    DataWriter writer = engine.createWriter();
+    auto handle = writer.registerScalarSeries(dataset, topic, NumericType::kFloat64);
+    EXPECT_TRUE(handle.has_value());
+    for (const auto& [timestamp, value] : rows) {
+      writer.appendScalar(*handle, timestamp, value);
+    }
+    (void)session().commitChunks(writer.flushAll());
+    session().setDatasetSourcePath(dataset, QString::fromStdString("/data/" + source));
+    app_.catalogModel().rebuildFromDatastore();
+    return {dataset, handle->topic_id};
+  }
+
   // Lists the transform outputs created since the last rebuild (marker rules resolve
   // their inputs through the catalog).
   void rebuildCatalog() {
@@ -698,6 +716,20 @@ TEST(DerivedObjectsTest, AnchorProcessorsReplayOverTheMergedRows) {
   const std::vector<DataProcessorService::FilterRecipe> filters = processors.recipes();
   ASSERT_EQ(filters.size(), 1U);
   EXPECT_EQ(fixture.topicValues(filters.front().output_topic_id), (std::vector<double>{2, 1, 0, 1, 2, 5, 6, 7}));
+}
+
+// The engine refuses a merge that lists a source twice: the session is left as it was, the source's filter included.
+TEST(DerivedObjectsTest, ARefusedMergeLeavesTheSourcesFiltersInPlace) {
+  Session fixture;
+  const auto [other, topic] = fixture.addDataset("other.mcap", "/other", {{10 * kSecond, -1.0}});
+  DataProcessorService& processors = fixture.session().dataProcessorService();
+  ASSERT_TRUE(processors.applyFilter(topic, other, "absolute", "other_abs").has_value());
+  const TopicId output = processors.recipes().front().output_topic_id;
+
+  const DatasetMergeSource source{.dataset_id = other, .raw_shift_ns = 0};
+  EXPECT_FALSE(fixture.session().mergeDatasets(fixture.dataset(), {source, source}).has_value());
+  ASSERT_EQ(processors.recipes().size(), 1U);
+  EXPECT_EQ(processors.recipes().front().output_topic_id, output);
 }
 
 }  // namespace
