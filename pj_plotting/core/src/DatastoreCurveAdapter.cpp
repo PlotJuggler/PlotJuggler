@@ -272,16 +272,21 @@ void DatastoreCurveAdapter::ensureSampleWindow() const {
     window_samples_.push_back({.timestamp = left_guard->timestamp, .value = left_guard->value});
   }
 
-  auto cursor = series.samples(Range<Timestamp>{.min = built_t_min_raw_ns_, .max = built_t_max_raw_ns_});
-  cursor.forEach([this](const SeriesSample& sample) {
-    window_samples_.push_back({.timestamp = sample.timestamp, .value = sample.value});
-  });
+  appendSamples(series, Range<Timestamp>{.min = built_t_min_raw_ns_, .max = built_t_max_raw_ns_});
 
   if (const auto right_guard = series.sampleAfterTime(built_t_max_raw_ns_); right_guard.has_value()) {
     window_samples_.push_back({.timestamp = right_guard->timestamp, .value = right_guard->value});
   }
 
   narrowToVisibleWindow();
+}
+
+void DatastoreCurveAdapter::appendSamples(const SeriesReader& series, Range<Timestamp> range) const {
+  series.samples(range).forEachRun([this](Span<const Timestamp> stamps, Span<const double> values) {
+    for (std::size_t i = 0; i < stamps.size(); ++i) {
+      window_samples_.push_back({.timestamp = stamps[i], .value = values[i]});
+    }
+  });
 }
 
 bool DatastoreCurveAdapter::absorbInOrderAppends(const SeriesReader& series) const {
@@ -307,10 +312,7 @@ bool DatastoreCurveAdapter::absorbInOrderAppends(const SeriesReader& series) con
   // Strictly last_cached < built_t_max_: an equal boundary would give the inverted range (last + 1, last), which
   // SeriesCursor normalizes by swapping, re-reading and duplicating the boundary sample on every notification.
   if (last_cached < built_t_max_raw_ns_) {
-    auto cursor = series.samples(Range<Timestamp>{.min = last_cached + 1, .max = built_t_max_raw_ns_});
-    cursor.forEach([this](const SeriesSample& sample) {
-      window_samples_.push_back({.timestamp = sample.timestamp, .value = sample.value});
-    });
+    appendSamples(series, Range<Timestamp>{.min = last_cached + 1, .max = built_t_max_raw_ns_});
   }
 
   // Data beyond the built range supplies the right guard the build could not. Guarded on the current back: once a
