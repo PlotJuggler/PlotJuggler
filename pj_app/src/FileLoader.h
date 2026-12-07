@@ -323,6 +323,9 @@ class FileLoader : public QObject {
       const QString& captured_config_json);
 
  private:
+  // SessionManager::datasetRemoved: the load writing into `dataset_id` (the single load, or the fan-out entry in
+  // flight) ends as a discard, quietly; its writes into the erased dataset fail meanwhile and are no load failure.
+  void discardLoadInto(DatasetId dataset_id);
 #ifdef PJ_TARGET_WASM
   // Must run in a user-activation turn: the browser refuses a picker opened later.
   void loadFromBrowserPicker(QWidget* dialog_parent, LoadHints hints);
@@ -427,6 +430,10 @@ class FileLoader : public QObject {
   // The fan-out entry whose start() runs now: a frame local, reached here by cancelCurrent / joinForShutdown to wake
   // a progress-silent plugin. GUI thread only; the worker never reads it.
   DataSourceRuntimeHost* active_fanout_ingest_ = nullptr;
+  // That entry's dataset and row-stop slot, meaningful while active_fanout_ingest_ is set: a removal of the dataset
+  // stops the entry as its row's bin does.
+  DatasetId active_fanout_dataset_ = 0;
+  std::shared_ptr<std::atomic<int>> active_fanout_entry_stop_;
   // Removed as each entry ends; shutdown ends any survivor.
   std::unordered_map<DatasetId, IngestToken> fanout_ingest_tokens_;
   // The plugin question open now; shutdown rejects it before joining a worker that may wait on it. Shared: the

@@ -217,6 +217,12 @@ restores before the data goes, and drops its paused rows (`StreamingSourceManage
 keeps each plot's curve drops and the derived entries a layout kept, even when it removes the last dataset: they wait
 for a later file or stream.
 
+A file load still writing into a removed dataset ends as its row's bin ends it, a discard: `FileLoader` answers
+`SessionManager::datasetRemoved` for the load in flight, or the fan-out entry in flight, so its writes into the erased
+dataset are no load failure and no `data-source-load-failed` reaches the user. A fan-out entry that finished before its
+dataset went is left out of what the load commits and reports. Every removal goes through
+`SessionManager::removeDataset`, "Remove all" too.
+
 After `removeDatasets` and after trashing some curves, `AppSession::reseedPlaybackAfterRemoval` applies the playhead
 policy: playback pauses and re-seeds, unless a stream is followed, which keeps playing on a range scoped to its tip. The
 policy is the table in `pj_runtime/tests/playhead_policy_test.cpp`.
@@ -952,8 +958,10 @@ Suites with their own executable and ctest entry, and why:
 - A kept transform restored into the history states (`addToHistoryStates`) is ordered by `DerivedObjects::orderEntries`
   over the state's entries, which leave out history-exempt transforms: where a non-exempt transform reads an exempt
   one's output, that order can differ from a `kHistory` capture's, which orders with the exempt one present.
-- "Remove all" stops every stream, but a file load, a toolbox import, a layout-import batch or a progressive layout
-  restore in flight runs on: what it adds afterwards lands in the emptied session.
+- "Remove all" stops every stream and discards the file load or fan-out entry writing into a removed dataset (a
+  fan-out's finished entries are not reported loaded), but a file still queued, the fan-out entries after the one in
+  flight, a toolbox import, a layout-import batch or a progressive layout restore runs on: what it adds afterwards
+  lands in the emptied session.
 - Startup with `-d` and `-l`: the batch question leaves out every file the layout configures, on the prediction that
   its preset is used. A plugin that refuses the preset, or a named plugin that is not installed, then opens one
   dialog per file with no "ask once" choice. Unattended, a preset the plugin refuses fails that file.

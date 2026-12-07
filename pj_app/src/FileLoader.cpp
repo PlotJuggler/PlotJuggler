@@ -959,6 +959,9 @@ FileLoader::FileLoader(
       browser_file_store_(std::make_shared<BrowserFileStore>()),
       active_plugin_message_dialog_(std::make_shared<QPointer<QDialog>>()),
       message_gate_(std::make_shared<PluginMessageGate>()) {
+  // Every removal path ends in SessionManager::removeDataset. Emitted after the erase, but within the same GUI call,
+  // so the latch lands before onWorkerFinished or the fan-out continuation reads it.
+  connect(&session_, &SessionManager::datasetRemoved, this, &FileLoader::discardLoadInto);
 #ifdef PJ_TARGET_WASM
   // A picked file is read lazily, for the whole session: a change on disk after the pick turns up later as failed
   // reads, which a std::istream-based source takes for the end of the file. Say so, or the data looks complete.
@@ -1852,6 +1855,8 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
       Status start_status = okStatus();
       iter_ingest.forgetReportedProblem();
       active_fanout_ingest_ = &iter_ingest;
+      active_fanout_dataset_ = iter_dataset_id;
+      active_fanout_entry_stop_ = entry_stop;
       {
         // Also clears it when a shutdown destroys the frame while suspended below.
         const ScopedPointerReset<DataSourceRuntimeHost> clear_active_ingest(active_fanout_ingest_);
@@ -1934,6 +1939,9 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
     if (whole_load_stop == 2) {
       fanout_loaded_ids.clear();
     }
+    // A finished entry whose dataset was removed while a later one loaded is gone (an entry is kept only holding data):
+    // committed, its source would be recorded for an erased id and the load would report it.
+    std::erase_if(fanout_loaded_ids, [this](DatasetId loaded_id) { return !session_.datasetHoldsData(loaded_id); });
 
     // The worker has stopped: erase every created dataset that kept nothing.
     for (const DatasetId created_id : fanout_created_ids) {
@@ -2452,6 +2460,21 @@ void FileLoader::cancelCurrent(std::uint64_t generation, bool keep_partial) {
     return;
   }
   cancelCurrent(keep_partial);
+}
+
+void FileLoader::discardLoadInto(DatasetId dataset_id) {
+  // A latched stop already decides the outcome; this also skips the removal a discard makes itself.
+  if (!active_load_ || cancel_mode_.load() != 0) {
+    return;
+  }
+  if (ctx_ != nullptr && ctx_->dataset_id == dataset_id) {
+    cancelCurrent(/*keep_partial=*/false);
+  } else if (
+      active_fanout_ingest_ != nullptr && active_fanout_dataset_ == dataset_id &&
+      active_fanout_entry_stop_->load() == 0) {
+    active_fanout_entry_stop_->store(2);
+    active_fanout_ingest_->requestStop();
+  }
 }
 
 bool FileLoader::cancelLoad(quint64 ticket, bool keep_partial) {
