@@ -350,10 +350,15 @@ class SessionManager : public QObject {
   void notifyIngest(QVector<PJ::TopicId> ids, bool live = false, std::optional<DatasetId> dataset = std::nullopt);
 
   /// Publishes rows a producer wrote straight into `dataset_id`'s topics (a write host's flush during a file load or a
-  /// toolbox import) as commitChunks publishes its own: the eager filters advance, the marker rules on the topics go
-  /// stale, then notifyIngest announces the topics and the filter outputs. While a refill is open it only announces.
-  /// A removed dataset publishes nothing. Live streams use their own tick.
+  /// toolbox import): the eager filters advance one time slice (`DataProcessorService::advanceSliced`; the rest
+  /// follows on later event-loop turns, until derivedSettled), the marker rules on the topics go stale, then
+  /// notifyIngest announces the topics and the filter outputs the slice advanced. While a refill is open it only
+  /// announces. A removed dataset publishes nothing. Live streams use their own tick.
   void publishDatasetRows(DatasetId dataset_id);
+
+  /// No filter or transform has work left (`DataProcessorService::materializationPending`): every derived output is
+  /// current with its input. A load's terminal comes before it when the load leaves a backlog.
+  [[nodiscard]] bool derivedSettled() const;
 
   /// `dataset_id`'s stream ended: its on-demand series compute the tail past their live edge (`SeriesRunner::endLive`),
   /// and the hold-join transforms emit the rows they held back (`DataProcessorService::setDatasetLive`).
@@ -561,6 +566,10 @@ class SessionManager : public QObject {
   // The dataset's refill committed or rolled back, after the time origin was re-pinned from the data left. The
   // playback range is recomputed on it: a rollback that restores only object topics notifies no ingest.
   void refillClosed(PJ::DatasetId dataset_id);
+
+  // derivedSettled() changed: false when a flush or a create leaves processor work for later slices, true once it is
+  // done. GUI thread.
+  void derivedSettledChanged(bool settled);
 
   // Plot markers changed. No payload (an all-datasets rule touches every dataset): listeners re-derive their rows
   // through publishedMarkerScopes (MarkerTopics.h).

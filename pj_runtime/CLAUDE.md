@@ -40,6 +40,12 @@ derived-data design (on-demand, batch and series engines, scheduling, TF) is in
   marshaling.
 - **Whole-series readers on the GUI thread call `DataEngine::awaitCompleteSeries(topic)`** before reading, so they never
   see a partially materialized transform output.
+- **Only a load's publication advances the derived series in slices** (`DataProcessorService::advanceSliced`, from
+  `publishDatasetRows`); a code reading derived outputs right after it waits for `SessionManager::derivedSettled`.
+  Every other advance (a stream's tick and end, `commitChunks`, filters, previews) must leave the nodes of its datasets
+  current, backlog included: a stream's retention right after its tick otherwise trims rows a backlog node never read
+  (a gap). A multi-input node must never step while something upstream of it has work left: it writes stale held
+  values and replays at each slice.
 - **Parser routing lock order**: `ExtensionCatalogService` takes its routing lock before its catalog lock, in resolution
   and in `reload()` alike; the reverse order deadlocks a poll-thread resolution against a GUI reload.
 - **File-format and privacy contracts**: renaming anything in `RecordingFormat.h` is a recording file-format break (the

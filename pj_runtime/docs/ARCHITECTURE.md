@@ -165,8 +165,10 @@ does not link it.
   `activeIngests()`, and the `ingestBegan` / `ingestProgressed` / `ingestEnded` signals.
   Honouring `keep_partial` is the producer's job; the rows and their UI policy are
   `pj_app`'s `IngestProgressController` (see `pj_app/docs/ARCHITECTURE.md`).
-- **Producer contract.** Rows a producer writes straight into the stores are published (the eager filters advance,
-  the marker rules on their inputs go stale, `samplesIngested` announces them) before the producer's terminal, through
+- **Producer contract.** Rows a producer writes straight into the stores are published (the eager filters start to
+  advance over them, the marker rules on their inputs go stale, `samplesIngested` announces them) before the
+  producer's terminal; the filters are current with them once the derived series settled (`derivedSettled`, "Sliced
+  flush advance"). Publication goes through
   `publishDatasetRows` or a stream's tick: a file load's progress and end, a fan-out entry's end, a reload's commit or
   rollback (`RefillGuard`), a stream's tick, stop and resume, a toolbox's progress, release, notify and teardown
   (`ToolboxRuntimeHost` `on_rows_flushed`, bound in both `pj_app` owners), a headless provider's import. Rows left
@@ -596,6 +598,26 @@ The optional settings store (SDK `SettingsStoreService` / `SettingsView`; host s
   `pj_app`'s marker-generator series resolver); the barrier does nothing on another thread,
   where a toolbox worker gets the current, possibly partial, rows. Only a new single-input
   node's first replay is sliced ([Known gaps](#known-gaps)).
+- **Sliced flush advance.** `SessionManager::publishDatasetRows` (a load's progress and end) calls `advanceSliced`: the
+  nodes reading the published topics join a backlog, one `kMaterializationSliceBudget` slice runs inline and the
+  materialization timer runs the rest, in topological order. A slice's budget counts from when it holds the engine
+  lock and is checked every 16 rows (every row for a Python node), so a loader's commit waits at most one slice. The
+  readers of a node a slice advanced join the backlog. A multi-input node steps only when nothing upstream of it has
+  work left, and a multi-input transform created over one finishes its inputs first (`finishPendingMaterialization`):
+  a hold join run over a lagging producer writes stale held values and replays at each of the producer's later slices.
+  The inline slice returns its outputs to `publishDatasetRows`, which announces them with the rows; outputs stepped on
+  later turns are announced like a sliced create's. Every other advance keeps its output current when it returns:
+  `advanceOnCommit` (a stream's tick and resume, `commitChunks`), `setDatasetLive` (a stream's end), filters, previews
+  and in-place replaces run the nodes touching their datasets to completion, a backlog node among them first, so a
+  stream's retention never trims rows a backlog node has not read. While a reload holds a dataset (`refillOpen`) the
+  stepper skips its nodes, and `RefillGuard` drops their backlog (`dropBacklogOf`); the reload's rebind replays them.
+  A node is in the backlog only while `IncrementalEngine::hasPendingWork` says so, so a path that runs it any other
+  way needs no bookkeeping.
+- **Settled.** `materializationPending()` is true while a backlog node or a sliced create has work left; the
+  `awaitCompleteSeries` barrier finishes a topic's producer and everything upstream of it. `SessionManager` relays the
+  change as `derivedSettledChanged` and reads it as `derivedSettled()`. What waits for it: the progress row of a
+  completed load (`pj_app`'s `IngestProgressController`), `--exit-after-layout` (`LayoutExitWatch`), MCP `get_status`
+  (`derived_settled`) and `wait_for` (`until`), the browser filter probe, and the producer contract's filter check.
 - **Live datasets.** `setDatasetLive` passes a stream's state to `IncrementalEngine::setDatasetLive`: the shell
   marks the dataset live on each ingest tick and `SessionManager::notifyStreamEnded` clears it, which writes the rows
   a `join = "hold"` transform held back for the stream's other inputs.
@@ -953,8 +975,12 @@ of the module: its files keep their own SPDX and copyright lines.
 
 ## Known gaps
 
-- Only a new single-input transform's first replay is time-sliced; restores, edits, reload recomputes and multi-input
-  replays run to completion inside the call.
+- Only a new single-input transform's first replay and a load's flush advance are time-sliced; restores, edits,
+  multi-input replays and the whole-dataset replays of a reload's end, a merge and an undo (`recomputeBatch`) run to
+  completion under one lock.
+- A load whose rows arrive out of time order regresses its readers and replays them, undeadlined, at each flush.
+- A multi-input node steps unbounded once its producers settled: a slow hold join over a long load still stalls the
+  GUI for its whole replay.
 - Transform inputs bind whole scalar topics: no binding to one column of a multi-column input.
 - Streaming pause: an in-flight push can strand a frame in the secondary store across the resume flush, and the
   resume's catch-up `notifyIngest` lists scalar topics only, so an object-only flush gets no nudge.

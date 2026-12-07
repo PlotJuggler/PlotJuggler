@@ -388,6 +388,18 @@ Results are written into the `ObjectStore`, and each derived topic's window is a
   `SeriesRunner`'s FIFO, outside the budget's line, each chunk ending on `GridRunner::kRowsMaxMillis` (checked between
   instants). So the playhead waits for at most one chunk, plus one evaluation per plugin instance. Both caps exist
   because there is no per-run reservation ("Known gaps").
+- **The incremental engine advances in time slices on the GUI thread** where a long replay would stall it: a new
+  transform's first replay, and a file load's flush (`DataProcessorService::advanceSliced`, from
+  `SessionManager::publishDatasetRows`). One `kMaterializationSliceBudget` slice runs inline, the rest on later
+  event-loop turns, nodes in topological order. A slice's budget counts from when it holds the `DataEngine` lock, so a
+  loader's commit waits at most one slice. A multi-input node steps only once nothing upstream of it has work left.
+  Every other advance (a stream's tick, end and resume, a filter's install, a preview) leaves the derived outputs
+  current when it returns, so the streaming order below holds. The details are in `pj_runtime/docs/ARCHITECTURE.md`
+  "Sliced flush advance".
+- **Settled:** no node has slice work left (`SessionManager::derivedSettled`, `derivedSettledChanged`). A load's
+  terminal does not imply it: what reads derived outputs after a load (the producer contract's filter check,
+  `--exit-after-layout`, MCP `get_status` and `wait_for`, the browser filter probe) waits for it, and a completed
+  load's progress row keeps running until then.
 - **Native operations release the GIL** while they work on C++ data, so a native call on the Python lane never blocks
   GUI-thread Python work. The audit guard and the allocation cap are per thread, and no lock is held across a call.
 
@@ -934,8 +946,10 @@ Each recipe lists the files, the tests and the pitfalls. Write the failing test 
 
 **Engines and scheduling**
 - The incremental engine runs on the GUI thread, under the `DataEngine` lock, in `kMaterializationSliceBudget` slices
-  for a replay: a slow transform or filter costs the GUI up to a slice per event-loop pass (worst stall about 15 ms
-  over 500k rows). Upgrade: move it onto the pool, after measuring a case that needs it.
+  for a create and a load's flush: a slow transform or filter costs the GUI up to a slice per event-loop pass ("Reference
+  numbers"). The whole-dataset replays of a reload's end, a merge and an undo (`recomputeBatch`), a multi-input node's
+  replay and a load whose rows arrive out of time order (its readers regress and replay at each flush) still run
+  undeadlined under one lock. Upgrade: move it onto the pool, after measuring a case that needs it.
 - Python filters take the GIL on the GUI or commit thread without a bound (`python_engine.cpp`: inspect, create,
   `calculate`, teardown): a Python on-demand run holding the GIL delays a filter call on the GUI thread, and the
   reverse. Upgrade: route filter calls through the Python helper thread.
