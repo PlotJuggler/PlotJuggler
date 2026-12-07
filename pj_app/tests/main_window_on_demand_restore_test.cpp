@@ -406,6 +406,25 @@ TEST(MainWindowOnDemandRestoreTest, RemoveAllDatasetsEndsTheOpenPanelsPreviews) 
   PJ::expectWhatARestartLeaves(fx.window);
 }
 
+// Removing a dataset with a recipe retires its topics, which rebuilds the catalog in the middle of "Remove all": the
+// datasets still to be erased come back into it, and must be gone again when they are.
+TEST(MainWindowOnDemandRestoreTest, RemoveAllLeavesNoDatasetInTheCatalog) {
+  Fixture fx;
+  const PJ::DatasetId later = pj_test::createDataset(fx.app, "later.mcap");
+  EXPECT_NE(pj_test::addScalarTopic(fx.app, later, "speed"), 0U);
+  fx.install(cropRecipe("tbx", "crop"));
+  ASSERT_EQ(fx.app.catalogModel().datasets().size(), 2U);
+  auto* panel = fx.window.findChild<PJ::CurveListPanel*>(u"curveListPanel"_s);
+  ASSERT_NE(panel, nullptr);
+
+  pj_app_test::removeAllFromTheMenu(*panel);
+
+  EXPECT_TRUE(fx.app.catalogModel().datasets().empty());
+  EXPECT_TRUE(fx.app.catalogModel().consistencyViolations().isEmpty())
+      << fx.app.catalogModel().consistencyViolations().join(u'\n').toStdString();
+  PJ::expectWhatARestartLeaves(fx.window);
+}
+
 // `id`: one number output `n` over the fixture's cloud topic, so a series whose topic is named like its key.
 RecipeGraph::Recipe seriesRecipe(std::string owner, std::string id = "points") {
   RecipeGraph::Recipe recipe = PJ::test::onDemandRecipe(

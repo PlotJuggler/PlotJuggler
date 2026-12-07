@@ -3550,6 +3550,9 @@ void MainWindow::removeAllDatasets() {
     if (streaming_manager_ != nullptr) {
       streaming_manager_->removeSecondaryDataset(id);
     }
+    // Again before each erase, as in removeDatasetData: an erase that retires topics rebuilds the catalog, which lists
+    // the datasets this loop has yet to erase.
+    session_->catalogModel().removeDataset(id, /*tombstone=*/false);
     session_manager.removeDataset(id);
   }
   // A restart is not paused. The pause buffer is empty by now, so the resume this toggles merges nothing.

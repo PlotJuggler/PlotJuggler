@@ -236,7 +236,9 @@ to its plot or object widget. That drops a plot's retained curve drops and its h
 loaded, a scene's pending restores, every Log panel topic, every Custom Widget wire (a resolved one too, since a wire
 whose data goes turns pending) and the series a State Transitions strip waits for; a widget family that keeps another
 such reference drops it there. Every dataset's paused rows, the derived entries a layout kept and the undo history go
-too, and the Pause button is released; the layout stays.
+too, and the Pause button is released; the layout stays. Each dataset leaves the catalog again right before its erase,
+as in `removeDatasetData`: an erase that retires topics (an on-demand recipe's) rebuilds the catalog, which then lists
+the datasets still to be erased.
 
 Removing data clears the undo history, since a state that plots it could not be restored. An agent's series (the output
 of a history-exempt transform or on-demand node, which an undo never recreates) counts as data here once a history state
