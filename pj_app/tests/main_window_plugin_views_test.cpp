@@ -424,7 +424,7 @@ class MainWindowPluginViewsTestPeer {
     playback.setRangeAndCurrentTime(displayRange(0.0, 0.0), displaySeconds(0.0));
   }
 
-  /// "Remove all Datasets" as the shell runs it: the store is cleared (its ids restart)
+  /// "Remove all Datasets" as the shell runs it: the store is cleared
   /// before the catalog, whose cleared() revalidates every widget.
   static void removeAllDatasets(AppSession& app) {
     app.sessionManager().clearAllObjects();

@@ -2535,7 +2535,11 @@ TEST(ObjectStoreTest, ContentIdentityMovesOnReplacementAndEviction) {
   EXPECT_NE(replaced.removal, removed.removal) << "a replacement removes";
 
   store.clear();
-  const auto reused = registerTestTopic(store);
+  // Auto-assigned ids are never reused; a requested id (a mirroring store's) can still take a dead one.
+  const auto reused_or =
+      store.registerTopic({.dataset_id = 1, .topic_name = "test/topic", .metadata_json = "{}"}, topic);
+  ASSERT_TRUE(reused_or.has_value());
+  const ObjectTopicId reused = *reused_or;
   ASSERT_EQ(reused, topic);
   ASSERT_TRUE(store.pushOwned(reused, 100, {1}).has_value());
   const auto again = store.contentIdentity(reused);

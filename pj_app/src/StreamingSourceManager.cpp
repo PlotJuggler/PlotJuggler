@@ -288,10 +288,11 @@ void StreamingSourceManager::onPauseToggled(bool paused) {
   TransformService* const transforms = session_manager_.transformService();
   if (paused) {
     for (auto& [dataset_id, sess] : sessions_) {
-      applyWriteTargetsForCurrentPauseState(*sess->runtime_host);
+      // TF first, so no push that already writes the paused stores still reaches the TF the 3D view reads.
       if (transforms != nullptr) {
-        transforms->pauseDataset(dataset_id);  // the TF the 3D view reads freezes with the stores
+        transforms->pauseDataset(dataset_id);
       }
+      applyWriteTargetsForCurrentPauseState(*sess->runtime_host);
     }
     return;
   }

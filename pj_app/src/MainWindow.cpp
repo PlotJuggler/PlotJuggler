@@ -4917,7 +4917,7 @@ void MainWindow::syncWidgetsToCatalog() {
   // An emptied object viewer becomes a placeholder, except in a plugin's own tab: the plugin chose its kind.
   forEachPlot([](PlotWidget* plot) { plot->revalidate(); });
   // An embedded view keeps its emptied widget too. The binding never re-applies an unchanged request, so the shell
-  // re-attaches what it still asks for, and forgets an evicted topic's id (clear() reuses ids).
+  // re-attaches what it still asks for, and forgets an evicted topic's id (a dead id names nothing).
   for (const QPointer<SceneDockWidget>& view : embedded_scene_views_) {
     if (view != nullptr) {
       (void)view->revalidateObjects();

@@ -420,9 +420,9 @@ TEST(ObjectDatasetSnapshotTest, DetachLeavesSeriesEmptyRegistered) {
 }
 
 TEST(ObjectDatasetSnapshotTest, ReattachAfterClearNeverRestoresIntoAnotherDatasetsTopic) {
-  // clear() while a dataset is detached restarts id allocation, so an unrelated
-  // dataset's new topic can take the detached topic's raw id. Rollback must not
-  // pour the snapshot's entries into that stranger.
+  // After clear() while a dataset is detached, an unrelated dataset's topic registered with a requested id (a
+  // mirroring store's) can take the detached topic's raw id. Rollback must not pour the snapshot's entries into that
+  // stranger.
   ObjectStore store;
   const DatasetId ds_a = 7;
   const DatasetId ds_b = 8;
@@ -432,7 +432,9 @@ TEST(ObjectDatasetSnapshotTest, ReattachAfterClearNeverRestoresIntoAnotherDatase
   }
   ObjectStore::ObjectDatasetSnapshot snap = store.detachDataset(ds_a);
   store.clear();
-  const ObjectTopicId b = registerObjectTopic(store, ds_b, "other");
+  const auto b_or = store.registerTopic({.dataset_id = ds_b, .topic_name = "other", .metadata_json = "{}"}, a);
+  ASSERT_TRUE(b_or.has_value());
+  const ObjectTopicId b = *b_or;
   ASSERT_EQ(b.id, a.id) << "precondition: the raw id was reused";
   ASSERT_TRUE(store.pushOwned(b, 100, std::vector<uint8_t>(4, 0xCD)).has_value());
 

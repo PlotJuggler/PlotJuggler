@@ -30,10 +30,13 @@ const std::string kFixture = "pj_scene2D/testdata/test_h264_bframes.mp4";
 
 /// The B-frame fixture as canonical VideoFrame entries of `/video`: stored at their DTS from 0, presented at their PTS
 /// plus `pts_offset`. Returns the presentation times, ascending.
-std::vector<Timestamp> putVideo(ObjectStore& store, ObjectTopicId& topic, Timestamp pts_offset) {
+// A non-zero `requested` registers under that id, as a mirroring store does.
+std::vector<Timestamp> putVideo(
+    ObjectStore& store, ObjectTopicId& topic, Timestamp pts_offset, ObjectTopicId requested = {}) {
   const auto packets = test::extractAnnexBPackets(kFixture);
   std::vector<Timestamp> presentation;
-  const auto registered = store.registerTopic({kDataset, "/video", R"({"builtin_object_type":"kVideoFrame"})"});
+  const auto registered =
+      store.registerTopic({kDataset, "/video", R"({"builtin_object_type":"kVideoFrame"})"}, requested);
   if (!registered || packets.empty()) {
     return presentation;
   }
@@ -94,7 +97,8 @@ TEST(SceneVideoFrameSourceTest, RepeatedAndBackwardSeeksReturnFullFramesAtTheirP
   EXPECT_EQ(tiny->used(), 0u);
 }
 
-// The store's revisions are process-unique: a topic id reused after a clear is a new series, never the indexed one.
+// The store's revisions are process-unique: a topic id reused after a clear (a requested id can take a dead one) is a
+// new series, never the indexed one.
 TEST(SceneVideoFrameSourceTest, ClearForgetsIndexesAndDecodedFramesWhenTopicIdsAreReused) {
   ObjectStore store;
   ObjectTopicId first;
@@ -108,7 +112,7 @@ TEST(SceneVideoFrameSourceTest, ClearForgetsIndexesAndDecodedFramesWhenTopicIdsA
 
   store.clear();
   ObjectTopicId second;
-  const auto after = putVideo(store, second, 10 * kSec);
+  const auto after = putVideo(store, second, 10 * kSec, first);
   ASSERT_EQ(first, second);
   const auto frame = source.frameAt(second, target + 10 * kSec, nullptr, {});
   ASSERT_TRUE(frame) << frame.error();

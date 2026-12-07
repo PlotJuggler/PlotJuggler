@@ -780,9 +780,9 @@ class SessionManager : public QObject {
 /// then detaches the dataset's prior data into a snapshot, leaving every TopicId/ObjectTopicId registered and empty
 /// so a progressive refill writes back into the same ids. Destroyed without commit() it rolls back: the exact prior
 /// scalar and object data, and the parser each prior object topic was bound to (only for topics the dataset still
-/// owns: a topic removed mid-refill stays unbound, its raw id may be reused); topics the refill added are retired or
-/// removed with their parsers, and the UI is re-notified. The parsers matter: a replacement load's parser lands in the
-/// same slot, so without them a rolled-back topic would decode prior bytes with the replacement's schema.
+/// owns: a topic removed mid-refill stays unbound, should a requested id take its raw id); topics the refill added are
+/// retired or removed with their parsers, and the UI is re-notified. The parsers matter: a replacement load's parser
+/// lands in the same slot, so without them a rolled-back topic would decode prior bytes with the replacement's schema.
 ///
 /// GUI thread; no event loop between construction and commit/rollback. Does not touch the dataset's TF buffer:
 /// FileLoader owns the TransformService and rebuilds TF after a rollback from the restored ObjectStore.

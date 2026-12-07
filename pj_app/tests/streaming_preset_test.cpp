@@ -559,8 +559,8 @@ TEST_F(StreamingPresetTest, RemovingADatasetDropsThePausedRowsOfItsEndedStream) 
 }
 
 // Stopping a paused stream drops its paused rows on every path: a stop the host requests without waiting (an agent's
-// job_kill) ends like stop_stream's joined stop, so the resume merges nothing of it. Only a stream that ends by itself
-// leaves its paused rows for the resume.
+// job_kill) ends like stop_stream's joined stop: its end empties the paused buffer of it. Only a stream that ends by
+// itself leaves its paused rows for the resume.
 TEST_F(StreamingPresetTest, ARequestedStopOfAPausedStreamDropsItsPausedRows) {
   ASSERT_EQ(
       loadPreset(

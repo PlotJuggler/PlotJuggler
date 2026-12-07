@@ -1301,11 +1301,15 @@ TEST(TransformService, APauseFreezesTheActiveBufferAndTheResumeMergesItsTail) {
   }
   EXPECT_EQ(active->revision(), revision) << "the paused view's TF changed";
   EXPECT_TRUE(resolves(*active, "f0", "f1", 100)) << "the paused view lost its pose";
+  // A window change during the pause (a stream started while paused announces its window late) waits for the resume.
+  service.setLiveCacheWindow(/*dataset_id=*/1, std::chrono::nanoseconds(40));
+  EXPECT_EQ(active->cacheWindow(), std::chrono::nanoseconds(50)) << "the paused view was trimmed";
 
   service.resumePausedDatasets();
   EXPECT_EQ(service.transformBuffer(/*dataset_id=*/1), active) << "the docks would hold a stale buffer";
   EXPECT_TRUE(resolves(*active, "f0", "f1", 400)) << "the paused tail did not reach the active buffer";
-  EXPECT_FALSE(resolves(*active, "f0", "f1", 100)) << "the resume skipped retention";
+  EXPECT_FALSE(resolves(*active, "f0", "f1", 100)) << "the paused tail did not replace the paused-over state";
+  EXPECT_EQ(active->cacheWindow(), std::chrono::nanoseconds(40)) << "the resume skipped the window set while paused";
   EXPECT_EQ(ready, 1);
 }
 

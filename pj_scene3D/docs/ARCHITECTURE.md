@@ -788,8 +788,8 @@ An `sdk::MeshMap` (navigation, cost and semantic meshes with named face and vert
   publishes, idempotent, and self-healing after a reload clears the buffer. A dock with only local robots gets a
   private buffer (`ensureLocalTransformBuffer`) for them.
 - **Sources:** a `kRobotDescription` topic (decoded through its parser: the payload is CDR-framed, never a string),
-  a file or a URL. Every robot layer is dock-local under a synthetic id; one read from a topic is pruned with that
-  topic, like a pose trail with its source. A layout stores a file source relative to
+  a file or a URL. A dropped description topic keys its layer by the topic's id; file and URL layers are dock-local
+  with synthetic ids, and one switched to a topic source is pruned with that topic, like a pose trail with its source. A layout stores a file source relative to
   its folder when the URDF lies beneath it (`layout_resources.h`), so a URDF and its meshes move with the layout.
 - **Mesh loading** is async and bounded: each layer's `MeshLoadQueue` overlaps downloads and bounds assimp imports
   (`mesh_load_queue.h`), each completion repainting; the GUI thread never blocks. The layer keeps the policy (what to
@@ -899,8 +899,10 @@ retention (`MainWindow` calls `setLiveCacheWindow`).
   (O(1), copied on the first write), so the TF every dock holds stays as the pause found it, and retention trims only
   the paused buffer. The resume (`resumePausedDatasets`, after the stores' flush and before the live announcement)
   makes the active buffer adopt the paused state and applies the window; a stopped or removed stream's paused TF is
-  dropped with its paused rows (`dropPausedTransforms`). A tap write that races a target switch is written again into
-  the new target (a repeat is a skipped repeat), so no adopt loses it.
+  dropped with its paused rows (`dropPausedTransforms`); a merge's rebuild of a paused anchor keeps it paused and
+  re-seeds the tail from the rebuilt tree. Every target switch bumps the slot's routing generation under the tap's
+  mutex, and a tap write is written again into the current target until the generation holds still (a repeat is a
+  skipped repeat), so no adopt loses it.
 - `ingestFrameTransformsForDataset` is the explicit full-store rebuild, used for dataset merge (merged entries carry
   `payload_stamp_shift`, which only the durable entry records). Per-flush and streaming paths never call it while
   the tap is active.
