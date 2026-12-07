@@ -262,7 +262,10 @@ reports when the node is added (`outputKind(s)`), numbers or text (`kString`); a
   with the newest chunk it consumed from that input. The node then replays what is retained and records the gap (a
   bounded recent list, `gaps()`); `pj_runtime` shows it in the transform's configuration.
 - **Time-sliced replay.** `materializeStep()` advances one node for about a given wall-time budget and commits what it
-  produced. A node left part-way is deferred: the scheduling passes skip it until a step finishes it or a remove,
+  produced. Its `StepLimits` count the budget from when the step holds the engine lock, read the clock every
+  `rows_per_clock_check` rows (1 for an operator whose call can block, a Python one), and can cap the rows fed instead
+  (the deterministic slice tests use). `hasPendingWork()` (dirty or deferred) and `dropPendingWork()` (forget the
+  work, replay from the start next time) let a caller keep its own queue of nodes to step. A node left part-way is deferred: the scheduling passes skip it until a step finishes it or a remove,
   replace, recompute or failure ends the replay. A SISO node over time-ordered input resumes mid-chunk and produces the
   same output as an uninterrupted replay; MIMO nodes and overlapping input finish in one step. Whole-series snapshot
   reads wait for an unfinished replay through the engine's complete-read barrier, which `pj_runtime` installs.

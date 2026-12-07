@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -21,6 +23,7 @@ namespace PJ {
 class DataEngine;
 
 struct IncrementalEngineImpl;
+struct IncrementalStepStop;
 
 /// A transform input or output value. Storage kinds map as: float32/float64 → double, int8..int64 and bool → int64_t
 /// (bool as 0/1), uint64 → uint64_t, string → std::string; all lossless.
@@ -176,10 +179,31 @@ class IncrementalEngine {
   /// once, so readers watch the output grow in time order; the result equals a synchronous replay. A node that is
   /// neither dirty nor deferred returns true at once.
   ///
-  /// The clock is read every few samples, so a step overshoots by a few calculate() calls. Only a SISO node over
-  /// time-ordered input is sliced; a MIMO node, overlapping input chunks or a pending full recompute run in one
-  /// unbounded step. Success marks downstream nodes dirty.
+  /// The clock is read every few samples, so a step overshoots by a few calculate() calls; every step feeds at least
+  /// one row. Only a SISO node over time-ordered input is sliced; a MIMO node, overlapping input chunks or a pending
+  /// full recompute run in one unbounded step. Success marks downstream nodes dirty.
   [[nodiscard]] PJ::Expected<bool> materializeStep(PJ::NodeId node_id, std::chrono::nanoseconds budget);
+
+  /// How far one materializeStep() may go.
+  struct StepLimits {
+    /// Wall time, counted from when the step holds the engine lock, so a step that waited for a writer's commit still
+    /// gets its whole slice.
+    std::chrono::nanoseconds budget{0};
+    /// Rows fed between two clock reads: 1 for an op whose call can block (a Python one waits for the GIL).
+    uint32_t rows_per_clock_check = 16;
+    /// Rows fed at most, whatever the clock says: a test's deterministic slice.
+    uint64_t max_rows = std::numeric_limits<uint64_t>::max();
+  };
+  /// As above; `rows_fed`, when given, receives the input rows the sliced path fed (an unbounded step counts none).
+  [[nodiscard]] PJ::Expected<bool> materializeStep(
+      PJ::NodeId node_id, const StepLimits& limits, uint64_t* rows_fed = nullptr);
+
+  /// True while the node is dirty or deferred: a scheduling pass or a materializeStep() would run it. Does not lock.
+  [[nodiscard]] bool hasPendingWork(PJ::NodeId node_id) const;
+
+  /// Forgets the node's pending work (dirty, a time-sliced replay) for a caller that replays it later (a reload's
+  /// end), and flags it so that whatever runs it next replays it from the start.
+  void dropPendingWork(PJ::NodeId node_id);
 
   /// Nodes a materializeStep() left mid-input, in creation order (ids grow, so producers come before consumers).
   [[nodiscard]] std::vector<PJ::NodeId> deferredNodes() const;
@@ -232,10 +256,10 @@ class IncrementalEngine {
   PJ::Status scheduleActiveLocked(const std::unordered_set<PJ::NodeId>& active_nodes);
   PJ::Status recomputeBatchLocked(PJ::NodeId node_id);
   PJ::Status recomputeBatchLocked(PJ::Span<const PJ::NodeId> root_node_ids);
-  // A full replay when the output or input needs one, else the incremental path up to `deadline` (null: to the end).
+  // A full replay when the output or input needs one, else the incremental path up to `stop` (null: to the end).
   // A failed node counts as processed and is not deferred; success marks downstream dirty. With no input past the
   // watermark it returns at once and leaves downstream alone.
-  PJ::Status runNodeLocked(PJ::NodeId node_id, const std::chrono::steady_clock::time_point* deadline);
+  PJ::Status runNodeLocked(PJ::NodeId node_id, IncrementalStepStop* stop);
   // Replays the node's graph; on failure runs `revert` and replays again ("<op>: <err>; rollback failed: <err2>" if
   // that fails too).
   PJ::Status recomputeOrRevertLocked(PJ::NodeId node_id, std::string_view op_name, const std::function<void()>& revert);
