@@ -890,35 +890,37 @@ everything and opens it as `-l` does. The agent also reloads a file (`reload_fil
 source and the mock stream, both plugins, and two in-process sources (`tests/support/loader_probe_sources.h`): the
 reload probe takes its rows from its configuration, so opening it again is a reload with new rows, and opening it with a
 source that fails once started is a reload that rolls back; the fan-out probe's load returns its job at once
-(`open_file` with `wait_s` 0) and writes one of its three rows after each of the next driver steps, each published by a
-progress flush; the step after its last row waits for the load to end. The rows go by steps, not by a clock, so a replay
-on a slower machine draws the same sequence. An operation runs only where it applies (a reload needs a file's dataset, a
-merge two datasets that are not live streams), and one that does not is drawn again: "Remove all", a restart,
-save-load-save and undo-then-redo do not apply while a load is in flight, since "Remove all" does not stop one (Known
-gaps). After each step the audits run, the catalog equals a full rebuild of it, and once no step is pending the newest
-undo step is the workspace (not while a stream or a load in flight moves the views). Undo then redo restores the
-workspace (the redo's audit checks it); save, load and save, and a restart, give the same layout; "Remove all" leaves
-what a restart leaves (`restart_check.h`). The value oracle checks the derived values after each step: every eager
-filter's and every single-input transform's output equals the same recipe run once, afresh, over its input as stored
-(`DataProcessorService::makeRestoredProcessor`, the filter catalogue's `makeProcessorFromSource`), exactly, NaN equal to
-NaN, since both runs make the same float operations in the same order; every marker rule's published set equals a run of
-the same recipe in a scratch `BatchEngine` over the same catalog. It skips a live stream's dataset, one stopped while
-paused until the resume publishes its last rows, and every dataset while a load is in flight (the run's end waits for
-it), all of which have stored rows not yet published; a rule still stale or failed, a rule over every dataset, and a
-rule of a merge's anchor until it runs again: a merge appends the consumed sets instead of running the rule
-(`BatchEngine::mergeMarkerTopics`). No check needs an expected value, so a new operation adds coverage without new
-assertions. Each seed ends with a line of what it ran: per operation, how often it ran and how often the app refused it
-or it changed nothing (an undo refused by design, a curve the plot already shows, a step where no operation applied),
-and how many values the oracle compared. A seed with more than `kMaxUnchangedShare` of its steps refused or unchanged
-fails: it spent its run on operations its generator should not have drawn. Twelve fixed seeds of 40 steps run in CI;
-`PJ_DRIVER_SEED` replays one seed and `PJ_DRIVER_STEPS` lengthens the run, which is worth doing after a change to undo,
-layouts or streaming. The nightly ASan lane (`.github/workflows/sanitizers.yml`) also runs seeds of 120 steps that
-change every run, through `scripts/ci/operation_driver_seeds.sh`: it runs the test binary under its own time budget
-(ctest's per-case timeout is too short for them under ASan), fails a seed whose run did not reach the driver's closing
-line, and names each failing seed with the variables that replay it. A known open defect the driver reaches is tagged
-where its check is: the generator avoids it, or the comparison takes its difference out. Each tag names its defect, and
-goes with the fix. Its questions are answered by named button through `ModalAnswerer`, and one no rule answers fails the
-step. It does not reach curves that bind in separate turns as their files arrive: the mock files load within one.
+(`open_file` with `wait_s` 0) and writes one of its three rows after each of the next driver steps, and each step ends
+once its row is published (it waits out `FileLoader`'s flush interval before the release, so the release's progress
+update flushes); the step after its last row, or after an operation ended the load early, waits for the load to end. The
+rows go by steps, not by a clock, so every step sees the same rows and a replay on a slower machine draws the same
+sequence. An operation runs only where it applies (a reload needs a file's dataset, a merge two datasets that are not
+live streams), and one that does not is drawn again: "Remove all", a restart, save-load-save and undo-then-redo do not
+apply while a load is in flight, since "Remove all" does not stop one (Known gaps). After each step the audits run, the
+catalog equals a full rebuild of it, and once no step is pending the newest undo step is the workspace (not while a
+stream or a load in flight moves the views). Undo then redo restores the workspace (the redo's audit checks it); save,
+load and save, and a restart, give the same layout; "Remove all" leaves what a restart leaves (`restart_check.h`). The
+value oracle checks the derived values after each step: every eager filter's and every single-input transform's output
+equals the same recipe run once, afresh, over its input as stored (`DataProcessorService::makeRestoredProcessor`, the
+filter catalogue's `makeProcessorFromSource`), exactly, NaN equal to NaN, since both runs make the same float operations
+in the same order; every marker rule's published set equals a run of the same recipe in a scratch `BatchEngine` over the
+same catalog. It skips a live stream's dataset, one stopped while paused until the resume publishes its last rows, and
+every dataset while a load is in flight (the run's end waits for it), all of which have stored rows not yet published; a
+rule still stale or failed, a rule over every dataset, and a rule of a merge's anchor until it runs again: a merge
+appends the consumed sets instead of running the rule (`BatchEngine::mergeMarkerTopics`). No check needs an expected
+value, so a new operation adds coverage without new assertions. Each seed ends with a line of what it ran: per
+operation, how often it ran and how often the app refused it or it changed nothing (an undo refused by design, a curve
+the plot already shows, a step where no operation applied), and how many values the oracle compared. A seed with more
+than `kMaxUnchangedShare` of its steps refused or unchanged fails: it spent its run on operations its generator should
+not have drawn. Twelve fixed seeds of 40 steps run in CI; `PJ_DRIVER_SEED` replays one seed and `PJ_DRIVER_STEPS`
+lengthens the run, which is worth doing after a change to undo, layouts or streaming. The nightly ASan lane
+(`.github/workflows/sanitizers.yml`) also runs seeds of 120 steps that change every run, through
+`scripts/ci/operation_driver_seeds.sh`: it runs the test binary under its own time budget (ctest's per-case timeout is
+too short for them under ASan), fails a seed whose run did not reach the driver's closing line, and names each failing
+seed with the variables that replay it. A known open defect the driver reaches is tagged where its check is: the
+generator avoids it, or the comparison takes its difference out. Each tag names its defect, and goes with the fix. Its
+questions are answered by named button through `ModalAnswerer`, and one no rule answers fails the step. It does not
+reach curves that bind in separate turns as their files arrive: the mock files load within one.
 
 Suites with their own executable and ctest entry, and why:
 

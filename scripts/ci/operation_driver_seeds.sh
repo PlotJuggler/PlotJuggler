@@ -17,6 +17,11 @@ source "${ROOT}/versions.env"
 [[ $# -ge 4 ]] || { sed -n '4,6p' "${BASH_SOURCE[0]}" >&2; exit 2; }
 lane=$1 first=$2 count=$3 steps=$4 budget=${5:-600}
 [[ "$lane" =~ ^(none|asan)$ ]] || { echo "lane must be none or asan (got '$lane')" >&2; exit 2; }
+for value in "$first" "$count" "$steps" "$budget"; do
+  [[ "$value" =~ ^[0-9]+$ ]] || { echo "seed, count, steps and seconds are whole numbers (got '$value')" >&2; exit 2; }
+done
+[[ "$count" =~ ^[1-9] && "$steps" =~ ^[1-9] && "$budget" =~ ^[1-9] ]] ||
+  { echo "count, steps and seconds must be positive" >&2; exit 2; }
 build="${ROOT}/build"
 [[ "$lane" == none ]] || build+="/${lane}"
 
@@ -37,12 +42,14 @@ status=0
 for ((i = 0; i < count; ++i)); do
   seed=$((first + i))
   # The driver replays PJ_DRIVER_SEED in its first instance only.
-  if (cd "${build}/pj_app" && PJ_DRIVER_SEED=${seed} PJ_DRIVER_STEPS=${steps} timeout "${budget}" \
-      ./pj_app_gui_tests --gtest_filter='Seeds/OperationDriverTest.RandomSequence/0') >"$log" 2>&1 &&
-      grep -q "^operation driver: seed ${seed}: ${steps} steps" "$log"; then
+  rc=0
+  (cd "${build}/pj_app" && PJ_DRIVER_SEED=${seed} PJ_DRIVER_STEPS=${steps} timeout -k 30 "${budget}" \
+    ./pj_app_gui_tests --gtest_filter='Seeds/OperationDriverTest.RandomSequence/0') >"$log" 2>&1 || rc=$?
+  if [[ $rc == 0 ]] && grep -q "^operation driver: seed ${seed}: ${steps} steps" "$log"; then
     grep "^operation driver: seed ${seed}: " "$log"
   else
     cat "$log"
+    [[ $rc != 124 ]] || echo "seed ${seed}: timed out after ${budget} s"
     echo "::error::operation driver failed: PJ_DRIVER_SEED=${seed} PJ_DRIVER_STEPS=${steps} replays it"
     status=1
   fi

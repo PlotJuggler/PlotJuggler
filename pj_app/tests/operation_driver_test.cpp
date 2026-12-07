@@ -207,6 +207,8 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     window_ = std::make_unique<PJ::MainWindow>(extensions_dir_.path());
     auto& plugins = app().extensionCatalog().pluginCatalog();
     pj_app_test::resetFanoutProbe();
+    // A step between two releases can outlast the default under a sanitizer.
+    pj_app_test::setFanoutProbeProgressTimeout(std::chrono::minutes(2));
     ASSERT_TRUE(plugins.registerStaticDataSource(pj_app_test::fanoutProbeVtable()));
     ASSERT_TRUE(plugins.registerStaticDataSource(pj_app_test::reloadProbeVtable()));
     QObject::connect(&app(), &PJ::AppSession::datasetsMerged, [this](PJ::DatasetId anchor) {
@@ -261,6 +263,8 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     if (HasFailure() && seed_.has_value()) {
       std::fprintf(stderr, "operation driver: seed %u failed (PJ_DRIVER_SEED=%u replays it)\n", *seed_, *seed_);
     }
+    // A run that returned early leaves the growing load parked on its next release: teardown would wait for it.
+    pj_app_test::releaseFanoutProbeProgressStep(3);
     answerer_.reset();
     window_.reset();
   }
@@ -465,24 +469,41 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
     }
     pj_app_test::resetFanoutProbe();
     released_steps_ = 0;
-    growing_ = true;
     note("open_file grow.fanoutprobe, three rows over three flushes, wait_s 0");
-    (void)call("open_file", {{"path", growing_file_}, {"config", {{"display_suffix", "progressive"}}}, {"wait_s", 0}});
+    const ToolReply reply =
+        call("open_file", {{"path", growing_file_}, {"config", {{"display_suffix", "progressive"}}}, {"wait_s", 0}});
+    // FileLoader sets the load's dataset and starts its flush clock together, before its worker runs.
+    growing_ = !reply.error && pumpUntil([this] { return loader().activeLoadDatasetId() != 0; }, 120000);
+    growing_dataset_ = loader().activeLoadDatasetId();
     return true;
   }
 
-  // The growing load writes one row per driver step, published by the flush its wait lets pass; the step after its
-  // last row waits for it to end. Counted in steps, not time, so a replay on a slower machine draws the same sequence.
+  // Rows of `dataset`'s fan-out probe topic its loads have published.
+  [[nodiscard]] std::size_t probeRowsPublished(PJ::DatasetId dataset) const {
+    const auto scalar = app().catalogModel().findScalarForMarkerKey(dataset, "fanout_probe/value/value");
+    return scalar.has_value() ? stored(scalar->topic_id, scalar->column_index).size() : 0;
+  }
+
+  // The growing load writes one row per driver step, and the step ends once that row is published: every step sees
+  // the same rows on any machine. FileLoader publishes at a progress update past its flush interval since its last
+  // flush (or its worker's launch), so each release waits that interval out first. The step after the last row waits
+  // for the load to end.
   void advanceTheGrowingLoad() {
     if (!growing_) {
       return;
     }
-    pj_app_test::releaseFanoutProbeProgressStep(++released_steps_);
     QElapsedTimer waited;
     waited.start();
     (void)pumpUntil([&waited] { return waited.elapsed() > pj_app_test::kPastFlushInterval.count(); });
-    if (released_steps_ >= 3) {
-      EXPECT_TRUE(pumpUntil([this] { return !loader().isBusy(); }, 15000)) << "the growing load never finished";
+    pj_app_test::releaseFanoutProbeProgressStep(++released_steps_);
+    const auto ended = [this] { return loader().activeLoadDatasetId() != growing_dataset_; };
+    EXPECT_TRUE(pumpUntil(
+        [&] { return ended() || probeRowsPublished(growing_dataset_) >= static_cast<std::size_t>(released_steps_); },
+        120000))
+        << "row " << released_steps_ << " of the growing load was not published";
+    // An unload or a removal of its dataset can end it before its last row.
+    if (ended() || released_steps_ >= 3) {
+      EXPECT_TRUE(pumpUntil([this] { return !loader().isBusy(); }, 120000)) << "the growing load never finished";
       growing_ = false;
     }
   }
@@ -1057,8 +1078,9 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
 
   // Each rule's published set equals a run of the same recipe in a scratch engine over the same catalog. Skipped: a
   // rule still stale once the brake has had its turn (it runs again anyway, or its dataset is not demanded), a failed
-  // one, one over every dataset, and one on a merge's anchor: a merge appends the consumed datasets' sets to the
-  // anchor's instead of running the rule again (BatchEngine::mergeMarkerTopics), so that set is no single run.
+  // one, one over every dataset, and one on a merge's anchor until it runs again: a merge appends the consumed
+  // datasets' sets to the anchor's instead of running the rule (BatchEngine::mergeMarkerTopics), so that set is no
+  // single run.
   void expectMarkersMatchAFreshRun(const std::set<PJ::DatasetId>& moving) {
     PJ::BatchEngine& rules = app().sessionManager().batchEngine();
     (void)pumpUntil([&rules] { return rules.runningIds().empty() && rules.staleIds().empty(); }, 2000);
@@ -1225,6 +1247,7 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
   std::string probe_file_;    // the reload probe's: its content comes from its config
   std::string growing_file_;  // the fan-out probe's: its rows wait for advanceTheGrowingLoad
   bool growing_ = false;      // a growing load has rows left to release
+  PJ::DatasetId growing_dataset_ = 0;
   int released_steps_ = 0;
   std::set<PJ::DatasetId> merged_anchors_;  // every dataset a merge kept: it holds more than its file
   // Per merge anchor, its marker rules that ran since the merge; the others' sets append the consumed ones
@@ -1287,8 +1310,25 @@ class OperationDriverFindingTest : public OperationDriverTest {
       waited.start();
       (void)pumpUntil([&] { return waited.elapsed() > pj_app_test::kPastFlushInterval.count(); });
       pj_app_test::releaseFanoutProbeProgressStep(2);
-      ASSERT_TRUE(pumpUntil([&] { return app().datasetRawTimeRange(growing).has_value(); }));
+      // Its held extent answers datasetRawTimeRange all along: the published rows tell that the refill wrote some.
+      ASSERT_TRUE(pumpUntil([&] { return probeRowsPublished(growing) >= 2; }, 120000));
     }
+  }
+
+  // The curve tree's Merge of `datasets`: how often it said it cannot merge them. A merge it made fails the case.
+  int refusedMerges(const QList<PJ::DatasetId>& datasets) {
+    const auto warnings = std::make_shared<int>(0);
+    answerer_->next(
+        [](QWidget* box) { return box->windowTitle() == u"Cannot merge datasets"_s; },
+        [warnings](QWidget* box) {
+          ++*warnings;
+          qobject_cast<QDialog*>(box)->reject();
+        });
+    const int merges = merges_;
+    emit window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s)->mergeDatasetsRequested(datasets);
+    (void)pumpUntil([&warnings] { return *warnings > 0; }, 2000);
+    EXPECT_EQ(merges_, merges) << "the datasets were merged";
+    return *warnings;
   }
 
   void finishTheReload() {
@@ -1360,21 +1400,8 @@ TEST_P(OperationDriverFindingTest, AMergeWaitsForAReloadToEnd) {
   const PJ::DatasetId growing = loadTheGrowingFile();
   const PJ::DatasetId mock = datasetOf(files_[0]);
   ASSERT_NO_FATAL_FAILURE(startReloading(growing, /*partial=*/true));
-  int warnings = 0;
-  answerer_->next(
-      [](QWidget* box) { return box->windowTitle() == u"Cannot merge datasets"_s; },
-      [&warnings](QWidget* box) {
-        ++warnings;
-        qobject_cast<QDialog*>(box)->reject();
-      });
-  const int merges = merges_;
-  emit window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s)->mergeDatasetsRequested({mock, growing});
-  (void)pumpUntil([&warnings] { return warnings > 0; }, 2000);
-  EXPECT_EQ(warnings, 1) << "the merge was not refused with a reason";
-  EXPECT_EQ(merges_, merges) << "a dataset under reload was merged";
-  if (merges_ == merges) {
-    EXPECT_EQ(app().mergeDatasets({mock, growing}), 0U) << "AppSession merged a dataset under reload";
-  }
+  EXPECT_EQ(refusedMerges({mock, growing}), 1) << "the merge was not refused with a reason";
+  EXPECT_EQ(app().mergeDatasets({mock, growing}), 0U) << "AppSession merged a dataset under reload";
   ASSERT_NO_FATAL_FAILURE(finishTheReload());
 }
 

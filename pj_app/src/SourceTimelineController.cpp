@@ -84,8 +84,8 @@ SourceTimelineController::SourceTimelineController(Timeline* widget, AppSession*
   });
   // A dataset's own extent can change while the catalog and the playback range stay as they were (another dataset
   // spans it): rows a load publishes after its topics were listed, a reload into less data. Rebuilt when the load ends,
-  // and when a refill closes: AppSession's refillClosed handler, connected in its constructor before this one, has
-  // dropped the extent it held by then.
+  // and when a refill closes: refillClosed comes once the refill is no longer open, so the extent AppSession held
+  // through it no longer counts.
   connect(&sessions, &SessionManager::refillClosed, this, [this](DatasetId) { rebuildTracks(); });
   connect(&sessions, &SessionManager::ingestEnded, this, [this](IngestToken, IngestOutcome) { rebuildTracks(); });
   connect(&sessions, qOverload<PJ::DatasetId>(&SessionManager::displayOffsetChanged), this, [this](DatasetId) {
