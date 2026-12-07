@@ -915,6 +915,37 @@ std::string DataProcessorService::readBackInputName(
   return round_trips ? qualified : bare;
 }
 
+std::optional<std::string> DataProcessorService::severalDatasetsInputError(const std::string& bare) const {
+  std::vector<DatasetId> resolving;
+  for (const DatasetId ds : engine_.listDatasets()) {
+    if (resolveInputField(bare, ds).has_value()) {
+      resolving.push_back(ds);
+    }
+  }
+  if (resolving.size() < 2) {
+    return std::nullopt;
+  }
+  const std::vector<std::string> labels = engine_.datasetLabels();
+  std::vector<std::string> candidates;
+  for (const DatasetId ds : resolving) {
+    const std::string label = engine_.datasetLabel(ds);
+    const std::string qualified = sdk::qualifiedSeriesName(label, bare);
+    if (label.empty() || splitDatasetQualifier(qualified, labels).dataset_source != label) {
+      continue;  // a longer label shadows this prefix: no spelling reaches the dataset
+    }
+    candidates.push_back(qualified);
+  }
+  std::string msg = "pj.data_processors: input '" + bare + "' exists in several datasets";
+  if (candidates.empty()) {
+    return msg + " and none of them can be addressed by dataset label";
+  }
+  msg += "; qualify it as ";
+  for (std::size_t i = 0; i < candidates.size(); ++i) {
+    msg += (i == 0 ? "'" : " or '") + candidates[i] + "'";
+  }
+  return msg;
+}
+
 std::optional<DataProcessorService::ResolvedInput> DataProcessorService::resolveInputField(
     const std::string& name, std::optional<DatasetId> only_dataset, bool* ambiguous) const {
   const auto engine_lock = engine_.lockEngine();
@@ -1264,6 +1295,9 @@ Expected<DataProcessorService::TransformRecipe> DataProcessorService::installTra
       }
     }
     if (!resolved.has_value()) {
+      if (std::optional<std::string> several = severalDatasetsInputError(in_name)) {
+        return PJ::unexpected(std::move(*several));
+      }
       std::string msg = "pj.data_processors: input topic/field not found: " + in_name;
       if (in_name.find(':') != std::string::npos) {
         msg += " (if the part before ':' was meant as a dataset qualifier, no loaded dataset has that label)";

@@ -718,7 +718,8 @@ generator (no dataset) binds on restore to the one loaded dataset whose catalog 
 every input (`CatalogModel::findScalarForMarkerKey`; a rule with no inputs binds only when
 exactly one dataset is loaded; otherwise a `generator-restore-failed` diagnostic). Transforms
 use the same splitter in `DataProcessorService::installTransform`, which rejects qualifiers
-naming two datasets. Config read-back echoes a transform input bare unless the bare name is
+naming two datasets and refuses a bare input that resolves in several datasets, suggesting the qualified forms its
+own resolver can reach. Config read-back echoes a transform input bare unless the bare name is
 ambiguous across datasets, then as `label:bare`; a generator input declared qualified, or whose bare name became
 ambiguous, is echoed under the bound dataset's current label when that form resolves back to it.
 On-demand recipes keep the qualified name as the script's alias; the session's resolver strips
