@@ -97,6 +97,18 @@ markers" (`PJ::kAllDatasetsMarkerTopic`, `__all__`), each shown only when its to
   by `pj_app`'s `PendingDisplayBinder::flush` for each plot it bound curves on, moves it into the hidden set under the
   possibly reminted live id; ambiguous entries stay pending.
 
+## Curve titles
+
+A time-series curve's title is `PlotWidget::curveTitle`: `curveDisplayName`, followed by " [label]" while another
+loaded dataset has a series of that name (`CatalogModel::sharedNameQualifier`). The legend, the tracker's value box,
+the hover inspector and the curve editor show it; the curve's identity stays its `source_name`. The catalog's
+`itemsAdded`, `itemsRemoved`, `itemsChanged` and `cleared` schedule one `refreshCurveTitles` per event-loop turn, which
+re-titles what changed and emits `curveTitlesChanged`, never `curveListChanged`: the latter would re-fit the axes,
+rebuild the marker scopes, resync topic demand and record an undo step for a change that is display only. An XY
+curve's title is the user's alias, saved with the layout, and is never re-titled. The State Transitions rows
+(`StateTransitionsController::seriesNamesChanged`) and the Filter Editor's source list use the same qualified name; a
+filter's output name keeps the bare one, so it does not depend on which other datasets are loaded.
+
 ## Curve visibility, colour and the tracker
 
 Every interactive change of a curve's visibility goes through one function, `PlotWidgetBase::setCurveVisible`

@@ -71,8 +71,8 @@ Session, catalog and time:
 - `TopicDemandTracker.h`: per-topic streaming subscriptions (displayed ∪ infrastructure ∪ derived inputs ∪ forced). GUI
   thread; owned by `AppSession`.
 - `CurveDescriptor.h`, `CurveDisplayName.h`, `CurveColorRegistry.h`, `SavedSeriesPath.h`: curve identity, display label
-  formatter, session color memory, and the persisted series identity (header-only, Qt-only, shared with `pj_app`'s
-  DOM-only tests).
+  formatter (" [label]" after a name several datasets share), session color memory, and the persisted series identity
+  (header-only, Qt-only, shared with `pj_app`'s DOM-only tests).
 - `Time.h`: display-axis time vocabulary (`DisplayOffset`, `DisplaySeconds`, `DisplayRange`) over the SDK's absolute
   `pj_base/time.hpp`.
 - `PlaybackEngine.h`: time cursor and transport; `currentTimeChanged(double)` stays `double` (fleet-wide moc/vtable

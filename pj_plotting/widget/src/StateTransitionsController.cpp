@@ -93,8 +93,12 @@ void StateTransitionsController::connectRuntime() {
       if (rows_.size() != before) {
         pushAllRows();
         emit seriesListChanged();
+      } else {
+        refreshRowNames();  // a dataset sharing a row's name may have gone
       }
     });
+    // A dataset loading a series a row also names, or a relabel, moves the row's name.
+    connect(catalog_, &CatalogModel::itemsAdded, this, [this]() { refreshRowNames(); });
     // A surviving key whose item changed (e.g. a float field's first fractional
     // value makes it non-discrete) re-resolves on the next refresh. Keyed on the
     // catalog's own signal so it does not depend on the catalog's samplesIngested
@@ -111,6 +115,7 @@ void StateTransitionsController::connectRuntime() {
       if (any_dirty) {
         refresh_trigger_.request();
       }
+      refreshRowNames();
     });
     connect(catalog_, &CatalogModel::cleared, this, [this]() {
       if (!rows_.empty()) {
@@ -202,7 +207,7 @@ std::vector<StateTransitionsController::SeriesEntry> StateTransitionsController:
   for (const RowBinding& binding : rows_) {
     entries.push_back(
         {.row_id = binding.row_id,
-         .name = curveDisplayName(binding.adapter->source()),  // same "topic/field" label as the strip + legend
+         .name = rowName(binding),  // the label the strip shows
          .visible = binding.visible});
   }
   return entries;
@@ -318,7 +323,7 @@ StateRow StateTransitionsController::displayRow(const RowBinding& binding) const
 
   StateRow row;
   row.id = binding.row_id;
-  row.name = curveDisplayName(source);  // full "topic/field" path, as the plot legend shows it
+  row.name = rowName(binding);
   row.segments.reserve(binding.adapter->segments().size());
   for (const RawStateSegment& raw : binding.adapter->segments()) {
     const qint64 start = raw.t_start_raw_ns - offset_ns;
@@ -329,10 +334,28 @@ StateRow StateTransitionsController::displayRow(const RowBinding& binding) const
   return row;
 }
 
+QString StateTransitionsController::rowName(const RowBinding& binding) const {
+  const CurveDescriptor& source = binding.adapter->source();
+  // The full "topic/field" path, as the plot legend shows it.
+  return curveDisplayName(source, catalog_ != nullptr ? catalog_->sharedNameQualifier(source.name) : std::nullopt);
+}
+
+void StateTransitionsController::refreshRowNames() {
+  bool changed = false;
+  for (const RowBinding& binding : rows_) {
+    changed = changed || rowName(binding) != binding.name;
+  }
+  if (changed) {
+    pushAllRows();
+    emit seriesNamesChanged();
+  }
+}
+
 void StateTransitionsController::pushAllRows() {
   std::vector<StateRow> display_rows;
   display_rows.reserve(rows_.size());
-  for (const RowBinding& binding : rows_) {
+  for (RowBinding& binding : rows_) {
+    binding.name = rowName(binding);  // what refreshRowNames compares against
     if (binding.visible) {
       display_rows.push_back(displayRow(binding));
     }

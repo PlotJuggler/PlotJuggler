@@ -241,6 +241,43 @@ TEST(FilterEditorPanelTest, SourceListPrependsTopicToFieldName) {
   EXPECT_EQ(firstSourceLabel(session, catalog, source), u"odom/twist/twist/linear/x"_s);
 }
 
+// Two datasets with the same series: the "Source curve" list names the dataset (it has no colour to tell them apart),
+// while the output the filter creates keeps the bare name, so the output name does not depend on what else is loaded.
+TEST(FilterEditorPanelTest, SourceListNamesTheDatasetOfASeriesTwoDatasetsShareButTheOutputStaysBare) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  auto run_a = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "a.ulg"});
+  auto run_b = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "b.ulg"});
+  ASSERT_TRUE(run_a.has_value() && run_b.has_value());
+  const auto source = addSource(session, catalog, *run_a, "/imu/accel");
+  (void)addSource(session, catalog, *run_b, "/imu/accel");
+
+  PJ::FilterEditorPanel panel(&session, &catalog, {source}, {});
+  auto* transform_list = panel.findChild<QListWidget*>("transform_list");
+  auto* series_list = panel.findChild<QListWidget*>("series_list");
+  auto* alias_edit = panel.findChild<QLineEdit*>("alias_edit");
+  auto* apply_btn = panel.findChild<QPushButton*>("save_btn");
+  ASSERT_NE(transform_list, nullptr);
+  ASSERT_NE(series_list, nullptr);
+  ASSERT_NE(alias_edit, nullptr);
+  ASSERT_NE(apply_btn, nullptr);
+  ASSERT_EQ(series_list->count(), 1);
+  EXPECT_EQ(series_list->item(0)->text(), u"/imu/accel [a.ulg]"_s);
+
+  selectTransform(transform_list, u"absolute"_s);
+  series_list->item(0)->setSelected(true);
+  EXPECT_FALSE(alias_edit->text().contains(u"a.ulg"_s)) << alias_edit->text().toStdString();
+  QList<QPair<QString, QString>> reported;
+  QObject::connect(&panel, &PJ::FilterEditorPanel::applied, &panel, [&](QList<QPair<QString, QString>> replacements) {
+    reported = replacements;
+  });
+  apply_btn->click();
+  ASSERT_EQ(reported.size(), 1);
+  const auto output = catalog.curveDescriptor(reported[0].second);
+  ASSERT_TRUE(output.has_value());
+  EXPECT_FALSE(output->topic_name.contains(u"a.ulg"_s)) << output->topic_name.toStdString();
+}
+
 // Reopening the editor on an already-filtered curve: (A) the source list labels it by its original input series (not
 // the output alias), and (B) selecting "No Transform" keeps Apply enabled and, on Apply, removes the filter and reports
 // the (output -> input) swap so the host reverts the plot curve.

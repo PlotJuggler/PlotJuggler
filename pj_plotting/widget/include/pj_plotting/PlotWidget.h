@@ -349,6 +349,14 @@ class PlotWidget : public PlotWidgetBase {
   // there is no offset.
   [[nodiscard]] qint64 displayOffsetNanoseconds() const;
   void reconnectDataSignals();
+  // The title of the time-series curve `descriptor`: curveDisplayName, with the dataset label while another dataset
+  // has a series of that name (CatalogModel::sharedNameQualifier).
+  [[nodiscard]] QString curveTitle(const CurveDescriptor& descriptor) const;
+  // Re-titles the time-series curves whose curveTitle changed (a dataset loaded, went or was relabelled); XY curves
+  // keep their alias. Emits curveTitlesChanged and replots only when a title changed.
+  void refreshCurveTitles();
+  // Runs refreshCurveTitles once on the next event-loop turn, however many catalog signals arrive before it.
+  void scheduleCurveTitlesRefresh();
   // Drops the cached display offset of every bound DatastoreCurveAdapter on dataset `only` (all of them when nullopt),
   // so the next paint re-maps X into the new frame. Returns whether any adapter matched. PointSeriesXY ignores the
   // display offset and is skipped. The caller owns the post-action (re-fit or replot at the current zoom).
@@ -389,6 +397,9 @@ class PlotWidget : public PlotWidgetBase {
   QMetaObject::Connection markers_changed_connection_;
   QMetaObject::Connection display_offset_connection_;          // global "Use time offset" frame
   QMetaObject::Connection display_offset_dataset_connection_;  // per-source Timeline drag
+  // The catalog changes that can move a curve's title (curveTitle).
+  std::vector<QMetaObject::Connection> catalog_title_connections_;
+  bool curve_titles_refresh_scheduled_ = false;
   Timestamp last_global_time_reference_ = 0;
   DragInfo dragging_;
   PlotMarkersItem* markers_item_ = nullptr;
