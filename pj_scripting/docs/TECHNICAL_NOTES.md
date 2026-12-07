@@ -119,13 +119,21 @@ allocation-cap overhead) are in `docs/derived_objects/ARCHITECTURE.md` "Referenc
   `moving_variance` cost 360-380 ns per sample at window 100 and at window 1000, against 141 ns for `derivative`. The
   re-summing implementation they replace (kept in `builtin_golden_test.cpp` as the oracle) cost 1.6, 2.2 and 3.1 µs
   per sample at window 100 and 12.5, 18.6 and 27.7 µs at window 1000; `outlier_removal` went from 360 to 214 ns. Eager
-  filters advance on the GUI thread at every flush of a file load, so this was GUI time.
+  filters advance on the GUI thread at every flush of a file load, so this was GUI time. A constant signal (0.1, and
+  1e6 + 0.1) costs 370-390 ns at both windows.
+- **Constant windows (same bench):** a constant that is not dyadic leaves the rebuilt centre a few ulps off it, every
+  value the same distance from the centre, and the drift test (mean more than three standard deviations from the
+  centre) true at every sample: the sums were rebuilt at every sample, 5.2 µs at window 100 and 47.5 µs at window
+  1000, slower than the re-sum. The drift test now also requires the mean to sit more than 1e-12 of the centre away
+  from it; `WindowedFiltersEquivalence.ConstantSignalRebuildsOnlyPeriodically` counts the evictions between
+  rebuilds, which the outputs alone cannot show.
 - **Numerical traps, and what the code does (`builtin_filters.luau`, the comment above `initWindow`):** sums are
   shifted by a centre `k` and rebuilt from the ring every `window` evictions, when the mean drifts more than three
   standard deviations from `k`, and when the sum of squares falls below a thousandth of its peak since the last rebuild.
   Without the last two, a step of 1e6 over noise of 1e-3 left the variance off by 2% (the equivalence test fails);
   without any rebuild, drift fails it too. Values that are not finite or whose square overflows stay out of the sums,
-  and the window is re-summed while one is in it, so NaN and Inf outputs match the re-sum exactly.
+  and the window is re-summed oldest first while one is in it, so NaN and Inf outputs match the re-sum exactly (finite
+  values beyond 1e150 of both signs cancel differently in another order).
 - **Re-test:** if the filter node's per-call overhead changes (the 140 ns floor dominates now), or if a signal shape
   shows a mismatch against the oracle: `WindowedFiltersEquivalence.*` compares within 1e-9 plus the oracle's own
   rounding floor.

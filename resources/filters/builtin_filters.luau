@@ -101,8 +101,8 @@ end
 -- the window's mean, every `w` evictions (rounding drift stays bounded) and whenever cancellation could cost digits:
 -- the mean drifting far from k, or the squares falling far below their peak since the last rebuild (a large value
 -- that left the window). A value that is not finite, or so large that its square overflows, stays out of the sums
--- and is counted in `bad`; while one is in the window the filter re-sums it the plain way, so a NaN or Inf reaches
--- exactly the outputs whose window holds it, as it would with no running sums.
+-- and is counted in `bad`; while one is in the window the filter re-sums it the plain way, oldest first, so a NaN or
+-- Inf reaches exactly the outputs whose window holds it, as it would with no running sums.
 local SUMMABLE = 1e150
 
 local function initWindow(self, w)
@@ -127,6 +127,11 @@ local function rebuildWindow(self)
   self.k, self.s, self.q, self.qmax, self.evicted = k, s, q, q, 0
 end
 
+-- The slot of the window's i-th oldest value (i from 1 to n).
+local function ageSlot(self, i)
+  return (self.n == self.w) and (self.pos + i - 1) % self.n + 1 or i
+end
+
 -- Appends v, evicting the oldest value once the window is full; returns the slot v went to.
 local function pushWindow(self, v)
   local w, buf, k = self.w, self.buf, self.k
@@ -144,8 +149,12 @@ local function pushWindow(self, v)
   if math.abs(v) <= SUMMABLE then local d = v - k; s += d; q += d * d else self.bad += 1 end
   self.s, self.q = s, q
   if q > self.qmax then self.qmax = q end
-  -- s^2 > 0.9 n q: the mean sits further than 3 standard deviations from k.
-  if self.evicted >= w or s * s > 0.9 * (self.n - self.bad) * q or q < self.qmax * 1e-3 then
+  -- s^2 > 0.9 m q: the mean sits further than 3 standard deviations from k. The second test ignores a mean within
+  -- 1e-12 of k: a constant window that is not dyadic (0.1) leaves k a few ulps off it, every d the same, and the first
+  -- test true at every sample.
+  local m = self.n - self.bad
+  if self.evicted >= w or (s * s > 0.9 * m * q and math.abs(s) > m * 1e-12 * math.abs(k))
+      or q < self.qmax * 1e-3 then
     rebuildWindow(self)
   end
   return slot
@@ -175,7 +184,7 @@ function MovingAverage:calculate(t, v)
   local total = v * (w - n)
   if self.bad > 0 then
     local buf = self.buf
-    for i = 1, n do total += buf[i] end
+    for i = 1, n do total += buf[ageSlot(self, i)] end
   else
     total += self.s + n * self.k
   end
@@ -201,7 +210,7 @@ function MovingRms:calculate(_, v)
   local total = (v * v) * (w - n)
   if self.bad > 0 then
     local buf = self.buf
-    for i = 1, n do total += buf[i] * buf[i] end
+    for i = 1, n do local x = buf[ageSlot(self, i)]; total += x * x end
   else
     local k = self.k
     total += math.max(self.q + 2.0 * k * self.s + n * k * k, 0.0)
@@ -230,10 +239,10 @@ function MovingVariance:calculate(_, v)
   if self.bad > 0 then
     local buf = self.buf
     local total = v * pad
-    for i = 1, n do total += buf[i] end
+    for i = 1, n do total += buf[ageSlot(self, i)] end
     local avg = total / w
     local total_sqr = (v - avg) * (v - avg) * pad
-    for i = 1, n do local d = buf[i] - avg; total_sqr += d * d end
+    for i = 1, n do local d = buf[ageSlot(self, i)] - avg; total_sqr += d * d end
     var = total_sqr / w
   else
     local dv = v - self.k

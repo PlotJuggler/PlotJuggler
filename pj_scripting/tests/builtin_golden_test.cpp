@@ -1538,6 +1538,85 @@ TEST(WindowedFiltersEquivalence, OutlierRemovalIsIdentical) {
   }
 }
 
+// The fallback for non-finite or huge values re-sums the window oldest first, like the plain implementation, also once
+// the ring has wrapped: finite values beyond 1e150 of both signs cancel differently in any other order (window 3 over
+// 1e200, -1e200, 1 averages 1/3 oldest first and 0 newest first).
+TEST(WindowedFiltersEquivalence, HugeValuesAreSummedOldestFirst) {
+  std::mt19937_64 rng(11);
+  constexpr double kValues[] = {1e200, -1e200, 1e180, -1e180, 1.0, -2.5, 3.0};
+  std::vector<Sample> in;
+  for (std::int64_t i = 0; i < 3000; ++i) {
+    in.push_back(S(i * kMs, kValues[rng() % std::size(kValues)]));
+  }
+  for (const int window : {2, 3, 4, 7, 20}) {
+    SCOPED_TRACE("window " + std::to_string(window));
+    const std::string params = R"({"window":)" + std::to_string(window) + "}";
+    expectEquivalent("moving_average", params, in, 0.0);
+    expectEquivalent("moving_rms", params, in, 0.0);
+    expectEquivalent("moving_variance", params, in, 0.0);
+  }
+}
+
+namespace {
+
+// The bundled windowed classes wrapped to emit, per sample, the inner instance's `evicted` counter: the evictions
+// since the sums were last rebuilt from the ring (a rebuild resets it to 0).
+std::unique_ptr<PJ::scripting::LuaSisoTransform> makeEvictionProbe(const std::string& id, const std::string& params) {
+  static const std::vector<PJ::scripting::FilterClass> classes = [] {
+    const std::string source = "-- pj-filter: luau\nlocal bundled = (function()\n" + readFile(BUILTIN_FILTERS_PATH) +
+                               R"luau(
+end)()
+local probes = {}
+for _, inner in ipairs(bundled) do
+  if inner.id == "moving_average" or inner.id == "moving_rms" or inner.id == "moving_variance" then
+    local Probe = { id = inner.id, name = inner.name, parameters = inner.parameters }
+    Probe.__index = Probe
+    function Probe.create(p) return setmetatable({ inner = inner.create(p) }, Probe) end
+    function Probe:calculate(t, v) self.inner:calculate(t, v); return self.inner.evicted end
+    probes[#probes + 1] = Probe
+  end
+end
+return probes
+)luau";
+    auto r = engine().inspectModule(source, "probe");
+    EXPECT_TRUE(r.has_value()) << (r.has_value() ? "" : r.error());
+    return r.has_value() ? r.value() : std::vector<PJ::scripting::FilterClass>{};
+  }();
+  for (const auto& c : classes) {
+    if (c.id == id) {
+      return std::make_unique<PJ::scripting::LuaSisoTransform>(
+          std::shared_ptr<PJ::scripting::ScriptEngine>(&engine(), [](auto*) {}), c, params);
+    }
+  }
+  ADD_FAILURE() << "no probe for " << id;
+  return nullptr;
+}
+
+}  // namespace
+
+// A constant window rebuilds its sums only every `window` evictions. A constant that is not dyadic (0.1, 9.81) puts the
+// rebuilt centre a few ulps off it, so every value sits the same tiny distance from the centre: the drift test must not
+// read that as a mean far from the centre and rebuild (O(window)) at every sample.
+TEST(WindowedFiltersEquivalence, ConstantSignalRebuildsOnlyPeriodically) {
+  for (const double constant : {0.1, 0.3, 9.81, -1.57, 3.3, 1e6 + 0.1}) {
+    for (const int window : {7, 100}) {
+      for (const char* id : {"moving_average", "moving_rms", "moving_variance"}) {
+        SCOPED_TRACE(std::string(id) + " window " + std::to_string(window) + " constant " + std::to_string(constant));
+        auto probe = makeEvictionProbe(id, R"({"window":)" + std::to_string(window) + "}");
+        ASSERT_FALSE(probe->failed()) << probe->error();
+        // Fill, then one periodic rebuild after `window` evictions, then half a window more.
+        const int half = window / 2;
+        std::optional<Sample> out;
+        for (std::int64_t i = 0; i < 2 * window + half; ++i) {
+          out = step(*probe, i * kMs, constant);
+        }
+        ASSERT_TRUE(out.has_value()) << probe->error();
+        EXPECT_EQ(dval(out), static_cast<double>(half));
+      }
+    }
+  }
+}
+
 // PJ_BENCH=1 prints the ns per sample of each windowed filter, bundled and plain, through LuaSisoTransform (the
 // filter node the engine runs), with derivative as the floor of a trivial filter.
 TEST(WindowedFiltersBench, NsPerSample) {
@@ -1565,4 +1644,23 @@ TEST(WindowedFiltersBench, NsPerSample) {
   std::printf(
       "outlier_removal: bundled %.0f ns, plain %.0f ns per sample\n", time(*makeLuau("outlier_removal", "{}")),
       time(*makePlain("outlier_removal", "{}")));
+  std::vector<Sample> constant;
+  for (const double c : {0.1, 1e6 + 0.1}) {
+    constant.clear();
+    for (std::int64_t i = 0; i < 200'000; ++i) {
+      constant.push_back(S(i * kMs, c));
+    }
+    for (const char* id : {"moving_average", "moving_rms", "moving_variance"}) {
+      for (const char* window : {"100", "1000"}) {
+        auto f = makeLuau(id, std::string(R"({"window":)") + window + "}");
+        const auto start = std::chrono::steady_clock::now();
+        for (const Sample& s : constant) {
+          (void)f->calculateNextPoint(s);
+        }
+        const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() /
+                          static_cast<double>(constant.size());
+        std::printf("constant %.1f, %s window %s: bundled %.0f ns per sample\n", c, id, window, ns);
+      }
+    }
+  }
 }
