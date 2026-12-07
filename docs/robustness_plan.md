@@ -1223,7 +1223,7 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   object topic ids are never reused (defects 6 and 10). Decided 2026-12-07: the pause freezes TF too, so a paused 3D
   view reads the paused snapshot and the resume merges it (defect 11); stopping a paused stream drops its paused rows on
   every path, so `stop_stream`'s description says so and a killed stream job drops them too (defect 14).
-  Status 2026-12-07: defects 6, 10, 11 and 14 fixed in #1819 (merged); defect 12 fixed in #1821 (in the train).
+  Status 2026-12-07: defects 6, 10, 11 and 14 fixed in #1819 (merged); defect 12 fixed in #1821 (merged).
   #1819's reviews left two bugs that were on main before it, traced since:
   - A merge rebuild loses a TF sample a running stream tapped just before it. The tap runs before the store commit
     (`DataSourceRuntimeHost`), so a sample tapped, then cleared by `ingestFrameTransformsForDataset`'s `clear()`, is
@@ -1239,7 +1239,7 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   have refused the PR; the pause moved into `applyWriteTargetsForCurrentPauseState` and its tests drive
   `StreamingSourceManager` with main's API. A first version of that test pushed identical transforms, which the TF
   buffer skips as repeats, so it could not fail on the base: test data for a "nothing changed" assertion must change.
-- **Pause in the driver, with an equivalence oracle.** Status 2026-12-07: #1820 (in the train). The mock stream
+- **Pause in the driver, with an equivalence oracle.** Status 2026-12-07: #1820 (merged). The mock stream
   publishes only released rows (`budget_file`), `release_rows` releases them, and after every step each stream's
   dataset holds exactly the released rows; 12 seeds at 150 steps green, and dropping the resume's data flush turns seed
   2 red. Plan: The same sequence with and without a pause and resume gives the
