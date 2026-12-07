@@ -302,14 +302,25 @@ bool sameRecipeName(const QDomElement& a, const QDomElement& b) {
          a.attribute(u"id"_s) == b.attribute(u"id"_s) && a.attribute(u"output_name"_s) == b.attribute(u"output_name"_s);
 }
 
-// The <output> names of every `tag` entry of `block`.
+// The topic names `entry` writes: a transform's outputs as named, an on-demand recipe's as "<owner>/<id>/<output>"
+// (RecipeGraph names them under the recipe key).
+QSet<QString> outputTopics(const QDomElement& entry) {
+  const QString prefix = entry.tagName() == "on_demand"_L1
+                             ? entry.attribute(u"owner_plugin"_s) + u'/' + entry.attribute(u"id"_s) + u'/'
+                             : QString();
+  QSet<QString> names;
+  for (QDomElement out = entry.firstChildElement(u"output"_s); !out.isNull();
+       out = out.nextSiblingElement(u"output"_s)) {
+    names.insert(prefix + out.attribute(u"name"_s));
+  }
+  return names;
+}
+
+// The topic names every `tag` entry of `block` writes.
 QSet<QString> outputNames(const QDomElement& block, const QString& tag) {
   QSet<QString> names;
   for (QDomElement entry = block.firstChildElement(tag); !entry.isNull(); entry = entry.nextSiblingElement(tag)) {
-    for (QDomElement out = entry.firstChildElement(u"output"_s); !out.isNull();
-         out = out.nextSiblingElement(u"output"_s)) {
-      names.insert(out.attribute(u"name"_s));
-    }
+    names.unite(outputTopics(entry));
   }
   return names;
 }
@@ -8136,15 +8147,11 @@ void MainWindow::appendKeptDerived(QDomDocument& doc) {
   const QSet<QString> on_demand_outputs = outputNames(block, u"on_demand"_s);
   for (QDomElement entry = kept.firstChildElement(); !entry.isNull(); entry = entry.nextSiblingElement()) {
     const QSet<QString>& taken = entry.tagName() == "transform"_L1 ? transform_outputs : on_demand_outputs;
-    bool collides = false;
-    for (QDomElement out = entry.firstChildElement(u"output"_s); !out.isNull() && !collides;
-         out = out.nextSiblingElement(u"output"_s)) {
-      collides = taken.contains(out.attribute(u"name"_s));
-    }
-    if (!collides) {
+    if (!taken.intersects(outputTopics(entry))) {
       block.appendChild(doc.importNode(entry, true));
     }
   }
+  DerivedObjects::orderEntries(block);
 }
 
 void MainWindow::saveLayoutToPath(const QString& path, bool include_data_source) {
@@ -9954,6 +9961,7 @@ void MainWindow::addToHistoryStates(const std::vector<QDomElement>& entries) {
     for (const QDomElement& entry : entries) {
       block.appendChild(doc.importNode(entry, true));
     }
+    DerivedObjects::orderEntries(block);
     state.xml = doc.toByteArray(2);
   };
   std::for_each(undo_states_.begin(), undo_states_.end(), add);

@@ -86,7 +86,8 @@ does not link it.
   opens a consumed file again as a new dataset. `objectMergeConflicts(selected)` is the builtin-object-type preflight (it also
   reports same-named marker topics whose scope, target or owner differ). It refuses a followed live stream, such a
   conflict, and a dataset a load or a refill still writes into (`anyStillWritten`); a successful merge
-  emits `datasetsMerged(anchor, consumed)`.
+  emits `datasetsMerged(anchor, consumed)`. Every persistent derived recipe reading a consumed dataset moves to the
+  anchor; a preview reading one is removed, not restored (derived_objects "Life cycle of recipes and results").
 - **On-demand wiring** (derived_objects "The on-demand pipeline", "Streaming"): requests every demanded recipe at the
   playhead in its dataset's raw time; forwards the demand tracker's active sets
   (`OnDemandService::setDemand`); requests a recipe installed or newly demanded at the

@@ -88,11 +88,32 @@ class Session {
   [[nodiscard]] SessionManager& session() {
     return app_.sessionManager();
   }
+  [[nodiscard]] AppSession& app() {
+    return app_;
+  }
   [[nodiscard]] DatasetId dataset() const {
     return dataset_;
   }
   [[nodiscard]] TopicId imu() const {
     return imu_;
+  }
+
+  // A second file dataset `source` (path "/data/<source>") holding one scalar `topic`; no rows registers the topic
+  // only.
+  std::pair<DatasetId, TopicId> addDataset(
+      const std::string& source, std::string_view topic, const std::vector<std::pair<Timestamp, double>>& rows) {
+    DataEngine& engine = session().dataEngine();
+    const DatasetId dataset = *engine.createDataset(DatasetDescriptor{.source_name = source});
+    DataWriter writer = engine.createWriter();
+    auto handle = writer.registerScalarSeries(dataset, topic, NumericType::kFloat64);
+    EXPECT_TRUE(handle.has_value());
+    for (const auto& [timestamp, value] : rows) {
+      writer.appendScalar(*handle, timestamp, value);
+    }
+    (void)session().commitChunks(writer.flushAll());
+    session().setDatasetSourcePath(dataset, QString::fromStdString("/data/" + source));
+    app_.catalogModel().rebuildFromDatastore();
+    return {dataset, handle->topic_id};
   }
 
   // Lists the transform outputs created since the last rebuild (marker rules resolve
@@ -119,18 +140,23 @@ class Session {
 
   // The values of the session's one transform output, in time order.
   [[nodiscard]] std::vector<double> transformValues() {
-    std::vector<double> out;
     const std::vector<DataProcessorService::TransformRecipe> recipes =
         session().dataProcessorService().transformRecipes();
     if (recipes.size() != 1 || recipes.front().output_topic_ids.size() != 1) {
       ADD_FAILURE() << "expected the one transform with one output";
-      return out;
+      return {};
     }
+    return topicValues(recipes.front().output_topic_ids.front());
+  }
+
+  // The values of a scalar topic, in time order.
+  [[nodiscard]] std::vector<double> topicValues(TopicId topic) {
+    std::vector<double> out;
     DataEngine& engine = session().dataEngine();
     const auto lock = engine.lockEngine();
-    const TopicStorage* storage = engine.getTopicStorage(recipes.front().output_topic_ids.front());
+    const TopicStorage* storage = engine.getTopicStorage(topic);
     if (storage == nullptr) {
-      ADD_FAILURE() << "the transform output has no storage";
+      ADD_FAILURE() << "topic " << topic << " has no storage";
       return out;
     }
     auto cursor = rangeQuery(storage->sealedChunks(), 0, std::numeric_limits<Timestamp>::max());
@@ -614,6 +640,162 @@ TEST(DerivedObjectsTest, GenericRuleWithoutInputsBindsToTheOnlyLoadedDataset) {
   const BatchEngine::GeneratorRecipe* bound = engine.firstBinding(rule.id);
   ASSERT_NE(bound, nullptr);
   EXPECT_EQ(bound->dataset_id, fixture.dataset());
+}
+
+// A merge folds a second file into the first. A transform, a filter and a marker rule reading the consumed file's
+// series are saved bound to the merged dataset, so a layout load, which replaces the live recipes with the saved ones,
+// restores each of them there.
+TEST(DerivedObjectsTest, DerivedRecipesOnAMergedDatasetSurviveTheLayout) {
+  Session fixture;
+  SessionManager& session = fixture.session();
+  DataEngine& engine = session.dataEngine();
+  const DatasetId other = *engine.createDataset(DatasetDescriptor{.source_name = "other.mcap"});
+  DataWriter writer = engine.createWriter();
+  auto other_series = writer.registerScalarSeries(other, "/other", NumericType::kFloat64);
+  ASSERT_TRUE(other_series.has_value());
+  for (int index = 0; index < 3; ++index) {
+    writer.appendScalar(*other_series, (10 + index) * kSecond, index + 1.0);
+  }
+  ASSERT_FALSE(session.commitChunks(writer.flushAll()).empty());
+  session.setDatasetSourcePath(other, u"/data/other.mcap"_s);
+  fixture.rebuildCatalog();
+  DataProcessorService& processors = session.dataProcessorService();
+  ASSERT_TRUE(processors.upsertTransform("tool", "scale", {"/other"}, {"scaled"}, times10("scale"), "{}").has_value());
+  ASSERT_TRUE(processors.applyFilter(other_series->topic_id, other, "absolute", "other_abs").has_value());
+  BatchEngine::GeneratorRecipe rule;
+  rule.id = "tool/rule";
+  rule.dataset_id = other;
+  rule.inputs = {"/other/value"};
+  rule.outputs = {"other_markers"};
+  rule.script = markerPerSample("/other/value");
+  ASSERT_TRUE(session.batchEngine().upsertGenerator(rule).has_value());
+  fixture.rebuildCatalog();
+
+  ASSERT_EQ(fixture.app().mergeDatasets({fixture.dataset(), other}), fixture.dataset());
+  test::pumpFor(50);  // the merge re-binds the on-demand recipes from the event loop
+  ASSERT_EQ(processors.transformRecipes().size(), 1U);
+  EXPECT_EQ(processors.transformRecipes().front().dataset_id, fixture.dataset()) << "the transform runs on the merge";
+  EXPECT_TRUE(processors.isFilterLive(fixture.dataset(), "other_abs")) << "the filter runs on the merge";
+  const QDomDocument saved = snapshotOf(fixture.derived(), RestoreIntent::kReplace);
+  EXPECT_TRUE(saved.toByteArray().contains(R"(output_name="other_abs")")) << saved.toByteArray().toStdString();
+
+  restoreCleanly(fixture.derived(), parseXml(u"<root/>"_s), RestoreIntent::kReplace);
+  ASSERT_TRUE(processors.transformRecipes().empty());
+  restoreCleanly(fixture.derived(), saved, RestoreIntent::kReplace);
+  EXPECT_TRUE(processors.isTransformLive("tool/scale"));
+  EXPECT_EQ(fixture.transformValues(), (std::vector<double>{10.0, 20.0, 30.0}));
+  EXPECT_TRUE(processors.isFilterLive(fixture.dataset(), "other_abs"));
+  const std::vector<BatchEngine::GeneratorRecipe> generators = session.batchEngine().recipes();
+  ASSERT_EQ(generators.size(), 1U);
+  EXPECT_EQ(generators.front().dataset_id, fixture.dataset());
+}
+
+// A merge interleaves the consumed rows with the anchor's: a filter and a transform the anchor already had replay over
+// the merged rows, as a fresh install over them would.
+TEST(DerivedObjectsTest, AnchorProcessorsReplayOverTheMergedRows) {
+  Session fixture;
+  SessionManager& session = fixture.session();
+  DataProcessorService& processors = session.dataProcessorService();
+  ASSERT_TRUE(processors.upsertTransform("tool", "scale", {"/imu"}, {"scaled"}, times10("scale"), "{}").has_value());
+  ASSERT_TRUE(processors.applyFilter(fixture.imu(), fixture.dataset(), "absolute", "imu_abs").has_value());
+  DataEngine& engine = session.dataEngine();
+  const DatasetId other = *engine.createDataset(DatasetDescriptor{.source_name = "other.mcap"});
+  DataWriter writer = engine.createWriter();
+  auto other_imu = writer.registerScalarSeries(other, "/imu", NumericType::kFloat64);
+  ASSERT_TRUE(other_imu.has_value());
+  for (const auto& [seconds, value] : {std::pair{10, -5.0}, std::pair{11, 6.0}, std::pair{12, -7.0}}) {
+    writer.appendScalar(*other_imu, seconds * kSecond, value);
+  }
+  ASSERT_FALSE(session.commitChunks(writer.flushAll()).empty());
+  session.setDatasetSourcePath(other, u"/data/other.mcap"_s);
+  fixture.rebuildCatalog();
+
+  ASSERT_EQ(fixture.app().mergeDatasets({fixture.dataset(), other}), fixture.dataset());
+  test::pumpFor(50);
+  EXPECT_EQ(fixture.transformValues(), (std::vector<double>{-20, -10, 0, 10, 20, -50, 60, -70}));
+  const std::vector<DataProcessorService::FilterRecipe> filters = processors.recipes();
+  ASSERT_EQ(filters.size(), 1U);
+  EXPECT_EQ(fixture.topicValues(filters.front().output_topic_id), (std::vector<double>{2, 1, 0, 1, 2, 5, 6, 7}));
+}
+
+// The engine refuses a merge that lists a source twice: the session is left as it was, the source's filter included.
+TEST(DerivedObjectsTest, ARefusedMergeLeavesTheSourcesFiltersInPlace) {
+  Session fixture;
+  const auto [other, topic] = fixture.addDataset("other.mcap", "/other", {{10 * kSecond, -1.0}});
+  DataProcessorService& processors = fixture.session().dataProcessorService();
+  ASSERT_TRUE(processors.applyFilter(topic, other, "absolute", "other_abs").has_value());
+  const TopicId output = processors.recipes().front().output_topic_id;
+
+  const DatasetMergeSource source{.dataset_id = other, .raw_shift_ns = 0};
+  EXPECT_FALSE(fixture.session().mergeDatasets(fixture.dataset(), {source, source}).has_value());
+  ASSERT_EQ(processors.recipes().size(), 1U);
+  EXPECT_EQ(processors.recipes().front().output_topic_id, output);
+}
+
+// A recipe a merge cannot move to the anchor is reported, not only logged: here a filter over a source topic without
+// rows, which the merge does not carry over.
+TEST(DerivedObjectsTest, AMergeReportsARecipeItCouldNotMove) {
+  Session fixture;
+  const auto [other, empty] = fixture.addDataset("other.mcap", "/empty", {});
+  DataProcessorService& processors = fixture.session().dataProcessorService();
+  ASSERT_TRUE(processors.applyFilter(empty, other, "absolute", "empty_abs").has_value());
+  std::vector<Diagnostic> diagnostics;
+  processors.setDiagnosticSink([&diagnostics](const Diagnostic& diagnostic) { diagnostics.push_back(diagnostic); });
+
+  ASSERT_EQ(fixture.app().mergeDatasets({fixture.dataset(), other}), fixture.dataset());
+  EXPECT_TRUE(processors.recipes().empty());
+  ASSERT_EQ(diagnostics.size(), 1U);
+  EXPECT_NE(diagnostics.front().message.find("empty_abs"), std::string::npos) << diagnostics.front().message;
+}
+
+// A source's filter moves to the anchor over the merged rows; the anchor's own filter of the same name stays (same
+// output topic, replayed in place) and the source's is reported instead.
+TEST(DerivedObjectsTest, AMovedFilterRunsOverTheMergedRowsAndTheAnchorsOwnWins) {
+  Session fixture;
+  DataProcessorService& processors = fixture.session().dataProcessorService();
+  ASSERT_TRUE(processors.applyFilter(fixture.imu(), fixture.dataset(), "absolute", "imu_abs").has_value());
+  const TopicId anchor_output = processors.recipes().front().output_topic_id;
+  const auto [other, other_imu] =
+      fixture.addDataset("other.mcap", "/imu", {{10 * kSecond, -5.0}, {11 * kSecond, 6.0}, {12 * kSecond, -7.0}});
+  ASSERT_TRUE(processors.applyFilter(other_imu, other, "absolute", "imu_abs").has_value());
+  ASSERT_TRUE(processors.applyFilter(other_imu, other, "absolute", "other_abs").has_value());
+  std::vector<Diagnostic> diagnostics;
+  processors.setDiagnosticSink([&diagnostics](const Diagnostic& diagnostic) { diagnostics.push_back(diagnostic); });
+
+  ASSERT_EQ(fixture.app().mergeDatasets({fixture.dataset(), other}), fixture.dataset());
+  const std::vector<DataProcessorService::FilterRecipe> filters = processors.recipes();
+  ASSERT_EQ(filters.size(), 2U);
+  EXPECT_EQ(filters[0].output_name, "imu_abs");
+  EXPECT_EQ(filters[0].output_topic_id, anchor_output);
+  EXPECT_EQ(filters[1].output_name, "other_abs");
+  EXPECT_EQ(filters[1].dataset_id, fixture.dataset());
+  const std::vector<double> merged_abs{2, 1, 0, 1, 2, 5, 6, 7};
+  EXPECT_EQ(fixture.topicValues(filters[0].output_topic_id), merged_abs);
+  EXPECT_EQ(fixture.topicValues(filters[1].output_topic_id), merged_abs);
+  ASSERT_EQ(diagnostics.size(), 1U);
+  EXPECT_NE(diagnostics.front().message.find("imu_abs"), std::string::npos) << diagnostics.front().message;
+}
+
+// A filter reading a source transform's output follows the transform to the anchor and holds what a fresh run over
+// the merged rows gives, before any layout round trip.
+TEST(DerivedObjectsTest, AFilterChainedOnASourceTransformFollowsTheMerge) {
+  Session fixture;
+  const auto [other, other_topic] =
+      fixture.addDataset("other.mcap", "/other", {{10 * kSecond, -1.0}, {11 * kSecond, 2.0}, {12 * kSecond, -3.0}});
+  DataProcessorService& processors = fixture.session().dataProcessorService();
+  ASSERT_TRUE(processors.upsertTransform("tool", "scale", {"/other"}, {"scaled"}, times10("scale"), "{}").has_value());
+  ASSERT_TRUE(
+      processors
+          .applyFilter(processors.transformRecipes().front().output_topic_ids.front(), other, "absolute", "scaled_abs")
+          .has_value());
+
+  ASSERT_EQ(fixture.app().mergeDatasets({fixture.dataset(), other}), fixture.dataset());
+  ASSERT_TRUE(processors.isTransformLive("tool/scale"));
+  EXPECT_EQ(processors.transformRecipes().front().dataset_id, fixture.dataset());
+  EXPECT_EQ(fixture.transformValues(), (std::vector<double>{-10, 20, -30}));
+  ASSERT_EQ(processors.recipes().size(), 1U);
+  EXPECT_EQ(processors.recipes().front().dataset_id, fixture.dataset());
+  EXPECT_EQ(fixture.topicValues(processors.recipes().front().output_topic_id), (std::vector<double>{10, 20, 30}));
 }
 
 }  // namespace

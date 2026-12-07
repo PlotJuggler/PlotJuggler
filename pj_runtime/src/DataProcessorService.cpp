@@ -1742,6 +1742,123 @@ void DataProcessorService::clearTransformsForDataset(DatasetId dataset_id) {
   }
 }
 
+DataProcessorService::DetachedProcessors DataProcessorService::detachProcessorsOf(
+    const std::vector<DatasetId>& datasets) {
+  DetachedProcessors detached;
+  std::vector<TopicId> topics;
+  for (const DatasetId dataset : datasets) {
+    const std::vector<TopicId> listed = engine_.listTopics(dataset);
+    topics.insert(topics.end(), listed.begin(), listed.end());
+  }
+  // Every processor the removal takes down, a reader of the anchor's series fed by a source too.
+  const std::vector<TopicId> outputs = dependentProcessorOutputs(topics);
+  const std::unordered_set<TopicId> removed(outputs.begin(), outputs.end());
+  {
+    const auto engine_lock = engine_.lockEngine();
+    for (const auto& [output_topic_id, recipe] : recipes_) {
+      const TopicStorage* input = engine_.getTopicStorage(recipe.input_topic_id);
+      if (!removed.contains(output_topic_id) || input == nullptr) {
+        continue;
+      }
+      const std::string& topic = input->descriptor().name;
+      detached.filters.emplace_back(
+          recipe.input_field_path.empty() ? topic : topic + "/" + recipe.input_field_path,
+          PersistedFilter{
+              .input_topic_id = recipe.input_topic_id,
+              .dataset_id = recipe.dataset_id,
+              .input_column_index = recipe.input_column_index,
+              .processor_id = recipe.processor_id,
+              .params_json = recipe.processor ? recipe.processor->saveParams() : std::string("{}"),
+              .filter_source = recipe.filter_source,
+              .output_name = recipe.output_name,
+          });
+    }
+  }
+  // In `datasets` order, then by output name: of two sources' filters of one name, the first source's is kept.
+  const auto rank = [&datasets](DatasetId dataset) { return std::ranges::find(datasets, dataset) - datasets.begin(); };
+  std::ranges::sort(detached.filters, {}, [&rank](const auto& entry) {
+    return std::pair(rank(entry.second.dataset_id), entry.second.output_name);
+  });
+  for (const auto& [key, recipe] : transform_recipes_) {
+    (void)key;
+    if (!recipe.ephemeral && std::any_of(
+                                 recipe.output_topic_ids.begin(), recipe.output_topic_ids.end(),
+                                 [&removed](TopicId output) { return removed.contains(output); })) {
+      detached.transforms.push_back(recipe);
+    }
+  }
+  if (const Status taken = removeProcessorsDependingOn(topics); !taken.has_value()) {
+    qWarning().noquote() << "detachProcessorsOf:" << QString::fromStdString(taken.error());
+  }
+  return detached;
+}
+
+void DataProcessorService::reattachProcessors(DetachedProcessors detached) {
+  // A filter goes where its dataset's data is now (DataEngine::mergeDestination); a transform's bindings resolve
+  // there through SessionManager::resolveDatasetIdentity, and installTransform records what they resolved to.
+  std::map<std::pair<DatasetId, std::string>, std::string> filter_failures;
+  std::map<std::string, std::string> transform_failures;
+  // A filter may read a transform's output and the other way round: install what resolves until nothing more does.
+  for (bool progress = true; progress;) {
+    progress = false;
+    for (auto entry = detached.filters.begin(); entry != detached.filters.end();) {
+      const auto& [input, filter] = *entry;
+      const DatasetId dataset = engine_.mergeDestination(filter.dataset_id).value_or(filter.dataset_id);
+      const std::pair failure_key{dataset, filter.output_name};
+      if (isFilterLive(dataset, filter.output_name)) {
+        // The anchor's own filter of that name, or an earlier source's, wins.
+        filter_failures[failure_key] = "the merged dataset has a filter of that name";
+        entry = detached.filters.erase(entry);
+        continue;
+      }
+      Status installed = PJ::unexpected("input " + input + " not found");
+      if (const std::optional<ResolvedInput> resolved = resolveInputField(input, dataset); resolved.has_value()) {
+        if (auto processor = makeRestoredProcessor(filter.processor_id, filter.params_json, filter.filter_source)) {
+          const auto applied =
+              applyFilter(resolved->topic_id, dataset, std::move(processor), filter.output_name, resolved->column);
+          installed = applied.has_value() ? PJ::okStatus() : Status(PJ::unexpected(applied.error()));
+        } else {
+          installed = PJ::unexpected("unknown filter " + filter.processor_id);
+        }
+      }
+      if (installed.has_value()) {
+        filter_failures.erase(failure_key);
+        entry = detached.filters.erase(entry);
+        progress = true;
+      } else {
+        filter_failures[failure_key] = installed.error();
+        ++entry;
+      }
+    }
+    for (auto recipe = detached.transforms.begin(); recipe != detached.transforms.end();) {
+      if (const auto restored = restoreTransform(*recipe); restored.has_value()) {
+        transform_failures.erase(recipe->key);
+        recipe = detached.transforms.erase(recipe);
+        progress = true;
+      } else {
+        transform_failures[recipe->key] = restored.error();
+        ++recipe;
+      }
+    }
+  }
+  const auto report = [this](const std::string& name, const std::string& reason) {
+    const std::string message =
+        "The merge removed " + name + ", which no longer installs on the merged dataset: " + reason;
+    if (diagnostic_sink_) {
+      diagnostic_sink_(
+          Diagnostic{.level = DiagnosticLevel::kWarning, .source = "Data Processors", .id = name, .message = message});
+    } else {
+      qWarning().noquote() << QString::fromStdString(message);
+    }
+  };
+  for (const auto& [key, reason] : filter_failures) {
+    report("filter '" + key.second + "'", reason);
+  }
+  for (const auto& [key, reason] : transform_failures) {
+    report("transform '" + key + "'", reason);
+  }
+}
+
 std::vector<std::string> DataProcessorService::transformIdsForPlugin(std::string_view plugin_id) const {
   std::vector<std::string> ids;
   for (const auto& [key, recipe] : transform_recipes_) {

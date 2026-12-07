@@ -1572,6 +1572,19 @@ void SessionManager::replaceDataset(
 
 std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
     DatasetId anchor, const std::vector<DatasetMergeSource>& sources) {
+  // (0) What the engine would refuse (unknown anchor or source, a source that is the anchor or listed twice) is
+  // refused before anything here changes: the processors detached below would come back on new output topics.
+  std::unordered_set<DatasetId> seen_sources;
+  const bool refused =
+      data_engine_.getDataset(anchor) == nullptr || std::ranges::any_of(sources, [&](const DatasetMergeSource& source) {
+        return source.dataset_id == anchor || data_engine_.getDataset(source.dataset_id) == nullptr ||
+               !seen_sources.insert(source.dataset_id).second;
+      });
+  if (refused) {
+    qCWarning(lcSession) << "mergeDatasets: refused: unknown, repeated or anchor source";
+    return std::nullopt;
+  }
+
   // (1) Adapters bound to the anchor or a source drop their caches of the old values (no event loop runs here). The
   // helper also invalidates the minimum caches, since an object-only merge may notify no scalar topic later.
   notifyDatasetAboutToBeReplaced(anchor);
@@ -1588,17 +1601,25 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
     suspendOnDemand(dataset);
   }
 
-  // (2) The engine validates the inputs (unknown, duplicate, self source) before mutating, so a failure here leaves it
-  // untouched.
+  // (1b) Every processor reading a source leaves the graph across the fold; the persistent ones come back on the anchor
+  // after (4)'s replay.
+  std::vector<DatasetId> source_ids;
+  for (const auto& source : sources) {
+    source_ids.push_back(source.dataset_id);
+  }
+  DataProcessorService::DetachedProcessors detached = processor_service_->detachProcessorsOf(source_ids);
+
+  // (2) (0) checked what the engine validates, so this succeeds; a failure is an engine invariant breaking.
   DatasetMergeReport report;
   if (auto result = data_engine_.mergeDatasets(anchor, sources); result.has_value()) {
     report = std::move(*result);
   } else {
     qCWarning(lcSession).noquote() << "mergeDatasets:" << QString::fromStdString(result.error());
+    processor_service_->reattachProcessors(std::move(detached));
     for (const DatasetId dataset : contributors) {
       resumeOnDemandLater(dataset);
     }
-    return std::nullopt;  // engine rejected: nothing mutated — let the caller skip the catalog update
+    return std::nullopt;
   }
 
   // The merged result is no contributor's original content: drop every contributor's provenance, the anchor's too.
@@ -1663,8 +1684,9 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
   for (const TopicId t : report.added_topics) {
     changed.push_back(t);
   }
-  // The consumed rows interleave with the anchor's: its eager filters replay their inputs, as after a reload. The
-  // marker rules do not re-run: (3b) concatenated their sets.
+  // The consumed rows interleave with the anchor's: its eager filters and transforms replay their inputs, as after a
+  // reload. Marker rules are not run here: (3b) concatenated their sets and marked the anchor's stale, so they re-run
+  // once, coalesced, from the batch engine.
   if (processor_service_ && !report.modified_topics.empty()) {
     if (auto outputs = processor_service_->rebindAndRecomputeForReplacedSources(report.modified_topics);
         outputs.has_value()) {
@@ -1673,6 +1695,9 @@ std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
       qCWarning(lcSession).noquote() << "mergeDatasets (processors):" << QString::fromStdString(outputs.error());
     }
   }
+  // After the replay, which would otherwise run them a second time: the detached filters and transforms, bound to the
+  // anchor by input name, replay over the merged rows as they install, and announce their new outputs themselves.
+  processor_service_->reattachProcessors(std::move(detached));
   notifyIngest(std::move(changed), /*live=*/false);
   return report;
 }
