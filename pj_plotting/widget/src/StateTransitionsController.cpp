@@ -207,7 +207,7 @@ std::vector<StateTransitionsController::SeriesEntry> StateTransitionsController:
   for (const RowBinding& binding : rows_) {
     entries.push_back(
         {.row_id = binding.row_id,
-         .name = rowName(binding),  // the label the strip shows
+         .name = binding.name,  // the label the strip shows
          .visible = binding.visible});
   }
   return entries;
@@ -312,6 +312,7 @@ bool StateTransitionsController::rebindRowFromCatalog(RowBinding& binding) {
                        binding.adapter->logicalType() != scalar->logical_type;
   if (changed) {
     binding.adapter = std::make_unique<StateSeriesAdapter>(session_, std::move(*descriptor), scalar->logical_type);
+    binding.name = rowName(binding);
   }
   return true;
 }
@@ -323,7 +324,7 @@ StateRow StateTransitionsController::displayRow(const RowBinding& binding) const
 
   StateRow row;
   row.id = binding.row_id;
-  row.name = rowName(binding);
+  row.name = binding.name;
   row.segments.reserve(binding.adapter->segments().size());
   for (const RawStateSegment& raw : binding.adapter->segments()) {
     const qint64 start = raw.t_start_raw_ns - offset_ns;
@@ -337,15 +338,11 @@ StateRow StateTransitionsController::displayRow(const RowBinding& binding) const
 QString StateTransitionsController::rowName(const RowBinding& binding) const {
   const CurveDescriptor& source = binding.adapter->source();
   // The full "topic/field" path, as the plot legend shows it.
-  return curveDisplayName(source, catalog_ != nullptr ? catalog_->sharedNameQualifier(source.name) : std::nullopt);
+  return curveDisplayName(source, sharedNameQualifier(catalog_, source.name));
 }
 
 void StateTransitionsController::refreshRowNames() {
-  bool changed = false;
-  for (const RowBinding& binding : rows_) {
-    changed = changed || rowName(binding) != binding.name;
-  }
-  if (changed) {
+  if (std::ranges::any_of(rows_, [this](const RowBinding& binding) { return rowName(binding) != binding.name; })) {
     pushAllRows();
     emit seriesNamesChanged();
   }
@@ -355,7 +352,7 @@ void StateTransitionsController::pushAllRows() {
   std::vector<StateRow> display_rows;
   display_rows.reserve(rows_.size());
   for (RowBinding& binding : rows_) {
-    binding.name = rowName(binding);  // what refreshRowNames compares against
+    binding.name = rowName(binding);
     if (binding.visible) {
       display_rows.push_back(displayRow(binding));
     }

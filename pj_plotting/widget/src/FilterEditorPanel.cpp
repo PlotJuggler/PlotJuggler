@@ -73,8 +73,7 @@ QString readableName(const CurveDescriptor& descriptor) {
 // readableName with the dataset label while another dataset has a series of that name, for the lists and legends that
 // show sources side by side. Never for an output name: that would depend on which other datasets are loaded.
 QString sourceLabel(const CatalogModel* catalog, const CurveDescriptor& descriptor) {
-  return withDatasetQualifier(
-      readableName(descriptor), catalog != nullptr ? catalog->sharedNameQualifier(descriptor.name) : std::nullopt);
+  return withDatasetQualifier(readableName(descriptor), sharedNameQualifier(catalog, descriptor.name));
 }
 
 // The catalog key of one column of a topic in a dataset: the canonical "dataset:.../topic:.../column:..." string the
@@ -658,8 +657,7 @@ void FilterEditorPanel::refreshPreview() {
       } else {
         // The output's name, then the dataset label as the source list shows it.
         title = withDatasetQualifier(
-            readableName(entry.input) + "[" + transform_label + "]",
-            catalog_ != nullptr ? catalog_->sharedNameQualifier(entry.input.name) : std::nullopt);
+            readableName(entry.input) + "[" + transform_label + "]", sharedNameQualifier(catalog_, entry.input.name));
       }
       entry.filtered->setTitle(title.isEmpty() ? tr("filtered") : title);
       // The adapter computes its samples lazily: mark it stale so a parameter edit (same ghost set) re-runs the filter

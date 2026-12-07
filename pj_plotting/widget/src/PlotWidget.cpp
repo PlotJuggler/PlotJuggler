@@ -755,14 +755,22 @@ QString PlotWidget::trackerValueBoxText() const {
 void PlotWidget::setShowPoints(bool show) {
   show_points_ = show;
   if (!show) {
-    if (show_point_marker_ != nullptr) {
-      show_point_marker_->setVisible(false);
-    }
-    if (show_point_text_ != nullptr) {
-      show_point_text_->setVisible(false);
-    }
+    hidePointInspector();
     replot();
   }
+}
+
+bool PlotWidget::hidePointInspector() {
+  const bool was_visible = show_point_marker_ != nullptr && show_point_marker_->isVisible();
+  if (show_point_marker_ != nullptr) {
+    show_point_marker_->setVisible(false);
+  }
+  if (show_point_text_ != nullptr) {
+    show_point_text_->setVisible(false);
+  }
+  show_point_last_pos_ = {};
+  show_point_last_text_.clear();
+  return was_visible;
 }
 
 bool PlotWidget::showPoints() const noexcept {
@@ -1809,12 +1817,8 @@ bool PlotWidget::eventFilter(QObject* obj, QEvent* event) {
       return true;
     }
   }
-  if (event->type() == QEvent::Leave && obj == qwtPlot()->canvas()) {
-    if (show_point_marker_ != nullptr && show_point_marker_->isVisible()) {
-      show_point_marker_->setVisible(false);
-      show_point_text_->setVisible(false);
-      replot();
-    }
+  if (event->type() == QEvent::Leave && obj == qwtPlot()->canvas() && hidePointInspector()) {
+    replot();
   }
   return false;
 }
@@ -2360,8 +2364,7 @@ PlotWidgetBase::CurveStyle PlotWidget::curveStyleFromString(QString value) {
 }
 
 QString PlotWidget::curveTitle(const CurveDescriptor& descriptor) const {
-  return curveDisplayName(
-      descriptor, catalog_ != nullptr ? catalog_->sharedNameQualifier(descriptor.name) : std::nullopt);
+  return curveDisplayName(descriptor, sharedNameQualifier(catalog_, descriptor.name));
 }
 
 void PlotWidget::scheduleCurveTitlesRefresh() {
@@ -2380,14 +2383,11 @@ void PlotWidget::refreshCurveTitles() {
   bool changed = false;
   for (CurveInfo& info : curveList()) {
     // Only time-series curves: an XY curve's title is the alias the user typed, saved with the layout.
-    if (info.curve == nullptr || dynamic_cast<DatastoreCurveAdapter*>(info.curve->data()) == nullptr) {
+    const auto* adapter = info.curve != nullptr ? dynamic_cast<DatastoreCurveAdapter*>(info.curve->data()) : nullptr;
+    if (adapter == nullptr) {
       continue;
     }
-    const std::optional<CurveDescriptor> descriptor = catalog_->curveDescriptor(info.source_name);
-    if (!descriptor.has_value()) {
-      continue;
-    }
-    const QString title = curveTitle(*descriptor);
+    const QString title = curveTitle(adapter->source());
     if (info.curve->title().text() != title) {
       info.curve->setTitle(title);  // the legend follows
       changed = true;
@@ -2398,12 +2398,7 @@ void PlotWidget::refreshCurveTitles() {
   }
   // The hover inspector holds a formatted title: hide it until the next hover. The trackers re-sample at the replot
   // (the title is part of their reconcile key).
-  if (show_point_marker_ != nullptr && show_point_text_ != nullptr) {
-    show_point_marker_->setVisible(false);
-    show_point_text_->setVisible(false);
-  }
-  show_point_last_pos_ = {};
-  show_point_last_text_.clear();
+  hidePointInspector();
   emit curveTitlesChanged();
   replot();
 }
@@ -2414,12 +2409,11 @@ void PlotWidget::reconnectDataSignals() {
   }
   catalog_title_connections_.clear();
   if (catalog_ != nullptr) {
-    const auto schedule = [this]() { scheduleCurveTitlesRefresh(); };
     catalog_title_connections_ = {
-        connect(catalog_, &CatalogModel::itemsAdded, this, schedule),
-        connect(catalog_, &CatalogModel::itemsRemoved, this, schedule),
-        connect(catalog_, &CatalogModel::itemsChanged, this, schedule),
-        connect(catalog_, &CatalogModel::cleared, this, schedule),
+        connect(catalog_, &CatalogModel::itemsAdded, this, &PlotWidget::scheduleCurveTitlesRefresh),
+        connect(catalog_, &CatalogModel::itemsRemoved, this, &PlotWidget::scheduleCurveTitlesRefresh),
+        connect(catalog_, &CatalogModel::itemsChanged, this, &PlotWidget::scheduleCurveTitlesRefresh),
+        connect(catalog_, &CatalogModel::cleared, this, &PlotWidget::scheduleCurveTitlesRefresh),
     };
   }
   if (samples_ingested_connection_) {

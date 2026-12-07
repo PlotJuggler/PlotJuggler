@@ -92,7 +92,7 @@ class StateTransitionsController : public QObject {
     std::unique_ptr<StateSeriesAdapter> adapter;
     bool dirty = true;    // needs adapter rebuild on the next coalesced refresh
     bool visible = true;  // eye toggle: hidden rows keep data but are not rendered
-    QString name;         // rowName at the last pushAllRows
+    QString name;         // rowName as of the last pushAllRows or rebind: what the strip and the side panel show
   };
 
   void connectRuntime();

@@ -432,4 +432,9 @@ class CatalogModel : public QObject {
 void removeDatasetStorage(
     SessionManager& session, CatalogModel& catalog, DatasetId dataset_id, bool remove_dependent_processors = true);
 
+/// CatalogModel::sharedNameQualifier, or nullopt without a catalog.
+[[nodiscard]] inline std::optional<QString> sharedNameQualifier(const CatalogModel* catalog, const QString& key) {
+  return catalog != nullptr ? catalog->sharedNameQualifier(key) : std::nullopt;
+}
+
 }  // namespace PJ

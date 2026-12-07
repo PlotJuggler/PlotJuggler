@@ -303,9 +303,8 @@ struct CatalogModel::Impl {
   std::optional<std::vector<std::pair<DatasetId, QString>>> datasets;
   // shownTopics(), filled on first read.
   std::optional<ShownTopics> shown_topics;
-  // sharedNameQualifier(), filled on first read: per scalar field display name, the one dataset that has it, or
-  // nullopt when several do.
-  std::optional<tsl::robin_map<QString, std::optional<DatasetId>, QStringHash>> display_name_owners;
+  // sharedNameQualifier(), filled on first read: the scalar field display names more than one dataset has.
+  std::optional<NameSet> shared_display_names;
 
   // Per scalar topic as of the last rebuild: the hash its items were derived from, and their keys. rebuildIfChanged
   // skips a topic whose hash did not move.
@@ -327,7 +326,22 @@ struct CatalogModel::Impl {
     scalar_lookups.clear();
     datasets.reset();
     shown_topics.reset();
-    display_name_owners.reset();
+    shared_display_names.reset();
+  }
+  const std::vector<std::pair<DatasetId, QString>>& listedDatasets() {
+    if (!datasets) {
+      std::vector<std::pair<DatasetId, QString>> result;
+      tsl::robin_set<DatasetId> seen;
+      for (const auto& [key, item] : items) {
+        (void)key;
+        if (seen.insert(item.dataset_id).second) {
+          result.emplace_back(item.dataset_id, item.dataset_name);
+        }
+      }
+      std::sort(result.begin(), result.end(), [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
+      datasets = std::move(result);
+    }
+    return *datasets;
   }
   void dropCaches() {
     dropReadCaches();
@@ -580,30 +594,31 @@ std::optional<std::string> CatalogModel::pluginDropName(const QString& key) cons
 }
 
 std::optional<QString> CatalogModel::sharedNameQualifier(const QString& key) const {
-  if (datasets().size() < 2) {
+  if (impl_->listedDatasets().size() < 2) {
     return std::nullopt;
   }
   const auto it = impl_->items.find(key);
   if (it == impl_->items.end() || !isScalarField(it->second)) {
     return std::nullopt;
   }
-  if (!impl_->display_name_owners) {
-    tsl::robin_map<QString, std::optional<DatasetId>, QStringHash> owners;
-    for (const auto& [item_key, item] : impl_->items) {
-      (void)item_key;
+  if (!impl_->shared_display_names) {
+    tsl::robin_map<QString, DatasetId, QStringHash> owners;
+    Impl::NameSet shared;
+    for (const auto& entry : impl_->items) {
+      const CatalogItem& item = entry.second;
       if (!isScalarField(item)) {
         continue;
       }
-      const auto [owner, inserted] = owners.try_emplace(curveDisplayName(curveFromItem(item)), item.dataset_id);
+      QString name = curveDisplayName(curveFromItem(item));
+      const auto [owner, inserted] = owners.try_emplace(name, item.dataset_id);
       if (!inserted && owner->second != item.dataset_id) {
-        owner.value() = std::nullopt;
+        shared.insert(std::move(name));
       }
     }
-    impl_->display_name_owners = std::move(owners);
+    impl_->shared_display_names = std::move(shared);
   }
   const CatalogItem& item = it->second;
-  const auto owner = impl_->display_name_owners->find(curveDisplayName(curveFromItem(item)));
-  if (owner == impl_->display_name_owners->end() || owner->second.has_value()) {
+  if (!impl_->shared_display_names->contains(curveDisplayName(curveFromItem(item)))) {
     return std::nullopt;
   }
   return item.dataset_name;
@@ -814,19 +829,7 @@ std::optional<CurveDescriptor> CatalogModel::curveDescriptor(const QString& key,
 }
 
 std::vector<std::pair<DatasetId, QString>> CatalogModel::datasets() const {
-  if (!impl_->datasets) {
-    std::vector<std::pair<DatasetId, QString>> result;
-    tsl::robin_set<DatasetId> seen;
-    for (const auto& [key, item] : impl_->items) {
-      (void)key;
-      if (seen.insert(item.dataset_id).second) {
-        result.emplace_back(item.dataset_id, item.dataset_name);
-      }
-    }
-    std::sort(result.begin(), result.end(), [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
-    impl_->datasets = std::move(result);
-  }
-  return *impl_->datasets;
+  return impl_->listedDatasets();
 }
 
 const CatalogModel::ShownTopics& CatalogModel::shownTopics() const {
