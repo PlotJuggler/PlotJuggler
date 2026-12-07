@@ -131,6 +131,19 @@ Always visible on the right edge; each applies to all plots.
 - **Gotchas:** the output is a new series in the Custom Topics panel; the original stays in the Datasets panel. Not on
   XY plots.
 
+## Show data statistics
+
+- **UI:** right-click a plot → "Show Data Statistics..." (time-series plots with at least one curve). A window opens next to
+  the app and stays open while you zoom or pan; asking again for the same plot raises that window. It lists one row
+  per curve of that plot: "Series Name", "Samples Count", "Minimum", "Maximum", "Peak to Peak", "Average", "RMS", "Std
+  Dev", "Mean Abs Value" and "Avg Interval" (seconds). A curve that is hidden in the plot says "(hidden)"; a window with
+  no finite value shows a dash. The range box (`comboRange`) picks "Visible range" (the plot's current X axis, which
+  follows zoom and pan) or "Whole series". The table updates by itself when curves are added, removed or hidden,
+  when the time offset changes and when live data arrives. "Close" (`buttonClose`) closes the window.
+- **MCP:** no tool opens or reads this window. `read_series` returns statistics for any series, whether or not it is
+  plotted.
+- **Gotchas:** not on XY plots. The window closes with its plot.
+
 ## Copy a plot
 
 - **UI:** right-click → "Copy", then right-click another plot (or an empty dock) → "Paste". The plot's curves and

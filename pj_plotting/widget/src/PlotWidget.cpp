@@ -2157,6 +2157,10 @@ void PlotWidget::canvasContextMenuTriggered(const QPoint& pos) {
     menu->addAction(QIcon(loadSvg(":/resources/svg/function.svg", theme)), tr("Apply Filter..."), this, [this]() {
       launchFilterEditor();
     });
+    // Statistics are per time-series curve, so like filters the action is hidden on XY plots.
+    menu->addAction(
+        QIcon(loadSvg(":/resources/svg/view_list.svg", theme)), tr("Show Data Statistics..."), this,
+        [this]() { emit statsPanelRequested(this); });
     addActionCategorySeparator(*menu);
   }
 

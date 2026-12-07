@@ -623,6 +623,8 @@ class MainWindow : public QMainWindow {
   // A chart-area takeover scoped to `sources`; on Apply each filtered output replaces its source curve on
   // `origin` in place (PlotWidget::replaceCurve).
   void openFilterEditor(std::vector<CurveDescriptor> sources, PlotWidget* origin);
+  // A floating, non-modal window with `plot`'s statistics table; a plot already showing one gets that window raised.
+  void openStatsPanel(PlotWidget* plot);
   // Mirror the global grid, curve style and width onto a PlotWidget embedded in a toolbox panel (the
   // Transform Editor's preview).
   void syncPanelPreviewDisplay();
@@ -1695,6 +1697,9 @@ class MainWindow : public QMainWindow {
   std::function<void(ToolboxRuntimeHost*)> stop_host_work_;
   // The plot an open Filter Editor's preview mirrors; null otherwise.
   QPointer<PlotWidget> filter_editor_origin_;
+  // The open statistics window of each plot. The key is only an identity, never dereferenced: a window closes when its
+  // plot is destroyed.
+  QHash<PlotWidget*, QPointer<QWidget>> stats_windows_;
 
   // Built in buildGlobalToolbar(), not in the .ui.
   QToolButton* button_link_ = nullptr;

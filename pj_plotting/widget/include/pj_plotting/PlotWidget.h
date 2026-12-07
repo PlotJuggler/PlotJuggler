@@ -269,6 +269,9 @@ class PlotWidget : public PlotWidgetBase {
   // "Apply Filter…" was chosen for this plot's curves: the host opens the Filter Editor panel scoped to `sources` and,
   // on Apply, calls `origin->replaceCurve()` so each filtered output replaces its source in place.
   void filterEditorRequested(std::vector<CurveDescriptor> sources, PlotWidget* origin);
+  // "Show Data Statistics…" was chosen: the host presents a PlotStatsPanel for `origin`, reusing the one it already
+  // shows.
+  void statsPanelRequested(PlotWidget* origin);
   // A dropped catalog key named an advertised (not yet subscribed) placeholder topic, not resolved data, so no curve is
   // created (there is no storage id yet); the shell resolves demand and a pending bind (pj_app's
   // TopicDemandController).

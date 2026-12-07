@@ -27,7 +27,8 @@ Everything in the shell lives on the GUI thread. Two kinds of worker exist:
 3. Layout-batch observation, then `teardownAllToolboxes()` (every presentation, synchronously): plugin sessions must
    be gone before the services and widgets they hold.
 4. The MCP server: no plugin is left to restart it, and its jobs point into toolbox services already torn down.
-5. A non-toolbox central panel still presented (marketplace, filter editor), then `PluginPlotTabsController` (it
+5. A non-toolbox central panel still presented (marketplace, filter editor), then the plots' statistics windows (they
+   read the session and watch plots that die with the tab widget), then `PluginPlotTabsController` (it
    holds the tab strip), then the tab widget, then the pending deferred deletes: content a dock replaced is parentless
    and only deleted later, and a Scene2D image layer in it runs a decode thread over the session's object store.
 6. `CustomWidgetController::clearActiveWidgets()`, right after the Custom Widget docks die (see "Custom Widget

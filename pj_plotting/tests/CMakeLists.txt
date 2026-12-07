@@ -5,6 +5,7 @@ find_package(Qt6 REQUIRED COMPONENTS Test)
 pj_add_test_runner(pj_plotting_core_tests
     MAIN core
     SOURCES
+        curve_stats_test.cpp
         datastore_curve_adapter_test.cpp
         state_series_adapter_test.cpp
         filtered_curve_adapter_test.cpp
@@ -28,6 +29,8 @@ pj_add_test_runner(pj_plotting_widget_tests
         plot_docker_palette_test.cpp
         tabbed_widget_tab_test.cpp
         plot_widget_replace_curve_test.cpp
+        plot_stats_panel_test.cpp
+        plot_widget_stats_menu_test.cpp
         plot_widget_curve_colors_test.cpp
         plot_scale_draw_test.cpp
         plot_widget_default_style_test.cpp

@@ -16,7 +16,8 @@ pj_plotting  ──►  pj_plotting_core  ──►  pj_runtime + pj_datastore +
          (private: pj_datastore, Qt6::GuiPrivate)
 ```
 
-- `core/` (no Qt Widgets): `DatastoreCurveAdapter` (a `QwtSeriesData<QPointF>` over `pj_datastore::DataReader`),
+- `core/` (no Qt Widgets): `CurveStats` (a curve's statistics over the visible range or the whole series, read from the
+  datastore for `PlotStatsPanel`), `DatastoreCurveAdapter` (a `QwtSeriesData<QPointF>` over `pj_datastore::DataReader`),
   `FilteredCurveAdapter` (a `proc::DataProcessor`'s output: the Filter Editor preview), `PointSeriesXY`,
   `StateSeriesAdapter`, `RevisionedSeries.h` (the content-revision contract the canvas caches on), `PlotXml.h` (the
   plot-XML vocabulary shared with `pj_app`'s layout passes).
@@ -24,7 +25,7 @@ pj_plotting  ──►  pj_plotting_core  ──►  pj_runtime + pj_datastore +
   `PlotMagnifier`, `CurveTracker`, `PlotLegend`, `PlotMarkersItem`, `PlotScaleDraw`, `PlotRhiCanvas` (private
   implementation in `widget/src/PlotRhi*`, shaders in `widget/shaders/`). Docking: `PlotDocker`, `TabbedPlotWidget`,
   `DockWidget`, `DockToolbar`, `PlotFocusOverlay`. Panels: `CurveEditor`, `XYCurveDialog`, `FilterEditorPanel`,
-  `ParameterForm`, `StateTransitionsController`, `StateTransitionsDockWidget`.
+  `ParameterForm`, `PlotStatsPanel`, `StateTransitionsController`, `StateTransitionsDockWidget`.
 - `tests/` (gtest runners and the QRhi render harness), `benchmarks/` (`PJ_BUILD_DEMOS`).
 
 Derived series reach this module as ordinary datastore topics through the catalog

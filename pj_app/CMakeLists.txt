@@ -652,6 +652,10 @@ if(PJ_BUILD_TESTS)
     list(APPEND PJ_APP_GUI_TEST_SOURCES
         tests/main_window_value_precision_test.cpp)
 
+    # A plot's statistics window: one per plot, titled after its dock, closed with the plot and the main window.
+    list(APPEND PJ_APP_GUI_TEST_SOURCES
+        tests/main_window_stats_window_test.cpp)
+
     # Generators and transform inputs carry their dataset like a curve: a
     # layout-relative path in a source-bound layout, nothing in a generic one.
     list(APPEND PJ_APP_GUI_TEST_SOURCES

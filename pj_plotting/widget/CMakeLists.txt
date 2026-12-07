@@ -30,6 +30,8 @@ add_library(pj_plotting STATIC
     src/PlotRhiTextAtlas.cpp
     src/PlotRhiTextAtlas.h
     src/PlotSampleReducer.cpp
+    src/PlotStatsPanel.cpp
+    src/PlotStatsPanel.ui
     src/PlotScaleDraw.cpp
     src/PlotWidget.cpp
     src/PlotWidgetBase.cpp
@@ -59,6 +61,7 @@ add_library(pj_plotting STATIC
     include/pj_plotting/PlotRhiCanvas.h
     include/pj_plotting/PlotSampleReducer.h
     include/pj_plotting/PlotScaleDraw.h
+    include/pj_plotting/PlotStatsPanel.h
     include/pj_plotting/PlotWidget.h
     include/pj_plotting/PlotWidgetBase.h
     include/pj_plotting/PlotZoomer.h
