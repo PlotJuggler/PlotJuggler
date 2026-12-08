@@ -1404,9 +1404,16 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
     the TSan report above and its suppression. The TSan lane then showed a gap in the helper itself: a post Qt
     discards undelivered (its receiver destroyed first) freed its captures with no visible hand-off; the functor now
     acquires before its destruction too. TSan: 0 reports over the conformance, removal, ingest and loader suites.
-  - In progress 2026-12-08, in parallel: a layout restore session inside `pj_app`, the marketplace queue into
-    `ExtensionManager`, and one fix PR for three bugs on main (TF written alone by a toolbox, the tap lease release
-    race, "Remove all" leaving loads in flight).
+  - Fifth extraction, #1839 merged 2026-12-08 (1bc951bf7): `ExtensionManager` owns the install queue
+    (`InstallQueue`: idle, running, finishing; one lane each for downloads, sideloads and uninstalls) and emits
+    `installQueueSettled`. Fixed a bug on main: an install requested while the replace question of a sideload was open
+    lost the sideload's extraction folder. Review fixes: a cancelled sideload no longer stalls the queue.
+  - #1840 merged 2026-12-08 (e6286b48f) fixed three bugs on main: "Remove all" left loads running (desktop and
+    browser), a toolbox's TF-only writes were lost when it closed without a notify, and a tap lease's release did not
+    wait for a callback in progress. Not done: a tap counts calls per kind, not per lease; a startup-layout post can
+    still land after a wipe.
+  - In progress 2026-12-08: the layout restore session inside `pj_app` (the last Stage 7 candidate), and, in
+    parallel, Stage 5's zoom limits and side-panel pages.
   - Already on main, seen by the review: a tap callback running while the lease is released is not waited for; a
     worker mid-callback at shutdown would reach a destroyed service. #1832 makes it rarer (the service now outlives
     every producer `MainWindow` owns).
