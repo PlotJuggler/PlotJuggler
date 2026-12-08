@@ -315,6 +315,24 @@ TEST(StreamingPauseTargetTest, AnObjectTopicRegisteredWhilePausedSurvivesTheResu
       << rig.manager.pauseBufferViolations().join(u'\n').toStdString();
 }
 
+// A trash can remove the primary topic between a registration's primary step and its mirror, which then recreates the
+// twin the reconcile just dropped (here: the primary topic removed with no eviction signal, so the twin stays). A later
+// registration of the name gets a new primary id; the stale twin gives way and the new id is mirrored.
+TEST(StreamingPauseTargetTest, ARegistrationReplacesAStalePausedTwinOfATrashedTopic) {
+  PausedObjectRig rig;
+  rig.SetUp();
+  const auto first = rig.writer.registerTopic("/cam", R"({"kind":"test"})");
+  ASSERT_TRUE(first.has_value()) << first.error();
+  rig.primary().removeTopic(ObjectTopicId{first->id});
+
+  const auto second = rig.writer.registerTopic("/cam", R"({"kind":"test"})");
+  ASSERT_TRUE(second.has_value()) << second.error();
+  EXPECT_NE(second->id, first->id);
+  ObjectStore& paused = rig.manager.secondaryStoreForTests();
+  EXPECT_TRUE(paused.isTopic(ObjectTopicId{second->id}, rig.dataset_id, "/cam"));
+  EXPECT_FALSE(paused.isTopic(ObjectTopicId{first->id}, rig.dataset_id, "/cam"));
+}
+
 // A topic registered live and pushed to during a pause: the paused pushes reach the primary at the resume.
 TEST(StreamingPauseTargetTest, AnObjectTopicRegisteredLiveTakesPushesWhilePaused) {
   PausedObjectRig rig;
