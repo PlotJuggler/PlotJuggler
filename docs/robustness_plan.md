@@ -7,7 +7,7 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
 
 - **Status.** Stage 1 is done. Defects 1, 3, 5, 13 and 16 are fixed on `main`, and issue #1782 was fixed by #1784.
   [Stage 1 record](#stage-1-record) lists the PRs, the rulings made on the maintainer's behalf, and what was found and
-  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808). Stage 4 is done (#1809 to #1815). Stage 5 is done (#1817 to #1824); the TF merge-rebuild loss stays a known gap, and zoom limits and side-panel pages remain of its GUI projections (in progress). Stage 7 is done (#1832 to #1841).
+  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808). Stage 4 is done (#1809 to #1815). Stage 5 is done (#1817 to #1824, then #1843 and #1844 for its last GUI projections); the TF merge-rebuild loss stays a known gap. Stage 7 is done (#1832 to #1841).
 - **Base.** The study read PlotJuggler `7187feb5`, `plotjuggler_sdk` 1.2.0 (`7f827f4`) and `pj-official-plugins`
   `11ff266`; counts and "today" in the study sections refer to those commits. The defect list and the sections on
   publication, dataset removal and the streaming pause were brought up to date with `main` at `c12f17bc` plus #1787.
@@ -1283,7 +1283,19 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   compares a key of every tracker input (canvas maps, label format, per curve identity, content revision, pen,
   visibility, title). Two paths were still stale on main (a still view with new samples, a pen set on the Qwt curve).
   Cost: 5.7 µs per replot for the key; live-follow time per tick unchanged; hidden plots skip until shown, or a load
-  with 20 hidden plots would cost 3.3 ms instead of 1.05 ms per commit. Zoom limits and side-panel pages not started.
+  with 20 hidden plots would cost 3.3 ms instead of 1.05 ms per commit.
+  Status 2026-12-08: zoom limits in #1844 (merged). `PlotWidgetBase::reconcileZoomLimits()` compares a key of what the
+  zoom-out extent reads (XY and keep-ratio modes, the canvas size when the extent fits it, per curve identity,
+  visibility and data bounding rect) at every replot and in `maxZoomRect()`; the eleven direct
+  `updateMaximumZoomArea()` calls and `restoring_curves_` are gone. Three paths were stale on main (hide or show a
+  curve, keep-ratio turned on, an XY keep-ratio resize): five new cases fail on main. Cost: 0.17 to 0.33 µs per replot
+  for the key with 8 curves; live-follow 572 to 586 µs per tick against 577 to 618 µs on main.
+  Side-panel pages in #1843 (merged): the Scene2D, Scene3D and Custom Widget pages reconcile against the dock and the
+  catalog once per event-loop turn and in `showEvent`; signals only wake them. Two handlers stay synchronous
+  (`layerRemoved` releases the Settings widget, the dock's `destroyed` empties the page). Five new cases fail on
+  main. The AddressSanitizer + UBSan run over the panel suites caught a bug the review missed: from the dock's
+  `destroyed()` the page still held the half-destroyed dock while clearing its rows; fixed before merge, 47 of 47
+  then clean.
 - **Sanitizers stay local.** The pause seeds and every ingest or lifetime change run once under TSan and ASan before
   merge (`./build.sh --sanitize tsan`), recorded in the PR.
   Status 2026-12-07: the pause seeds under the GCC TSan lane (main + #1819 + #1820), with the driver, pause, preset,
@@ -1424,7 +1436,14 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   - **Stage 7 is done**: all six candidates moved. Ratchets on `MainWindow`, before #1832 against after #1841: data members 143 to 135, `emit layoutRestoreSettled` sites in `MainWindow.cpp` 17 to 1, `MainWindow.cpp` 11525 to 11519 lines (the fix PRs of the stage added code there). The driver and the conformance suites were green at each merge; #1833, #1837 and #1840 only added cases to them (contract F, removal, TF-only toolbox writes). The AddressSanitizer run over the layout, history and MCP suites
     found a heap-buffer-overflow on main in `pj_datastore`'s multi-input transform (`runMimoIncremental` reading past
     a chunk when the inputs have different lengths), fixed in its own PR.
-  - In progress 2026-12-08: Stage 5's zoom limits and side-panel pages (#1843).
+  - The overflow fix is #1845 (merged): the cause was on the write side, `DataWriter::appendScalar` storing a
+    value at its own width instead of the series' declared type (an `int` in a float64 series left the column half
+    its length). A value is now converted to the declared type: an integer series stores it exactly or null, a float
+    series the nearest value it holds. `TopicChunkBuilder::set<T>` and `appendColumns` still trust the caller's type,
+    checked only by a Debug assert; making them convert or refuse is open.
+  - `fail_on_base.sh` read every `TEST_P` case as not run (ctest names one `<name>  # GetParam() = <v>` up to CMake
+    3.31, `<name>/<v>` since, and the value can hold spaces), so a fix whose new tests are parameterised could not
+    prove itself; fixed in #1843, which also keeps the CI scripts out of the files the run swaps to the base.
   - Already on main, seen by the review: a tap callback running while the lease is released is not waited for; a
     worker mid-callback at shutdown would reach a destroyed service. #1832 makes it rarer (the service now outlives
     every producer `MainWindow` owns).
