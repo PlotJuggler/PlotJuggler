@@ -470,8 +470,7 @@ PlotWidget::CurveInfo* PlotWidget::addCurveXY(
   // stale deltas without a blue line.
   setReferenceLine(std::nullopt);
   // Style and width are plot-level: addCurve() above applied the plot's current ones. XY plots are not forced to Dots;
-  // they inherit the plot-level style, which the Curve Style toolbar controls. The curveListChanged handler has
-  // already recomputed the max zoom area.
+  // they inherit the plot-level style, which the Curve Style toolbar controls.
   // Reveal the ride-along marker at the current cursor at once, not on the next seek or tick (setTrackerPosition
   // replots).
   setTrackerPosition(last_tracker_time_sec_);

@@ -14,10 +14,12 @@
 // out far enough to reach the moved curve).
 
 #include <gtest/gtest.h>
+#include <qwt_plot.h>
 
 #include <QApplication>
 #include <QDomDocument>
 #include <QRectF>
+#include <QWheelEvent>
 #include <QtGlobal>
 #include <string_view>
 
@@ -115,8 +117,7 @@ TEST(PlotWidgetMaxZoomOffset, MaxZoomRectTracksPerDatasetOffsetChange) {
       << "max zoom-out extent must grow to include the moved curve";
 }
 
-// A layout restore computes the max zoom area once, after the last curve; it must still cover every curve, while the
-// view frames the saved range.
+// A layout restore's zoom-out extent covers every curve, while the view frames the saved range.
 TEST(PlotWidgetMaxZoomOffset, LayoutRestoreCoversEveryCurveAndKeepsTheSavedRange) {
   TwoDatasetFixture fixture;
   fixture.session.setUseTimeOffset(true);
@@ -166,4 +167,24 @@ TEST(PlotWidgetMaxZoomOffset, ShowingAHiddenCurveWidensTheZoomOutExtent) {
 
   fixture.plot.setCurveVisible(far_curve, true);
   EXPECT_NEAR(fixture.plot.maxZoomRect().right(), 100.0 + 1.0, 1e-6) << "the shown curve is out of zoom-out reach";
+}
+
+// The wheel-out clamp follows a hide at the plot's next replot, with nothing reading maxZoomRect() in between: the
+// mouse wheel cannot zoom out past the curves still shown.
+TEST(PlotWidgetMaxZoomOffset, WheelOutStopsAtTheShownCurvesAfterAHide) {
+  TwoDatasetFixture fixture;
+  fixture.session.setUseTimeOffset(true);
+  fixture.plot.resize(800, 400);
+  fixture.plot.zoomOut(/*emit_signal=*/false);
+  fixture.plot.setCurveVisible(fixture.plot.curveList().back().source_name, false);
+
+  QWidget* canvas = fixture.plot.findChild<QwtPlot*>()->canvas();
+  for (int notch = 0; notch < 5; ++notch) {
+    const QPointF pos(canvas->width() / 2.0, canvas->height() / 2.0);
+    QWheelEvent wheel(
+        pos, canvas->mapToGlobal(pos.toPoint()), {}, QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase,
+        false);
+    QApplication::sendEvent(canvas, &wheel);
+  }
+  EXPECT_LE(fixture.plot.currentBoundingRect().right(), 1.0 + 1e-6) << "the wheel zoomed out to the hidden curve";
 }

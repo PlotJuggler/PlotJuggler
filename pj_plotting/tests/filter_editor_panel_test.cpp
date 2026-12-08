@@ -1003,8 +1003,8 @@ TEST(FilterEditorPanelTest, AutoZoomRefitsOnTransformChange) {
 
   // Switch to Binary Filter (default Greater > 0): output reaches 1.
   selectTransform(transform_list, u"binary_filter"_s);
-  pump([&] { return preview->maxZoomRect().top() >= 0.9; }, 2000);
-  EXPECT_GT(preview->maxZoomRect().top(), 0.9);  // refit to include the filtered max (1)
+  pump([&] { return preview->currentBoundingRect().top() >= 0.9; }, 2000);
+  EXPECT_GT(preview->currentBoundingRect().top(), 0.9);  // the view refits to include the filtered max (1)
 }
 
 // During streaming the filtered "after" curve tracks newly ingested samples. The ghost is datastore-backed and

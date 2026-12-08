@@ -20,7 +20,7 @@ canvas performance baseline is in `pj_scene3D/docs/TECHNICAL_NOTES.md` "Performa
 ## Max zoom area on a layout restore
 
 - **Measured (2026-11-18, i7-13700H, offscreen, `UndoRedoLatencyBenchmark` in `pj_app`'s history tests, `PJ_BENCH=1`):**
-  `updateMaximumZoomArea` reads every sample of every curve (`SeriesReader::bounds`). Recomputed on every curve change,
+  `updateMaximumZoomArea` read every sample of every curve (`SeriesReader::bounds`). Recomputed on every curve change,
   a restored plot of n curves read about n(n+1) series: an undo of 16 plots of 5 curves of 100k samples took 1.74 s,
   69% of it in this recompute.
   Suspending the recompute during the curve swap and recomputing once brought the same undo to 0.83 s.
@@ -39,7 +39,9 @@ canvas performance baseline is in `pj_scene3D/docs/TECHNICAL_NOTES.md` "Performa
   samples into 16 fresh plots took 20.5 to 20.6 ms with the reconcile at each `addCurve` replot, against 20.3 to
   20.7 ms with the recompute suspended until the end.
 - **What the code does:** compares the key at every replot and every `maxZoomRect()` read, recomputes only when it
-  moved; hidden plots reconcile too, since the key is cheaper than a tracker re-sample by three orders of magnitude.
+  moved. Hidden plots reconcile too, unlike the trackers: the key's 0.17 to 0.33 µs is about a thousandth of a tracker
+  re-sample's 190 to 310 µs on the same machine ("Tracker reconcile key"), and the recompute it guards ran at every
+  commit on hidden plots before the reconcile (reasoning, not measured: no slower now).
 - **Re-test:** if `boundingRect()` stops being cached by an adapter, since the key reads it on every replot.
 
 ## Tracker value box text
