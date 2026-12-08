@@ -7,7 +7,7 @@ description: Use when a PJ4 change is believed complete and it's time to prepare
 
 ## Overview
 
-Recorded failure modes at the finish line: shipping with a stalled recompile, misreading a pre-existing red as a regression (or vice versa), hook-dirty commits after rebases, stale docs, acting without a go-ahead, a fix whose test passes without it, a sibling path left without the change, a feature that forgot a concern such as undo or layout restore, and a defect the checklist pass read past. Run the gates **in order**; each exists because skipping it has cost real time.
+Recorded failure modes at the finish line: shipping with a stalled recompile, misreading a pre-existing red as a regression (or vice versa), hook-dirty commits after rebases, stale docs, acting without a go-ahead, a fix whose test passes without it, a sibling path left without the change, a feature that forgot a concern such as undo or layout restore, and a defect the checklist pass read past. Each gate below targets one of them; Gate 6 comes last.
 
 **Gate 0 — the go-ahead.** Root `AGENTS.md` "Commit policy" lists the actions that need the user's explicit go-ahead (PRs and issues, releases and uploads, deletions, force-pushing another's branch); it comes after the user has seen the diff. `git commit` and `git push` to your own branch need none.
 
@@ -54,7 +54,7 @@ Mandatory after any rebase with manual conflict resolution (rebase skips hooks);
 
 ## Gate 4 — Docs freshness
 
-Behavior, public API, ABI structs, module ownership, or user-facing semantics changed? Then the owning module's `AGENTS.md` / `docs/` must still be true — update in this same change or ask. **Do not commit known-stale docs.**
+Root `AGENTS.md` "Documentation": the owning module's `AGENTS.md` and `docs/` still match the change, updated in it or asked about.
 
 ## Gate 5 — Diff self-review
 
@@ -153,16 +153,3 @@ Then commit and push your own branch; **stop and ask** before any Gate 0 action 
   gh api repos/PlotJuggler/PlotJuggler/actions/jobs/<job-id>/logs | tr -d '\r' | grep -n -E "error|FAILED|Error:" | head -40
   ```
 - Windows red at `conan install` with "Cannot load recipe / conanfile.py not found" after a cache HIT = **poisoned Conan cache**, not your code → invalidate the key that the `Compute Conan cache key` step of `windows-ci.yml` produces.
-
-## Rationalization table
-
-| Excuse | Reality |
-|---|---|
-| "Only one test red, probably flaky" | Run the triage procedure; "flaky" is a conclusion from a clean-`origin/main` rerun, not a guess |
-| "Failure is in a module I didn't touch" | Still triage — step 2 takes two minutes and settles it |
-| "The new test covers the fix" | Only if it fails on the base: run the fail-on-base check |
-| "The other paths don't need this" | Open each copy in the sibling-path table and say why, one line per copy |
-| "I'll fix the docs in a follow-up PR" | Same change or an explicit question; stale docs don't ship |
-| "Skip pre-commit, CI will catch it" | CI catching it costs a full round-trip; the hook costs seconds |
-| "I already read the whole diff" | Your read follows this checklist; the `plotjuggler-pr` reviewer reads for what the checklist does not list |
-| "The user said run to completion" | Run-to-completion stops **at** the Gate 0 actions, not through them |

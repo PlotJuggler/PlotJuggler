@@ -85,8 +85,6 @@ confirm it.
 > Drop any finding you cannot support from the code. Stay read-only (no edits, builds, tests, commits or GitHub
 > posts) and do not spawn agents.
 
-A change to concurrency, object lifetime or a new mechanism gets a second reviewer with the same brief.
-
 **Adversarial architect (`model: fable`, no `effort`), only when the change adds a mechanism, new shared state, a
 thread, a cross-module API, or special cases on shared infrastructure.** When it is self-contained and
 straightforward, skip it and say why in one line.
@@ -214,14 +212,3 @@ QA <ran: charter | not needed: reason>. Cleanup: <one line>. <N> findings: <n> f
   `scripts/qa/shots.py publish <branch> "Before: ...=before.png" "After: ...=after.png"`, which prints the Markdown;
   a contributor without push rights to `PlotJuggler/PlotJuggler` drags the PNGs into the PR description on GitHub.
 - **Review** is the record that this skill ran; the full decision table stays in the step 7 report.
-
-## Common mistakes
-
-| Mistake | Instead |
-|---|---|
-| A small diff gets the small tier | Apply the risk floor first |
-| Telling the reviewer what cleanup changed or what you suspect | It gets the goal and the code only |
-| Fixing every finding the reviewer returns | Each one goes through the table; skipping is a valid outcome |
-| Writing fixes while an architect's alternative is open | Settle the alternative first |
-| Opening the PR without the Review section | Every PR description says the skill ran, or why it was skipped |
-| A UI change without before/after shots | Take both from the same steps; drop the section only when nothing is visible |

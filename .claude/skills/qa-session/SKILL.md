@@ -229,13 +229,10 @@ When asked to do QA or to test with the QA agent, without a narrower charter:
 - **One PR per bug, test first:** a unit or GUI test that fails before the fix, and a script in
   `scripts/qa/regressions/` that asserts the user-visible result (`expect` / `absent` on `ui_plot`, `ui_tree` or a
   data tool) and fails on the build before the fix. When no tool can see the state, the PR says so.
-- **Screenshots in the PR** whenever the bug or the fix shows on screen (skip it, and say so, for a tool reply or a
-  data value): "before" is the QA agent's screenshot of the bug, "after" a `screenshot` on the fixed build replaying
-  the same steps. Point at the problem in each one with `scripts/qa/shots.py annotate`: a rectangle around it, an
-  arrow to it, a short label ("time column picked: b", "markers gone after undo"); crop to the area that matters.
-  Read the PNG first to get pixel coordinates, and read the result to check that nothing important is covered.
-  `scripts/qa/shots.py publish <fix-branch> "Before: ...=before.png" "After: ...=after.png"` puts them on the
-  `qa-screenshots` branch and prints the Markdown for the PR body (`gh` cannot upload images).
+- **Each fix PR runs the `plotjuggler-pr` skill** (cleanup, independent reviewer, its PR template). Its
+  Screenshots section takes the QA agent's shot of the bug as "before" and a `screenshot` replaying the same steps on
+  the fixed build as "after"; skip it, and say so, when the result is a tool reply or a data value. In one pass the
+  reviewer found a real defect in the first version of four fixes.
 - **Fix the root cause in the shared mechanism**, not where the symptom showed, and say in the PR which other paths
   the fix covers. Skip contrived inputs: they get a line in the report, not a PR.
 - **Host or plugin:** when either could hold the fix, count who each one reaches. A plugin fix reaches every
@@ -246,12 +243,8 @@ When asked to do QA or to test with the QA agent, without a narrower charter:
 - **A plugin fix adds its CHANGELOG bullets under `## Upcoming`** and leaves the plugin's version alone; the version
   changes only when the user asks for that plugin's release (pj-official-plugins' `CLAUDE.md`, Release Process). List
   the plugins with unreleased Upcoming entries in the pass report, so the user can decide what to release.
-- **Every fix PR gets an independent reviewer** (a fresh agent with the PR's goal and diff, `model: opus`), however
-  small the fix. In one pass the reviewer found a real defect in the first version of four fixes. Apply the fixes it
-  finds that matter, and add the review and anything not applied to the PR body.
-- **PR bodies:** write the body to a file with a quoted heredoc (`<<'EOF'`), then pass it with `--body-file`, or
-  with `gh api -X PATCH .../pulls/N -F body=@file` for an update. Backticks inside an unquoted heredoc or a
-  `-b` string run as shell commands.
+- **PR bodies:** write the body to a file with a quoted heredoc (`<<'EOF'`) and pass it with `--body-file`: backticks
+  in an unquoted heredoc or a `-b` string run as shell commands.
 - **Test the tree that will land.** Two PRs that were each green broke `main`'s build together: one changed an API
   that the other's new test called. With several PRs ready, run one merge train instead of a CI round per PR:
   - cherry-pick every PR, in merge order, onto `origin/main` in an integration branch (`ci/<name>-train`); push it and
