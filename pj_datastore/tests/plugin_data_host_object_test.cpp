@@ -327,17 +327,18 @@ TEST(PluginDataHostObjectTest, ViewReportsNotBoundWhenRawIsEmpty) {
 TEST(PluginDataHostObjectTest, SetTargetRedirectsPushToSecondary) {
   // The streaming pause/resume routing: the manager flips the host between a primary and a secondary store. After
   // setTarget(secondary) pushes land in the secondary and the primary stays still; flipping back resumes routing there.
-  // Registration always goes to the primary; the secondary holds the topic's twin under the same id.
+  // Registration always goes to the primary, and setSecondaryStore makes the host mirror the topic there under the
+  // primary's id. A topic the primary already holds makes the two stores' counters drift.
   ObjectStore primary;
   ObjectStore secondary;
+  ASSERT_TRUE(primary.registerTopic({.dataset_id = kDatasetId, .topic_name = "other", .metadata_json = "{}"}));
   DatastoreSourceObjectWriteHost host_impl{primary, kDatasetId};
+  host_impl.setSecondaryStore(&secondary);
   SourceObjectWriteHostView host{host_impl.raw()};
 
   const auto topic = *host.registerTopic("cam", "{}");
-  ASSERT_TRUE(secondary
-                  .registerTopic(
-                      {.dataset_id = kDatasetId, .topic_name = "cam", .metadata_json = "{}"}, ObjectTopicId{topic.id})
-                  .has_value());
+  EXPECT_TRUE(primary.isTopic(ObjectTopicId{topic.id}, kDatasetId, "cam"));
+  EXPECT_TRUE(secondary.isTopic(ObjectTopicId{topic.id}, kDatasetId, "cam"));
   host_impl.setTarget(&secondary);
   const std::vector<uint8_t> payload_a{0x01, 0x02};
   ASSERT_TRUE(host.pushOwned(topic, 1000, payload_a).has_value());
@@ -349,6 +350,46 @@ TEST(PluginDataHostObjectTest, SetTargetRedirectsPushToSecondary) {
   ASSERT_TRUE(host.pushOwned(topic, 2000, payload_b).has_value());
   EXPECT_EQ(primary.entryCount(ObjectTopicId{topic.id}), 1U);
   EXPECT_EQ(secondary.entryCount(ObjectTopicId{topic.id}), 1U);
+}
+
+// While paused (target = secondary) a registration still mints its id in the primary and mirrors it.
+TEST(PluginDataHostObjectTest, RegisteringWhileRetargetedMintsTheIdInThePrimary) {
+  ObjectStore primary;
+  ObjectStore secondary;
+  ASSERT_TRUE(primary.registerTopic({.dataset_id = kDatasetId, .topic_name = "other", .metadata_json = "{}"}));
+  DatastoreSourceObjectWriteHost host_impl{primary, kDatasetId};
+  host_impl.setSecondaryStore(&secondary);
+  host_impl.setTarget(&secondary);
+  SourceObjectWriteHostView host{host_impl.raw()};
+
+  const auto topic = host.registerTopic("cam", "{}");
+  ASSERT_TRUE(topic.has_value()) << topic.error();
+  EXPECT_TRUE(primary.isTopic(ObjectTopicId{topic->id}, kDatasetId, "cam"));
+  EXPECT_TRUE(secondary.isTopic(ObjectTopicId{topic->id}, kDatasetId, "cam"));
+  // Registering again finds both, a no-op.
+  const auto again = host.registerTopic("cam", "{}");
+  ASSERT_TRUE(again.has_value()) << again.error();
+  EXPECT_EQ(again->id, topic->id);
+}
+
+// A trash can remove the primary topic between a registration's primary step and its mirror, which then recreates the
+// twin the reconcile just dropped. A later registration of the name gets a new primary id: the stale twin, the only
+// paused topic under that name, gives way.
+TEST(PluginDataHostObjectTest, ARegistrationReplacesAStaleSecondaryTwinOfATrashedTopic) {
+  ObjectStore primary;
+  ObjectStore secondary;
+  DatastoreSourceObjectWriteHost host_impl{primary, kDatasetId};
+  host_impl.setSecondaryStore(&secondary);
+  SourceObjectWriteHostView host{host_impl.raw()};
+
+  const auto first = *host.registerTopic("cam", "{}");
+  primary.removeTopic(ObjectTopicId{first.id});  // the trash; the paused twin stays, as after the race
+
+  const auto second = host.registerTopic("cam", "{}");
+  ASSERT_TRUE(second.has_value()) << second.error();
+  EXPECT_NE(second->id, first.id);
+  EXPECT_TRUE(secondary.isTopic(ObjectTopicId{second->id}, kDatasetId, "cam"));
+  EXPECT_FALSE(secondary.isTopic(ObjectTopicId{first.id}, kDatasetId, "cam"));
 }
 
 TEST(PluginDataHostObjectTest, ParserSetTargetRedirectsPushToSecondary) {

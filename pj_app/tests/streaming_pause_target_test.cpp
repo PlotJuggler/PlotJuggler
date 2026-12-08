@@ -173,8 +173,10 @@ struct PausedObjectRig {
   }
 
   void setPaused(bool paused) {
+    // The host is not in the manager's sessions, so onPauseToggled does not retarget it; at a resume it flushes
+    // before this retarget, where production retargets first. No assertion here depends on that order.
     manager.onPauseToggled(paused);
-    manager.applyWriteTargetsForCurrentPauseState(*host);  // as onPauseToggled does for each running session
+    manager.applyWriteTargetsForCurrentPauseState(*host);
   }
 
   void push(sdk::ObjectTopicHandle topic, Timestamp stamp) {

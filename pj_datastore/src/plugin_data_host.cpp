@@ -2334,6 +2334,11 @@ bool sourceObjectRegisterTopic(
     // Mirrored with the primary's id (the stores' counters drift), so a push lands on whichever store is the target,
     // and the resume's flush finds the paused entries a destination.
     if (impl->secondary != nullptr && !impl->secondary->isTopic(*result, desc.dataset_id, desc.topic_name)) {
+      // A twin of this name under another id is stale: every secondary id comes from the primary, and the primary now
+      // gives the name `*result` (the old topic was trashed, and a mirror racing the trash recreated its twin).
+      if (const auto stale = impl->secondary->findTopic(desc.dataset_id, desc.topic_name); stale.has_value()) {
+        impl->secondary->removeTopic(*stale);
+      }
       if (auto mirrored = impl->secondary->registerTopic(desc, *result); !mirrored) {
         impl->setError(
             "failed to mirror object topic '" + desc.topic_name + "' into the secondary store: " + mirrored.error());
