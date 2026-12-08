@@ -139,7 +139,9 @@ static VarValue decodeAsVarvalue(const TopicChunk& chunk, std::size_t col, std::
   return 0.0;
 }
 
-// Coerces `val` to out_kind: a non-string into a string column writes nothing, a string into a numeric one writes 0.
+// A string into a string column; a number into a numeric one, converted to the column's type by the writer (exact or
+// null for integers and bools, rounded for floats). A non-string into a string column writes nothing, a string into a
+// numeric one writes 0.
 static void writeVarvalue(
     DataWriter& writer, PJ::TopicId tid, std::size_t col, const VarValue& val, StorageKind out_kind) {
   if (out_kind == StorageKind::kString) {
@@ -148,72 +150,15 @@ static void writeVarvalue(
     }
     return;
   }
-
-  // Integer→integer fast paths: avoid the lossy double round-trip.
-  if (out_kind == StorageKind::kUint64) {
-    if (const auto* u = std::get_if<uint64_t>(&val)) {
-      writer.set(tid, col, *u);
-      return;
-    }
-    if (const auto* i = std::get_if<int64_t>(&val)) {
-      writer.set(tid, col, static_cast<uint64_t>(*i));
-      return;
-    }
-  }
-  if (out_kind == StorageKind::kInt64) {
-    if (const auto* i = std::get_if<int64_t>(&val)) {
-      writer.set(tid, col, *i);
-      return;
-    }
-    if (const auto* u = std::get_if<uint64_t>(&val)) {
-      writer.set(tid, col, static_cast<int64_t>(*u));
-      return;
-    }
-  }
-  if (out_kind == StorageKind::kInt32) {
-    if (const auto* i = std::get_if<int64_t>(&val)) {
-      writer.set(tid, col, static_cast<int32_t>(*i));
-      return;
-    }
-    if (const auto* u = std::get_if<uint64_t>(&val)) {
-      writer.set(tid, col, static_cast<int32_t>(*u));
-      return;
-    }
-  }
-
-  double dval = std::visit(
-      [](const auto& v) -> double {
-        using T = std::decay_t<decltype(v)>;
-        if constexpr (std::is_same_v<T, std::string>) {
-          return 0.0;
+  std::visit(
+      [&](const auto& v) {
+        if constexpr (std::is_same_v<std::decay_t<decltype(v)>, std::string>) {
+          writer.set(tid, col, 0.0);
         } else {
-          return static_cast<double>(v);
+          writer.set(tid, col, v);
         }
       },
       val);
-
-  switch (out_kind) {
-    case StorageKind::kFloat32:
-      writer.set(tid, col, static_cast<float>(dval));
-      break;
-    case StorageKind::kFloat64:
-      writer.set(tid, col, dval);
-      break;
-    case StorageKind::kInt32:
-      writer.set(tid, col, static_cast<int32_t>(dval));
-      break;
-    case StorageKind::kInt64:
-      writer.set(tid, col, static_cast<int64_t>(dval));
-      break;
-    case StorageKind::kUint64:
-      writer.set(tid, col, static_cast<uint64_t>(dval));
-      break;
-    case StorageKind::kBool:
-      writer.set(tid, col, dval != 0.0);
-      break;
-    case StorageKind::kString:
-      break;  // handled above
-  }
 }
 
 // ---------------------------------------------------------------------------
