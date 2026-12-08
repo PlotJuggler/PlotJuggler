@@ -227,7 +227,8 @@ When asked to do QA or to test with the QA agent, without a narrower charter:
 
 ## Fixing what a pass found
 
-- **One PR per bug, test first:** follow `fix-red-first` (including `scripts/ci/fail_on_base.sh`) and `ship-check`: a
+- **One PR per effort, one commit per area:** the confirmed bugs of one pass go in one PR (each PR runs the full CI
+  on every platform), each fixed test first: follow `fix-red-first` (including `scripts/ci/fail_on_base.sh`) and `ship-check`: a
   unit or GUI test that fails before the fix, plus a script in `scripts/qa/regressions/` that asserts the user-visible
   result (`expect` / `absent` on `ui_plot`, `ui_tree` or a data tool) and fails on the build before the fix. When no
   tool can see the state, the PR says so.
