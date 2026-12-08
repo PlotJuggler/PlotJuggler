@@ -7,7 +7,7 @@ argument-hint: "[PR number | branch | path]"
 # PlotJuggler PR review
 
 Cleanup, then an independent correctness review, then fixes chosen by weighing each finding. Effort scales with the
-risk of the change. The skill ends before any commit or push; `ship-check` owns those gates.
+risk of the change. The skill ends with the fixes committed on your branch; `ship-check` owns the push and the PR.
 
 A checklist pass reads the diff for what the checklist lists. On a 34-file feature, the `ship-check` pass missed four
 defects that a reviewer without the checklist found in three minutes: a one-shot tool returning truncated results
@@ -126,7 +126,8 @@ Apply the Fix rows and any Ask rows the user approves, one at a time:
 - **No practical test (such as a race, or a fixture too large for CI):** fix it and say in its row that no unit test
   pins it. Use a sanitizer lane (`./build.sh --sanitize tsan`, [docs/SANITIZERS.md](../../../docs/SANITIZERS.md)).
 
-Run one build at a time, then `./build.sh` and `./test.sh` once at the end. There is one fix round. Re-review only
+Run one build at a time, then `./build.sh` and `./test.sh` once at the end: that run is `ship-check` Gate 1's build
+and test run for the fixed tree. There is one fix round. Re-review only
 when a fix touched concurrency: one fresh reviewer, scoped to that fix.
 
 **The PR merges only after every finding is decided**: fixed, or recorded in the PR description as not applied with
@@ -135,10 +136,12 @@ the reason. A finding that arrives after the merge is a regression's follow-up P
 ## 7. Report and PR description
 
 End with: the tier, which agents ran and on which model, what cleanup changed, the decision table, build and test
-results, and anything not verified. Leave the changes uncommitted unless the user asks otherwise.
+results, and anything not verified. Commit your change's fixes on its branch (`scripts/ci/fail_on_base.sh` needs
+them committed); `ship-check` owns the push and the PR.
 
 For your change, and for someone else's PR you applied fixes to, draft the PR description with these sections, in
-this order and each short. On someone else's PR it never replaces their description: it is posted as a PR comment
+this order and each short. It is the one template for a PJ4 PR description: `ship-check` and `fix-red-first` fill its
+Verification and Regression sections. On someone else's PR it never replaces their description: it is posted as a PR comment
 (`gh pr comment <N> --body-file <file>`), after the go-ahead the commit policy asks for.
 
 ```markdown
@@ -149,6 +152,16 @@ this order and each short. On someone else's PR it never replaces their descript
 ## Solution
 
 <the approach in a few sentences: where the change sits and why there; what it deliberately does not do>
+
+## Regression
+
+<only when a merged PR caused the bug: the PR that caused it, the gate that should have caught it, and how this PR
+fixes that gate or why no gate can>
+
+## Verification
+
+<fail-on-base output (a fix); the new tests by name; full-suite counts; sanitizer lanes run, with suites, counts and
+reports; sibling paths and obligation rows answered, each with its test or reason; what was not verified>
 
 ## Size
 
@@ -173,6 +186,8 @@ QA <ran: charter | not needed: reason>. Cleanup: <one line>. <N> findings: <n> f
 ```
 
 - **Problem** is written for a reader who has not seen the issue: the symptom or the need, not the code.
+- **Regression** follows `ship-check`'s Regressions rule; drop the section when no merged PR caused the bug.
+- **Verification** carries what `ship-check` Gate 5 and `fix-red-first` step 4 ask for; a docs-only change drops it.
 - **Size** comes from this command (tests: any `tests/`, `testing/`, `testdata/`, `test_mains/` folder and QA
   regression scripts; other: Markdown, `docs/`, `.github/`, `.claude/`, `scripts/`, `packaging/`; production: the
   rest, `.ui`, `.qrc` and `CMakeLists.txt` included):

@@ -99,7 +99,7 @@ table and the PR description's Review section go into Gate 6.
 
 ### Regressions
 
-A bug found on `main` that a merged PR caused is a regression. The PR that fixes it names the PR that caused it and the gate that should have caught it, under a "Regression" heading in its description, and fixes that gate in the same PR (a test the suite lacked, a CI path filter, a checklist row), or says why no gate can.
+A bug found on `main` that a merged PR caused is a regression. The PR that fixes it names the PR that caused it and the gate that should have caught it, in the Regression section of its description (`plotjuggler-pr` template), and fixes that gate in the same PR (a test the suite lacked, a CI path filter, a checklist row), or says why no gate can.
 
 ## Gate 6 — Surface and ask
 
@@ -112,6 +112,9 @@ type(scope): subject          # feat|fix|chore|ci|docs|refactor|perf|test; scope
 
 Co-Authored-By: <model attribution>
 ```
+
+The PR description follows the `plotjuggler-pr` template (its step 7): the fail-on-base output, sibling paths and
+obligation rows go in its Verification section, a regression's entry in its Regression section.
 
 Then commit and push your own branch; **stop and ask** before any Gate 0 action (opening the PR, for one).
 
