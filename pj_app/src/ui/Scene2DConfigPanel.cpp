@@ -148,7 +148,8 @@ void Scene2DConfigPanel::bindDock(SceneDockWidget* dock) {
   connect(dock, &SceneDockWidget::layerVisibilityChanged, this, &Scene2DConfigPanel::scheduleReconcile);
   connect(dock, &SceneDockWidget::layerWarningChanged, this, &Scene2DConfigPanel::scheduleReconcile);
   connect(dock, &SceneDockWidget::layerStatusChanged, this, &Scene2DConfigPanel::scheduleReconcile);
-  // Its layers die in its destructor without a layerRemoved each.
+  // ~SceneDockWidget destroys the layers without a layerRemoved each, before this runs: the shown Settings widget
+  // outlives its layer until forgetDock, safe only because 2D layer config widgets connect with the layer as context.
   connect(dock, &QObject::destroyed, this, &Scene2DConfigPanel::forgetDock);
 }
 

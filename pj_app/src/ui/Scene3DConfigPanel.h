@@ -89,7 +89,8 @@ class Scene3DConfigPanel : public QWidget {
   void disconnectFromDock();
   void scheduleReconcile();
   void reconcile();
-  // Called while the dock still holds the removed layer: the Settings widget it made must go before the layer does.
+  // Called while the dock still holds the removed layer: the Settings widget it made, and its robot row, which listens
+  // to it, go before the layer does.
   void releaseSettingsOf(ObjectTopicId topic_id);
   // Drops every row and the Settings widget; on a rebind and when the bound dock is destroyed.
   void forgetDock();

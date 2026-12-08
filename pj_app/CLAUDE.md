@@ -79,8 +79,10 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
 - The Scene2D, Scene3D and Custom Widget side-panel pages reconcile against the dock and the catalog: dock and
   catalog signals only wake them up (ARCHITECTURE "Playback and panel access"). Applying a signal's payload instead
   brings back pages that miss a change no signal announces. Two handlers stay synchronous: `layerRemoved` releases
-  the removed layer's Settings widget, and the dock's `destroyed` empties the page; deferred, the Settings widget
-  outlives its layer.
+  the removed layer's Settings widget (and a 3D robot row, which listens to the layer), and the dock's `destroyed`
+  empties the page; deferred, the Settings widget outlives its layer. The release hides and detaches the Settings
+  widget while the layer is still alive (`ConfigPanelHost::clear` deletes it later): hiding a focused editor emits
+  focus-out and `editingFinished` into the layer's code, which must tolerate it.
 - A Preferences nav row's position is its stack page index: adding or hiding a row without its page shows the wrong
   page.
 - A user-visible feature added, removed or moved updates `resources/feature_catalog.json` in the same change.

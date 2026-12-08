@@ -497,14 +497,14 @@ void CustomWidgetConfigPanel::openChooser(const QString& input, std::uint32_t sl
     search->clear();
   }
   ui_->chooserTree->clearCurves();
-  chooser_keys_.reset();
+  chooser_shown_.reset();
   refreshChooser();
   ui_->bodyStack->setCurrentWidget(ui_->chooserPage);
 }
 
 void CustomWidgetConfigPanel::closeChooser() {
   chooser_input_.clear();
-  chooser_keys_.reset();
+  chooser_shown_.reset();
   ui_->chooserTree->clearCurves();
   ui_->bodyStack->setCurrentWidget(ui_->formPage);
 }
@@ -523,14 +523,12 @@ void CustomWidgetConfigPanel::refreshChooser() {
     return;
   }
   std::vector<CurveTreeView::CurvePath> paths;
-  QStringList keys;
   if (catalog_ != nullptr) {
     for (const CatalogItem& item : catalog_->items()) {
       if (!dock_->canBind(chooser_input_, item.key)) {
         continue;
       }
       const ScalarFieldPayload* scalar = asScalarField(item);
-      keys.push_back(item.key);
       paths.push_back(
           CurveTreeView::CurvePath{
               .key = item.key,
@@ -541,10 +539,16 @@ void CustomWidgetConfigPanel::refreshChooser() {
           });
     }
   }
-  if (keys == chooser_keys_) {
+  // A relabel (a dataset rename) keeps every key, so the labels are part of what is compared.
+  QStringList shown;
+  shown.reserve(static_cast<qsizetype>(paths.size()) * 4);
+  for (const CurveTreeView::CurvePath& path : paths) {
+    shown << path.key << path.dataset << path.topic << path.field;
+  }
+  if (shown == chooser_shown_) {
     return;
   }
-  chooser_keys_ = std::move(keys);
+  chooser_shown_ = std::move(shown);
   CurveTreeView* tree = ui_->chooserTree;
   const QString highlighted = CurveTreeView::catalogKeyOf(tree->currentItem());
   tree->clearCurves();

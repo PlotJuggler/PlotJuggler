@@ -39,8 +39,8 @@ class ExtensionCatalogService;
 /// "Add series" (a new slot). Both open a chooser in place of the form that lists only the catalog
 /// series the input accepts (CustomWidgetDockWidget::canBind). While it is open the chooser reconciles
 /// against the catalog: when the page is shown, and once per event-loop turn after any catalog change (a
-/// wake-up only), it compares the series it would list with the ones it lists and rebuilds only when they
-/// differ, keeping the filter text and the highlighted series.
+/// wake-up only), it compares the series it would list, keys and labels, with the ones it lists and rebuilds
+/// only when they differ, keeping the filter text and the highlighted series.
 ///
 /// Settings: one control per declared entry (`number`, `integer`, `boolean`, `text`, `color`, `enum`),
 /// showing the value of that key in the dock's settingsJson() (which carries the manifest defaults). A change
@@ -124,7 +124,8 @@ class CustomWidgetConfigPanel : public QWidget {
 
   QString chooser_input_;
   std::uint32_t chooser_slot_ = 0;
-  std::optional<QStringList> chooser_keys_;  ///< what the open chooser lists; nullopt while it lists nothing yet
+  /// Keys and labels the open chooser lists; nullopt while it lists nothing yet.
+  std::optional<QStringList> chooser_shown_;
   bool chooser_refresh_scheduled_ = false;
 
   bool rebuild_scheduled_ = false;

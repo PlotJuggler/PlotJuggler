@@ -35,9 +35,10 @@ class LayerListView : public QWidget {
   explicit LayerListView(QWidget* parent = nullptr);
 
   void setRows(const std::vector<LayerRow>& rows);
-  /// Makes the list show `rows` in that order, touching only what differs: a kept row keeps its widget and the
-  /// selection stays on its row. A new row is selected only when none is; removing the selected row moves the
-  /// selection as removeRow() does. Does not emit reordered().
+  /// Makes the list show `rows` in that order, touching only what differs: a kept row keeps its widget unless the
+  /// order changes (setOrder() rebuilds the row widgets), and the selection stays on its row either way. A new row is
+  /// selected only when none is; removing the selected row moves the selection as removeRow() does. Does not emit
+  /// reordered().
   void syncRows(const std::vector<LayerRow>& rows);
   void addRow(const LayerRow& row);
   void removeRow(qint64 id);

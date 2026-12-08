@@ -992,7 +992,7 @@ void Scene3DConfigPanel::bindDock(Scene3DDockWidget* dock) {
   connect(dock, &SceneDockWidget::layerVisibilityChanged, this, &Scene3DConfigPanel::scheduleReconcile);
   connect(dock, &SceneDockWidget::layerWarningChanged, this, &Scene3DConfigPanel::scheduleReconcile);
   connect(dock, &SceneDockWidget::layerStatusChanged, this, &Scene3DConfigPanel::scheduleReconcile);
-  // Its layers die in its destructor without a layerRemoved each.
+  // ~Scene3DDockWidget emits layerRemoved per layer before this runs.
   connect(dock, &QObject::destroyed, this, &Scene3DConfigPanel::forgetDock);
   connect(dock, &Scene3DDockWidget::availableFramesChanged, this, [this](const QList<pj::tf::FrameRow>&) {
     populateFollowCombo();
@@ -1114,6 +1114,11 @@ void Scene3DConfigPanel::reconcile() {
     // A same-family sibling coming or going changes what apply-to-family can do.
     updateParamsToolbarState();
   }
+  // A layer removed and re-added under the same id within one call (an in-place restore) released its Settings while
+  // the selection stayed. Only with a list selection: a robot's Settings are shown with none.
+  if (layer_list_->currentId().has_value()) {
+    updateSelectedLayerPane();
+  }
 }
 
 void Scene3DConfigPanel::showEvent(QShowEvent* event) {
@@ -1126,6 +1131,8 @@ void Scene3DConfigPanel::releaseSettingsOf(ObjectTopicId topic_id) {
     config_host_->clear();
     settings_for_.reset();
   }
+  // A robot row is wired to its layer: a layer re-added under the same id (an in-place restore) needs a new row.
+  removeRobotRowFor(topic_id.id);
 }
 
 void Scene3DConfigPanel::onStylesheetChanged(QString theme) {

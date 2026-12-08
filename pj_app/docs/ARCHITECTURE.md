@@ -50,14 +50,20 @@ travels through `PlotDocker` to `MainWindow`, which binds the settings page to t
 The Scene2D, Scene3D and Custom Widget pages read what they list from the bound dock and the catalog instead of
 applying each change notice: when the page is shown, and once per event-loop turn after any dock layer signal (or,
 for the open series chooser, any catalog signal), the page builds a key of what it would show (each layer's id, name,
-visibility, warning and status in draw order; the chooser's catalog keys), compares it with the last one and applies
-only the difference. A signal is a wake-up only, so a path that changes the dock without its own signal (a restore
-that moves a layer to its saved position after `layerAdded`) is corrected at the next wake-up or show. An idle page
-does no work: there is no timer. The user's edit survives a reconcile: a kept row keeps its widget, the selection
-stays, the Settings widget is rebuilt only when the layer it is for changes, and the chooser keeps its filter and
-highlighted series. Two notices stay synchronous because of lifetime: `layerRemoved` releases the Settings widget of
-the removed layer while the dock still holds it, and the dock's `destroyed` empties the page, since a dock's
-destructor drops its layers without a `layerRemoved` each.
+visibility, warning and status in draw order; the chooser's catalog keys and the labels it shows), compares it with
+the last one and applies only the difference. A signal is a wake-up only, so a path that changes the dock without its
+own signal (a restore that moves a layer to its saved position after `layerAdded`) is corrected at the next wake-up or
+show. An idle page does no work: there is no timer. The user's edit survives a reconcile: a kept row keeps its widget
+unless the order changes (`LayerListView::setOrder` rebuilds the row widgets), the selection stays, the Settings
+widget is rebuilt only when the layer it is for changes, and the chooser keeps its filter and highlighted series.
+Two notices stay synchronous because of lifetime. `layerRemoved` releases what the page holds of the removed layer
+while the dock still holds it: its Settings widget (hidden and detached at once, deleted later) and, on 3D, its robot
+row, which listens to the layer. An in-place restore (`xmlLoadState`, which MCP `set_widget_state` reaches) removes
+every layer and re-adds the same topics under the same ids in one call, so the next reconcile sees the same rows and
+selection; it rebuilds the selected layer's Settings and the robot rows from the new layers. The dock's `destroyed`
+empties the page. `~Scene3DDockWidget` emits `layerRemoved` for each layer first; a 2D dock's layers die in
+`~SceneDockWidget` without one, so on 2D `forgetDock` runs after the layers are gone. That is safe only because the 2D
+layer config widgets connect to their layer with the layer as context.
 
 ## Window frame
 
