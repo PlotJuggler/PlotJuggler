@@ -95,6 +95,9 @@ class MarketplaceWindow : public Dialog {
   // Stages the uninstall of one installed extension.
   void onUninstallButtonClicked(const QString& ext_id);
 
+  // Stages the revert of a core extension to its bundled version.
+  void onDowngradeButtonClicked(const QString& ext_id);
+
  private:
   // Shared constructor tail: UI, signals, optional installed snapshot, initial diagnostics, first registry fetch.
   void finishConstruction(const QMap<QString, InstalledExtension>* installed);
@@ -134,28 +137,17 @@ class MarketplaceWindow : public Dialog {
   // selection clears it.
   void updateDetailFooter();
 
-  // Dispatches the next queued install: button clicks first, then local ZIPs, then the Update All batch.
-  void processInstallQueue();
-
-  // Dispatches a local-ZIP sideload and marks it in flight. Takes the path BY VALUE: a synchronous failure inside
-  // installFromLocalZip() reaches installFinished, which clears local_install_path_ while the callee still reads its
-  // argument.
-  void startLocalInstall(QString zip_path);
-
-  // True while ExtensionManager is busy with any install/update: a registry op (active_install_id_) or a local-ZIP
-  // sideload, which sets no active_install_id_. New actions queue instead of hitting the manager's
-  // one-install-at-a-time guard.
-  [[nodiscard]] bool isInstallBusy() const {
-    return !active_install_id_.isEmpty() || !local_install_path_.isEmpty();
-  }
+  // After a request was queued behind an operation in flight: shows the queue depth and the queued row's badge. No-op
+  // when the request ran at once (its own signals repaint).
+  void showQueuedRequest(bool queued_behind);
 
   // Shows the in-flight install with the queue depth ("Installing mcap…  ·  2 queued"); `verb` is the phase word.
   // No-op when nothing is active, so it never clobbers a terminal "Installed"/"Failed" message. A sideload is named
   // by its file name until its manifest gives an id.
   void showInstallProgress(const QString& verb = QStringLiteral("Installing"));
 
-  // "  ·  N queued" for the combined depth of every queue, then "  ·  M failed" once this run has failures. Empty
-  // when nothing is waiting and nothing has failed.
+  // "  ·  N queued" for the manager's waiting requests, then "  ·  M failed" once its batch has failures. Empty when
+  // nothing is waiting and nothing has failed.
   QString queueSuffix() const;
 
   // Success message for a finished install; `from_file` selects the sideload phrasing (version from the installed
@@ -167,8 +159,8 @@ class MarketplaceWindow : public Dialog {
   // its progress is re-asserted. Errors go through setStatus().
   void setInfoStatus(const QString& msg);
 
-  // Shows the restart-required dialog once the queue has settled and at least one operation was staged. An Update All
-  // run yields one dialog, not one per staged item.
+  // Shows the restart-required dialog for the staged operations counted from installQueueSettled, once nothing runs.
+  // An Update All run yields one dialog, not one per staged item.
   void maybeShowRestartRequiredDialog();
 
   // Explains that the registry could not be loaded (only installed extensions are shown). Consequence-only wording,
@@ -176,22 +168,6 @@ class MarketplaceWindow : public Dialog {
   // The red status line alone is easy to miss. registry_error_dialog_open_ stops a burst of failed refreshes from
   // stacking dialogs.
   void showInvalidRegistryDialog();
-
-  // Once all install activity has settled, replaces the last item's success status with a failure summary so a
-  // mid-batch failure is not buried under a later success. No-op while anything is in flight or nothing failed.
-  // Resets batch_failed_count_.
-  void maybeShowBatchSummary();
-
-  // Total depth of every queue (button clicks, local ZIPs, Update All): the one place that enumerates them.
-  [[nodiscard]] int queuedCount() const {
-    return static_cast<int>(pending_clicks_.size() + pending_local_zips_.size() + update_queue_.size());
-  }
-
-  // True when nothing is installing or queued, sideloads included: the gate for the restart dialog and the batch
-  // summary.
-  [[nodiscard]] bool installBatchSettled() const {
-    return !isInstallBusy() && queuedCount() == 0;
-  }
 
   Ui::MarketplaceWindow* ui_ = nullptr;
   QWidget* content_widget_ = nullptr;  ///< the UI body; exposed for embedding
@@ -206,26 +182,10 @@ class MarketplaceWindow : public Dialog {
   QList<Extension> registry_extensions_;
   QList<Extension> extensions_;  // registry_extensions_ + synthesized local-only rows
   QList<Extension> filtered_;
-  QList<Extension> update_queue_;
-  // Install/Update clicks that arrive while another install runs; drained FIFO by processInstallQueue().
-  QList<QString> pending_clicks_;
-  // Local-ZIP paths that arrive while another install runs; drained after pending_clicks_. Canonical, so one file
-  // reached by different spellings is one entry.
-  QList<QString> pending_local_zips_;
-  // Id being installed or updated by the manager (from installStarted until installFinished); empty means idle.
-  QString active_install_id_;
   // Id of the row the footer shows; kept across table rebuilds so a repaint keeps the same row selected.
   QString footer_ext_id_;
-  // Canonical path of the local-ZIP sideload in flight, empty when none. Outcome handlers phrase their message from
-  // the installed snapshot (the id is absent from the registry list); it also dedupes a re-pick and names the status
-  // line before installStarted supplies an id.
-  QString local_install_path_;
-  // Staged operations (updates, sideload replacements, staged uninstalls and downgrades) waiting for a restart, until
-  // maybeShowRestartRequiredDialog() surfaces and resets them.
+  // Staged operations reported by installQueueSettled and not yet announced by maybeShowRestartRequiredDialog().
   int restart_pending_count_ = 0;
-  // Failures accumulated across the current run of install activity, so the summary shown when everything settles
-  // does not end on the last item's "Installed X". Reset with restart_pending_count_.
-  int batch_failed_count_ = 0;
   // True while the restart-required MessageBox is up: its exec() spins a nested event loop, so a completion arriving
   // inside it must not open a second dialog; the accumulated count is surfaced right after.
   bool restart_dialog_open_ = false;

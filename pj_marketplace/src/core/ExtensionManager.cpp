@@ -11,6 +11,7 @@
 #include <QList>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSettings>
 #include <QStorageInfo>
@@ -661,7 +662,6 @@ ExtensionManager::~ExtensionManager() {
   if (pending_op_id_ != -1 && downloader_ != nullptr) {
     downloader_->cancelAndWait(pending_op_id_);
     pending_op_id_ = -1;
-    pending_id_.clear();
   }
 
   // Retire the cancelled operation's scratch here: its completion handler is disconnected.
@@ -760,7 +760,119 @@ void ExtensionManager::initComponents() {
 // Public interface
 // ---------------------------------------------------------------------------
 
+namespace {
+
+InstallRequest registryRequest(
+    InstallRequest::Kind kind, const Extension& ext, InstallRequest::Lane lane = InstallRequest::Lane::kUser) {
+  InstallRequest request;
+  request.kind = kind;
+  request.lane = lane;
+  request.extension = ext;
+  request.id = ext.id;
+  return request;
+}
+
+InstallRequest removalRequest(InstallRequest::Kind kind, const QString& id) {
+  InstallRequest request;
+  request.kind = kind;
+  request.id = id;
+  return request;
+}
+
+}  // namespace
+
 void ExtensionManager::install(const Extension& ext) {
+  enqueue(registryRequest(InstallRequest::Kind::kInstall, ext));
+}
+
+void ExtensionManager::update(const Extension& ext) {
+  enqueue(registryRequest(InstallRequest::Kind::kUpdate, ext));
+}
+
+void ExtensionManager::installFromLocalZip(const QString& zip_path) {
+  const QFileInfo info(zip_path);
+  const QString canonical = info.canonicalFilePath();
+  InstallRequest request;
+  request.kind = InstallRequest::Kind::kLocalZip;
+  request.lane = InstallRequest::Lane::kLocalZip;
+  request.zip_path = QDir::cleanPath(canonical.isEmpty() ? info.absoluteFilePath() : canonical);
+  enqueue(std::move(request));
+}
+
+void ExtensionManager::uninstall(const QString& extension_id) {
+  enqueue(removalRequest(InstallRequest::Kind::kUninstall, extension_id));
+}
+
+void ExtensionManager::downgradeToBundled(const QString& extension_id) {
+  enqueue(removalRequest(InstallRequest::Kind::kDowngrade, extension_id));
+}
+
+bool ExtensionManager::isUpdateCandidate(const Extension& ext) const {
+  return hasUpdate(ext) && hostCompatibility(ext).ok && !hasPendingInstall(ext.id) && !hasPendingUninstall(ext.id);
+}
+
+int ExtensionManager::updateAll(const QList<Extension>& candidates) {
+  int queued = 0;
+  for (const Extension& ext : candidates) {
+    if (isUpdateCandidate(ext) &&
+        install_queue_.enqueue(registryRequest(InstallRequest::Kind::kUpdate, ext, InstallRequest::Lane::kBatch))) {
+      ++queued;
+    }
+  }
+  pumpQueue();
+  return queued;
+}
+
+void ExtensionManager::enqueue(InstallRequest request) {
+  install_queue_.enqueue(std::move(request));
+  pumpQueue();
+}
+
+void ExtensionManager::pumpQueue() {
+  if (pumping_) {
+    return;
+  }
+  pumping_ = true;
+  while (const std::optional<InstallRequest> request = install_queue_.dispatchNext()) {
+    emit installDispatched();
+    runRequest(*request);
+    // No transfer started: the request reached its outcome inside its run.
+    if (install_queue_.state() == InstallQueueState::kRunning && pending_op_id_ == -1) {
+      install_queue_.apply(InstallQueueEvent::kSettle);
+    }
+  }
+  pumping_ = false;
+  if (const auto batch = install_queue_.takeFinishedBatch()) {
+    emit installQueueSettled(batch->staged, batch->failed);
+  }
+}
+
+void ExtensionManager::settleRunningRequest() {
+  install_queue_.apply(InstallQueueEvent::kSettle);
+  pumpQueue();
+}
+
+void ExtensionManager::runRequest(const InstallRequest& request) {
+  switch (request.kind) {
+    case InstallRequest::Kind::kInstall:
+      runInstall(request.extension);
+      break;
+    case InstallRequest::Kind::kUpdate:
+      runUpdate(request.extension);
+      break;
+    case InstallRequest::Kind::kLocalZip:
+      runLocalZip(request.zip_path);
+      break;
+    case InstallRequest::Kind::kUninstall:
+      runUninstall(request.id);
+      break;
+    case InstallRequest::Kind::kDowngrade:
+      runDowngrade(request.id);
+      break;
+  }
+}
+
+void ExtensionManager::runInstall(const Extension& ext) {
   if (const QString refusal = storeWriteRefusal(); !refusal.isEmpty()) {
     emitInstallFailure(ext.id, refusal);
     return;
@@ -868,17 +980,13 @@ ExtensionManager::ReplaceDecision ExtensionManager::askReplaceConfirmation(
   return accepted ? ReplaceDecision::kAccepted : ReplaceDecision::kDeclined;
 }
 
-void ExtensionManager::installFromLocalZip(const QString& zip_path) {
+void ExtensionManager::runLocalZip(const QString& zip_path) {
   // Until the manifest is read there is no id to name, so failures raised before
   // that point are reported against the file name.
   const QString file_label = QFileInfo(zip_path).fileName();
 
   if (const QString refusal = storeWriteRefusal(); !refusal.isEmpty()) {
     emitInstallFailure(file_label, refusal);
-    return;
-  }
-  if (!pending_id_.isEmpty()) {
-    emitInstallFailure(file_label, QString("Install of \"%1\" is already in progress").arg(pending_id_));
     return;
   }
   if (const QFileInfo info(zip_path); !info.isFile() || !info.isReadable()) {
@@ -905,7 +1013,6 @@ void ExtensionManager::installFromLocalZip(const QString& zip_path) {
     return;
   }
 
-  pending_id_ = file_label;
   pending_extract_dir_ = QDir::cleanPath(transaction_root);
 
   dl_finished_conn_ = connect(downloader_, &DownloadManager::finished, this, [this, transaction_root](int id) {
@@ -913,8 +1020,11 @@ void ExtensionManager::installFromLocalZip(const QString& zip_path) {
       return;
     }
     disconnectDlConns();
-    pending_id_.clear();
     pending_op_id_ = -1;
+    // Still busy until every outcome below is reported: the replace question spins a modal loop, and the transaction
+    // directory stays this request's until the handler retires it.
+    install_queue_.apply(InstallQueueEvent::kTransferDone);
+    const auto settle = qScopeGuard([this]() { settleRunningRequest(); });
 
     auto fail = [&](const QString& failed_id, const QString& message) {
       removeTransactionRoot(transaction_root);
@@ -978,6 +1088,7 @@ void ExtensionManager::installFromLocalZip(const QString& zip_path) {
         removeTransactionRoot(transaction_root);
         pending_extract_dir_.clear();
         // Paired so a listening UI sees a well-formed operation.
+        install_queue_.setActiveId(ext_id);
         emit installStarted(ext_id);
         emit installUnchanged(ext_id);
         return;
@@ -1006,6 +1117,7 @@ void ExtensionManager::installFromLocalZip(const QString& zip_path) {
           break;
       }
 
+      install_queue_.setActiveId(ext_id);
       emit installStarted(ext_id);
 
       // Staged, not written over the live directory: the session may hold this DSO and dlopen keys its cache by path,
@@ -1029,10 +1141,12 @@ void ExtensionManager::installFromLocalZip(const QString& zip_path) {
 
       removeTransactionRoot(transaction_root);
       pending_extract_dir_.clear();
+      install_queue_.noteStaged();
       emit installPendingRestart(ext_id);
       return;
     }
 
+    install_queue_.setActiveId(ext_id);
     emit installStarted(ext_id);
 
     // The managed layout keys directories by extension id, not by the name the archive's author chose.
@@ -1071,19 +1185,21 @@ void ExtensionManager::installFromLocalZip(const QString& zip_path) {
     emit installFinished(ext_id, true);
   });
 
-  dl_failed_conn_ =
-      connect(downloader_, &DownloadManager::failed, this, [this, transaction_root](int id, const QString& error) {
-        if (id != pending_op_id_) {
-          return;
-        }
-        disconnectDlConns();
-        const QString failed_label = pending_id_;
-        pending_id_.clear();
-        pending_op_id_ = -1;
-        pending_extract_dir_.clear();
-        removeTransactionRoot(transaction_root);
-        emitInstallFailure(failed_label, error);
-      });
+  const auto abandon = [this, transaction_root, file_label](int id, const QString& error) {
+    if (id != pending_op_id_) {
+      return;
+    }
+    disconnectDlConns();
+    pending_op_id_ = -1;
+    const auto settle = qScopeGuard([this]() { settleRunningRequest(); });
+    pending_extract_dir_.clear();
+    removeTransactionRoot(transaction_root);
+    emitInstallFailure(file_label, error);
+  };
+  dl_failed_conn_ = connect(downloader_, &DownloadManager::failed, this, abandon);
+  dl_cancelled_conn_ = connect(downloader_, &DownloadManager::cancelled, this, [abandon](int id) {
+    abandon(id, u"Installation was cancelled"_s);
+  });
 
   // A local file goes through the fetch path; an empty expected checksum skips verification (a local archive has no
   // provenance, the manifest scan is the gate).
@@ -1091,19 +1207,8 @@ void ExtensionManager::installFromLocalZip(const QString& zip_path) {
 }
 
 void ExtensionManager::doInstall(const Extension& ext, bool staging, bool allow_existing) {
-  // Backstop for every entry point, including the testing hook.
-  if (const QString refusal = storeWriteRefusal(); !refusal.isEmpty()) {
-    emitInstallFailure(ext.id, refusal);
-    return;
-  }
-
   if (const QString id_error = invalidExtensionIdReason(ext.id); !id_error.isEmpty()) {
     emitInstallFailure(ext.id, id_error);
-    return;
-  }
-
-  if (!pending_id_.isEmpty()) {
-    emitInstallFailure(ext.id, QString("Install of \"%1\" is already in progress").arg(pending_id_));
     return;
   }
 
@@ -1147,12 +1252,11 @@ void ExtensionManager::doInstall(const Extension& ext, bool staging, bool allow_
     return;
   }
 
-  pending_id_ = ext.id;
   pending_extract_dir_ = QDir::cleanPath(transaction_root);
   emit installStarted(ext.id);
 
-  dl_progress_conn_ =
-      connect(downloader_, &DownloadManager::progress, this, [this](int id, qint64 received, qint64 total) {
+  dl_progress_conn_ = connect(
+      downloader_, &DownloadManager::progress, this, [this, ext_id = ext.id](int id, qint64 received, qint64 total) {
         if (id != pending_op_id_) {
           return;
         }
@@ -1168,15 +1272,16 @@ void ExtensionManager::doInstall(const Extension& ext, bool staging, bool allow_
         }
 
         const int percent = (total > 0) ? static_cast<int>(received * 100 / total) : 0;
-        emit installProgress(pending_id_, percent);
+        emit installProgress(ext_id, percent);
       });
 
-  dl_phase_conn_ =
-      connect(downloader_, &DownloadManager::phaseChanged, this, [this](int id, DownloadManager::WorkPhase phase) {
+  dl_phase_conn_ = connect(
+      downloader_, &DownloadManager::phaseChanged, this,
+      [this, ext_id = ext.id](int id, DownloadManager::WorkPhase phase) {
         if (id != pending_op_id_) {
           return;
         }
-        emit installPhase(pending_id_, phase);
+        emit installPhase(ext_id, phase);
       });
 
   dl_finished_conn_ =
@@ -1186,10 +1291,10 @@ void ExtensionManager::doInstall(const Extension& ext, bool staging, bool allow_
         }
         disconnectDlConns();
         disk_space_checked_ = false;
-
-        const QString finished_id = pending_id_;
-        pending_id_.clear();
         pending_op_id_ = -1;
+        install_queue_.apply(InstallQueueEvent::kTransferDone);
+        const auto settle = qScopeGuard([this]() { settleRunningRequest(); });
+        const QString& finished_id = ext.id;
 
         auto fail_after_extraction = [&](const QString& message) {
           removeTransactionRoot(transaction_root);
@@ -1235,6 +1340,7 @@ void ExtensionManager::doInstall(const Extension& ext, bool staging, bool allow_
           removeTransactionRoot(transaction_root);
           pending_extract_dir_.clear();
           pending_backup_path_.clear();
+          install_queue_.noteStaged();
           emit installPendingRestart(finished_id);
           return;
         }
@@ -1273,46 +1379,44 @@ void ExtensionManager::doInstall(const Extension& ext, bool staging, bool allow_
         emit installFinished(finished_id, true);
       });
 
-  dl_failed_conn_ =
-      connect(downloader_, &DownloadManager::failed, this, [this, transaction_root](int id, const QString& error) {
+  dl_failed_conn_ = connect(
+      downloader_, &DownloadManager::failed, this,
+      [this, transaction_root, failed_id = ext.id](int id, const QString& error) {
         if (id != pending_op_id_) {
           return;
         }
         disconnectDlConns();
         disk_space_checked_ = false;
-
-        const QString failed_id = pending_id_;
-        pending_id_.clear();
         pending_op_id_ = -1;
+        const auto settle = qScopeGuard([this]() { settleRunningRequest(); });
         pending_extract_dir_.clear();
 
         removeTransactionRoot(transaction_root);
         emitInstallFailure(failed_id, error);
       });
 
-  dl_cancelled_conn_ = connect(downloader_, &DownloadManager::cancelled, this, [this, transaction_root](int id) {
-    if (id != pending_op_id_) {
-      return;
-    }
-    disconnectDlConns();
+  dl_cancelled_conn_ =
+      connect(downloader_, &DownloadManager::cancelled, this, [this, transaction_root, cancelled_id = ext.id](int id) {
+        if (id != pending_op_id_) {
+          return;
+        }
+        disconnectDlConns();
+        pending_op_id_ = -1;
+        const auto settle = qScopeGuard([this]() { settleRunningRequest(); });
+        disk_space_checked_ = false;
+        pending_extract_dir_.clear();
 
-    const QString cancelled_id = pending_id_;
-    pending_id_.clear();
-    pending_op_id_ = -1;
-    disk_space_checked_ = false;
-    pending_extract_dir_.clear();
+        removeTransactionRoot(transaction_root);
 
-    removeTransactionRoot(transaction_root);
-
-    const QString reason = cancel_reason_.isEmpty() ? "Installation was cancelled" : cancel_reason_;
-    cancel_reason_.clear();
-    emitInstallFailure(cancelled_id, reason);
-  });
+        const QString reason = cancel_reason_.isEmpty() ? "Installation was cancelled" : cancel_reason_;
+        cancel_reason_.clear();
+        emitInstallFailure(cancelled_id, reason);
+      });
 
   pending_op_id_ = downloader_->fetch(QUrl(artifact.url), artifact.checksum, transaction_root);
 }
 
-void ExtensionManager::uninstall(const QString& extension_id) {
+void ExtensionManager::runUninstall(const QString& extension_id) {
   if (const QString refusal = storeWriteRefusal(); !refusal.isEmpty()) {
     emitUninstallFailure(extension_id, refusal);
     return;
@@ -1367,10 +1471,11 @@ void ExtensionManager::uninstall(const QString& extension_id) {
   // installed set would have nothing to show for it (see stagedUninstalls).
   staged_uninstalls_.insert(extension_id, installed_[extension_id]);
   installed_.remove(extension_id);
+  install_queue_.noteStaged();
   emit uninstallPendingRestart(extension_id);
 }
 
-void ExtensionManager::downgradeToBundled(const QString& extension_id) {
+void ExtensionManager::runDowngrade(const QString& extension_id) {
   if (const QString refusal = storeWriteRefusal(); !refusal.isEmpty()) {
     emitUninstallFailure(extension_id, refusal);
     return;
@@ -1405,10 +1510,11 @@ void ExtensionManager::downgradeToBundled(const QString& extension_id) {
   // must survive every rescan this session (see stagedUninstalls). The disabled entry is not touched: a downgrade is
   // a version change, not a removal.
   staged_uninstalls_.insert(extension_id, installed_[extension_id]);
+  install_queue_.noteStaged();
   emit downgradePendingRestart(extension_id);
 }
 
-void ExtensionManager::update(const Extension& ext) {
+void ExtensionManager::runUpdate(const Extension& ext) {
   if (const QString refusal = storeWriteRefusal(); !refusal.isEmpty()) {
     emitInstallFailure(ext.id, refusal);
     return;
@@ -1854,6 +1960,7 @@ void ExtensionManager::emitInstallFailure(const QString& id, const QString& mess
   }
   pending_backup_path_.clear();
   reportDiagnostic(id, diagnostic, true);
+  install_queue_.noteFailed();
   emit installError(id, diagnostic);
   emit installFinished(id, false);
 }

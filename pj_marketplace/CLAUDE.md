@@ -26,6 +26,11 @@ consumes it through `pj_runtime`'s `ExtensionCatalogService`, which also seeds t
 - The registry pruning rule in `pj-plugin-registry` depends on admission being monotonic in `min_sdk_required` (no upper
   bound, no ABI check on registry records, platform filter first): change admission rules there first, or released hosts
   lose releases they could load (ARCHITECTURE, "Registry and compatibility").
+- Every install, update, sideload, uninstall and downgrade goes through `ExtensionManager`'s `InstallQueue`; the
+  public methods only enqueue. A path that starts an operation directly runs beside the one in flight, whose completion
+  handler then clears the other's sweep guard and the next rescan deletes its extraction directory. A transfer's
+  completion handler settles the queue on exit (scope guard), or the queue stays busy forever (ARCHITECTURE,
+  "Operation queue").
 - `min_plotjuggler_version` is displayed and never gates; the gate is the ABI major plus `min_sdk_required`, evaluated by
   the one `evaluatePluginCompatibility`.
 - Paths in messages, logs and JSON go through `utf8_path.hpp`, never `path::string()` or `path(qstring.toStdString())`
@@ -36,6 +41,7 @@ consumes it through `pj_runtime`'s `ExtensionCatalogService`, which also seeds t
 ## Key headers (`include/pj_marketplace/`)
 
 - `extension_manager.hpp`: the lifecycle, staged promotion, the removal journal, the writer lease, diagnostics.
+- `install_queue.hpp`: the operation queue, its state enum and the one transition function.
 - `registry_manager.hpp`, `registry_resolver.hpp`: fetch and parse, then the pure candidate selection.
 - `download_manager.hpp`, `archive_limits.hpp`: HTTP, checksum, extraction under size, count and depth budgets.
 - `plugin_compatibility.hpp`, `version_compare.hpp`, `plugin_check_runner.hpp`: admission gate, version ordering, the
@@ -63,9 +69,9 @@ the lease file) beside the root, and beside a temp dir's own path they leak into
 
 ## Docs
 
-- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): components, registry and compatibility, install and update, removal
-  journal, single-writer lease, content-addressed store, admission, bundled extensions, disk layout, behaviour
-  contracts, UI integration, known gaps.
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): components, registry and compatibility, install and update, operation
+  queue, removal journal, single-writer lease, content-addressed store, admission, bundled extensions, disk layout,
+  behaviour contracts, UI integration, known gaps.
 - [docs/TECHNICAL_NOTES.md](./docs/TECHNICAL_NOTES.md): observations behind the code (dlopen pinning, journal placement,
   Qt libraries for the helper, libarchive, TSan).
 - [docs/USER_MANUAL.md](./docs/USER_MANUAL.md): the end-user flow.

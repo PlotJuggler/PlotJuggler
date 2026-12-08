@@ -18,6 +18,7 @@
 #include "pj_base/diagnostic_sink.hpp"
 #include "pj_marketplace/download_manager.hpp"
 #include "pj_marketplace/extension.hpp"
+#include "pj_marketplace/install_queue.hpp"
 #include "pj_marketplace/installed_extension.hpp"
 #include "pj_marketplace/platform_utils.hpp"
 
@@ -40,6 +41,11 @@ struct ExtensionDiagnostic {
 // A managed store has ONE writer at a time across processes: construction takes an interprocess lock, and an instance
 // that does not get it runs read-only: it still scans and reports installed state, but every mutation refuses with a
 // diagnostic. See hasStoreWriteAccess().
+//
+// Operations run one at a time. install(), update(), installFromLocalZip(), updateAll(), uninstall() and
+// downgradeToBundled() all go through one InstallQueue: a call runs at once (synchronously up to its download, or to
+// its outcome when it has none) when nothing else runs, else it waits its turn; a request for an id, or an archive,
+// already running or waiting is dropped. installQueueSettled() closes each batch.
 class ExtensionManager : public QObject {
   Q_OBJECT
 
@@ -60,8 +66,39 @@ class ExtensionManager : public QObject {
   // deleted here.
   ~ExtensionManager() override;
 
-  // Starts an async install for the current platform.
+  // Installs `ext` for the current platform (queued, see the class comment).
   void install(const Extension& ext);
+
+  // Queues an update for every extension of `candidates` that isUpdateCandidate() admits, behind any user action and
+  // local archive. Returns how many were queued.
+  int updateAll(const QList<Extension>& candidates);
+
+  // True when `ext` can be updated now: a newer, compatible registry release, with no install or removal staged for it.
+  bool isUpdateCandidate(const Extension& ext) const;
+
+  // True while an operation runs (waiting requests imply one does).
+  bool isInstallBusy() const {
+    return install_queue_.state() != InstallQueueState::kIdle;
+  }
+
+  // The running request, null when idle. A sideload's id is empty until its manifest is read (installStarted).
+  const InstallRequest* activeInstall() const {
+    return install_queue_.active();
+  }
+
+  // The running or waiting request for `id`, null when there is none.
+  const InstallRequest* queuedInstall(const QString& id) const {
+    return install_queue_.find(id);
+  }
+
+  int waitingInstallCount() const {
+    return install_queue_.waitingCount();
+  }
+
+  // Install failures in the current batch so far.
+  int installBatchFailures() const {
+    return install_queue_.batchFailures();
+  }
 
   // Host compatibility of a registry extension: the current platform must be listed in ext.platforms (when the record
   // declares any) AND this build's SDK must satisfy ext.min_sdk_required. min_plotjuggler_version never gates.
@@ -116,11 +153,12 @@ class ExtensionManager : public QObject {
   // installUnchanged() and changes nothing.
   //
   // Reports through installStarted / installFinished / installError like install(), except that installStarted comes
-  // only once the id is known (after the manifest is read).
+  // only once the id is known (after the manifest is read). Queued like install(); the path is canonicalized, so one
+  // file reached by two spellings is one request.
   void installFromLocalZip(const QString& zip_path);
 
-  // Stages the removal: journalled outside the payload, not performed now, since the DSO is still loaded. Emits
-  // uninstallPendingRestart(), NOT uninstallFinished().
+  // Stages the removal (queued like install()): journalled outside the payload, not performed now, since the DSO is
+  // still loaded. Emits uninstallPendingRestart(), NOT uninstallFinished().
   //
   // Disables the id first, persisted with the sync CHECKED, before the journal record is written: the loader decides
   // what to load from the disabled list alone, so an enabled id would load again from a directory that survived the
@@ -129,14 +167,16 @@ class ExtensionManager : public QObject {
   // processing never needs authority to enable an id.
   void uninstall(const QString& extension_id);
 
-  // Reverts a core extension updated ABOVE its bundled version to the shipped one. Staged: the updated copy is
+  // Reverts a core extension updated ABOVE its bundled version to the shipped one (queued like install()). Staged: the
+  // updated copy is
   // journalled for removal (the row shows "Needs Restart") and downgradePendingRestart() is emitted; at the next
   // launch applyPendingUninstalls() removes it and the host seed restores the bundled version. Reports failure through
   // uninstallError() when `id` is not installed, not core, or not above its bundled version.
   void downgradeToBundled(const QString& extension_id);
 
-  // Replaces an installed extension: stages the new version in pending_dir_; applyPendingInstalls() promotes it
-  // (backing up the old one) at the next startup, so a loaded DSO is never hot-swapped.
+  // Replaces an installed extension (queued like install()): stages the new version in pending_dir_;
+  // applyPendingInstalls() promotes it (backing up the old one) at the next startup, so a loaded DSO is never
+  // hot-swapped.
   void update(const Extension& ext);
 
   // Promotes validated staged installs from the pending directory.
@@ -264,11 +304,6 @@ class ExtensionManager : public QObject {
   void dropStoreMapping(const QString& id);
 
 #ifdef PJ_MARKETPLACE_TESTING
-  // Test hook for forcing direct or staged install paths.
-  void testDoInstall(const Extension& ext, bool staging, bool allow_existing = false) {
-    doInstall(ext, staging, allow_existing);
-  }
-
   // Test hook: the startup sequence a restart would run after an uninstall drained the extension directory.
   void testReconcileFromDisk() {
     refreshInstalledFromDisk();
@@ -278,6 +313,10 @@ class ExtensionManager : public QObject {
 #endif
 
  signals:
+  // A waiting request became the running one, before it does anything: a sideload names no id until its manifest is
+  // read (installStarted), so this is the first moment a UI can show it running.
+  void installDispatched();
+
   // Emitted when an install or update starts.
   void installStarted(const QString& id);
 
@@ -316,6 +355,11 @@ class ExtensionManager : public QObject {
   // next launch (downgradeToBundled). The row shows "Needs Restart".
   void downgradePendingRestart(const QString& id);
 
+  // The queue drained: every operation since it last was empty has reached its outcome. `staged` counts those that
+  // wait for a restart (staged updates and replacements, uninstalls, downgrades), `failed` the install failures.
+  // Emitted after the last operation's own outcome signal.
+  void installQueueSettled(int staged, int failed);
+
   // Emitted whenever a diagnostic is appended to diagnostics().
   void diagnosticReported(const QString& id, const QString& message, bool is_error);
 
@@ -343,6 +387,25 @@ class ExtensionManager : public QObject {
   void dropReplaceConfirmation();
 
   void initComponents();
+
+  // Queues `request` and runs what can run now.
+  void enqueue(InstallRequest request);
+
+  // Dispatches waiting requests while nothing runs; a request with no transfer settles inside its run. Emits
+  // installQueueSettled() once the queue drains. Re-entrant calls (from a signal handler of the running request) are
+  // no-ops: the outer loop picks up what they queued.
+  void pumpQueue();
+
+  // Ends the running request and dispatches the next. Every completion handler of a transfer calls it on exit, after
+  // its outcome signals.
+  void settleRunningRequest();
+
+  void runRequest(const InstallRequest& request);
+  void runInstall(const Extension& ext);
+  void runUpdate(const Extension& ext);
+  void runLocalZip(const QString& zip_path);
+  void runUninstall(const QString& extension_id);
+  void runDowngrade(const QString& extension_id);
 
   // Takes the store's single-writer lock, or leaves this instance read-only and
   // reports why. Must run before any startup cleanup.
@@ -455,8 +518,9 @@ class ExtensionManager : public QObject {
   // id -> version the startup seed wrote into the managed dir this session, set via setSeededVersions().
   QMap<QString, QString> seeded_versions_;
 
-  // Non-empty while a fetch is running; guards against concurrent install() calls.
-  QString pending_id_;
+  // Waiting requests and the running one; its state is the single-install guard.
+  InstallQueue install_queue_;
+  bool pumping_ = false;
   // ID returned by DownloadManager::fetch(); used to correlate incoming signals.
   int pending_op_id_ = -1;
   // Ensures the disk-space check runs at most once per fetch operation.

@@ -76,7 +76,8 @@ The search box narrows the result further.
 4. The footer shows an **Installed** badge; close the marketplace and the plugin is available
 
 If the extension needs a newer plugin SDK than this PlotJuggler ships, **Install** is disabled and the footer explains
-why (hover over the button too). Installs run one at a time: further clicks wait in a queue.
+why (hover over the button too). Marketplace operations run one at a time: installs, updates, local ZIPs,
+uninstalls and downgrades requested meanwhile wait in a queue, and the footer of a waiting row says so.
 
 ### Updating an Extension
 
