@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The maximum zoom-out extent (PlotWidgetBase::maxZoomRect, which also feeds the
-// magnifier's wheel-zoom-out clamp) must track per-dataset display-offset edits.
+// magnifier's wheel-zoom-out clamp and the shell's linked zoom-out union) must
+// track every input: the curve set, their visibility and per-dataset
+// display-offset edits.
 // A Source Timeline drag emits SessionManager::displayOffsetChanged(DatasetId);
 // the plot deliberately keeps its CURRENT zoom so the curve slides in place, but
 // the max zoom-out rect is view-independent data state and must follow the
@@ -138,4 +140,30 @@ TEST(PlotWidgetMaxZoomOffset, LayoutRestoreCoversEveryCurveAndKeepsTheSavedRange
   EXPECT_NEAR(restored.maxZoomRect().right(), 100.0 + 1.0, 1e-6);
   EXPECT_NEAR(restored.currentBoundingRect().left(), 0.0, 1e-6);
   EXPECT_NEAR(restored.currentBoundingRect().right(), 1.0, 1e-6);
+}
+
+// Hiding a curve (the legend click, the curve editor, an MCP state change: all through setCurveVisible) takes it out of
+// the zoom-out extent; the linked zoom-out reads maxZoomRect() for its union before it zooms any plot.
+TEST(PlotWidgetMaxZoomOffset, HidingACurveDropsItFromTheZoomOutExtent) {
+  TwoDatasetFixture fixture;
+  fixture.session.setUseTimeOffset(true);
+  fixture.plot.zoomOut(/*emit_signal=*/false);
+  ASSERT_NEAR(fixture.plot.maxZoomRect().right(), 100.0 + 1.0, 1e-6);
+
+  fixture.plot.setCurveVisible(fixture.plot.curveList().back().source_name, false);
+  EXPECT_NEAR(fixture.plot.maxZoomRect().left(), 0.0, 1e-6);
+  EXPECT_NEAR(fixture.plot.maxZoomRect().right(), 1.0, 1e-6) << "the hidden curve still widens the zoom-out extent";
+}
+
+// Showing a hidden curve widens the extent, so the wheel can zoom out far enough to reach it.
+TEST(PlotWidgetMaxZoomOffset, ShowingAHiddenCurveWidensTheZoomOutExtent) {
+  TwoDatasetFixture fixture;
+  fixture.session.setUseTimeOffset(true);
+  const QString far_curve = fixture.plot.curveList().back().source_name;
+  fixture.plot.setCurveVisible(far_curve, false);
+  fixture.plot.zoomOut(/*emit_signal=*/false);
+  ASSERT_NEAR(fixture.plot.maxZoomRect().right(), 1.0, 1e-6);
+
+  fixture.plot.setCurveVisible(far_curve, true);
+  EXPECT_NEAR(fixture.plot.maxZoomRect().right(), 100.0 + 1.0, 1e-6) << "the shown curve is out of zoom-out reach";
 }
