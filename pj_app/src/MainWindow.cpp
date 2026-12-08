@@ -7726,14 +7726,15 @@ void MainWindow::onProgressiveLayoutDrained() {
   }
 
   const bool kept = finalizeUnresolvedRestoreState(*load, policy, skipped_derived);
-  // A load begun under the missing-curve question superseded this one, which settled then: nothing of this one may
-  // commit over the new restore, and it settles no second time.
-  if (progressive_restore_ != load) {
+  if (!kept) {
+    // Cancelled at the missing-curve question (the abort already reset progressive_restore_), or superseded under it:
+    // a superseded load settled when it was replaced, and settle() refuses the second call.
+    load->settle(false);
     return;
   }
-  if (!kept) {
-    load->settle(false);
-    return;  // the user cancelled at the missing-curve prompt
+  // A load begun under the question superseded this one: nothing of this one may commit over the new restore.
+  if (progressive_restore_ != load) {
+    return;
   }
 
   progressive_restore_.reset();
