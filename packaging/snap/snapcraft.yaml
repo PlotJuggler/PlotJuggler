@@ -82,7 +82,15 @@ parts:
       - libxcb-keysyms1
       - libxcb-shape0
       - libxkbcommon-x11-0
-      # FFmpeg VAAPI runtime libraries preserved past gpu-2604 cleanup.
+      # Keep graphics userspace compatible with the base, not the host distro.
+      - libegl1
+      - libegl-mesa0
+      - libgl1
+      - libglx-mesa0
+      - libopengl0
+      - libgles2
+      - libgl1-mesa-dri
+      - libgbm1
       - libva2
       - libva-drm2
     override-pull: |
@@ -126,22 +134,3 @@ parts:
         --sdk-version "${sdk_version}"
     stage:
       - usr/lib/plotjuggler/plugins
-
-  gpu-2604:
-    after: [plotjuggler]
-    source: https://github.com/canonical/gpu-snap.git
-    source-commit: 7c4091ddcea8f969b98a752c48841af9b0a659d8
-    plugin: dump
-    override-prime: |
-      craftctl default
-      # Keep bundled SVG/VAAPI libraries and their notices.
-      sed \
-        -e '\|/libxml2\.so\.16|d' \
-        -e '\|^usr/share/doc/libxml2-16/|d' \
-        -e '\|/libva.*\.so\.2|d' \
-        -e '\|^usr/share/doc/libva|d' \
-        "${CRAFT_PART_SRC}/lists/mesa-2604.${CRAFT_ARCH_BUILD_FOR}.list" \
-        > "${CRAFT_PART_SRC}/lists/plotjuggler-gpu.${CRAFT_ARCH_BUILD_FOR}.list"
-      "${CRAFT_PART_SRC}/bin/gpu-2604-cleanup" plotjuggler-gpu
-    prime:
-      - '-*'
