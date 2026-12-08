@@ -22,6 +22,7 @@
 #include "pj_datastore/engine.hpp"
 #include "pj_datastore/plugin_data_host.hpp"
 #include "pj_datastore/topic_storage.hpp"
+#include "pj_datastore/writer.hpp"
 
 namespace PJ {
 namespace {
@@ -160,6 +161,55 @@ TEST_F(IngestTypeCoercionTest, FreshCoreAfterSetTargetAdoptsExistingColumnType) 
   ASSERT_TRUE(append(2, {{.name = "current", .value = uint64_t{5}}}));
   EXPECT_EQ(values("current"), (Values{-20.0, 5.0}));
   EXPECT_EQ(columnType("current"), PrimitiveType::kInt64);
+}
+
+// DataWriter::appendScalar stores a value whose own type differs from the series' declared one as the declared type:
+// written at its own width, an int into a float64 series left the column a few bytes per row short of its rows, and
+// every reader of the later rows read past the buffer.
+TEST(ScalarSeriesTypeCoercionTest, ValuesOfAnotherTypeAreStoredAsTheSeriesType) {
+  const std::vector<NumericType> declared = {NumericType::kFloat32, NumericType::kFloat64, NumericType::kInt8,
+                                             NumericType::kInt32,   NumericType::kInt64,   NumericType::kUint8,
+                                             NumericType::kUint32,  NumericType::kUint64};
+  const std::vector<NumericValue> written = {int32_t{7}, 7.0, 7.0F, int64_t{7}, uint8_t{7}, uint64_t{7}, int16_t{7}};
+  for (const NumericType type : declared) {
+    for (const NumericValue& value : written) {
+      DataEngine engine;
+      const auto dataset = *engine.createDataset(DatasetDescriptor{.source_name = "src", .time_domain_id = 0});
+      DataWriter writer(engine);
+      const auto series = *writer.registerScalarSeries(dataset, "s", type);
+      for (Timestamp t = 0; t < 10; ++t) {
+        writer.appendScalar(series, t, value);
+      }
+      engine.commitChunks(writer.flushAll());
+      Values stored;
+      for (const auto& chunk : engine.getTopicStorage(series.topic_id)->sealedChunks()) {
+        for (std::size_t row = 0; row < chunk.timestamps.size(); ++row) {
+          stored.push_back(chunk.isNull(0, row) ? std::nullopt : std::optional(chunk.readNumericAsDouble(0, row)));
+        }
+      }
+      EXPECT_EQ(stored, Values(10, 7.0)) << "declared " << static_cast<int>(type) << ", value index " << value.index();
+    }
+  }
+}
+
+// A value the declared type cannot hold exactly is stored as null, as a plugin's record field is.
+TEST(ScalarSeriesTypeCoercionTest, AValueTheSeriesTypeCannotHoldIsNull) {
+  DataEngine engine;
+  const auto dataset = *engine.createDataset(DatasetDescriptor{.source_name = "src", .time_domain_id = 0});
+  DataWriter writer(engine);
+  const auto series = *writer.registerScalarSeries(dataset, "s", NumericType::kInt32);
+  writer.appendScalar(series, 0, 1.5);
+  writer.appendScalar(series, 1, std::nan(""));
+  writer.appendScalar(series, 2, uint64_t{1} << 40);
+  writer.appendScalar(series, 3, -2.0);
+  engine.commitChunks(writer.flushAll());
+  Values stored;
+  for (const auto& chunk : engine.getTopicStorage(series.topic_id)->sealedChunks()) {
+    for (std::size_t row = 0; row < chunk.timestamps.size(); ++row) {
+      stored.push_back(chunk.isNull(0, row) ? std::nullopt : std::optional(chunk.readNumericAsDouble(0, row)));
+    }
+  }
+  EXPECT_EQ(stored, (Values{std::nullopt, std::nullopt, std::nullopt, -2.0}));
 }
 
 }  // namespace
