@@ -138,6 +138,7 @@ class DataWriter {
   /// Stores the column layout at once, so the topic can feed a transform before any data is committed.
   [[nodiscard]] PJ::Expected<ScalarSeriesHandle> registerScalarSeries(
       PJ::DatasetId dataset_id, std::string_view topic_name, PJ::NumericType value_type);
+  /// `value` is stored as the series' declared type, or as null when that type cannot hold it exactly.
   void appendScalar(const ScalarSeriesHandle& handle, PJ::Timestamp t, PJ::NumericValue value);
 
   // ---- Dynamic column addition ----
