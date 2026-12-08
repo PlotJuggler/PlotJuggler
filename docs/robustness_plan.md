@@ -1360,7 +1360,7 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   - Not done yet:
     - incremental staging of only the appended rows (via `seriesGeneration`);
     - the plot adapter's per-sample window copy: measured 42 ms per 1M-sample rebuild on the GUI thread, 10.6 ms
-      through `forEachRun`; #1831 (reviewed, no defects; its test now covers a growing last chunk);
+      through `forEachRun`; #1831 merged (f19b37a2d; reviewed, no defects; its test now covers a growing last chunk);
     - the browser measurement.
 
 ### Stage 7. Move protocols out of `MainWindow`
@@ -1372,7 +1372,13 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
 - Status 2026-12-08: the maintainer approved the move (Open questions, Decided). The first extraction is #1832:
   `AppSession::enableTransforms()` owns the `TransformService`, and `mergeDatasets()` rebuilds TF before it emits
   `datasetsMerged`; `FileLoader` reads the service from the `SessionManager`. Reviewed: no functional defect, three
-  comments fixed. Full suite green; TSan and ASan runs pending.
+  comments fixed. Merged 2026-12-08 (0685ce30d). Full suite green; ASan+UBSan 134 of 134 over the driver, pause,
+  preset, ingest, TF, AppSession, persistence, teardown and conformance suites; TSan 133 of 134.
+  - The TSan report was on main: `QtDiagnosticBridge::sink()` posts from a loader worker with a plain
+    `invokeMethod`, the hand-off class `tsan::invokeQueued` fixed in `FileLoader`. Not fixed yet: the helper lives in
+    `pj_runtime`, which `pj_marketplace` does not link.
+  - Windows CI showed a test race on main: `LayoutImportBatchTest` pumped until `isFinished()` and counted the
+    queued `finished()` after it. Fixed in the same PR (the tests wait for the signal).
   - Order after it: the TF publish step into `publishDatasetRows` (the five sites differ in order: before the
     announcement at a progress tick, after it at a load's finish, `commitReplacingLoad` on a reload; a conformance
     check of TF at each comes first), the paused stores into a `pj_runtime` class, the removal storage core, a layout
