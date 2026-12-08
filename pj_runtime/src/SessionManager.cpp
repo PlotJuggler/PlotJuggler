@@ -952,6 +952,20 @@ void SessionManager::publishDatasetRows(DatasetId dataset_id) {
     ids.insert(ids.end(), outputs.begin(), outputs.end());
   }
   notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false, dataset_id);
+  // The rows first, then the TF: the canonical entries no ingest tap feeds are drained, and the docks told. Also while
+  // a refill is open (the drain writes the active buffer, which commitReplacingLoad then replaces; the publication
+  // after the commit drains them again). Checked after the announcement, whose observers may remove the dataset: a
+  // removed dataset's buffer would be created again.
+  if (transform_service_ == nullptr) {
+    return;
+  }
+  {
+    const auto lock = data_engine_.lockEngine();  // a toolbox worker creates datasets under it
+    if (data_engine_.getDataset(dataset_id) == nullptr) {
+      return;
+    }
+  }
+  transform_service_->publishTransforms(dataset_id);
 }
 
 bool SessionManager::derivedSettled() const {

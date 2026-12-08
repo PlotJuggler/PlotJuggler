@@ -59,8 +59,9 @@ Expected<HeadlessDescriptorProviderSession::Ptr> HeadlessDescriptorProviderSessi
 
   ToolboxRuntimeHost::Callbacks callbacks;
   // The data half of MainWindow's on_data_changed. Refreshing the time reference matters: without it the t0
-  // origin can stay at the 0 it took before any data existed. The presentation half (TF bridging of parser-ingest
-  // datasets, playback focus, Custom Topics rows) is MainWindow's, through its batch-scoped SessionManager observers.
+  // origin can stay at the 0 it took before any data existed. TF reaches its buffers through the row publication
+  // (SessionManager::publishDatasetRows) and on_transforms_written; the presentation half (playback focus, Custom
+  // Topics rows) is MainWindow's, through its batch-scoped SessionManager observers.
   callbacks.on_data_changed = [self](std::vector<DatasetId> ingested_datasets) {
     self->catalog_.rebuildFromDatastore();
     for (const DatasetId id : ingested_datasets) {

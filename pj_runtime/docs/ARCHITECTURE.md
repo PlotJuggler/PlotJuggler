@@ -166,8 +166,9 @@ does not link it.
   Honouring `keep_partial` is the producer's job; the rows and their UI policy are
   `pj_app`'s `IngestProgressController` (see `pj_app/docs/ARCHITECTURE.md`).
 - **Producer contract.** Rows a producer writes straight into the stores are published (the eager filters start to
-  advance over them, the marker rules on their inputs go stale, `samplesIngested` announces them) before the
-  producer's terminal; the filters are current with them once the derived series settled (`derivedSettled`, "Sliced
+  advance over them, the marker rules on their inputs go stale, `samplesIngested` announces them, then the dataset's
+  TF is published: `TransformService::publishTransforms` drains the `FrameTransforms` entries no ingest tap feeds and
+  emits `datasetTransformsReady`) before the producer's terminal; the filters are current with them once the derived series settled (`derivedSettled`, "Sliced
   flush advance"). Publication goes through
   `publishDatasetRows` or a stream's tick: a file load's progress and end, a fan-out entry's end, a reload's commit or
   rollback (`RefillGuard`), a stream's tick, stop and resume, a toolbox's progress, release, notify and teardown
@@ -175,8 +176,11 @@ does not link it.
   unpublished reach no filter output and no marker, and a curve or a scene never sees them. A removed dataset
   publishes nothing: `notifyIngest` drops a dataset that no longer exists, so a stream tick or an ingest end queued
   before the removal neither wakes a consumer nor marks it live again. A stale token emits no lifecycle signal
-  (`liveEntry`), while `updateIngest` still publishes its rows for an existing dataset. `pj_app`'s
-  `tests/producer_conformance_test.cpp` enters each producer as production does and checks this.
+  (`liveEntry`), while `updateIngest` still publishes its rows for an existing dataset. A producer adds no TF call of its
+  own, except where TF arrives without rows: a toolbox's write-surface TF at a notify (`on_transforms_written`) and a
+  reload's commit (`commitReplacingLoad`, followed by the publication that drains what the commit replaced). Streams
+  feed TF through the ingest tap and the 3D docks' live drain. `pj_app`'s `tests/producer_conformance_test.cpp` enters
+  each producer as production does and checks this.
 - **Loader metadata.** `setDatasetMetadata` / `datasetMetadata` / `clearDatasetMetadata`
   hold one loader-supplied JSON document per dataset, attributed to the emitting plugin,
   bounded by `validateDatasetMetadata`; a rejection keeps the previous document and never
@@ -361,8 +365,9 @@ does not link it.
   gained an entry; each notify resolves them through `ObjectStore::descriptor` and reports
   the datasets of the `kFrameTransforms` ones through `on_transforms_written`, right after
   `on_data_changed`. Both toolbox owners in `pj_app` drain those datasets from the store
-  (`TransformService::publishTransforms`). They stay out of `on_data_changed`'s list, which
-  drives playback focus.
+  (`TransformService::publishTransforms`); a write-surface TF entry of a dataset whose rows publish
+  (`on_rows_flushed`, a progress tick, the ingest end) is drained by that publication too. They stay out of
+  `on_data_changed`'s list, which drives playback focus.
 - **Source capture.** With `ParserIngestDeps::capture_service` and `capture_provider_id`,
   every fresh context is armed at creation. Release commits (the
   `SourceCaptureService::finalize` gate on the release caller's thread, then the store's
@@ -822,9 +827,11 @@ depends on `pj_scene3D`). Each transform keeps its own stamp (plus
 `payload_stamp_shift`) and the store timestamp as entry time (derived_objects "TF", "The two
 clocks"). `AppSession` owns it once the shell calls `enableTransforms()` (a build with 3D views
 does, at startup), hands it to the `SessionManager`, and rebuilds the anchor's tree after a
-merge. `pj_app` calls the other life-cycle hooks (`invalidateDataset`, `invalidateAll`,
-`beginReplacingLoad` / `commitReplacingLoad` / `abortReplacingLoad`, `publishTransforms`,
-`setLiveCacheWindow`); `datasetTransformsReady` tells docks to refresh.
+merge. `SessionManager::publishDatasetRows` calls `publishTransforms` after announcing a dataset's rows, so every
+producer that publishes rows publishes its TF ("Producer contract"). `pj_app` calls the other life-cycle hooks
+(`invalidateDataset`, `invalidateAll`, `beginReplacingLoad` / `commitReplacingLoad` / `abortReplacingLoad`,
+`setLiveCacheWindow`) and `publishTransforms` for a toolbox's write-surface TF; `datasetTransformsReady` tells docks
+to refresh.
 A dataset's buffer object never changes, only its state (cleared on invalidation, removal
 and merge; adopted in O(1) from staging on a reload commit), so no holder rebinds.
 `snapshot(dataset)` is O(1) and copy-free, the same object per revision while held, readable

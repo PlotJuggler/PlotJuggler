@@ -586,8 +586,9 @@ so a provider plugin sees the same host in both.
 A host-cache hit loads as a standard MCAP, whatever plugin the layout recorded. A cache entry another instance is still
 publishing fails that source (`layout-import-cache-contended`, no retry) rather than starting a second download. The
 `prefer_reuse` and fan-out load paths emit no `loadCommitting`, so a hit loaded that way keeps a path-only identity (no
-source record). A headless import's presentation (TF bridging, playback focus, Custom Topics) comes from `MainWindow`'s
-batch-scoped observers (`installLayoutBatchObservers`); the progressive-restore drain settles the rest.
+source record). A headless import's TF reaches its buffers through the row publication (`pj_runtime` ARCHITECTURE
+"Producer contract") and the write-surface drain; its presentation (playback focus, Custom Topics) comes from
+`MainWindow`'s batch-scoped observers (`installLayoutBatchObservers`); the progressive-restore drain settles the rest.
 
 The feature spans three repositories; its reference is `docs/layout-import-architecture.md` in the `pj-mcap-server`
 repository (component map, runtime flows, invariants I-1 to I-16). Several of those invariants are host-side
