@@ -964,6 +964,40 @@ TEST_F(MainWindowHistoryFixture, ALoadSupersedingUnderTheQuestionSurvivesItsCanc
   supersedeUnderTheMissingDataQuestion(mainWindow(), u"Cancel"_s);
 }
 
+TEST_F(MainWindowHistoryFixture, CancelAtTheDrainQuestionSettlesTheLoadFalseOnce) {
+  PJ::MainWindow& window = mainWindow();
+  PJ::MainWindowHistoryTestPeer::appSession(window).sessionManager().dataProcessorService().clearAllFilters();
+  PJ::PlotWidget* plot = ensureCurrentPlot(window);
+  ASSERT_NE(plot, nullptr);
+  plot->setStateId(u"cancel-at-drain"_s);
+  QDomDocument doc;
+  ASSERT_TRUE(static_cast<bool>(doc.setContent(PJ::MainWindowHistoryTestPeer::liveState(window))));
+  addSavedAbsoluteProcessor(doc, std::numeric_limits<PJ::DatasetId>::max(), u"never-arrives"_s, u"/never_arrives"_s);
+
+  std::vector<std::pair<bool, quint64>> settles;
+  QObject scope;
+  QObject::connect(&window, &PJ::MainWindow::layoutRestoreSettled, &scope, [&settles](bool success, quint64 load) {
+    settles.emplace_back(success, load);
+  });
+  const quint64 load = window.nextLayoutLoad();
+  PJ::MainWindowHistoryTestPeer::beginProgressiveRestore(window, doc);
+  ASSERT_TRUE(PJ::MainWindowHistoryTestPeer::progressiveRestoreInFlight(window));
+
+  bool asked = false;
+  pj_app_test::ModalAnswerer answer(10);
+  answer.next(pj_app_test::messageBoxWithButton({u"Cancel"_s}), [&](QWidget* box) {
+    asked = true;
+    pj_app_test::clickMessageBoxButton(box, {u"Cancel"_s});
+  });
+  PJ::MainWindowHistoryTestPeer::settleGate(window);
+  QCoreApplication::processEvents();
+
+  ASSERT_TRUE(asked) << "the drain never asked";
+  EXPECT_FALSE(PJ::MainWindowHistoryTestPeer::progressiveRestoreInFlight(window));
+  ASSERT_EQ(settles.size(), 1U) << "a cancelled load must settle";
+  EXPECT_EQ(settles.front(), std::make_pair(false, load));
+}
+
 TEST_F(MainWindowHistoryFixture, ProgressiveProcessorWaitsUntilDrainForLateInput) {
   PJ::MainWindow& window = mainWindow();
   PJ::AppSession& app_session = PJ::MainWindowHistoryTestPeer::appSession(window);
