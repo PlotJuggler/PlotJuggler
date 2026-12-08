@@ -7,14 +7,19 @@
 #include <tsl/robin_map.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "exact_number.hpp"
 #include "pj_base/assert.hpp"
 #include "pj_base/expected.hpp"
 #include "pj_base/type_tree.hpp"
@@ -419,29 +424,92 @@ Expected<ScalarSeriesHandle> DataWriter::registerScalarSeries(
   return handle;
 }
 
+namespace {
+// Sets `number` as the integer T, stored as Stored (the column's storage type), or null when T cannot hold it exactly.
+template <typename T, typename Stored = T>
+void setExact(TopicChunkBuilder& builder, std::size_t col, const ExactNumber& number) {
+  if (const auto value = exactAs<T>(number)) {
+    builder.set<Stored>(col, static_cast<Stored>(*value));
+  } else {
+    builder.setNull(col);
+  }
+}
+
+// Sets `number` as the nearest float T, or null for a finite value beyond T's range (converting it is undefined).
+template <typename T>
+void setRounded(TopicChunkBuilder& builder, std::size_t col, const ExactNumber& number) {
+  const std::optional<T> value = std::visit(
+      [](auto x) -> std::optional<T> {
+        if constexpr (std::is_floating_point_v<decltype(x)>) {
+          if (std::isfinite(x) && std::fabs(x) > static_cast<double>(std::numeric_limits<T>::max())) {
+            return std::nullopt;
+          }
+        }
+        return static_cast<T>(x);
+      },
+      number);
+  if (value) {
+    builder.set<T>(col, *value);
+  } else {
+    builder.setNull(col);
+  }
+}
+}  // namespace
+
 void DataWriter::appendScalar(const ScalarSeriesHandle& handle, Timestamp t, NumericValue value) {
   auto& builder = getOrCreateBuilder(handle.topic_id);
   builder.beginRow(t);
 
+  // Converted to the series' declared type, not set at the value's own width: the column's bytes are read at the
+  // declared width, so an int32 in a float64 column leaves it short of its rows and readers run past it.
   const auto col = static_cast<std::size_t>(handle.value_field);
-  std::visit(
-      [&builder, col](const auto& v) {
-        using T = std::decay_t<decltype(v)>;
-        if constexpr (std::is_same_v<T, float>) {
-          builder.set(col, v);
-        } else if constexpr (std::is_same_v<T, double>) {
-          builder.set(col, v);
-        } else if constexpr (std::is_same_v<T, int32_t>) {
-          builder.set(col, v);
-        } else if constexpr (std::is_same_v<T, int8_t> || std::is_same_v<T, int16_t> || std::is_same_v<T, int64_t>) {
-          builder.set(col, static_cast<int64_t>(v));
-        } else if constexpr (
-            std::is_same_v<T, uint8_t> || std::is_same_v<T, uint16_t> || std::is_same_v<T, uint32_t> ||
-            std::is_same_v<T, uint64_t>) {
-          builder.set(col, static_cast<uint64_t>(v));
+  const ExactNumber number = std::visit(
+      [](auto v) -> ExactNumber {
+        using T = decltype(v);
+        if constexpr (std::is_floating_point_v<T>) {
+          return double{v};
+        } else if constexpr (std::is_signed_v<T>) {
+          return int64_t{v};
+        } else {
+          return uint64_t{v};
         }
       },
       value);
+  switch (impl_->topic_columns.at(handle.topic_id)[col].logical_type) {
+    case PrimitiveType::kFloat32:
+      setRounded<float>(builder, col, number);
+      break;
+    case PrimitiveType::kFloat64:
+      setRounded<double>(builder, col, number);
+      break;
+    case PrimitiveType::kInt8:
+      setExact<int8_t, int64_t>(builder, col, number);
+      break;
+    case PrimitiveType::kInt16:
+      setExact<int16_t, int64_t>(builder, col, number);
+      break;
+    case PrimitiveType::kInt32:
+      setExact<int32_t>(builder, col, number);
+      break;
+    case PrimitiveType::kInt64:
+      setExact<int64_t>(builder, col, number);
+      break;
+    case PrimitiveType::kUint8:
+      setExact<uint8_t, uint64_t>(builder, col, number);
+      break;
+    case PrimitiveType::kUint16:
+      setExact<uint16_t, uint64_t>(builder, col, number);
+      break;
+    case PrimitiveType::kUint32:
+      setExact<uint32_t, uint64_t>(builder, col, number);
+      break;
+    case PrimitiveType::kUint64:
+      setExact<uint64_t>(builder, col, number);
+      break;
+    default:
+      builder.setNull(col);  // registerScalarSeries declares only numeric types
+      break;
+  }
 
   builder.finishRow();
 
