@@ -54,9 +54,10 @@ class ToolboxRuntimeHost {
     // after a release, directly from the destructor. Bind it to SessionManager::publishDatasetRows: unpublished, the
     // rows reach no eager filter, no marker rule and no samplesIngested consumer.
     std::function<void(std::vector<DatasetId> datasets)> on_rows_flushed;
-    // Right after on_data_changed, when the toolbox pushed FrameTransforms entries through its write surface since the
-    // previous notify: the datasets they went to. These entries pass no parser, so no ingest tap sees them; the shell
-    // drains them from the store. Kept apart from `ingested_datasets`, which drives playback focus.
+    // Right after on_data_changed, and from the destructor, when the toolbox pushed FrameTransforms entries through
+    // its write surface since the previous notify: the datasets they went to. These entries pass no parser, so no
+    // ingest tap sees them; the shell drains them from the store. Kept apart from `ingested_datasets`, which drives
+    // playback focus.
     std::function<void(std::vector<DatasetId> datasets)> on_transforms_written;
     std::function<void(PJ_toolbox_message_level_t, std::string)> on_message;
     // Progress of a delegated bulk import (progress_start / _update / _finish on the runtime host create_parser_ingest
@@ -209,6 +210,9 @@ class ToolboxRuntimeHost {
   std::vector<DatasetId> flushed_datasets_;
   std::vector<TopicId> flushed_topics_;
   void publishFlushedRows();
+  // Hands the datasets of the FrameTransforms topics the write surface pushed to since the last call to
+  // on_transforms_written. GUI thread.
+  void publishWrittenTransforms();
   PJ_toolbox_runtime_host_vtable_t runtime_vtable_;
   PJ_toolbox_runtime_host_t runtime_;
   // report_message and notify_data_changed are [thread-safe] in the ABI, while the callbacks touch Qt state: the

@@ -1051,6 +1051,16 @@ TEST_F(ToolboxConformanceTest, WritesThroughTheToolboxWriteSurfacePublishEveryRo
   probe().expectTransformsPublished();
 }
 
+// Only transforms through the write surface, no rows and no notify: the panel's close is the only publication left.
+TEST_F(ToolboxConformanceTest, TransformsWrittenWithoutRowsArePublishedWhenThePanelClosesWithoutANotify) {
+  const DatasetId dataset = toolbox_->createDataset("toolbox_transforms");
+  onPluginThread([&] { toolbox_->writeTransforms(2); });
+  probe().watch(dataset, "/tf", "");
+  toolbox_->teardown();
+  pumpFor(300);
+  probe().expectTransformsPublished();
+}
+
 // "Remove all Datasets" is a restart: an import in flight is told to stop.
 TEST_F(ToolboxConformanceTest, RemoveAllStopsAnImportInFlight) {
   ASSERT_NO_FATAL_FAILURE(importFirstRow(/*with_progress=*/true));
