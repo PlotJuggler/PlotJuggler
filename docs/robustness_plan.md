@@ -1389,8 +1389,10 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
     reconciles against the primary before each resume flush, at each stream start and on `datasetRemoved` /
     `objectTopicsEvicted`, so a remover no longer has to clean the buffer for correctness; a failed merge is a
     `pause-merge-failed` diagnostic. Fixed a bug on main: trashing a stream's object topic while paused made every
-    later resume refuse the whole object merge. Two opus reviews (six fixes, then none). Defect 15 (a source's
-    `pj.source_object_write.v1` topic registered while paused exists only in the buffer) is next, its own PR.
+    later resume refuse the whole object merge. Two opus reviews (six fixes, then none). Defect 15 fixed in #1835
+    (merged 2026-12-08, c96526a20): `pj.source_object_write.v1` registers in the primary and mirrors into the pause
+    buffer under the same id. Its test found the worse half too: a topic registered live had no paused twin, so every
+    push while paused failed ("unknown topic") and the paused object data was lost.
   - Order after it: the removal storage core, a layout
     restore session inside `pj_app`, the marketplace queue into `ExtensionManager`.
   - Already on main, seen by the review: a tap callback running while the lease is released is not waited for; a
