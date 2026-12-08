@@ -446,6 +446,8 @@ preferences UI. The Help ▸ Installed Extensions submenu is informational and l
 - No confirmation dialog before install, update or uninstall; only the sideload replace question is asked.
 - `DownloadManager::cancel()` exists, but the window has no cancel action.
 - No automatic restore from a backup after a plugin fails to load; backups are a manual recovery point.
+- `.backup/` is the global `PlatformUtils::backupDir()` (`<config-root>/.backup`), not a store sibling: a store on
+  another filesystem (a test's temp dir) backs up across volumes and shares backups with the default store.
 - The registry is fetched fresh each time (no cache, no TTL), and only one registry URL is supported.
 - Extension icons (`icon_url` is parsed, not shown) and popularity metrics do not exist (startup update-count
   notification lives in `pj_app`'s `MainWindow::checkExtensionUpdates()` / `TitleBar`).

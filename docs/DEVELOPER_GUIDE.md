@@ -37,7 +37,7 @@ and `macos-release.yml` still run when a draft PR touches their packaging paths)
   Metal-sensitive change: `gh workflow run "macOS CI" --ref <branch>`. (When repository variable
   `PJ_CI_RELEASE_PR_LITE=true`, `macOS CI`, `Pixi CI`, and `wasm-chromium` skip on all `release-*` PRs regardless of
   changed paths.)
-- **Pixi CI** (conda-forge build and tests: 7-module core suite on Linux, full suite on Windows): `pixi.toml` and
+- **Pixi CI** (conda-forge build and tests: core-module suite on Linux, full suite on Windows): `pixi.toml` and
   `recipes/`.
 - **Nix**, **conda** and **macOS dmg** packaging: their files under `packaging/`, plus `flake.nix`/`flake.lock`/
   `recipes/**` (Nix) and `recipes/**` (conda).

@@ -134,8 +134,8 @@ Some chrome lives in C++ because Qt's default styling has internals QSS cannot r
   on `StyleChange`.
 - `PJ::Style` (`pj_widgets/include/pj_widgets/Style.h`): a `QProxyStyle` over Fusion that suppresses the platform's
   dialog-button icons (`SH_DialogButtonBox_ButtonsHaveIcons`) and mnemonic underlines (`SH_UnderlineShortcut`),
-  overrides `SP_LineEditClearButton` (`close-button.svg`), enforces the `kInputHeight = 20` fallback in
-  `sizeFromContents`, and draws the push-button keyboard-focus ring (a `QPushButton` rule that declares `outline`
+  overrides `SP_LineEditClearButton` (`close-button.svg`), sets the input height in `sizeFromContents` when no stylesheet is active (`kInputHeight`, mirroring the QSS
+  `input_outer_height`), and draws the push-button keyboard-focus ring (a `QPushButton` rule that declares `outline`
   replaces it: only the `QMenu#PJMenu` rules do, which keeps the ring off menu items); installed in `pj_app/src/main.cpp`.
 
 A new widget category that needs runtime polish extends one of these helpers.

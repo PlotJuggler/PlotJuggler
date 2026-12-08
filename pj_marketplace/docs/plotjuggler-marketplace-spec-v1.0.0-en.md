@@ -125,15 +125,7 @@ This architecture has an additional advantage: **any company can have their own 
 
 ### 3.2 Component Diagram
 
-```
-registry.json (GitHub / custom URL)
-   └─► RegistryManager ──► resolveRegistryCandidates()
-                               │
-MarketplaceWindow ◄───► ExtensionManager (+ InstallQueue, StoreSession)
-                               ├──► DownloadManager (HTTP, SHA-256, ZIP extract)
-                               ├──► PluginCheckRunner ──► pj-plugin-check (out-of-process admission)
-                               └──► extensions/<id>/  +  extensions.artifacts/<digest>/  +  extensions.profiles/loaded.json
-```
+![System Architecture](diagrams/architecture.png)
 
 ### 3.3 Diagnostic propagation
 

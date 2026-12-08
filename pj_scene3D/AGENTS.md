@@ -40,9 +40,9 @@ resource; the dock (`Scene3DDockWidget`, an `IDataWidget` on `pj_scene_common`'s
 - **DSO keepalive member order:** a layer caching decoded objects whose payload anchor lives in a plugin DSO (e.g.
   `GridMapLayer::cached_grid_`) must declare `cached_keepalive_` *before* the cached object so C++ reverse-order
   destruction destroys the cached object before the DSO can be unmapped at shutdown.
-- **Initial content framing:** `Scene3DDockWidget::frameInitialContent()` arms a one-shot fit that switches to the
-  first visible bounded layer's `sourceFrame()` and calls `camera().fitToBoundingBox(*placed)` once tracker time and
-  valid bounds arrive (cancelled by user camera input); `SceneViewWidget::setSceneBounds()` itself never fits.
+- **Initial content framing:** the only automatic camera fit is the one-shot that
+  `Scene3DDockWidget::frameInitialContent()` arms (cancelled by user camera input; how it fits: docs/ARCHITECTURE.md);
+  `SceneViewWidget::setSceneBounds()` never moves the camera.
 - **Four-place `<scene_controls>` mirror:** adding or changing a scene control must update
   `Scene3DConfigPanel::applySceneControlsTo`, `Scene3DConfigPanel::loadControlsFromDock`, and
   `Scene3DDockWidget::xmlSaveState` / `xmlLoadState` (+ `scene_state_xml.h`) together, or it compiles and fails

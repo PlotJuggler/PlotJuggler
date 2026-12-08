@@ -389,13 +389,6 @@ plugin, and points `QT_PLUGIN_PATH` at the checkout's pinned Qt plugins.
 An explicit `--test-dir DIR` overrides the selected directory, with a warning
 if the paths differ; the runtime defaults still follow `--sanitize`.
 
-Suppression policy summary:
-
-- Add a leak suppression only after an observed, symbolized report supports a narrow match,
-  commented immediately above with its reason and category (`ours-by-design` or `third-party`).
-- There are **no UBSan suppressions**: `-fno-sanitize-recover=all` makes handlers
-  unrecoverable; fix the undefined behavior.
-
 ## Instrumented AppImages
 
 `packaging/appimage/build_in_docker.sh --sanitize asan --plugins-dir <plugins>`

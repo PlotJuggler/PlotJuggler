@@ -23,8 +23,8 @@ too.
    Topics appear while it runs: poll `list_topics`. `stop_stream` keeps the published data. Ask before starting a stream the
    user did not mention.
 
-In the browser, `open_file` still takes a path on the agent's computer (the relay hands the file to the page, capped
-by `kMaxPresetDataBytes`, and cannot reuse `<redacted>` secrets), `save_layout`/`load_layout` refuse `path` (use layout
+In the browser, `open_file` still takes a path on the agent's computer (the relay hands the file to the page, which
+cannot reuse `<redacted>` secrets), `save_layout`/`load_layout` refuse `path` (use layout
 XML text), `reload_file` only reloads files opened via `open_file`, `export_series` and `about` do not exist, and the
 data lives in that tab: closing it loses it.
 
@@ -46,9 +46,8 @@ data lives in that tab: closing it loses it.
 ## Find and read data
 
 - `list_topics` (with `filter`) and `describe_topic` find paths. A unique suffix of a path resolves; an ambiguous one
-  comes back with the candidates. When several datasets hold the same path, name one as `dataset:topic/field` (two files
-  with the same basename are labelled e.g. `data.csv` and `data.csv (2)`, shown in plots as `topic/field [label]`). Do
-  not re-verify paths you were just given.
+  comes back with the candidates. When several datasets hold the same path, name one as `dataset:topic/field`. Do not
+  re-verify paths you were just given.
 - `describe_topic` also returns the `metadata` a plugin gave a topic or a field: a `description`, a `unit`, and any
   other key the plugin chose. Take units and meanings from it instead of guessing them from a name.
 - `read_series`: `stats` for a summary, `buckets` (min/max per bucket) for the shape of a long signal, `raw` for

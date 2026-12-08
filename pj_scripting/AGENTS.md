@@ -9,9 +9,9 @@ runtimes, and it never touches Qt. How it works: [docs/ARCHITECTURE.md](./docs/A
 ## Invariants
 
 - A `pj_scripting_core` source never includes `pj_datastore`, `pj_tf` or Qt: the standalone package (the SDK-only
-  headless runner links it) stops building. Adding any source or public header to `pj_scripting_core` also requires
-  updating `exports_sources` in `pj_scripting/conanfile.py` and the standalone `install(FILES ...)` list in
-  `pj_scripting/CMakeLists.txt`.
+  headless runner links it) stops building. A new `pj_scripting_core` source also goes in `exports_sources` in
+  `pj_scripting/conanfile.py`, and a new public header in the standalone `install(FILES ...)` list in
+  `pj_scripting/CMakeLists.txt`, or the standalone package misses it.
 - Any Luau global table whose fields change at runtime (`pj.time_origin`, `pj.tf.now`) must be listed in
   `lua_CompileOptions::mutableGlobals` (`{"pj", nullptr}`): with `safeenv` on, Luau otherwise constant-folds lookups
   at load time.

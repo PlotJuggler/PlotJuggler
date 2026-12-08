@@ -49,8 +49,8 @@ Core (`core/include/pj_scene2d_core/`):
 Widgets (`widgets/include/pj_scene2d_widgets/`):
 
 - `media_viewer_widget.h`: the QRhi renderer; `pixel_inspector.h`: hover magnifier and the view-transform math.
-- `Scene2DDockWidget.h`: the dock (`kLayerRegistrations`, `layerFactory()`, and `handlesObjectType()` live in
-  `Scene2DDockWidget.cpp`); `scene2d_pipelines.h`: `makeScene2DPipelineFor` (built-in parser-less decode pipeline
+- `Scene2DDockWidget.h`: the dock (its layer types are registered from `kLayerRegistrations` in
+  `Scene2DDockWidget.cpp`, which `handlesObjectType()` also reads); `scene2d_pipelines.h`: `makeScene2DPipelineFor` (built-in parser-less decode pipeline
   selector); `layers/scene2d_layer.h`: the layer base class (`makeQueuedRepaintCallback`, with its
   `cmake/sanitizers/tsan.supp` entry); `layers/`: `ImageLayer` (Rectify toggle), `DepthImageLayer` (colormap,
   Auto-fit), `VideoLayer`, `SceneDecoderLayer`.

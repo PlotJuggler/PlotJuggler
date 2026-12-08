@@ -31,7 +31,7 @@ PJ4/
 ├── pj_marketplace/    # extension install/manage
 ├── pj_dialog_host/    # Qt host for plugin-provided dialogs
 ├── pj_scripting/      # Luau and embedded-Python engines
-├── pj_runtime/        # services layer (no Qt6::Widgets; WASM enforces, desktop inherits via pj_marketplace)
+├── pj_runtime/        # services layer (no Qt6::Widgets)
 ├── pj_widgets/        # reusable Qt widgets and UI helpers
 ├── pj_plotting/       # Qwt plotting widget family
 ├── pj_custom_widgets/ # Custom Widget panel: a dock hosting a Widget plugin's Qt widget
@@ -97,9 +97,8 @@ boundaries, ask before proceeding and suggest the closest fit.
   `scripts/package_wasm.mjs --presets` deploys and app.plotjuggler.io serves from an upload
   ([packaging/web](./packaging/web/README.md#sample-index)); their layouts, thumbnails and data live on the asset
   host ([docs/WASM_PRESETS.md](./docs/WASM_PRESETS.md)).
-- `cmake/`: shared CMake modules (`PjVersions`, `PjTests`, `PjNotices`, `PjWasmNotices`, `PjWasmDependencies`,
-  `PjWasmArrowDependencies`, `PjWasmFfmpeg`, `PjWasmOfficialPlugins`, `PjWasmPython`, `PjSanitizers`, `PjQsb`,
-  `PjDebugInfo`) and test mains (`cmake/test_mains/`).
+- `cmake/`: shared CMake modules (`Pj*.cmake`: versions, tests, notices, sanitizers, WASM dependencies, qsb, debug
+  info) and test mains (`cmake/test_mains/`).
 - `recipes/`: local conda/pixi/Nix recipes for deps absent or misconfigured upstream (`ffmpeg` for pixi/Nix only,
   `libmcap`, `luau`).
 - `tests/`: Playwright browser integration suite (`tests/wasm/`).

@@ -1,7 +1,7 @@
 # Building PJ4 with pixi instead of Conan — exploration findings
 
-> **Research note (conda packaging now shipped).** Production conda packages (`linux-64`,
-> `osx-arm64`) are now built and published to `https://prefix.dev/channels/plotjuggler` via
+> **Research note.** Production conda packages (`linux-64`,
+> `osx-arm64`) are built and published to `https://prefix.dev/channels/plotjuggler` via
 > [`.github/workflows/conda-release.yml`](../../.github/workflows/conda-release.yml); see
 > [`packaging/conda/README.md`](../../packaging/conda/README.md) for the live conda recipe and
 > licensing pins. This file records the pixi dev-environment exploration and `pixi-ci.yml`.
@@ -142,8 +142,7 @@ Hardware decode uses `--enable-d3d11va --enable-dxva2` (header-only Windows SDK 
 lists DXVA2 first, so `FfmpegDecoder` asks for D3D11VA explicitly. The package test asserts D3D11VA hwaccel configs
 for h264 / hevc / av1, independent of the GPU.
 
-What a shipped pixi-built Windows artifact would still need (note: `linux-64` and `osx-arm64` conda packages are now
-published to `https://prefix.dev/channels/plotjuggler` via [`packaging/conda/README.md`](../../packaging/conda/README.md)):
+What a shipped pixi-built Windows artifact would still need:
 
 - a hosted channel (prefix.dev, beside `plotjuggler_sdk`) with the linux-64 and win-64 recipe outputs,
   `platforms = ["linux-64", "win-64"]` and a committed multi-platform `pixi.lock`;

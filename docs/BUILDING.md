@@ -324,7 +324,7 @@ Linux, Windows and macOS arm64 are shipped targets; the macOS `.dmg` comes from
 paths, and `release-*` PRs unless `PJ_CI_RELEASE_PR_LITE=true`), nightly when the default
 branch moved, and on demand (`gh workflow run "macOS CI" --ref <branch>`). AppleClang's
 `-Wunused-lambda-capture` catches platform-conditional code GCC accepts
-(`-Wno-unused-const-variable` is suppressed for Clang in root `CMakeLists.txt`), and macOS
+(root `CMakeLists.txt` turns `-Wunused-const-variable` off for Clang), and macOS
 temp dirs sit behind the `/var -> /private/var` symlink, so tests must compare canonical
 paths.
 

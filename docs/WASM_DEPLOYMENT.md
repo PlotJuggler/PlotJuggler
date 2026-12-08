@@ -567,7 +567,7 @@ against Caddy with `docs/wasm/Caddyfile`, in `robot_deployment.spec.js`.
 The Playwright suite under `tests/wasm/` includes `npm run test:smoke` (`@smoke`
 subset), `npm run test:serial` (`@serial` specs), `npm run test:package` (Node
 unit checks on packager/notices), and `npm run test:scene3d-capability`.
-Set `PJ_WASM_PYTHON=1` to run the browser-Python specs. Some specs (`presets.spec.js`,
+The browser-Python specs skip on a build without Python; `PJ_WASM_PYTHON=1` makes them fail there instead. Some specs (`presets.spec.js`,
 `robot_deployment.spec.js`, ingress/filter probes) require a probe build
 (`build-wasm-probe/`) configured with `-DPJ_WASM_ENABLE_INGRESS_PROBE=ON` (and
 `-DPJ_WASM_SCENE3D_CAPABILITY_PROBE=ON` for the Scene3D probe, see `wasm-ci.yml`).

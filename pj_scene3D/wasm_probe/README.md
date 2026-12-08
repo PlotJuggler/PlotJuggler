@@ -8,9 +8,9 @@ Using the pinned Qt/Emscripten environment:
 
 ```bash
 source "${EMSDK}/emsdk_env.sh"   # EMSDK points at your Emscripten SDK checkout
-emcmake cmake -S . -B build-wasm \
-  -DCMAKE_PREFIX_PATH="$PWD/.qt/<PJ_QT_VERSION>/wasm_multithread" \
-  -DQT_HOST_PATH="$PWD/.qt/<PJ_QT_VERSION>/gcc_64" \
+cmake -S . -B build-wasm \
+  -DCMAKE_TOOLCHAIN_FILE=/path/to/Qt/<PJ_QT_VERSION>/wasm_multithread/lib/cmake/Qt6/qt.toolchain.cmake \
+  -DQT_HOST_PATH=/path/to/Qt/<PJ_QT_VERSION>/gcc_64 \
   -DPJ_WASM_SCENE3D_CAPABILITY_PROBE=ON
 cmake --build build-wasm --target pj_scene3d_wasm_capability_probe -j4
 emrun --no-browser --serve-after-exit --port 6931 \

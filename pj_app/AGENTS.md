@@ -12,10 +12,10 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
 - `~MainWindow` runs a fixed teardown order (recording, pending stream starts, toolboxes, MCP server, tabs, widgets,
   loader disconnect, `delete ui_`); moving a step later leaves a slot or plugin pointing at something already
   destroyed. The order and the reason for each step: ARCHITECTURE "Threads and teardown".
-- `~ToolboxPanelSession` (`MainWindow.cpp`) likewise runs a fixed 9-step teardown: `promotion_host->shutdown()` must
-  run while `handle` is still alive (failing pending promotions calls plugin code), then `handle`, `mcp_endpoint`,
-  `promotion_host`, `builder`, `derived_hosts`, playback/viewport/plot-tab hosts, `host`, and `settings` last (`host`
-  holds a `SettingsBackend&`).
+- `~ToolboxPanelSession` (`MainWindow.cpp`) likewise fixes its teardown order explicitly, each step's reason in its
+  comment: `promotion_host->shutdown()` runs while `handle` is still alive (failing pending promotions calls plugin
+  code), the promotion host object outlives `handle` (a straggler plugin worker must hit its rejection, not freed
+  memory), and `settings` goes last (`host` holds a `SettingsBackend&`).
 - `MainWindow::toolboxes_` is the single toolbox registry, and `MainWindow::teardownToolbox` the only exit: it
   extracts the entry first, and callbacks handed to Qt look the presenter up by id, so a callback landing mid-teardown
   finds nothing instead of a dying presenter.
