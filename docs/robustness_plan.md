@@ -1379,9 +1379,13 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
     `pj_runtime`, which `pj_marketplace` does not link.
   - Windows CI showed a test race on main: `LayoutImportBatchTest` pumped until `isFinished()` and counted the
     queued `finished()` after it. Fixed in the same PR (the tests wait for the signal).
-  - Order after it: the TF publish step into `publishDatasetRows` (the five sites differ in order: before the
-    announcement at a progress tick, after it at a load's finish, `commitReplacingLoad` on a reload; a conformance
-    check of TF at each comes first), the paused stores into a `pj_runtime` class, the removal storage core, a layout
+  - Second extraction, #1833 merged 2026-12-08 (12e10a7d2): `publishDatasetRows` publishes the dataset's TF after
+    the rows; the producer copies are gone. Conformance contract F (after each producer's terminal the TF buffer holds
+    exactly the stored frames) failed on main for 4 cases: every in-place reload lost its canonical TF, a toolbox
+    import whose panel closes lost its TF (with and without progress), and a reload shut down after a tick kept its
+    attempt's frames. The publication skips TF while a refill is open, so a reload's transforms appear at its end.
+    Not done: a toolbox writing only TF through the write surface and closing without a notify still loses it.
+  - Order after it: the paused stores into a `pj_runtime` class, the removal storage core, a layout
     restore session inside `pj_app`, the marketplace queue into `ExtensionManager`.
   - Already on main, seen by the review: a tap callback running while the lease is released is not waited for; a
     worker mid-callback at shutdown would reach a destroyed service. #1832 makes it rarer (the service now outlives
