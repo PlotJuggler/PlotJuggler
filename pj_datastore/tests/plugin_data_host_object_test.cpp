@@ -324,33 +324,31 @@ TEST(PluginDataHostObjectTest, ViewReportsNotBoundWhenRawIsEmpty) {
   EXPECT_FALSE(status.has_value());
 }
 
-TEST(PluginDataHostObjectTest, SetTargetRedirectsRegisterAndPushToSecondary) {
-  // Simulates the streaming pause/resume routing: the manager flips the host
-  // between a primary and a secondary store. After setTarget(secondary) the
-  // host's registerTopic + pushOwned land in the secondary; pushes against
-  // primary stop. Flipping back to primary resumes routing there.
+TEST(PluginDataHostObjectTest, SetTargetRedirectsPushToSecondary) {
+  // The streaming pause/resume routing: the manager flips the host between a primary and a secondary store. After
+  // setTarget(secondary) pushes land in the secondary and the primary stays still; flipping back resumes routing there.
+  // Registration always goes to the primary; the secondary holds the topic's twin under the same id.
   ObjectStore primary;
   ObjectStore secondary;
   DatastoreSourceObjectWriteHost host_impl{primary, kDatasetId};
   SourceObjectWriteHostView host{host_impl.raw()};
 
-  // Lockstep registration on both stores before the swap, so the topic id is the same on each side
-  // (auto-counter ticks identically).
-  const auto primary_topic = *host.registerTopic("cam", "{}");
+  const auto topic = *host.registerTopic("cam", "{}");
+  ASSERT_TRUE(secondary
+                  .registerTopic(
+                      {.dataset_id = kDatasetId, .topic_name = "cam", .metadata_json = "{}"}, ObjectTopicId{topic.id})
+                  .has_value());
   host_impl.setTarget(&secondary);
-  const auto secondary_topic = *host.registerTopic("cam", "{}");
-  EXPECT_EQ(primary_topic.id, secondary_topic.id);
-
   const std::vector<uint8_t> payload_a{0x01, 0x02};
-  ASSERT_TRUE(host.pushOwned(secondary_topic, 1000, payload_a).has_value());
-  EXPECT_EQ(primary.entryCount(ObjectTopicId{primary_topic.id}), 0U);
-  EXPECT_EQ(secondary.entryCount(ObjectTopicId{secondary_topic.id}), 1U);
+  ASSERT_TRUE(host.pushOwned(topic, 1000, payload_a).has_value());
+  EXPECT_EQ(primary.entryCount(ObjectTopicId{topic.id}), 0U);
+  EXPECT_EQ(secondary.entryCount(ObjectTopicId{topic.id}), 1U);
 
   host_impl.setTarget(&primary);
   const std::vector<uint8_t> payload_b{0x03};
-  ASSERT_TRUE(host.pushOwned(primary_topic, 2000, payload_b).has_value());
-  EXPECT_EQ(primary.entryCount(ObjectTopicId{primary_topic.id}), 1U);
-  EXPECT_EQ(secondary.entryCount(ObjectTopicId{secondary_topic.id}), 1U);
+  ASSERT_TRUE(host.pushOwned(topic, 2000, payload_b).has_value());
+  EXPECT_EQ(primary.entryCount(ObjectTopicId{topic.id}), 1U);
+  EXPECT_EQ(secondary.entryCount(ObjectTopicId{topic.id}), 1U);
 }
 
 TEST(PluginDataHostObjectTest, ParserSetTargetRedirectsPushToSecondary) {

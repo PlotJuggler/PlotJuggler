@@ -262,6 +262,7 @@ DataSourceRuntimeHost::DataSourceRuntimeHost(
   // The two-engine lockstep of streaming pause/resume: a plugin caching TopicHandle/FieldHandle at start() would find
   // no matching ids in the secondary after the first pause and its worker would die on the next write.
   source_write_host_.setSecondaryEngine(secondary_data_engine_);
+  source_object_write_host_.setSecondaryStore(secondary_object_store_);
   // Values the datastore stores as null (don't fit their column's type) are
   // reported here. Process-wide and idempotent: every host installs the same sink.
   setIngestWarningHandler([](std::string_view message) {

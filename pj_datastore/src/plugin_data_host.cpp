@@ -1639,7 +1639,11 @@ struct DatastoreToolboxHostState {
 };
 
 struct DatastoreSourceObjectWriteHostState {
-  DatastoreSourceObjectWriteHostState(ObjectStore& s, DatasetId dataset) : target(&s), dataset_id(dataset) {}
+  DatastoreSourceObjectWriteHostState(ObjectStore& s, DatasetId dataset)
+      : primary(s), target(&s), dataset_id(dataset) {}
+  // Topics are registered here, whatever the target, so a handle names the same topic on both stores.
+  ObjectStore& primary;
+  ObjectStore* secondary = nullptr;
   // Atomic: pause/resume retargets the host between the primary and the secondary ObjectStore while the worker pushes.
   std::atomic<ObjectStore*> target;
   DatasetId dataset_id;
@@ -2314,7 +2318,6 @@ bool sourceObjectRegisterTopic(
     propagateError(out_error, "out_handle must not be null");
     return false;
   }
-  auto* target = impl->target.load(std::memory_order_acquire);
   try {
     ObjectTopicDescriptor desc{};
     desc.dataset_id = impl->dataset_id;
@@ -2322,11 +2325,21 @@ bool sourceObjectRegisterTopic(
     desc.metadata_json = std::string(toStringView(metadata_json));
     // Find-or-register: a reload's refill re-registers the topics the first ingest created and keeps their
     // ObjectTopicIds; a metadata mismatch fails.
-    auto result = target->findOrRegisterTopic(desc);
+    auto result = impl->primary.findOrRegisterTopic(desc);
     if (!result) {
       impl->setError(result.error());
       propagateError(out_error, impl->last_error.c_str());
       return false;
+    }
+    // Mirrored with the primary's id (the stores' counters drift), so a push lands on whichever store is the target,
+    // and the resume's flush finds the paused entries a destination.
+    if (impl->secondary != nullptr && !impl->secondary->isTopic(*result, desc.dataset_id, desc.topic_name)) {
+      if (auto mirrored = impl->secondary->registerTopic(desc, *result); !mirrored) {
+        impl->setError(
+            "failed to mirror object topic '" + desc.topic_name + "' into the secondary store: " + mirrored.error());
+        propagateError(out_error, impl->last_error.c_str());
+        return false;
+      }
     }
     out_handle->id = result->id;
     impl->last_error.clear();
@@ -2858,6 +2871,10 @@ PJ_object_write_host_t DatastoreSourceObjectWriteHost::raw() noexcept {
 
 void DatastoreSourceObjectWriteHost::setTarget(ObjectStore* target) noexcept {
   state_->target.store(target, std::memory_order_release);
+}
+
+void DatastoreSourceObjectWriteHost::setSecondaryStore(ObjectStore* secondary) noexcept {
+  state_->secondary = secondary;
 }
 
 DatastoreToolboxObjectReadHost::DatastoreToolboxObjectReadHost(ObjectStore& store)
