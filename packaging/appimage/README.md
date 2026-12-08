@@ -134,8 +134,9 @@ but does not run them. Per-module gtest runners use `gtest_discover_tests` to
 register ctest names `<runner>.<Suite>.<Case>`, with one process per case;
 `ctest -R '^pj_runtime_tests\.' --test-dir build` filters the runtime module.
 
-`--with-tests` defaults to `PJ_DEBUG_INFO=split` and `PJ_COMPRESS_DEBUG=ON`, as in `build.sh`; both are environment
-knobs, documented with the policy in [`cmake/PjDebugInfo.cmake`](../../cmake/PjDebugInfo.cmake).
+`--with-tests` defaults to `PJ_DEBUG_INFO=split` and `PJ_COMPRESS_DEBUG=ON` (whereas `build.sh` defaults to
+`PJ_DEBUG_INFO=lines`); both are environment knobs, documented with the policy in
+[`cmake/PjDebugInfo.cmake`](../../cmake/PjDebugInfo.cmake).
 [`scripts/build_tree_size.sh`](../../scripts/build_tree_size.sh) `<build-dir>` reports bytes by artifact class in
 decimal GB; measure on a fresh tree, since disabling targets does not remove artifacts from an existing one.
 

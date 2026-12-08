@@ -30,7 +30,7 @@ The layouts, the thumbnails and this file are PlotJuggler's own and fall under
 this repository's license (MPL-2.0); the thumbnails are PlotJuggler renders of
 the loaded samples (browser screenshots, downscaled to 384x216, 8-bit palette; the
 ANYmal and PandaSet ones show only a 3D view, the built-in filters one its
-two plots; the LILocBench one is a desktop render of its orbit view; the Microduck one
+three plots; the LILocBench one is a desktop render of its orbit view; the Microduck one
 shows its 3D view, its cameras and its state strip).
 
 ## `builtin_filters` — built-in filters

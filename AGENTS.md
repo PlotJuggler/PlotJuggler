@@ -7,21 +7,22 @@ not a model for PJ4 code.
 ## License
 
 PJ4 is **MPL-2.0** ([`LICENSE`](./LICENSE)): every source file starts with `// SPDX-License-Identifier: MPL-2.0`,
-and new files must too. Files under other licenses keep their own headers (`pj_runtime/agent_tools/` is MIT,
-`raster/helper/` GPL-2.0). The browser bundle is GPL-3.0, because it statically links Qt's GPL-3.0-only
+and new files must too. Files under other licenses keep their own headers
+(`pj_runtime/{include/pj_runtime,src}/agent_tools/` is MIT, `raster/helper/` GPL-2.0). The browser bundle is GPL-3.0, because it statically links Qt's GPL-3.0-only
 WebAssembly plugin; the desktop app stays MPL-2.0. `plotjuggler_sdk` is a separate repo with its own license
 (Apache-2.0 for `pj_base`/`pj_plugins`); do not relicense it from here.
 
 ## Architecture
 
 Each module's `AGENTS.md` and `docs/` describe its implementation. Cross-module designs: derived series and objects
-in [docs/derived_objects/](./docs/derived_objects/ARCHITECTURE.md), recording and the source cache in
+in [docs/derived_objects/](./docs/derived_objects/README.md), recording and the source cache in
 [RECORDING_AND_CACHING.md](./docs/RECORDING_AND_CACHING.md), AI agents over MCP in
 [MCP_SERVER.md](./docs/MCP_SERVER.md); the rest of `docs/` is indexed in [docs/README.md](./docs/README.md).
 
 ```
 PJ4/
 ├── 3rdparty/          # vendored deps + raster-helper compliance payload
+├── cmake/             # shared CMake helpers (tests, notices, sanitizers, WASM, qsb)
 ├── pj_datastore/      # Level 0 columnar store, ObjectStore, IncrementalEngine
 ├── pj_tf/             # Qt-free TF frame tree
 ├── pj_scene_common/   # layered scene dock framework (2D/3D)
@@ -36,9 +37,11 @@ PJ4/
 ├── pj_custom_widgets/ # Custom Widget panel: a dock hosting a Widget plugin's Qt widget
 ├── pj_log/            # Log panel: log topics merged by time in a filterable list
 ├── pj_app/            # main window shell
-├── resources/         # SVG icons + resources.qrc; wasm-presets/ browser sample index
+├── resources/         # SVG icons, stylesheets, UI design specs, resources.qrc, wasm-presets/
 ├── raster/            # helper/ executable + ipc/ wire contract
-├── scripts/           # setup, worktrees, pre-commit, windows/ entry points
+├── recipes/           # local conda/pixi/Nix gap-package recipes (ffmpeg, libmcap, luau)
+├── scripts/           # setup, worktrees, pre-commit, QA, perf, windows/ entry points
+├── tests/             # Playwright browser test suite (tests/wasm/)
 ├── packaging/         # Nix, conda, AppImage, Debian package, snap, Windows installer, macOS dmg, hosted browser app
 └── docs/              # cross-cutting designs and guides
 ```
@@ -58,36 +61,47 @@ boundaries, ask before proceeding and suggest the closest fit.
   [SDK repo](https://github.com/PlotJuggler/plotjuggler_sdk), then release and bump the pin here.
 - `pj_datastore/`: columnar `DataEngine`, `ObjectStore`, `IncrementalEngine`, host-side C-ABI write bridges and the
   Qt-free, Luau-free `PJ::proc::DataProcessor` substrate (`pj_scripting` layers the engines on top). Pure C++20,
-  depends only on `pj_base`; app-internal (plugins reach it through the C ABI).
+  depends on no other PJ internal module (`plotjuggler_sdk::base` public; `tsl::robin_map`, `nlohmann_json`, `zstd`,
+  `nanoarrow`, `fmt` private); app-internal (plugins reach it through the C ABI).
 - `pj_tf/`: TF frame tree, a static Qt-free leaf (only `glm`, `plotjuggler_sdk::base`, `nlohmann_json`). Ownership,
   ingest and signals stay in `pj_runtime`; rendering in `pj_scene3D`.
 - `pj_runtime/`: runtime services and contracts (session, catalog, playback, extensions, TF, derived engines). No
-  concrete widgets, no `Qt6::Widgets` link.
+  concrete widgets, no `Qt6::Widgets` usage (note: on desktop `pj_runtime` currently inherits `Qt6::Widgets`
+  transitively via `pj_marketplace`, so only the browser build rejects accidental widget includes at compile time).
 - `pj_app/`: executable shell only (`MainWindow`, menus, app dialogs, wiring services to widgets). No reusable
   controls or business logic.
 - `pj_widgets/`: reusable Qt widgets usable by another Qt app, including `Timeline` (its `pj_runtime` binding
-  `SourceTimelineController` lives in `pj_app`). Depends only on Qt and the standard library.
+  `SourceTimelineController` lives in `pj_app`). Depends only on Qt (`Qt6::GuiPrivate` for QRhi), the standard
+  library, `pj_fnv1a`, and the header-only `raster/ipc/` wire contract.
 - `pj_scene_common/`: backend-agnostic scene dock framework shared by 2D/3D; rendering-specific view state stays in
   the families.
 - `pj_plotting/`, `pj_scene2D/`, `pj_scene3D/`: widget families with logic in `core/`, Qt widgets in `widget/`
-  (`widgets/` for the scenes), tests in `tests/`; `pj_scene2D/tools/` holds opt-in dev utilities
-  (`PJ_BUILD_TOOLS`), `pj_scene3D/demos/` benchmarks (`PJ_BUILD_DEMOS`). 3D rendering code lives only in
+  (`widgets/` for the scenes), tests in `tests/` (`pj_scene3D/widgets/tests/` for 3D widget tests), benchmarks in
+  `pj_plotting/benchmarks/` and `pj_scene3D/demos/` (`PJ_BUILD_DEMOS`), dev utilities in `pj_scene2D/tools/`
+  (`PJ_BUILD_TOOLS`), and browser capability probe in `pj_scene3D/wasm_probe/`. 3D rendering code lives only in
   `pj_scene3D`.
 - `pj_custom_widgets/`: the Custom Widget panel family: widget-free logic in `core/`, the dock in `widget/`, tests in
   `tests/`. Plugin-created objects are destroyed synchronously: a deferred delete would let the session or the
   event loop reach them after their plugin handle is released.
 - `pj_log/`: the Log panel family: widget-free logic (the row store and filter, Qt-free) in `core/`, the view and the
-  dock in `widget/`, tests in `tests/`.
+  dock in `widget/`, tests in `tests/`, benchmarks in `benchmarks/` (`PJ_BUILD_DEMOS`).
 - `pj_marketplace/`: extension registry, download, install/manage services and UI.
-- `pj_dialog_host/`: host for plugin-provided dialogs. App dialogs stay in `pj_app`; reusable dialog controls in
-  `pj_widgets`.
+- `pj_dialog_host/`: host for plugin-provided dialogs (privately links `pj_plotting` and `pj_runtime`). App dialogs
+  stay in `pj_app`; reusable dialog controls in `pj_widgets`.
 - `pj_scripting/`: Luau and embedded-Python engines behind a language-agnostic `ScriptEngine` seam. Scripting code
   stays out of `pj_app` and the widget modules, except UI/editor code.
-- `resources/`: shared resources in `resources.qrc`, desktop-only splash memes in `memes.qrc`; module-local test and
-  demo assets stay with their module. `resources/wasm-presets/` is not compiled in: it holds the browser sample
-  presets' index that `scripts/package_wasm.mjs --presets` deploys and app.plotjuggler.io serves from an upload
+- `resources/`: shared resources in `resources.qrc`, stylesheets (`stylesheet_{dark,light}.qss`), UI design specs
+  ([ui_framework.md](./resources/ui_framework.md) and [visual_guidelines.md](./resources/visual_guidelines.md)), and
+  desktop-only splash memes in `memes.qrc`; module-local test and demo assets stay with their module.
+  `resources/wasm-presets/` is not compiled in: it holds the browser sample presets' index that
+  `scripts/package_wasm.mjs --presets` deploys and app.plotjuggler.io serves from an upload
   ([packaging/web](./packaging/web/README.md#sample-index)); their layouts, thumbnails and data live on the asset
   host ([docs/WASM_PRESETS.md](./docs/WASM_PRESETS.md)).
+- `cmake/`: shared CMake modules (`Pj*.cmake`: versions, tests, notices, sanitizers, WASM dependencies, qsb, debug
+  info) and test mains (`cmake/test_mains/`).
+- `recipes/`: local conda/pixi/Nix recipes for deps absent or misconfigured upstream (`ffmpeg` for pixi/Nix only,
+  `libmcap`, `luau`).
+- `tests/`: Playwright browser integration suite (`tests/wasm/`).
 - `3rdparty/`: vendored source deps plus `retro/` (compliance artifacts installed next to `pj-raster-helper`).
   Conan and system deps do not belong here.
 - `raster/`: `helper/` is the standalone GPL-2.0 `pj-raster-helper`; `ipc/` its header-only MPL-2.0 wire contract
@@ -149,11 +163,12 @@ C++20, CMake + Conan, Qt pinned by `PJ_QT_VERSION` in [`versions.env`](./version
 Conan or `.qt/`): [packaging/nix/README.md](./packaging/nix/README.md).
 
 ```bash
-./scripts/install_qt6.sh             # one-time: pinned Qt into ./.qt/ (and git submodule update --init --recursive)
-./build.sh                           # Conan + CMake + build into build/, incremental on re-run
-./test.sh -R '^pj_runtime_tests\.'   # headless ctest; extra args go to ctest
-./run.sh                             # launch through run.sh, not the bare binary
-./build.sh --sanitize tsan           # lanes none|asan|tsan|msan, then ./test.sh --sanitize tsan (docs/SANITIZERS.md)
+git submodule update --init --recursive   # one-time: fetch vendored submodules (3rdparty/Qt-Advanced-Docking, etc.)
+./scripts/install_qt6.sh                  # one-time: pinned Qt into ./.qt/
+./build.sh                                # Conan + CMake + build into build/, incremental on re-run
+./test.sh -R '^pj_runtime_tests\.'        # headless ctest; extra args go to ctest
+./run.sh                                  # launch through run.sh, not the bare binary
+./build.sh --sanitize tsan                # lanes none|asan|tsan|msan; ./test.sh takes none|asan|tsan (msan runs in build.sh; docs/SANITIZERS.md)
 ```
 
 - **Windows:** `build.bat` / `run.bat` / `test.bat` take the same options
@@ -161,13 +176,15 @@ Conan or `.qt/`): [packaging/nix/README.md](./packaging/nix/README.md).
 - **Worktrees:** `./scripts/worktree-new.sh <branch> [--base <ref>] [--build]` (base defaults to `origin/main`), and
   `./scripts/worktree-rm.sh <dir>` after the merge (deletes the branch too). Do not hand-roll `git worktree`: the
   scripts symlink the primary `.qt` by absolute path and borrow submodule objects offline.
-- **SDK pin:** `plotjuggler_sdk/<version>` in `conanfile.txt`; to move, bump it there, then
-  `conan lock add --requires=plotjuggler_sdk/<v>#<rrev>` on `conan.lock`. Sourcing (JFrog remote, non-Conan
-  fallback, `--sdk-local`): [docs/BUILDING.md](./docs/BUILDING.md#build-internals).
-- **Versions are never hardcoded.** `PJ_APP_VERSION`, `PJ_QT_VERSION` and `PJ_APPIMAGE_ARCH` live only in
-  `versions.env`: read them from there, change them only there. Only the app version is overridable per build
-  (`-DPJ_VERSION=<v>` / `PJ_VERSION`). Qt platform dir tokens (`gcc_64`, `msvc2022_64`) are a separate namespace:
-  leave them literal. Consumers: [docs/BUILDING.md](./docs/BUILDING.md#versions).
+- **SDK pin:** `plotjuggler_sdk/<version>` in `conanfile.txt`; to move, bump it there, update `_pj_sdk_url_hash` in
+  root `CMakeLists.txt` (used by WASM, Sanitizers, Pixi, Nix and other source-SDK builds; a stale hash aborts
+  configure loudly), and run `conan lock add --requires=plotjuggler_sdk/<v>#<rrev>` on `conan.lock`. Sourcing (JFrog
+  remote, non-Conan fallback, `--sdk-local`): [docs/BUILDING.md](./docs/BUILDING.md#build-internals).
+- **Versions are never hardcoded.** `PJ_APP_VERSION`, `PJ_QT_VERSION`, `PJ_APPIMAGE_ARCH`, `PJ_EMSCRIPTEN_VERSION`,
+  `PJ_WASM_NODE_VERSION`, `PJ_CADDY_VERSION` and `PJ_CADDY_LINUX_AMD64_SHA512` live only in `versions.env`: read them
+  from there, change them only there. Only the app version is overridable per build (`-DPJ_VERSION=<v>` /
+  `PJ_VERSION`). Qt platform dir tokens (`gcc_64`, `msvc2022_64`) are a separate namespace: leave them literal.
+  Consumers: [docs/BUILDING.md](./docs/BUILDING.md#versions).
 - **Confirm the recompile:** after a rebuild meant to pick up a C++ change, grep the build log for
   `Building .../<file>.cpp.o` (or check the `.o` mtime) before claiming the fix is live; RCC/QSS rebuilds can mask a
   stalled C++ recompile.
@@ -195,6 +212,10 @@ Conan or `.qt/`): [packaging/nix/README.md](./packaging/nix/README.md).
   construction only when it is genuinely dynamic (widgets created at run time from plugin metadata) or when I ask.
 - **`.ui` `objectName`s are stable.** Layout files, stylesheet selectors and tests depend on them (e.g.
   `buttonLoadDatafile`, `displayTime`, `playbackLoop`, `streamingSpinBox`). Rename one only when I ask.
+- **Visual design and stylesheets.** Read [resources/ui_framework.md](./resources/ui_framework.md) (colour tokens,
+  spacing, typography, `FrameworkTokens`) and review any UI or stylesheet change against
+  [resources/visual_guidelines.md](./resources/visual_guidelines.md) (icons, light/dark QSS parity, hover/focus
+  states).
 
 ## Workflow
 
@@ -238,10 +259,11 @@ Calibrate the claim to what you actually checked:
 - **Get my explicit go-ahead before each of these actions**, by surfacing the diff (or the exact command) and
   asking:
   - force-pushing a branch someone else owns;
-  - creating, merging, closing or commenting on a PR or an issue;
+  - creating, closing or commenting on a PR or an issue;
   - tags and releases, Conan and plugin-registry uploads, production deploys (`app.plotjuggler.io`);
   - `./scripts/worktree-rm.sh` and deleting a branch.
-- **A PR merges when every check is green.** `main` has no required checks, and merges made seconds after opening
+- **A PR merges, without a go-ahead, once every check is green and its description has the `plotjuggler-pr` Review
+  section** (squash, `--match-head-commit`). `main` has no required checks, and merges made seconds after opening
   broke it. `.claude/hooks/pr-merge-check.py` warns (never refuses) when `gh pr merge` runs while a check fails or
   runs, or before CI has registered.
 - **A go-ahead names the action and comes after I have seen the diff.** One given for an earlier task does not

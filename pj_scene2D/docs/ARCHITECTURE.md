@@ -25,8 +25,8 @@ pj_scene2d_widgets ──► pj_scene2d_core ──► plotjuggler_sdk::base, pj
   the `Scene2DLayer` base) wire topics to sources. All decode logic and threading live in the core.
 - `pj_scene2D/tests` holds the widget-level tests plus the reference CDR-to-`ImageAnnotations` adapters
   (`cdr_*_to_image_annotation`, `marker_palette`) used by `cdr_to_image_annotation_test`; the app never links them.
-- `tools/` (`PJ_BUILD_TOOLS`): `extract_frame` (MCAP image to PPM) and `mp4_to_mcap.py` (MP4 to per-frame
-  `CompressedVideo` MCAP).
+- `tools/` (`PJ_BUILD_TOOLS`): `extract_frame` (MCAP image to PPM); `tools/mp4_to_mcap/mp4_to_mcap.py` is a
+  standalone helper script (MP4 to per-frame `CompressedVideo` MCAP, not a CMake target).
 
 ## Read path
 
@@ -140,8 +140,9 @@ extractor per concurrent decoder) and decoded GOP-aware by
   changed during decode"); an append or front eviction does not.
 - **Eviction while live.** Forward continuation needs neither the keyframe nor its entry; only a seek needs a
   keyframe still in the store.
-- **Thumbnails.** `decodeSampled()` decodes every packet but downloads and converts only the sampled ones;
-  `EntryThumbnailCache` uses it (see "Media sources").
+- **Thumbnails.** `decodeSampled()` decodes every packet from each GOP (switching to a keyframe-only fast path via
+  `sampledUsesKeyframeOnly()` when the sampling interval exceeds the GOP cadence), downloading and converting only the
+  sampled frames; `EntryThumbnailCache` uses it (see "Media sources").
 
 `FfmpegDecoder` (`ffmpeg_decoder.h`) picks the hardware backend at run time: D3D11VA first on Windows, then the
 types `av_hwdevice_iterate_types` lists, keeping the first with a decode config for the codec; VAAPI walks the DRM
@@ -182,10 +183,10 @@ Depth arrives as an `sdk::Image` with a depth `encoding` (16UC1, 32FC1, compress
 `kDepthImage`, whose registration is dormant. `DepthPipelineSource` resolves the image like the image source,
 decodes it to float metres on its worker (the compressedDepth PNG inflate included), and emits a `kDepthR32F`
 frame where 0 means no data. `isValidDepth()` (`depth_range.h`) is the rule, and it must stay equal to the
-shader's `!(d > 0)` and the inspector's readout, or the readout disagrees with the transparent pixels. Colormap,
-near/far range and invert travel as `DepthColorParams` on the frame and are applied in the shader through a
-colormap LUT built from `pj_widgets/Colormap.h`, the source the 3D point-cloud colouring also uses; changing them is
-a uniform write plus a re-emit, no re-decode. The core takes the colormap as an opaque id (the `Colormap` value and
+shader's `!(d > 0)` and the inspector's readout, or the readout disagrees with the transparent pixels. Colormap, near/far range and invert travel as `DepthColorParams` on the frame and are applied in the shader through a
+colormap LUT built from `pj_widgets/Colormap.h`, the source the 3D point-cloud colouring also uses; changing them
+currently invalidates `DepthPipelineSource` (clearing `last_entry_uid_` and triggering a worker `decodeAt()` plus a
+fresh R32F texture upload). The core takes the colormap as an opaque id (the `Colormap` value and
 LUT row). `autoRange()` (Auto-fit) fits near/far to percentiles of the frame currently shown, once per click.
 
 ## Camera rectification
@@ -199,8 +200,9 @@ unlocked), so a `CameraInfo` published after attach is not applied.
 - **GPU path** (once the viewer reports support): the worker leaves the frame raw and attaches the cached
   `UndistortMap` as `DecodedFrame::rectify_map`; the image shader remaps through an RG32UI LUT
   (`undistortMapToNormalizedRG`).
-- **CPU path** (until then, or when the viewer cannot): `rectifyFrameFast` with a fixed-point `UndistortMapFast`
-  into a reused buffer, bit-for-bit equal to the float `rectifyFrame`. It skips planar and 16-bit formats.
+- **CPU path** (until then, or when the viewer cannot): `rectifyFrameFast` with precomputed source indices and float
+  bilinear weights (`UndistortMapFast`), allocating a fresh `DecodedFrame` per frame (the viewer keys GPU texture
+  uploads on buffer identity), bit-for-bit equal to `rectifyFrame`. It skips planar and 16-bit formats.
 - **Handshake.** `MediaViewerWidget::initialize()` calls `setGpuRectificationAvailable()` once the base pipeline
   exists; the composite fans it out to its children, and a change re-decodes the current frame.
 - Both paths show the image at the calibration's native resolution, the space annotations are authored in.
@@ -227,8 +229,8 @@ assumption".
 `setLayerPairing` gives a layer its store topic, its image cadence and a warning sink; the dock sets it for every
 layer, and asks for pairing only for an on-demand derived topic (from its `pj_derived` metadata). For such a layer,
 an annotation naming its image (`image_topic` set) is kept only when the base layer has that topic and the
-annotation's stamp lies within one cadence of the delivered frame's `stamp`. The cadence is the median positive gap
-of the image topic's last 16 entries at or before the frame's `entry_ts`, 100 ms with fewer than two gaps. An image
+annotation's stamp lies within one cadence of the delivered frame's `stamp`. The cadence is the median positive gap of the image topic's last 16 entries at or before the frame's `entry_ts`,
+falling back to 100 ms when there are no positive gaps (fewer than two distinct timestamps). An image
 still decoding never pairs with the tracker's instant. Rejected annotations stay in the retained contribution and
 are re-checked when pixels arrive. The warning sink is called at every composite; the dock posts a change to the
 layer row's annotation warning through the event loop (the composite is polled inside render), and a hidden layer's
@@ -243,9 +245,10 @@ parentless and then inserted (TECHNICAL_NOTES "QRhiWidget in a raster window"). 
 
 1. **Image** (`yuv_to_rgb`): the base layer. The `pixelFormat` uniform selects YUV420P (three R8), NV12 (R8 + RG8;
    a backend without RG8 gets a CPU deinterleave), RGBA, Mono8 (R8), BGRA (swizzled) or depth (R32F plus the LUT
-   in `u_tex`). RGB888, BGR888 and Mono16 are converted to RGBA on the CPU, on the GUI thread at upload; that is
-   why `ImagePipelineSource` has its worker decode JPEG and PNG straight to RGBA (`ColorOutput::kRgba`), leaving
-   the conversion to raw `rgb8` / `bgr8` images. The YUV matrix comes per frame from
+   in `u_tex`). RGB888 and BGR888 are converted to RGBA on the CPU on the GUI thread at upload (Mono16 is rejected at
+   upload and normalized earlier on the worker to Mono8 via `NormalizeMono16`); that is why `ImagePipelineSource` has
+   its worker decode JPEG and PNG straight to RGBA (`ColorOutput::kRgba`), leaving the conversion to raw `rgb8` /
+   `bgr8` images. The YUV matrix comes per frame from
    `buildYuvMatrix(space, range)` (`video_color.h`), one affine 4x4, so the shader is the same for every
    combination. Chroma sampling follows 4:2:0 siting at odd sizes (TECHNICAL_NOTES "Chroma siting at odd sizes").
 2. **Composite**: further `pixel_layers`, alpha-blended (SrcAlpha / OneMinusSrcAlpha), one draw each.
@@ -340,6 +343,7 @@ newest sample: the dock subscribes to the session's live samples and moves visib
 | `AsyncFrameWorker` callback mutex | the frame-ready callback | callback copied under it, invoked after release |
 | parser mutex (shared with the layer) | `MessageParser::parseObject` | held across each parse |
 | `EntryThumbnailCache` mutex | tiles and byte budget | builder publishes, video worker looks up |
+| `DepthPipelineSource::params_mutex_` / `last_frame_mutex_` | depth display params and last decoded frame | never held across decode or store calls |
 | `MediaViewerWidget::frame_mutex_` | source pointer, pending frames, inspector frame | GUI thread only; keeps a source swap and frame staging atomic |
 
 No two of these are held at once. ObjectStore locks are taken inside its calls and released before decode;
@@ -381,7 +385,9 @@ Missing data (cursor before the first entry) is not an error and logs nothing.
 - **New overlay primitive:** decode it in `scene_decoder.h`'s decoders, tessellate it in `overlay_geometry.h` (with
   a test), and draw it from the fills or outlines pipeline.
 - **New layer kind:** a `Scene2DLayer` subclass overriding `createMediaSource()` and the options/XML hooks, plus
-  the type in `handlesObjectType()`, the dock's layer registrations and `scene2d_pipelines.cpp`.
+  an entry (including its payload validator) in `kLayerRegistrations` in `Scene2DDockWidget.cpp` (`handlesObjectType()`
+  and `layerFactory()` derive from it), and a `makeScene2DPipelineFor` branch in `scene2d_pipelines.cpp` if adding a
+  new built-in decode pipeline.
 
 ## Known gaps
 

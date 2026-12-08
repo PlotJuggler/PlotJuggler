@@ -155,8 +155,7 @@ fields.push_back({prefix + "/" + key, value});  // safe — name is owned
 ### Bulk Arrow Import
 
 For high-throughput imports or parser-shaped payloads that already have Arrow
-data, use the Arrow C Data Interface (`ArrowArrayStream`). The byte-based
-`appendArrowIpc` slot was removed in ABI v4.
+data, use the Arrow C Data Interface (`ArrowArrayStream`).
 
 DataSource and Toolbox writers pass the destination topic:
 
@@ -227,7 +226,7 @@ if the field has no value at a row timestamp, that row is not a series sample.
 auto series_or = reader.series(topic_id, col_index);
 if (!series_or) { /* handle invalid topic/column/type */ }
 
-const PJ::SeriesReader series = *series_or;
+const PJ::SeriesReader& series = *series_or;  // non-copyable (holds the engine lock)
 auto bounds = series.bounds();
 auto latest = series.sampleAtOrBeforeTime(now_ns);
 
@@ -270,10 +269,10 @@ if (sample && *sample) {
 | Method | Returns | Null behavior |
 |--------|---------|---------------|
 | `readNumericAsDouble(col, row)` | `double` | Returns 0.0 for nulls — **caller must check isNull()** |
-| `readColumnAsDoubles(col, span, row_start)` | batch into span | **Returns NaN for null positions** (safe) |
+| `readColumnAsDoubles(col, span, row_start)` | batch into span | **Returns NaN for nulls, strings, and `PackedBools`** (`0.0` for `ConstantEncoded` bools — use `readBool()` for bools) |
 | `readNumericAsInt64(col, row)` | `int64_t` | Returns 0 for nulls |
 | `readNumericAsUint64(col, row)` | `uint64_t` | Returns 0 for nulls |
-| `readString(col, row)` | `string_view` | Points into chunk memory — don't outlive the chunk |
+| `readString(col, row)` | `string_view` | Points into chunk memory — valid **only while holding the engine lock** |
 | `readBool(col, row)` | `bool` | Returns false for nulls |
 | `isNull(col, row)` | `bool` | Explicit null check |
 
@@ -319,7 +318,7 @@ For single-value reads, check `isNull(col, row)` first. For batch reads, use `re
 
 ### string_view lifetime
 
-`readString()` returns a `string_view` pointing into the chunk's dictionary-encoded memory. Don't store it beyond the chunk's lifetime.
+`readString()` returns a `string_view` pointing into the chunk's dictionary-encoded memory, which a writer commit can reallocate in place when growing or compacting a topic's last chunk. It is valid **only while holding the engine lock** — copy into a `std::string` if it must outlive the lock (see [ARCHITECTURE.md](./ARCHITECTURE.md#threading-and-locks)).
 
 ### Sparse data: pre-register, let null-fill work
 

@@ -14,7 +14,7 @@ odd orders of actions. The design of the tools is in `docs/MCP_SERVER.md` "UI to
 ```bash
 PJ_BUILD_JOBS=8 ./build.sh --target pj_app          # the app the session runs (this checkout's build/)
 export PJQA_HOME=<scratch dir>/pjqa                 # the instance's private HOME; one per instance
-scripts/qa/pjqa.py start --plugin-dir ~/ws_plotjuggler/PJ-plugins -- \
+scripts/qa/pjqa.py start --plugin-dir ../pj-official-plugins/build/all/Release/bin -- \
   -d tests/wasm/fixtures/signals/data.csv -l tests/wasm/fixtures/signals/layout.pj4.xml
 scripts/qa/pjqa.py call ui_tree                     # what is on screen, with refs
 scripts/qa/pjqa.py call ui_click '{"ref":"w42"}'    # any MCP tool: name, then JSON arguments
@@ -91,9 +91,9 @@ QT=$MAIN/.qt-wasm/$PJ_QT_VERSION
 cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DPJ_BUILD_TESTS=OFF -DPJ_BUILD_DEMOS=OFF \
   -DCMAKE_TOOLCHAIN_FILE=$QT/wasm_multithread/lib/cmake/Qt6/qt.toolchain.cmake -DQT_HOST_PATH=$QT/gcc_64 \
   -DPJ_WASM_PYTHON_CACHE_DIR=$HOME/.cache/pj-wasm-cpython
-host-job wasm-build bash -c 'cmake --build build-wasm --target pj_app --parallel 8 && node scripts/package_wasm.mjs \
-  --source build-wasm/pj_app --output build-wasm/deploy --presets resources/wasm-presets'
-until [ -e ~/.cache/pj-data-platform/jobs/wasm-build.exit ]; do sleep 20; done   # host-job runs detached
+cmake --build build-wasm --target pj_app --parallel 8
+node scripts/package_wasm.mjs \
+  --source build-wasm/pj_app --output build-wasm/deploy --presets resources/wasm-presets
 
 scripts/qa/pjqa.py start --browser build-wasm/deploy   # serves it, starts the relay, prints the URL
 ```
@@ -107,9 +107,10 @@ scripts/qa/pjqa.py start --browser build-wasm/deploy   # serves it, starts the r
   `browser_take_screenshot`, then click with `browser_run_code_unsafe`:
   `async (page) => { await page.mouse.click(715, 533); await page.waitForTimeout(500); }`. The same function
   does `page.mouse.wheel`, `page.mouse.down/move/up` drags and `page.keyboard.press('Control+Z')`.
-  Keys reach the app only while Qt's hidden input holds focus. If a key does nothing, check
-  `document.activeElement` before reporting it: on Qt 6.12 a press the clicked widget does not accept moves
-  focus to `<body>` (QTBUG-144692).
+  Keys reach the app only while Qt's hidden input holds focus. `pj_app/src/main.cpp` installs a capture-phase
+  `pointerdown` workaround for Qt 6.12's `QTBUG-144692` inside `.qt-window`; if a key does nothing, check
+  `document.activeElement` (focus dropping to `<body>` on a click inside `.qt-window` is a regression, whereas clicking
+  outside `.qt-window` legitimately moves focus away).
 - `browser_take_screenshot` refuses an absolute `filename` outside the session folder: pass a relative name.
   Inside `browser_run_code_unsafe`, `page.screenshot({path, clip})` saves a crop anywhere under `PJQA_HOME`.
 - File > Load Layout opens the browser's file chooser: click the item, then `browser_file_upload` with the
@@ -217,7 +218,7 @@ When asked to do QA or to test with the QA agent, without a narrower charter:
      one alone would have missed the worst bug the other found. Sonnet's cost per charter was about the same as
      opus', because it used more tokens and more tool calls.
    - **A quick pass** runs `opus` only.
-   - Keep every app under `host-job --light` and start the instances a few seconds apart.
+   - Start concurrent app instances a few seconds apart so they do not contend on CPU spikes at launch.
 3. Check every reported **Bug** yourself against the code and its replay before acting on it; drop artifacts.
    Check it against current `origin/main` too (`git log origin/main -- <area>`): a pass runs on a fixed build,
    and a bug may already be fixed on main.
@@ -226,16 +227,15 @@ When asked to do QA or to test with the QA agent, without a narrower charter:
 
 ## Fixing what a pass found
 
-- **One PR per bug, test first:** a unit or GUI test that fails before the fix, and a script in
-  `scripts/qa/regressions/` that asserts the user-visible result (`expect` / `absent` on `ui_plot`, `ui_tree` or a
-  data tool) and fails on the build before the fix. When no tool can see the state, the PR says so.
-- **Screenshots in the PR** whenever the bug or the fix shows on screen (skip it, and say so, for a tool reply or a
-  data value): "before" is the QA agent's screenshot of the bug, "after" a `screenshot` on the fixed build replaying
-  the same steps. Point at the problem in each one with `scripts/qa/shots.py annotate`: a rectangle around it, an
-  arrow to it, a short label ("time column picked: b", "markers gone after undo"); crop to the area that matters.
-  Read the PNG first to get pixel coordinates, and read the result to check that nothing important is covered.
-  `scripts/qa/shots.py publish <fix-branch> "Before: ...=before.png" "After: ...=after.png"` puts them on the
-  `qa-screenshots` branch and prints the Markdown for the PR body (`gh` cannot upload images).
+- **One PR per effort, one commit per area:** the confirmed bugs of one pass go in one PR (each PR runs the full CI
+  on every platform), each fixed test first: follow `fix-red-first` (including `scripts/ci/fail_on_base.sh`) and `ship-check`: a
+  unit or GUI test that fails before the fix, plus a script in `scripts/qa/regressions/` that asserts the user-visible
+  result (`expect` / `absent` on `ui_plot`, `ui_tree` or a data tool) and fails on the build before the fix. When no
+  tool can see the state, the PR says so.
+- **Each fix PR runs the `plotjuggler-pr` skill** (cleanup, independent reviewer, its PR template). Its
+  Screenshots section takes the QA agent's shot of the bug as "before" and a `screenshot` replaying the same steps on
+  the fixed build as "after"; skip it, and say so, when the result is a tool reply or a data value. In one pass the
+  reviewer found a real defect in the first version of four fixes.
 - **Fix the root cause in the shared mechanism**, not where the symptom showed, and say in the PR which other paths
   the fix covers. Skip contrived inputs: they get a line in the report, not a PR.
 - **Host or plugin:** when either could hold the fix, count who each one reaches. A plugin fix reaches every
@@ -246,9 +246,6 @@ When asked to do QA or to test with the QA agent, without a narrower charter:
 - **A plugin fix adds its CHANGELOG bullets under `## Upcoming`** and leaves the plugin's version alone; the version
   changes only when the user asks for that plugin's release (pj-official-plugins' `CLAUDE.md`, Release Process). List
   the plugins with unreleased Upcoming entries in the pass report, so the user can decide what to release.
-- **Every fix PR gets an independent reviewer** (a fresh agent with the PR's goal and diff, `model: opus`), however
-  small the fix. In one pass the reviewer found a real defect in the first version of four fixes. Apply the fixes it
-  finds that matter, and add the review and anything not applied to the PR body.
 - **PR bodies:** write the body to a file with a quoted heredoc (`<<'EOF'`), then pass it with `--body-file`, or
   with `gh api -X PATCH .../pulls/N -F body=@file` for an update. Backticks inside an unquoted heredoc or a
   `-b` string run as shell commands.

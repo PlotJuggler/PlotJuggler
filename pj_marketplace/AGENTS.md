@@ -18,6 +18,9 @@ consumes it through `pj_runtime`'s `ExtensionCatalogService`, which also seeds t
   transactions, removal journal, lease, content-addressed store) derive from `PlatformUtils::canonicalStoreRoot()` and
   sit beside the extensions dir, never inside it, or the plugin scan finds scratch and two aliases of one store take two
   leases.
+- `ExtensionManager::downloader_` is intentionally created without `this` as its `QObject` parent and deleted explicitly
+  before `store_session_.reset()` in `~ExtensionManager()`: parenting it to `this` would let `~QObject` drain
+  extraction workers after the single-writer lease is released.
 - A removal-journal record authorises a recursive delete: validate it fully, confine it to a direct child of the
   canonical store root, and never let the drain enable an id (the uninstall tombstone stays), or a corrupt record can
   delete outside the store or make a removed plugin loadable.

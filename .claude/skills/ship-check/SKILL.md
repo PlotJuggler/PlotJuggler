@@ -7,7 +7,7 @@ description: Use when a PJ4 change is believed complete and it's time to prepare
 
 ## Overview
 
-Recorded failure modes at the finish line: shipping with a stalled recompile, misreading a pre-existing red as a regression (or vice versa), hook-dirty commits after rebases, stale docs, acting without a go-ahead, a fix whose test passes without it, a sibling path left without the change, a feature that forgot a concern such as undo or layout restore, and a defect the checklist pass read past. Run the gates **in order**; each exists because skipping it has cost real time.
+Recorded failure modes at the finish line: shipping with a stalled recompile, misreading a pre-existing red as a regression (or vice versa), hook-dirty commits after rebases, stale docs, acting without a go-ahead, a fix whose test passes without it, a sibling path left without the change, a feature that forgot a concern such as undo or layout restore, and a defect the checklist pass read past. Each gate below targets one of them; Gate 6 comes last.
 
 **Gate 0 — the go-ahead.** Root `AGENTS.md` "Commit policy" lists the actions that need the user's explicit go-ahead (PRs and issues, releases and uploads, deletions, force-pushing another's branch); it comes after the user has seen the diff. `git commit` and `git push` to your own branch need none.
 
@@ -54,7 +54,7 @@ Mandatory after any rebase with manual conflict resolution (rebase skips hooks);
 
 ## Gate 4 — Docs freshness
 
-Behavior, public API, ABI structs, module ownership, or user-facing semantics changed? Then the owning module's `AGENTS.md` / `docs/` must still be true — update in this same change or ask. **Do not commit known-stale docs.**
+Root `AGENTS.md` "Documentation": the owning module's `AGENTS.md` and `docs/` still match the change, updated in it or asked about.
 
 ## Gate 5 — Diff self-review
 
@@ -95,14 +95,14 @@ A change that adds a widget kind, a user edit, a data path or user-visible state
 | Merge and same-name datasets | keys anything by dataset or topic name | a merge and a second dataset with the same name behave |
 | Pause and live streaming | adds a data path or a consumer of data | paused then resumed gives the same state as never paused, including a stream that ends while paused |
 | Browser build | adds UI, file access, a dialog or a blocking prompt | it is reachable in the browser build, with no nested event loop |
-| Theme | adds colours or icons | it follows a live light/dark switch |
+| Theme | adds colours or icons | it follows a live light/dark switch and matches [ui_framework.md](../../../resources/ui_framework.md) / [visual_guidelines.md](../../../resources/visual_guidelines.md) |
 | Time | shows or computes times | clock time, the time offset and a display offset all behave |
 | MCP surface | adds a user-visible operation | the MCP route matches the UI route, or `docs/agents/ui_tasks/` says "UI only" |
 
 ### Tests prove the change
 
 - Each new test enters the code the way a user does: through the production entry point, not a test-only door such as `SessionManager::commitChunks` or a private slot.
-- **A fix's test fails without the fix.** With the change committed on your branch, run `scripts/ci/fail_on_base.sh` (under `host-job`): it puts back the base version of the modified product files, rebuilds, runs the gtest cases the diff adds, and restores the files. Only a failed assertion or a crash counts. The script fails when every new case passes on the base, when the base does not build with the new tests (write them against the base's API first, then change the API in the fix), and when a case does not run to a result on the base, a timeout included (a case that can hang gets its own deadline). Read the failures: each must fail for the reported reason. Linux CI runs it on every PR titled `fix…`. Put the script's output in the PR description. The build it leaves holds the base's objects: rebuild before running tests.
+- **A fix's test fails without the fix.** With the change committed on your branch, run `scripts/ci/fail_on_base.sh`: it puts back the base version of the modified product files, rebuilds, runs the gtest cases the diff adds, and restores the files. Only a failed assertion or a crash counts. The script fails when every new case passes on the base, when the base does not build with the new tests (write them against the base's API first, then change the API in the fix), and when a case does not run to a result on the base, a timeout included (a case that can hang gets its own deadline). Read the failures: each must fail for the reported reason. Linux CI runs it on every PR titled `fix…`. Put the script's output in the PR description. The build it leaves holds the base's objects: rebuild before running tests.
 - **Every behaviour the diff changes has a test.** List each behaviour the diff changes, the ones beside the fix included (a timeline range no longer recomputed, a signal emitted once more). Each gets a named test, or a one-line reason no test can observe it. One with neither blocks the merge.
 - Read every comment the diff adds or touches that states an assumption about another component ("whoever erases a dataset must also…"). Make it executable with a test or an assertion, or say why not.
 
@@ -153,16 +153,3 @@ Then commit and push your own branch; **stop and ask** before any Gate 0 action 
   gh api repos/PlotJuggler/PlotJuggler/actions/jobs/<job-id>/logs | tr -d '\r' | grep -n -E "error|FAILED|Error:" | head -40
   ```
 - Windows red at `conan install` with "Cannot load recipe / conanfile.py not found" after a cache HIT = **poisoned Conan cache**, not your code → invalidate the key that the `Compute Conan cache key` step of `windows-ci.yml` produces.
-
-## Rationalization table
-
-| Excuse | Reality |
-|---|---|
-| "Only one test red, probably flaky" | Run the triage procedure; "flaky" is a conclusion from a clean-`origin/main` rerun, not a guess |
-| "Failure is in a module I didn't touch" | Still triage — step 2 takes two minutes and settles it |
-| "The new test covers the fix" | Only if it fails on the base: run the fail-on-base check |
-| "The other paths don't need this" | Open each copy in the sibling-path table and say why, one line per copy |
-| "I'll fix the docs in a follow-up PR" | Same change or an explicit question; stale docs don't ship |
-| "Skip pre-commit, CI will catch it" | CI catching it costs a full round-trip; the hook costs seconds |
-| "I already read the whole diff" | Your read follows this checklist; the `plotjuggler-pr` reviewer reads for what the checklist does not list |
-| "The user said run to completion" | Run-to-completion stops **at** the Gate 0 actions, not through them |

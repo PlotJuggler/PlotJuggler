@@ -8,6 +8,13 @@ engines (on-demand, batch and series, scheduling, TF clocks) are designed in
 "derived_objects" plus a heading name. Evidence behind the choices is in
 [TECHNICAL_NOTES.md](./TECHNICAL_NOTES.md).
 
+Sections: [Link surface](#link-surface) · [Session and data lifecycle](#session-and-data-lifecycle) ·
+[Plugin hosts](#plugin-hosts) · [Data processors](#data-processors) ·
+[Marker rules](#marker-rules-batchengine) · [On-demand engine](#on-demand-engine) ·
+[Layout persistence](#layout-persistence) · [TF](#tf-transformservice) ·
+[Recording](#recording) · [Source cache](#source-cache) · [Agent tools](#agent-tools) ·
+[Network services](#network-services) · [Known gaps](#known-gaps).
+
 ## Link surface
 
 Public (`pj_runtime/CMakeLists.txt`): `Qt6::Core`, `Qt6::Network`, `Qt6::Xml`,
@@ -307,7 +314,9 @@ after every worker is joined and every host gone.
 - `PlaybackControlHost` (`pj.playback.v1`): topic conversion rejects unknown or ambiguous
   topics (`CatalogModel::datasetForTopic`); the optional `to_display_time_for_source` slot
   selects a live catalog source handle. `MainWindow` supplies the per-source display
-  offsets and rejects unloaded handles.
+  offsets and rejects unloaded handles. `callInProgress()` exposes a re-entrancy guard
+  that Custom Widget docks check to defer calls back into a plugin while a plugin drives
+  playback.
 - `ViewportRuntimeHost` (`pj.viewport.v1`): zoom/reset scoped by `pj_app`'s
   `PluginPlotTabsController` to the calling plugin's tabs; times are display-axis seconds.
 - `PlotTabsRuntimeHost` (`pj.plot_tabs.v1`): `PluginPlotTabsController` enforces ownership
@@ -469,11 +478,12 @@ The optional settings store (SDK `SettingsStoreService` / `SettingsView`; host s
   or, for an owner with no plugin (an MCP agent), from `registerAdHocOwner`.
   `PluginRuntimeCatalog` refuses plugin ids starting with `kAgentIdPrefix` (`agent-`),
   so such owners never collide with a plugin.
-- **`PluginRuntimeCatalog`** resolves duplicate ids by authoritative → compatibility →
-  version → folder priority, then hard-rejects a winner with a malformed version or an
-  incompatible host contract. An authoritative copy still shadows every managed fallback,
-  so a broken `--plugin-dir` build fails visibly instead of silently testing another
-  plugin. This resolution is host policy; the SDK stays a thin discovery/loader layer.
+- **`PluginRuntimeCatalog`** resolves duplicate ids by static registration → compatibility
+  first (a candidate with a malformed version, incompatible ABI/SDK floor, or reserved
+  `agent-` id is rejected on sight and never claims its id, regardless of folder) →
+  authoritative → version → folder priority. An incompatible `--plugin-dir` copy therefore
+  falls back to a compatible managed copy with an error and fallback warning rather than
+  shadowing it. This resolution is host policy; the SDK stays a thin discovery/loader layer.
   `registerStaticPlugins` applies the same gate to linked-in plugins (the WebAssembly
   path).
 - **`ParserRoutingService`** (owned by `ExtensionCatalogService`): for encodings in the SDK
@@ -515,7 +525,7 @@ The optional settings store (SDK `SettingsStoreService` / `SettingsView`; host s
   | `host_version`, `platform` | strings |
   | `core` | built-in features: `id`, `name`, `summary`, `entry_point` |
   | `limitations` | known limitations: `id`, `summary` |
-  | `loaded` | plugins in this process: `id`, `name`, `version`, `category`, `summary`, `entry_point`, `in_registry` (bool) |
+  | `loaded` | DataSource, Toolbox and MessageParser plugins in this process (omits Widget plugins): `id`, `name`, `version`, `category`, `summary`, `entry_point`, `in_registry` (bool) |
   | `installed_not_loaded` | `id`, `name`, `version`, `category`, `summary`, optional `reason` (`disabled`, `needs_restart`, `incompatible`); no `entry_point` |
   | `available` | installable registry entries: `id`, `name`, `version`, `category`, `summary`, `entry_point` |
   | `registry` | `state` and `reason`, both always present |
@@ -637,7 +647,7 @@ The optional settings store (SDK `SettingsStoreService` / `SettingsView`; host s
   and edits stay synchronous. The browser build runs Qt on the page's main thread (no
   `PROXY_TO_PTHREAD`), which is why a long replay must yield. Whole-series GUI readers call
   `DataEngine::awaitCompleteSeries(topic)` (the toolbox `read_series_arrow` bridge,
-  `pj_app`'s marker-generator series resolver); the barrier does nothing on another thread,
+  `AppSession`'s marker-generator series resolver); the barrier does nothing on another thread,
   where a toolbox worker gets the current, possibly partial, rows. Only a new single-input
   node's first replay is sliced ([Known gaps](#known-gaps)).
 - **Sliced flush advance.** `SessionManager::publishDatasetRows` (a load's progress and end) calls `advanceSliced`: the
@@ -678,7 +688,8 @@ The optional settings store (SDK `SettingsStoreService` / `SettingsView`; host s
   slice; a preview create stays synchronous because its caller reads it right back. A
   created transform outlives the bridge: only an explicit `remove`, a session close or, for
   its own previews, the end of its plugin instance tears it down. `create_data_processor_v2`
-  refuses a time flag, typed outputs or `dataset_id`, naming the kind.
+  refuses a time flag, typed outputs, `dataset_id` (naming the kind), or any `language`
+  other than `"luau"`.
 - **`MarkersRuntimeHost`**: accepts only `kind=markers`; ids are namespaced
   `"<plugin>/<id>"`. `config` adds `computing` and `error` (older plugins ignore them).
   `create_data_processor_v2` takes WINDOW (inputs clipped; `config` reports `coverage_ns`)
@@ -881,9 +892,14 @@ to refresh.
 A dataset's buffer object never changes, only its state (cleared on invalidation, removal
 and merge; adopted in O(1) from staging on a reload commit), so no holder rebinds.
 `snapshot(dataset)` is O(1) and copy-free, the same object per revision while held, readable
-lock-free from any thread; while TF ingest is active a consumer takes new snapshots no
-faster than the brake rate. The 3D fixed-frame preference is not here
-(`pj_scene3d_widgets`' `FixedFrameMemory`).
+lock-free from any thread (internally calling `buffer->revision()` after `weak_ptr::lock()` as
+the synchronization barrier against an in-place tap write that observed `use_count() == 1`);
+while TF ingest is active a consumer takes new snapshots no faster than the brake rate.
+`TransformService` also owns per-dataset pause/resume routing (`pauseDataset`,
+`resumePausedDatasets`, `dropPausedTransforms`), with a `routing_generation` retry loop in
+`ingestTappedObject()` so concurrent tap writes are not lost across state transitions (calling
+`ingestFrameTransformsForDataset()` on a paused dataset drops TF tapped since pause began).
+The 3D fixed-frame preference is not here (`pj_scene3d_widgets`' `FixedFrameMemory`).
 
 ## Recording
 
@@ -985,8 +1001,8 @@ of the module: its files keep their own SPDX and copyright lines.
   `resume` again on later ticks, with a fresh context, until it returns a terminal result.
   Destroying the continuation is how the caller stops the work (an evaluation's handle is
   released). Two kinds defer: an object evaluation polling the host (`submitAndPoll`), and
-  `wait_for`, which watches one series for a sample newer than the latest at the call that
-  satisfies a comparison. It resolves the series once, then looks a few times a second,
+  `wait_for`, which either waits for `until="derived_settled"` or watches one series for a
+  sample newer than the latest at the call that satisfies a comparison. It resolves the series once, then looks a few times a second,
   however often it is resumed, at the samples past its cursor only: through the host's
   `scan_values` from that cursor when set, else through `read_window` or the whole read. A null
   sample is a NaN on every route, and never matches: the series tools (`read_series`, `wait_for`)
@@ -1044,9 +1060,7 @@ of the module: its files keep their own SPDX and copyright lines.
   trim input that replay has not read, which the engine records as a gap.
 - The settled state is session-wide: a completed load's progress row waits for every dataset's derived series,
   another load's backlog included.
-- Transform inputs bind whole scalar topics: no binding to one column of a multi-column input.
-- Streaming pause: an in-flight push can strand a frame in the pause buffer across the resume flush, and the
-  resume's catch-up `notifyIngest` lists scalar topics only, so an object-only flush gets no nudge.
+- Streaming pause: an in-flight push can strand a frame in the pause buffer across the resume flush.
 - A lazy object fetch returning zero bytes counts as a failure (the SDK's push glue has no failure signal), so a
   legitimately empty payload (an empty `FrameTransforms` set) is reported lost.
 - A same-provider parser retype of a streaming topic to another builtin object type keeps the topic's original

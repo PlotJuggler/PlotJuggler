@@ -468,7 +468,7 @@ The pj_scene2D column describes the code as it is; its own docs are `pj_scene2D/
 | **GPU API** | wgpu (Vulkan/Metal/D3D12/WebGPU) | QRhi (OpenGL, Vulkan, Metal, D3D11, WebGL2) |
 | **YUV conversion** | GPU compute/fragment shader (BT.601/BT.709 aware) | GPU fragment shader, BT.601/709 and limited/full range per frame from the codec's signalled colorimetry |
 | **Pixel upload** | Per-format (RGB pad, RGBA direct, YUV planes, NV12 two-plane) | RGB/RGBA/Mono8/BGRA/YUV420P, native NV12 two-plane (RG8 UV; CPU deinterleave fallback) |
-| **Magnification filter** | Per-image nearest/linear (`MagnificationFilter`) | Per-image-layer nearest/linear toggle |
+| **Magnification filter** | Per-image nearest/linear (`MagnificationFilter`) | Fixed by layer kind: `kNearest` for images and depth, `kLinear` for video |
 | **Frame delivery** | Immediate-mode re-query every render frame | Pull-based `MediaSource::takeFrame()`, latest-wins single-slot mailbox (`AsyncFrameWorker`) |
 | **Layer compositing** | `DrawOrder` float → depth buffer offsets | `CompositeMediaSource`: one child source per visible layer, opacity-scaled pixel layers in draw order plus concatenated overlays |
 | **Keyframe index** | Built from MP4 demux or NAL parsing | Inside `StreamingVideoDecoder` (keyframe scan over the store entries); `ObjectStore` stays codec-agnostic |
@@ -513,12 +513,12 @@ Taken (in the code today):
 - **Depth auto-fit, on demand.** An "Auto-fit range" button sets Near/Far to the current frame's 2nd/98th depth
   percentiles (`depth_range.h`). A continuous auto-range from per-frame min/max was tried and flickered; manual
   stays the default.
-- **Per-image magnification filter.** A per-layer "Pixelated (nearest)" toggle, persisted in the layout. Depth
-  always samples nearest, so the no-data sentinel is never blended.
+- **Magnification filter by layer kind.** Images and depth sample nearest (so pixel boundaries stay sharp and the
+  depth no-data sentinel is never blended); video samples linear.
 - **Native NV12 upload.** Hardware decode output uploads as Y (R8) plus interleaved UV (RG8), skipping a full-frame
-  repack; a CPU deinterleave covers backends without RG8 and the thumbnail encoder. The two-plane GPU path runs
-  only with hardware decode, which CI's software decoders never reach: it is unit-tested at the buffer-layout
-  level and was checked live on VAAPI, not pixel-verified in CI.
+  repack; a CPU deinterleave covers backends without RG8 and the thumbnail encoder. `media_viewer_render_test`
+  pixel-verifies `kNV12` across color spaces/ranges and odd dimensions in CI on Mesa llvmpipe/lavapipe, D3D11 WARP, and
+  Metal (only live HW-decoder-produced NV12 remains untested on GPU-less CI runners).
 
 Not taken, with the reason at the time:
 

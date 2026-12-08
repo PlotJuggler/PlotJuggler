@@ -17,7 +17,7 @@ Each header's doc comment owns that widget's contract (threading, ownership, cal
 - **Always use `PJ::ComboBox`, never a plain `QComboBox`** (promote `QComboBox` to `PJ::ComboBox` in `.ui` files, header `pj_widgets/ComboBox.h`); a plain combo loaded from a plugin `.ui` is upgraded in place with `applyComboBoxStyling()`.
 - **Every filter field is `PJ::Search`**: promote `QLineEdit` search fields to `PJ::Search` in `.ui` files; do not hand-roll a glyph + line edit.
 - **Every PJ4 table header** gets `HeaderResizePolicy::install` (`HeaderDividerHighlight::install` adds the divider highlight); never mark a section `Stretch` or `ResizeToContents`, which makes its dividers dead.
-- **Theme colours come from `FrameworkTokens.h`**: the QSS palette is the single ground truth, and self-painted widgets use the header because they cannot reach QSS `${token}`. A surface's fill is chosen by its role, never by a raw literal.
+- **Theme colours come from `FrameworkTokens.h`**: the QSS palette ([resources/ui_framework.md](../resources/ui_framework.md), [resources/visual_guidelines.md](../resources/visual_guidelines.md)) is the single ground truth, and self-painted widgets use the header because they cannot reach QSS `${token}`. A surface's fill is chosen by its role, never by a raw literal.
 - **Every `QRhiWidget` requests `preferredGraphicsApi()`**: one API per top-level window.
 - **Append-only enumerations:** `Colormap` (LUT row and persisted id) and the `StateColors` palette (index = hash % size). Reordering silently recolours or corrupts saved data.
 - **Chrome heights are never re-derived:** use `ChromeMetrics::bandHeight()` / `titleBarHeight()`; never `setFixedHeight` a `SectionHeaderBand`, or its height diverges from every other band.
@@ -45,7 +45,7 @@ Dialogs, chrome and feedback:
 | `OwnedMenu.h` | `showOwnedMenu`: the one way to show a context menu. Self-deleting, modal on desktop and non-blocking in the browser; act through signal handlers, never read results after the call. |
 | `RecentFilesMenu.h` | Persistent MRU menu; `enabledChanged` is not emitted by the constructor, seed it via `isEmpty()`. |
 | `RenderingWarningLabel.h` | Hidden themed warning label the 2D/3D docks show while their GPU view cannot render; `setRenderingWarningSubtle()` turns it into a small muted notice for a reduced-quality mode. |
-| `AppSettings.h` | `appSettings()` / `appSetting()`: the per-thread default `QSettings` (a constructed one reads from memory, which matters in the browser, where constructing one costs 2-3 ms), and `valuePrecision()` / `setValuePrecision()`, the app-wide value-text precision, read once and cached (write it only through the setter). Fix the format and path before the first call (the browser switches the default format at startup). |
+| `AppSettings.h` | `appSettings()` / `appSetting()`: `appSettings()` returns the per-thread default `QSettings` (reads from memory, avoiding the 2-3 ms construction cost in the browser); `appSetting()` reads through it on WebAssembly and constructs a fresh `QSettings` per read on desktop so cross-process writes stay visible. Also holds `valuePrecision()` / `setValuePrecision()`, the app-wide value-text precision, read once and cached (write it only through the setter). Fix the format and path before the first call (the browser switches the default format at startup). |
 
 Inputs and small controls:
 
@@ -79,7 +79,7 @@ Views and tables:
 | `StateTransitionsView.h` | State Transitions strip: `StateTransitionsScene` (display-free math) + view; runtime-agnostic like `Timeline`. |
 | `TailFollowOverlay.h` | "Jump to the latest" HUD button for a tail-following scroll area. |
 | `VisualizationPlaceholderWidget.h`, `VisualizationKind.h` | Empty-dock placeholder with six clickable family icons (Plot, 2D, 3D, Log, State Transitions, Custom Widget) in a grid three columns wide; `VisualizationKind` is the neutral vocabulary the app shell maps to concrete widget kinds. |
-| `RasterStreamView.h`, `RasterFrame.h` | External renderer hosted over shared memory (`raster/ipc/`), and its frame decoder. `RasterStreamView` is not built for WebAssembly. |
+| `RasterStreamView.h`, `RasterFrame.h` | External renderer hosted over shared memory (`raster/ipc/`; its fixed frame size must match the helper's engine resolution, which sizes the shared segment), and its frame decoder. `RasterStreamView` is not built for WebAssembly. |
 
 Helpers:
 
@@ -107,6 +107,6 @@ Helpers:
 
 ## Tests
 
-`./test.sh -R '^pj_widgets_tests\.'` runs the main runner. `tests/` holds a focused gtest source per widget whose behavior is non-trivial (`curve_tree_view_test.cpp`, `messagebox_test.cpp`, `file_dialog_test.cpp`, ...); `framework_tokens_test.cpp` guards drift between `FrameworkTokens` and the QSS palette. Add cases to the `pj_widgets_tests` runner in `tests/CMakeLists.txt` with the shared `MAIN gui` QApplication setup: no `main()` and no second application in a test. The runner links `pj_widgets`, `pj_resources`, `pj_runtime` (for `app_settings_test`) and `Qt6::Test`; each case runs in its own process with a 120 s timeout.
+`./test.sh -R '^pj_widgets_tests\.'` runs the main runner. `tests/` holds a focused gtest source per widget whose behavior is non-trivial (`curve_tree_view_test.cpp`, `messagebox_test.cpp`, `file_dialog_test.cpp`, ...); `framework_tokens_test.cpp` guards drift between `FrameworkTokens` and the QSS palette. Add cases to the `pj_widgets_tests` runner in `tests/CMakeLists.txt` with the shared `MAIN gui` QApplication setup: no `main()` and no second application in a test. The runner links `pj_widgets`, `pj_resources`, `pj_runtime` (for `app_settings_test`), `Qt6::Test`, and `Qt6::GuiPrivate`; each case runs in its own process with a 120 s timeout.
 
-`raster_stream_view_test` is a separate executable and ctest entry: it checks the helper process's lifetime with its own `PJ_STUB_HELPER_PATH`, and `raster_stub_helper` is its protocol peer. No test here needs a real GL context.
+`RasterStreamView` (executable `raster_stream_view_test`) is a separate ctest entry: it checks the helper process's lifetime with its own `PJ_STUB_HELPER_PATH`, and `raster_stub_helper` is its protocol peer. No test here needs a real GL context.

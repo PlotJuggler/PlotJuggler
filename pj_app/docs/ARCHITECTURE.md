@@ -47,11 +47,12 @@ hide, which a duplicated tab reaches outside any restore.
 An object dock's context menu offers Open/Close Settings; `settingsPanelToggleRequested`
 travels through `PlotDocker` to `MainWindow`, which binds the settings page to that dock and toggles the right panel.
 
-The Scene2D, Scene3D and Custom Widget pages read what they list from the bound dock and the catalog instead of
-applying each change notice: when the page is shown, and once per event-loop turn after any dock layer signal (or,
-for the open series chooser, any catalog signal), the page builds a key of what it would show (each layer's id, name,
-visibility, warning and status in draw order; the chooser's catalog keys and the labels it shows), compares it with
-the last one and applies only the difference. A signal is a wake-up only, so a path that changes the dock without its
+The Scene2D and Scene3D pages read what they list from the bound dock instead of applying each change notice: when the
+page is shown, and once per event-loop turn after any dock layer signal, the page builds a key of what it would show
+(each layer's id, name, visibility, warning and status in draw order), compares it with the last one and applies only
+the difference. `CustomWidgetConfigPanel` follows the same reconcile pattern for its open series chooser (diffing
+catalog keys and labels on `showEvent` and catalog signals), while `inputsChanged` / `bindingsChanged` coalesce into
+one event-loop `rebuildInputs()` pass. A signal is a wake-up only, so a path that changes the dock without its
 own signal (a restore that moves a layer to its saved position after `layerAdded`) is corrected at the next wake-up or
 show. An idle page does no work: there is no timer. The user's edit survives a reconcile: a kept row keeps its widget
 unless the order changes (`LayerListView::setOrder` rebuilds the row widgets), the selection stays, the Settings
@@ -204,7 +205,9 @@ layout's data file that yields nothing fails the layout restore, as any load fai
 
 ### Reload button
 
-`MainWindow::reloadSource` disables the left panel's Reload button until its request resolves.
+`MainWindow::reloadSource` disables the left panel's Reload button (`buttonReloadData`, hidden in `LeftPanel`;
+user-facing reload lives in the dataset context menu via `CurveListPanel::reloadDatasetRequested`) until its request
+resolves.
 `FileLoader::loadFinished`, the one terminal every accepted request reaches (including the exits `fileLoadFailed`
 stays silent on: a rejected config dialog, a queued cancel, shutdown), brings it back through
 `refreshReloadEnabled()`, which follows whether a source is recorded (`lastLoadedSource()`; `onFileLoaded` records it
@@ -261,8 +264,8 @@ A file load still writing into a removed dataset ends as its row's bin ends it, 
 `SessionManager::datasetRemoved` for the load in flight, or the fan-out entry in flight, so its writes into the erased
 dataset are no load failure and no `data-source-load-failed` reaches the user. A fan-out entry that finished before its
 dataset went is left out of what the load commits and reports. Every removal goes through
-`SessionManager::removeDataset`, "Remove all" too, which clears every store at once instead of erasing one dataset at a
-time.
+`SessionManager::removeDataset`; "Remove all" clears generators, objects, transforms and catalog up front, then loops
+over `dataEngine().listDatasets()` removing each dataset from the catalog and calling `SessionManager::removeDataset`.
 
 After `removeDatasets` and after trashing some curves, `AppSession::reseedPlaybackAfterRemoval` applies the playhead
 policy: playback pauses and re-seeds, unless a stream is followed, which keeps playing on a range scoped to its tip. The
@@ -787,10 +790,12 @@ calls back through `Hooks`.
   chooser listing only the keys `CustomWidgetDockWidget::canBind` accepts ("Choose series" replaces slot 0, "Add
   series" on a `multiple` input appends at `WidgetBindings::kNewSlot`), then a settings form built from
   `settingsDeclarations()`. A change edits one key of `settingsJson()` (which holds every declared key with its
-  manifest default) and calls `applySettings()` with the whole object; number edits are debounced. The form is built
-  on bind only, so a dock signal never destroys a control in use; `inputsChanged` / `bindingsChanged` rebuild the
-  inputs once, from the event loop, however many arrive together. The open chooser follows the catalog (see "Playback
-  and panel access"). A missing widget shows its reason and its stored wires, read-only.
+  manifest default) and calls `applySettings()` with the whole object; number edits are debounced. The settings form is
+  built on bind and updated in place (`syncSettingValues()`) on `inputsChanged` when the declared setting keys still
+  match; if the schema changed (e.g. missing-to-bound transition), `inputsChanged` rebuilds it. `bindingsChanged`
+  refreshes inputs only and never touches settings controls; both coalesce to one event-loop pass. The open chooser
+  follows the catalog (see "Playback and panel access"). A missing widget shows its reason and its stored wires,
+  read-only.
 
 Flow: the placeholder's Custom Widget button → `showPicker(dock)` keeps the empty dock in a `QPointer` and pops the
 menu up under the button; a pick → `createCustomWidgetDock` and the new panel's config page. A dock closed or filled
@@ -1028,7 +1033,7 @@ layout it loaded, what it saves once shown, and what it saves once its second ta
 over degenerate data: a topic with no rows, one sample, and a constant value for the scalar families. The never-shown
 comparisons take the splitter sizes out and skip a case where only they differ, naming the difference (Known gaps).
 
-Suites with their own executable and ctest entry, and why:
+Suites with their own executable and ctest entry (ctest name first, binary in parentheses when they differ), and why:
 
 - `rhi_dock_lifecycle_test`, `rhi_mixed_dock_test`: `QRhiWidget`s in ADS docks through float/redock, split, tab
   switch, sibling destruction, floating close and a DPR change, alone and mixed with the real plot, Scene3D and
@@ -1036,18 +1041,25 @@ Suites with their own executable and ctest entry, and why:
   (`RHI_BACKENDS DPR2` in `cmake/PjTests.cmake`). Their setup mirrors `main()`'s `AA_DontCreateNativeWidgetSiblings`;
   see `../../pj_scene3D/docs/TECHNICAL_NOTES.md` "ADS and window-system quirks". The mixed suite's widgets come from
   `tests/mixed_layout_fixture.h`, which `benchmarks/mixed_layout_benchmark.cpp` (`PJ_BUILD_DEMOS`) also uses.
-- `main_window_layout_exit_test`: its last case leaves an import parked for destructor-time shutdown, so suite order
-  and teardown are part of the test.
-- `main_window_layout_import_*_test` (lifecycle, alive, cancel, binder, e2e): import supersession, cancellation,
-  rollback and binding, each with its own mock-plugin path definition that must not reach other sources; the e2e
-  suite sandboxes HOME/XDG before `QApplication` and skips unless its `MCAP_CLOUD_E2E_*` environment is set.
-- `file_loader_test`, `source_promotion_host_test`, `headless_descriptor_provider_session_test`,
-  `layout_import_batch_test`: per-suite plugin-path definitions over the shared `pj_app_loader_testlib` object library
-  (the loader sources compile once).
+- `scene3d_rhi_app_smoke` (Linux, `qrhi-opengl`): runs `packaging/smoke/render_check.sh` against the built app on
+  OpenGL (plots, Scene3D view and media viewer).
+- `AppAcceptsGeometryOffXcb`: verifies `-geometry` acceptance off XCB.
+- `pj_app_gui_tests.dpr2.*`: DPR-2 (`QT_SCALE_FACTOR=2`) rerun of `McpServerTest.UiTools*`.
+- `CustomWidgetE2E.*`: end-to-end Custom Widget plugin suite (Linux XDG sandbox, `pj_custom_widgets/tests/E2E.cmake`).
+- `MainWindowLayoutExitTest` (`main_window_layout_exit_test`): its last case leaves an import parked for
+  destructor-time shutdown, so suite order and teardown are part of the test.
+- `MainWindowLayoutImport{Alive,Cancel,Lifecycle,Binder,E2E}Test` (`main_window_layout_import_*_test`): import
+  supersession, cancellation, rollback and binding, each with its own mock-plugin path definition that must not reach
+  other sources; the E2E suite sandboxes HOME/XDG before `QApplication` and skips unless its `MCAP_CLOUD_E2E_*`
+  environment is set.
+- `FileLoaderTest` (`file_loader_test`), `SourcePromotionHostTest` (`source_promotion_host_test`),
+  `HeadlessDescriptorProviderSessionTest` (`headless_descriptor_provider_session_test`), `LayoutImportBatchTest`
+  (`layout_import_batch_test`): per-suite plugin-path definitions over the shared `pj_app_loader_testlib` object
+  library (the loader sources compile once).
 - `mcp_bridge_test` (Linux): runs the built `plotjuggler4 --mcp` offscreen and drives `--mcp-bridge` over stdio in a
   private HOME/XDG sandbox. The in-process server cases are `McpServerTest` (GUI runner) and the gates
   `McpHttpParsing`/`McpEnvelope` (unit runner).
-- `splash_meme_pool_test`: compiles `Splashscreen.cpp` standalone with `PJ_MEMES_SOURCE_DIR`.
+- `SplashMemePoolTest` (`splash_meme_pool_test`): compiles `Splashscreen.cpp` standalone with `PJ_MEMES_SOURCE_DIR`.
 - `ExportedSymbolsGuard`: a script test, enabled where `nm` can inspect the executable's exported symbols.
 
 ## Known gaps
@@ -1077,7 +1089,6 @@ Suites with their own executable and ctest entry, and why:
   `OperationDriverTest` on Windows CI; not traced).
 - The title-bar ingest strip is wired but hidden (`kShowTitleBarIngestStrip`); its keep/discard prompt path is
   exercised only when the flag is turned on.
-- `StreamingSourceManager` supports several sessions, but the left panel drives one active stream at a time.
 - A stream started after Record is pressed is not recorded (taps attach at capture start).
 - Streaming sources do not report through the load diagnostic sink.
 - A stream's layout record stores the plugin's configuration verbatim, credentials included.

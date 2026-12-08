@@ -28,7 +28,12 @@ preserved. The `none` lane adds no sanitizer runtime defaults.
 | `ASAN_OPTIONS` | `abort_on_error=1:print_stacktrace=1:detect_leaks=1` |
 | `LSAN_OPTIONS` | `suppressions=<absolute path to lsan.supp>` |
 | `UBSAN_OPTIONS` | `print_stacktrace=1` |
+| `TSAN_OPTIONS` | `halt_on_error=1 history_size=4 suppressions=<tsan.supp, or joined tsan.supp + tsan-gcc.supp for --sanitize tsan when PJ_TSAN_COMPILER_ID=GNU>` |
 | `PYTHONMALLOC` | `malloc` |
+
+For `--sanitize tsan`, `test.sh` also wraps CTest in `setarch -R` (disabling ASLR so TSan's shadow mapping does not
+fail on high-entropy kernels). `test.sh` accepts `none`, `asan`, and `tsan` only (`msan` runs inside
+`./build.sh --sanitize msan`).
 
 `PYTHONMALLOC=malloc` bypasses CPython's obmalloc pools. Otherwise ASan sees a pool
 as one block and misses errors between individual allocations inside it, reducing

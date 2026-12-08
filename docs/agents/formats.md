@@ -7,9 +7,10 @@ encoding. `about` (desktop) lists what is loaded, installed and installable; `ge
 ## Picking a loader
 
 - File → Open Data File..., a drop onto the window, `open_file` and the command line all pick the loader by the
-  file's **last extension**, lowercased, and take the first installed loader registering it. A file with no
-  extension fails. "No DataSource plugin handles .xyz files" means no installed loader takes that extension: install
-  one from the Marketplace.
+  file's **last extension**, lowercased. When several installed loaders register that extension, interactive loads ask
+  which loader to use (remembering the last pick per extension, or in the batch dialog for multiple files), while
+  non-interactive paths use the remembered/first loader. A file with no extension fails. "No DataSource plugin handles
+  .xyz files" means no installed loader takes that extension: install one from the Marketplace.
 - The Open dialog's filter lists only the extensions of the installed loaders.
 - Generic extensions belong to one loader: `.log` and `.txt` go to the candump loader, `.dat` to MF4, `.yaml` to MCAP
   (a rosbag2 `metadata.yaml`), `.json` to LeRobot when it is installed. A plain text log or JSON file opened this way
@@ -84,8 +85,10 @@ both its scalar and its object topics; desktop only. See [ui_tasks/mosaico.md](.
 
 The installers seed a curated set of plugins into the user's extensions folder; the rest come from File →
 Extensions Marketplace…. Not bundled, Marketplace only: LeRobot Loader, MQTT Subscriber, ZMQ Subscriber, UDP Server,
-Lab Streaming Layer, Basic Widgets. The ROS 2 Topic Subscriber and the Assistant Agent ship only in the Linux
-AppImage. A plugin installed or enabled takes effect after a restart.
+Lab Streaming Layer, Basic Widgets. The ROS 2 Topic Subscriber and the Assistant Agent ship only in the Linux AppImage
+and `.deb` packages. A fresh Marketplace install or an enable/disable toggle reloads extensions as soon as the
+Marketplace panel closes (disabling withdraws plugins for new uses, while already-open Custom Widget panels keep loaded
+plugin code until restart); updates, uninstalls, and downgrades take effect after a restart.
 
 ## Browser (app.plotjuggler.io)
 

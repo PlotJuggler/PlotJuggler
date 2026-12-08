@@ -22,10 +22,12 @@ pj_plotting  ──►  pj_plotting_core  ──►  pj_runtime + pj_datastore +
   `StateSeriesAdapter`, `RevisionedSeries.h` (the content-revision contract the canvas caches on), `PlotXml.h` (the
   plot-XML vocabulary shared with `pj_app`'s layout passes).
 - `widget/`: the Qt/Qwt widgets. Plots: `PlotWidgetBase`, `PlotWidget`, `PlotCurve`, `PlotZoomer`, `PlotPanner`,
-  `PlotMagnifier`, `CurveTracker`, `PlotLegend`, `PlotMarkersItem`, `PlotScaleDraw`, `PlotRhiCanvas` (private
-  implementation in `widget/src/PlotRhi*`, shaders in `widget/shaders/`). Docking: `PlotDocker`, `TabbedPlotWidget`,
-  `DockWidget`, `DockToolbar`, `PlotFocusOverlay`. Panels: `CurveEditor`, `XYCurveDialog`, `FilterEditorPanel`,
-  `ParameterForm`, `PlotStatsPanel`, `StateTransitionsController`, `StateTransitionsDockWidget`.
+  `PlotMagnifier`, `CurveTracker`, `PlotLegend`, `PlotMarkersItem`, `MarkerPainter` (shared marker painting, also used
+  cross-module by `pj_dialog_host`), `PlotScaleDraw`, `PlotSampleReducer` (screen-space extrema reducer and dash
+  path-offset annotator), `PlotRhiCanvas` (private implementation in `widget/src/PlotRhi*`, shaders in
+  `widget/shaders/`). Docking: `PlotDocker`, `TabbedPlotWidget`, `DockWidget`, `DockToolbar`, `PlotFocusOverlay`,
+  `CustomWidgetSupport`. Panels: `CurveEditor`, `XYCurveDialog`, `FilterEditorPanel`, `ParameterForm`,
+  `PlotStatsPanel`, `StateTransitionsController`, `StateTransitionsDockWidget`.
 - `tests/` (gtest runners and the QRhi render harness), `benchmarks/` (`PJ_BUILD_DEMOS`).
 
 Derived series reach this module as ordinary datastore topics through the catalog
@@ -36,9 +38,10 @@ Derived series reach this module as ordinary datastore topics through the catalo
 - **Qwt is never patched.** PJ-specific behaviour lives here: `PlotScaleDraw` (fixed-notation tick labels on every
   axis; with the date-time toggle on, a time plot's X axis swaps to `PlotTimeScaleDraw` + `PlotTimeScaleEngine`, a
   seconds adapter over Qwt's millisecond `QwtDateScaleEngine`, through `PlotWidgetBase::setTimeLabelFormat`) and the
-  "Lines and Dots" style (`PlotCurve::drawCurve`: Lines plus one batched, pixel-weeded `drawDots` pass, since
-  per-point QPainter calls are pathologically slow; `PlotRhiCanvas` reads `PlotCurve::dotWidth()` and draws the same
-  dots as geometry). A patch under `3rdparty/qwt/src` breaks the pinned-release build.
+  "Lines and Dots" style (`PlotCurve::drawCurve`: Lines plus one batched, pixel-weeded `QwtPointMapper` +
+  `QwtPainter::drawPoints` pass, avoiding `QwtPlotCurve::drawDots` which skips weeding under antialiasing;
+  `PlotRhiCanvas` reads `PlotCurve::dotWidth()` and draws the same dots as geometry). A patch under `3rdparty/qwt/src`
+  breaks the pinned-release build.
 - **Curve adapters never decimate.** Point reduction happens at paint time (Qwt's weeding, `PlotCurve::drawCurve`, the
   canvas reducer); decimating in an adapter breaks zoom.
 - **A series the canvas should cache is a `RevisionedSeries` and calls `bumpContentRevision()` on every change** to
@@ -55,6 +58,19 @@ Derived series reach this module as ordinary datastore topics through the catalo
 - **Do not make the plot canvas a `WA_NativeWindow` inside Qt-Advanced-Docking:** it was found to break the dock layout
   (not re-verified).
 - **Vendored ADS menus stay unreachable in the browser.** ADS opens its tab, title-bar and auto-hide-tab menus with `QMenu::exec()`, which aborts the browser build. They never open because `PlotDocker`'s `HiddenTitleBar` is forced invisible (the tabs and title-bar menu live inside it; `DockToolbar` forwards mouse events to it, never context-menu events) and auto-hide is never enabled (`CDockManager::AutoHideFeatureEnabled` is off by default, so no `CAutoHideTab` exists). Showing the ADS title bar or enabling auto-hide needs those menus replaced first.
+- **Never enumerate docks with `ads::CDockManager::dockWidgetsMap()`:** every PJ4 `DockWidget` uses the ADS object
+  name `"Plot"`, so `dockWidgetsMap()` collapses a multi-dock tab to one entry; enumerate through
+  `openedDockWidgets()` or `dockArea(i)->dockWidgets()`.
+- **Synchronous invalidation before dataset replacement:** curves and state adapters holding cached datastore state
+  connect to `SessionManager::datasetAboutToBeReplaced` with `Qt::DirectConnection` so they clear inline before
+  chunks are detached or swapped (a queued slot allows a paint to read stale data).
+- **Reflective `PlotRhiCanvas::replot()` slot:** `QwtPlot::replot()` invokes `QMetaObject::invokeMethod(canvas,
+  "replot")` by name; renaming or changing the signature of `public slots: void replot();` compiles cleanly and
+  silently breaks every GPU plot repaint.
+- **`PlotWidgetBase::canvasWidget()` is unstable across GPU fallback:** desktop `fallBackToRasterCanvas()` replaces
+  and deletes `PlotRhiCanvas`, so never cache `canvasWidget()` pointers and register canvas/axis event filters via
+  `installHoverFilter()` (not `canvasWidget()->installEventFilter()`). Keep `PlotWidgetBase::eventFilter` installed
+  *after* `PlotMagnifier` (Qt LIFO order) so Ctrl+wheel over the legend resizes the legend before the magnifier zooms.
 - **QRhi canvas:** a text resource never survives `releaseResources()` (a GPU reset or context teardown reuses it
   stale); set the viewport after binding each pipeline (Vulkan draws nothing otherwise); `renderFailed()` can fire
   inside `render()`, so a receiver that replaces the canvas connects queued (the swap deletes the canvas under the
@@ -101,7 +117,8 @@ Derived series reach this module as ordinary datastore topics through the catalo
 
 ## Cross-module rules
 
-- A sibling of `pj_scene2D/widgets` and `pj_scene3D/widgets`: they never depend on each other.
+- A sibling of `pj_custom_widgets`, `pj_log`, `pj_scene2D/widgets` and `pj_scene3D/widgets`: they never depend on each
+  other.
 - Shared runtime state flows through `pj_runtime::IDataWidget` (so `PlaybackEngine` drives tracker updates without
   coupling to plot internals).
 - A reusable Qt control that could serve another widget family goes in `pj_widgets`, not here.

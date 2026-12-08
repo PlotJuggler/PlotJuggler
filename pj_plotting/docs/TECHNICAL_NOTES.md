@@ -95,9 +95,12 @@ canvas performance baseline is in `pj_scene3D/docs/TECHNICAL_NOTES.md` "Performa
 
 ## Upload in pieces
 
-- **Observed:** on Mesa's `anv` Vulkan driver a buffer copy recorded with an awkward size is slow, so
-  `PlotRhiCanvas` uploads its geometry through `uploadStaticBufferInPieces` (`pj_widgets/GraphicsApi.h`) instead of one
-  `uploadStaticBuffer`. Driver version and sizes were not recorded.
+- **Observed:** on Mesa 26.0.3's `anv` Vulkan driver, buffer copies whose byte count has large prime factors stall CPU
+  surface-shape search (36 ms/frame on a 50-curve plot; full numbers and driver details in
+  [`pj_scene3D/docs/TECHNICAL_NOTES.md`](../../pj_scene3D/docs/TECHNICAL_NOTES.md#measured-design-choices),
+  "Mesa anv buffer copies"), so
+  `PlotRhiCanvas` uploads its geometry through `uploadStaticBufferInPieces` (`pj_widgets/GraphicsApi.h`, 64 KiB
+  granule) instead of one `uploadStaticBuffer`.
 - **Re-test:** on a newer Mesa, with the same upload through `uploadStaticBuffer`.
 
 ## Static GPU buffers
@@ -140,11 +143,12 @@ canvas performance baseline is in `pj_scene3D/docs/TECHNICAL_NOTES.md` "Performa
   content only under `DeleteContentOnClose`, not the `DeleteOnClose` flag the docks carry, so hidden docks survive to be
   restored.
 - **`dockWidgetsMap()` is keyed by object name,** and every PJ4 dock is named "Plot", so it collapses to one entry;
-  enumeration uses `openedDockWidgets()`.
+  enumeration uses `openedDockWidgets()` or `dockArea(i)->dockWidgets()`.
 - **Focus:** ADS does not move focus to a survivor when the focused dock closes, and does not re-emit
   `focusedDockWidgetChanged` for an already-focused dock; the plot docker does both by hand.
 - **Stylesheet:** ADS 5's `FollowPalette` re-applies its built-in stylesheet on every `ApplicationPaletteChange`,
-  which a theme switch sends; the flag that keeps it off is set once, before the first `CDockManager`.
+  which a theme switch sends; `PlotDocker`'s constructor disables it via
+  `CDockManager::setConfigFlag(DisableStylesheet, true)` and clears `setStyleSheet("")`.
 - **Layout restore geometry:** during a restore the docker is not laid out at its final size (a new `PlotDocker` is
   built per tab and restored before it is shown), so `widget->width()` reports placeholder geometry that skews
   pixel-scaled splitter sizes and the splitter later pulls the split toward 50/50. `QSplitter::setSizes` stores

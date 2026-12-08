@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-PJ4 uses **C++20, CMake 3.25+ and Conan 2**, with Qt pinned in
+PJ4 uses **C++20, CMake 3.22+ (3.25+ recommended; Windows requires 3.25+ for `CMP0141`) and Conan 2**, with Qt pinned in
 [`versions.env`](../versions.env). The commands below follow the repository's
 Linux build scripts; the Windows entry points follow them, and packaging
 references are at the end.
@@ -25,7 +25,7 @@ sudo apt-get install -y \
   libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
   libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
   libxcb-xkb1 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 \
-  libva-dev libdrm-dev xvfb zstd
+  libva-dev libdrm-dev mesa-vulkan-drivers libvulkan-dev xvfb zstd
 ```
 
 Clone PJ4 (the `main` branch; PJ3 lives on `main-3.x`) with its submodules:
@@ -94,6 +94,8 @@ configure CMake directly while network access is available:
 conan install . --output-folder=build --build=missing \
   --lockfile=conan.lock --lockfile-partial \
   -s build_type=Release -s compiler.cppstd=20 \
+  -c "luau/*:tools.build:cxxflags=['-fPIC']" \
+  -c "luau/*:tools.info.package_id:confs=['tools.build:cxxflags']" \
   -r conancenter -r plotjuggler-conan
 source versions.env
 cmake -S . -B build -G Ninja \
@@ -292,7 +294,8 @@ user-local entry pointing at this checkout's `run.sh` (`--uninstall` removes it)
 ## Versions
 
 [`versions.env`](../versions.env) is the single source of truth for `PJ_APP_VERSION`,
-`PJ_QT_VERSION` and `PJ_APPIMAGE_ARCH`; never write a version or architecture literal
+`PJ_QT_VERSION`, `PJ_APPIMAGE_ARCH`, `PJ_EMSCRIPTEN_VERSION`, `PJ_WASM_NODE_VERSION`,
+`PJ_CADDY_VERSION` and `PJ_CADDY_LINUX_AMD64_SHA512`; never write a version or architecture literal
 elsewhere, and change one by editing `versions.env` and nothing else. Consumers:
 
 - bash scripts `source "<anchor>/versions.env"` by absolute path;
@@ -305,7 +308,8 @@ elsewhere, and change one by editing `versions.env` and nothing else. Consumers:
 - Docker gets `--build-arg`s from `build_in_docker.sh`.
 
 Only the app version is overridable per build (`-DPJ_VERSION=<v>` or the `PJ_VERSION`
-environment variable; release CI stamps the git tag); `PJ_QT_VERSION` and
+environment variable; Linux, Windows, WASM and conda release CI stamp the git tag, while
+`macos-release.yml` requires the tag to match `PJ_APP_VERSION`); `PJ_QT_VERSION` and
 `PJ_APPIMAGE_ARCH` are hard pins. The Qt platform dir tokens (`gcc_64`, `msvc2022_64`)
 are a separate namespace: leave them literal, never derive them from
 `PJ_APPIMAGE_ARCH`. Windows CI installs Qt inline because `scripts/install_qt6.sh`
@@ -316,10 +320,13 @@ installs the `gcc_64` build.
 Linux, Windows and macOS arm64 are shipped targets; the macOS `.dmg` comes from
 [`macos-release.yml`](../.github/workflows/macos-release.yml) ([guide](../packaging/macos/README.md)).
 [`macos-ci.yml`](../.github/workflows/macos-ci.yml) builds and tests on macOS arm64
-(AppleClang, Scene3D on Metal) nightly when the default branch moved, and on demand
-(`gh workflow run "macOS CI" --ref <branch>`). AppleClang's `-Wunused-const-variable` and
-`-Wunused-lambda-capture` catch platform-conditional code GCC accepts, and macOS temp
-dirs sit behind the `/var -> /private/var` symlink, so tests must compare canonical paths.
+(AppleClang, Scene3D on Metal) on matching PRs (toolchain, build, vendored, widget/render
+paths, and `release-*` PRs unless `PJ_CI_RELEASE_PR_LITE=true`), nightly when the default
+branch moved, and on demand (`gh workflow run "macOS CI" --ref <branch>`). AppleClang's
+`-Wunused-lambda-capture` catches platform-conditional code GCC accepts
+(root `CMakeLists.txt` turns `-Wunused-const-variable` off for Clang), and macOS
+temp dirs sit behind the `/var -> /private/var` symlink, so tests must compare canonical
+paths.
 
 The nightly workflows (macOS CI, Pixi CI, Sanitizers, WASM CI with Firefox) run on the default branch when it moved
 since the previous night; the daily WASM plugins pin workflow instead proposes the browser build's plugins pin. A failed
@@ -329,8 +336,10 @@ comments on the one already open; the next nightly that runs green closes it
 cannot pass on a platform skips itself in the test, with the reason.
 
 Windows packaging: conda-forge ships no LGPL FFmpeg for win-64, so pixi-based Windows
-artifacts must use the local `recipes/ffmpeg` package (the Conan path builds its own
-LGPL-trimmed FFmpeg on all platforms). `windows-ci.yml` resolves the Qt and FFmpeg DLLs
+artifacts must use the local `recipes/ffmpeg` package (`recipes/ffmpeg` is used by `pixi`
+and `nix`, not by `packaging/conda`, which uses conda-forge's `lgpl_*` FFmpeg to stay
+compatible with RoboStack; the Conan path builds its own LGPL-trimmed FFmpeg on all
+platforms). `windows-ci.yml` resolves the Qt and FFmpeg DLLs
 through `PATH` at test time, which is not a shippable layout; the installer and portable
 ZIP bundle them ([installer guide](../packaging/installer/README.md)).
 
@@ -354,11 +363,11 @@ opt out with `PJ_SYSTEM_ADS` / `PJ_SYSTEM_NANOCDR`, above).
 
 **Qwt is external, not vendored**: `3rdparty/qwt/` holds only CMake glue. The default
 build fetches the official release tarball (SHA-256 pinned) and compiles it unmodified on
-every path, pixi included (`-DPJ_SYSTEM_QWT=ON` can link conda-forge's prebuilt `qwt` once
-it is built against the pinned `qt6-main`). Never patch Qwt sources: behavior that
-would need a Qwt patch lives in the app, namely axis tick-label formatting in `pj_plotting`'s
-`PlotScaleDraw` (twin in `pj_dialog_host`'s chart preview) and the "Lines and Dots" curve
-style in `pj_plotting`'s `PlotCurve` (Lines plus one batched, pixel-weeded `drawDots`
+the Conan and pixi paths (`-DPJ_SYSTEM_QWT=ON` links a prebuilt `qwt` in `packaging/conda`
+and `packaging/nix`). Never patch Qwt sources: behavior that would need a Qwt patch lives
+in the app, namely axis tick-label formatting in `pj_plotting`'s `PlotScaleDraw` (twin in
+`pj_dialog_host`'s chart preview) and the "Lines and Dots" curve style in `pj_plotting`'s
+`PlotCurve` (Lines plus one batched, pixel-weeded `QwtPointMapper` + `QwtPainter::drawPoints`
 pass; `PlotRhiCanvas` builds the same square dots as geometry). See
 `3rdparty/qwt/README.PJ4.md`.
 

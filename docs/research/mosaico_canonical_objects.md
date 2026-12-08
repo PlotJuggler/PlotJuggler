@@ -1,5 +1,19 @@
 # Mosaico canonical object download and rendering path
 
+> **Historical research snapshot (not current code truth).** This note captures the early
+> exploration of canonical object ingest for Mosaico and is kept as design context only.
+> For the current implementation, read [`pj_scene3D/docs/ARCHITECTURE.md`](../../pj_scene3D/docs/ARCHITECTURE.md),
+> [`pj_scene2D/docs/ARCHITECTURE.md`](../../pj_scene2D/docs/ARCHITECTURE.md), and
+> [`pj_runtime/docs/ARCHITECTURE.md`](../../pj_runtime/docs/ARCHITECTURE.md).
+> Known divergences from today's code: `TransformService` decodes via `pj_runtime/src/ObjectDecode.h`
+> (never `pj_scene3D`'s `resolveObject()`); `DepthCloudLayer` requires a parser binding (no canonical
+> `kImage` fallback); `PointCloudLayer` packs `PointVertex` buffers for `PointRhiPass` via
+> `planPointVertices()` + `packPointVertices()` → `PackedPointVertices` and `LatestWinsWorker`
+> (no zero-copy GL VBO fast path); `resolve_object.cpp` decodes `kPointCloud` via
+> `deserializePointCloudView` and also covers `kGridMap`/`kMeshMap`/`kMeshMapUpdate` via
+> `deserializeGridMap`/`deserializeMeshMap`/`deserializeMeshMapUpdate`; and the pose pass is
+> `PoseRhiPass`.
+
 This note explains how the Mosaico cloud download path can present rich objects
 without using `parser_ingest`, and how those downloaded objects are decoded,
 decompressed, and visualised in PlotJuggler.

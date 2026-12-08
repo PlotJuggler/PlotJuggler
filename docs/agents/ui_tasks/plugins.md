@@ -21,8 +21,10 @@ Every loader, streamer, parser, toolbox and Custom Widget is an extension. Which
   footer (`detail_enable_toggle_`) enables or disables an installed extension.
 - **Update everything:** "Update All" (`update_all_btn_`).
 - **From a ZIP:** "Install local..." (`install_local_btn_`) → "Install plugin from local ZIP".
-- **Restart:** updates, uninstalls, downgrades, enabling and disabling take effect at the next launch ("Restart
-  required"). A fresh install appears when the Marketplace panel is closed.
+- **Restart:** updates, uninstalls and downgrades take effect at the next launch ("Restart required"). A fresh install
+  or an enable/disable toggle reloads extensions when the Marketplace panel closes (disabling withdraws plugins for new
+  uses; already-open Custom Widget panels keep loaded plugin code until restart, though the panel still notes "after
+  restart").
 - **MCP:** UI only. An agent can say which plugin to install (from `about` and [formats.md](../formats.md)) and wait
   for the user.
 
@@ -49,4 +51,4 @@ Every loader, streamer, parser, toolbox and Custom Widget is an extension. Which
   ("Settings..." → "Backend": "Claude Code (subscription)" or "Codex (ChatGPT subscription)"), through PlotJuggler's
   own MCP tools. Conversations are listed on the left ("New chat", rename, trash). Type in the input row, "Send";
   "Cancel" stops a turn.
-- Desktop only; Linux AppImage bundles it, elsewhere it comes from the Marketplace.
+- Desktop only; Linux AppImage and `.deb` packages bundle it, elsewhere it comes from the Marketplace.

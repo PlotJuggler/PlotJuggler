@@ -15,14 +15,16 @@ touches Qt.
 
 ## Targets and the dependency rule
 
-- `pj_scripting_core` (`luau_engine.cpp`, `marker_engine.cpp`): the Luau engine and the whole-series marker analysis.
+- `pj_scripting_core` (`luau_engine.cpp`, `luau_int64.cpp`, `marker_engine.cpp`): the Luau engine and the
+  whole-series marker analysis.
   Depends on `pj_base`, `nlohmann_json` (public: `filter_class.h` exposes it), Luau and header-only pocketfft. It is
   also packaged alone for the SDK-only headless runner, so a rule runs identically in the GUI and headless;
   `marker_engine_test` links only it and guards that.
 - `pj_scripting`: everything that needs the host: the data-processor adapters (`lua_siso_transform.cpp`,
   `lua_mimo_transform.cpp`), the filter catalogue, the on-demand engines (Luau and Python) and `src/native/`. Links
   `pj_scripting_core`, `pj_datastore` and `pj_tf` publicly, and Luau, tsl-robin-map and CPython/pybind11 privately.
-  Builds without Python (the browser without `PJ_WASM_WITH_PYTHON`) compile the `*_unavailable.cpp` stubs.
+  On Emscripten `python_engine_unavailable.cpp` is always compiled (Python filters are unavailable in the browser),
+  while `python_object_script_unavailable.cpp` is compiled when `PJ_WASM_WITH_PYTHON` is off.
 - A `pj_scripting_core` source never includes `pj_datastore`, `pj_tf` or Qt, or the standalone package stops building.
 
 ## Data filters
@@ -37,8 +39,8 @@ user directory is scanned. `makeProcessorFromSource` restores a layout's embedde
 
 `LuaSisoTransform` (a `proc::DataProcessor`, wrapped by `ProcessorSisoAdapter`) and `LuaMimoTransform` (an
 `IMIMOTransform`: N inputs joined by the engine node, M outputs) run an instance inside the `IncrementalEngine`.
-`LuaSisoTransform` declares itself causal and stateful and not stream-safe, so the engine runs it eagerly and
-recomputes from the start.
+`IncrementalEngine` runs every transform eagerly and calls `reset()` on recompute (`traits()` / `isStreamSafe()` on
+`DataProcessor` are declarative metadata unread by the engine).
 
 - **Time.** The script sees `t` in seconds since the first sample the node processed. The node subtracts that origin
   on the absolute int64 spine before the double cast (an epoch-magnitude double quantizes to about 256 ns, which
@@ -108,8 +110,9 @@ enter a script and at what stamp, binding returned values to outputs, errors) an
 - **Python runs under cooperative limits: a guardrail, not a sandbox.** Scripts are trusted input; CPython cannot be
   confined from inside the process. Both Python engines share one interpreter, never finalized. Every call into script
   code, a filter's teardown included, runs inside a `ScriptCallScope` (audit hook armed, allocations charged to a
-  budget, a watchdog timing it); failures are sticky even when the script catches them. The host compiles and runs the
-  code object inside the scope (`runCode`) because the strict hook refuses compiles. Filters use the *compatible*
+  budget, a watchdog timing it); failures are sticky even when the script catches them. The host compiles **outside**
+  the scope (because the strict hook refuses compiles) and executes the code object **inside** it (`runCode`). Filters
+  use the *compatible*
   profile (real builtins, real modules behind the `math` / `cmath` / `statistics` allowlist, so older filters run
   unchanged); on-demand scripts use the *strict* profile (AST check, gated builtins, read-only module copies, `exec` and
   `compile` refused).

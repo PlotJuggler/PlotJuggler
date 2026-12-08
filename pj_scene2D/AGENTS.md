@@ -49,7 +49,10 @@ Core (`core/include/pj_scene2d_core/`):
 Widgets (`widgets/include/pj_scene2d_widgets/`):
 
 - `media_viewer_widget.h`: the QRhi renderer; `pixel_inspector.h`: hover magnifier and the view-transform math.
-- `Scene2DDockWidget.h`: the dock; `layers/`: `ImageLayer` (Rectify toggle), `DepthImageLayer` (colormap,
+- `Scene2DDockWidget.h`: the dock (its layer types are registered from `kLayerRegistrations` in
+  `Scene2DDockWidget.cpp`, which `handlesObjectType()` also reads); `scene2d_pipelines.h`: `makeScene2DPipelineFor` (built-in parser-less decode pipeline
+  selector); `layers/scene2d_layer.h`: the layer base class (`makeQueuedRepaintCallback`, with its
+  `cmake/sanitizers/tsan.supp` entry); `layers/`: `ImageLayer` (Rectify toggle), `DepthImageLayer` (colormap,
   Auto-fit), `VideoLayer`, `SceneDecoderLayer`.
 
 Depth images arrive as `kImage` with a depth encoding; the dock routes them by the first sample's encoding.
@@ -60,14 +63,14 @@ Depth images arrive as `kImage` with a depth encoding; the dock routes them by t
 ./test.sh -R 'pj_scene2d_core|scene2d_dock|PixelInspector|mcap_integration|dual_store|ffmpeg_decoder|media_viewer'
 ```
 
-- `pj_scene2d_core_tests` and `pj_scene2d_core_source_dir_tests` (video fixtures, run from the repository root)
-  register each case as `<runner>.<Suite>.<Case>`, one process per case. The dock and inspector tests are
-  `scene2d_dock_widget_test`, `scene2d_dock_widget_dispatch_test` and `PixelInspector`.
+- `pj_scene2d_core_tests` (includes `VideoPlaybackBench.*`, skipped unless `PJ_BENCH_MP4` names a file) and
+  `pj_scene2d_core_source_dir_tests` (video fixtures, run from the repository root) register each case as
+  `<runner>.<Suite>.<Case>`, one process per case. The dock and inspector tests are `scene2d_dock_widget_test`,
+  `scene2d_dock_widget_dispatch_test` and `PixelInspector`.
 - `mcap_integration_test` and `dual_store_test` are separate binaries (both define `MCAP_IMPLEMENTATION`);
   `ffmpeg_decoder_test` is separate for its `LSAN_OPTIONS`.
 - `media_viewer_render_test` (pixel checks: colour matrices, depth colormap, rectification, overlays) is a QRhi
   display runner, one per backend; it skips under `test.sh`'s `offscreen` QPA and runs in the CI display lanes.
-- `video_playback_bench_test` skips unless `PJ_BENCH_MP4` names a file.
 
 ## Pointers
 

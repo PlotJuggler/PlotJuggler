@@ -24,7 +24,9 @@ list.
 - **Jump to an entry:** double-click its row to move the playhead there (ignored while playing).
 - **Follow:** while playing, the list scrolls with the playhead and ignores the wheel and the scroll keys; paused, it
   scrolls to the entry at the playhead. There is no separate follow button.
-- **MCP:** UI only for the panel. `list_topics` shows log topics; `screenshot` shows what the user sees.
+- **MCP:** creating a new Log panel from scratch is UI only (or `load_layout`); reading and editing an existing Log
+  panel's topics and filters works through `widget_state` / `set_widget_state` (`<log>`). `list_topics` shows log
+  topics; `screenshot` shows what the user sees.
 - **Gotchas:** the Log panel has no settings page ("Open Settings" shows an empty right panel). Times follow the clock
   toggle (`buttonUseDateTime`).
 
@@ -40,7 +42,9 @@ one per value held.
 - **Read a segment:** hover it: the value, its start and its duration in seconds.
 - **Rows:** the right panel ("Open Settings") lists them with "Toggle curve visibility" and "Remove this curve from its
   plot"; "Curves options" → "Clear all curves" removes all.
-- **MCP:** UI only. `read_series` reads the same series as values.
+- **MCP:** creating a new State Transitions panel from scratch is UI only (or `load_layout`); reading and editing an
+  existing panel's series and visibility works through `widget_state` / `set_widget_state` (`<state_transitions>`).
+  `read_series` reads numeric (float and integer) series only (it refuses text/string and boolean series).
 - **Gotchas:** the playhead line is display-only: click a plot or the time slider to seek.
 
 ## Custom Widget
@@ -60,7 +64,8 @@ A dock that hosts a Qt widget from a plugin (gauges, dashboards...) fed by serie
   4. "Settings" (`settingsBand`): the widget's own controls, or "This widget has no settings.".
 - **Drop instead:** drag series from the Datasets panel onto the widget; each fills the first free input of its kind.
   When none fits, "Series not accepted" lists what the inputs take.
-- **MCP:** UI only.
+- **MCP:** creating a new Custom Widget panel from scratch is UI only (or `load_layout`); reading and editing an
+  existing panel's XML works through `widget_state` / `set_widget_state` (`<CustomWidget>`, opaque/unchecked options).
 - **Gotchas:**
   - A topic only a Custom Widget can show, dropped on an empty dock, is refused with "This topic is shown by a Custom
     Widget. Create one in this panel first."

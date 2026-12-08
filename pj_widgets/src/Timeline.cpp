@@ -1941,13 +1941,13 @@ void Timeline::mouseReleaseEvent(QMouseEvent* event) {
   }
   if (dragging_reference_) {
     dragging_reference_ = false;
-    reference_item_->setGrabbed(false);  // back to the idle light-blue needle
+    reference_item_->setGrabbed(false);  // back to the idle magenta needle
     event->accept();
     return;
   }
   if (dragging_playhead_) {
     dragging_playhead_ = false;
-    playhead_item_->setGrabbed(false);  // back to the idle pink needle, pill hidden
+    playhead_item_->setGrabbed(false);  // back to the idle blue needle, pill hidden
     event->accept();
     return;
   }

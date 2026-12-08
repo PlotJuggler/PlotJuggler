@@ -6,7 +6,9 @@ The model behind the MCP tools and the UI. Exact labels and gestures are in the 
 ## Datasets, topics, fields, series
 
 - **Dataset:** one loaded file or one live stream. Each file opened becomes its own dataset, so two runs of the same
-  robot are two datasets side by side. `get_status` lists them with an id, a name and a path.
+  robot are two datasets side by side (two files with the same basename get unique labels like `data.csv` and
+  `data.csv (2)`, and plots/legends/Filter Editor disambiguate shared series names as `topic/field [label]`).
+  `get_status` lists them with an id, a name and a path.
 - **Topic:** a named stream inside a dataset (`/imu`, a CSV's table, an MCAP channel). A topic is either **scalar**
   (numeric or text fields stored as columns) or an **object topic** (images, point clouds, TF, scene entities, logs,
   markers...), which plots cannot draw but 2D/3D scenes and other panels can.
@@ -106,7 +108,8 @@ removes it. Removing an agent's series that an undo step plots clears the user's
 Data loaders, streaming sources, message parsers, toolboxes and Custom Widgets are plugins (extensions), installed
 from the Extensions Marketplace. A file format or a stream needs its loader or streamer **and** a parser for its
 message encoding when the payloads are encoded messages (ROS CDR, Protobuf, JSON...). Which plugin a format needs:
-[formats.md](./formats.md). Enabling, disabling or adding a plugin folder takes effect after a restart.
+[formats.md](./formats.md). Adding a plugin folder (or updating, uninstalling or downgrading a plugin) takes effect
+after a restart; fresh Marketplace installs and enable/disable toggles reload when the Marketplace panel closes.
 
 ## Desktop and browser
 

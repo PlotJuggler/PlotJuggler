@@ -37,13 +37,23 @@ resource; the dock (`Scene3DDockWidget`, an `IDataWidget` on `pj_scene_common`'s
   by the first sample's `encoding`. Drop hover uses `canAcceptObjectTopic` and never creates a layer; an advertised
   image (no payload yet) is provisionally accepted and validated on its first sample. Intrinsics join a `CameraInfo`
   by `frame_id`, never by topic name.
+- **DSO keepalive member order:** a layer caching decoded objects whose payload anchor lives in a plugin DSO (e.g.
+  `GridMapLayer::cached_grid_`) must declare `cached_keepalive_` *before* the cached object so C++ reverse-order
+  destruction destroys the cached object before the DSO can be unmapped at shutdown.
+- **Initial content framing:** the only automatic camera fit is the one-shot that
+  `Scene3DDockWidget::frameInitialContent()` arms (cancelled by user camera input; how it fits: docs/ARCHITECTURE.md);
+  `SceneViewWidget::setSceneBounds()` never moves the camera.
+- **Four-place `<scene_controls>` mirror:** adding or changing a scene control must update
+  `Scene3DConfigPanel::applySceneControlsTo`, `Scene3DConfigPanel::loadControlsFromDock`, and
+  `Scene3DDockWidget::xmlSaveState` / `xmlLoadState` (+ `scene_state_xml.h`) together, or it compiles and fails
+  silently.
 - **Saved state is self-describing:** every attribute an `xmlSaveState` in this family writes is read in
   `Scene3DDockWidget::xmlValidateState` through a reporting reader (the `PJ::readXml*` readers of
   `pj_runtime/XmlStateOptions.h`, `pj_scene_common`'s `parseSavedLayerHeader` for the `<layer>` / `<config_topic>`
-  header, or the family's `layer_xml_validation.h` and `scene_state_xml.h` built on them), the same readers the
-  loaders use, or the MCP `widget_state` tool lists stale or missing options. A layer type's payload check is the
-  validator registered with its creator on `layerFactory()`; `scene3d_dock_xml_options_test` fails on an
-  unreported attribute.
+  header, or the family's private `widgets/src/layers/layer_xml_validation.h` and public `scene_state_xml.h` built on
+  them), the same readers the loaders use, or the MCP `widget_state` tool lists stale or missing options. A layer
+  type's payload check is the validator registered with its creator on `layerFactory()`;
+  `widgets/tests/scene3d_dock_xml_options_test.cpp` (in `pj_scene3d_widget_plain_tests`) fails on an unreported attribute.
 - **The fixed-frame memory is a view preference** (`FixedFrameMemory`, owned by `pj_app`), not TF data: keep it out
   of `pj_runtime`.
 - **Context menu:** a right-click off a TF frame is left to the host `DockWidget`'s menu; on a frame the dock opens
@@ -57,9 +67,10 @@ resource; the dock (`Scene3DDockWidget`, an `IDataWidget` on `pj_scene_common`'s
   grid-map, mesh-map and voxel views, the shadow camera.
 - `widgets/include/pj_scene3d_widgets/`: `Scene3DDockWidget.h`, `scene_view_widget.h`, `scene3d_layer.h` (the layer
   contract), `point_renderable.h`, `model_renderable.h`, `resolve_object.h`, `latest_wins_worker.h`,
-  `FixedFrameMemory.h`, `mesh_shading_params.h`, `scene_look_defaults.h`, `channel_coloring.h` (colormap and range
-  state shared by the channel-coloured layers), `hud_overlay.h`, `layout_resources.h` (relative robot resources in
-  a layout), `scene_state_xml.h`, `layers/*.h`.
+  `retained_upload.h`, `rhi_conventions.h`, `FixedFrameMemory.h`, `mesh_shading_params.h`, `scene_look_defaults.h`,
+  `channel_coloring.h` (colormap and range state shared by the channel-coloured layers), `hud_overlay.h`,
+  `layout_resources.h` (relative robot resources in a layout), `scene_state_xml.h`, `layer_style.h`, `point_shading.h`,
+  `object_topic_metadata.h`, `grid_geometry.h`, `marker_geometry.h`, `cube_mesh.h`, `ssao_kernel.h`, `layers/*.h`.
 - `widgets/rhi/`: the view, `rhi_scene_pass.h` (the pass vocabulary and frame contract), one class per family in
   `passes/`, shaders and committed `.qsb` packs in `shaders/`; the shared cube GLSL in `widgets/shaders/cube/`.
 - `widgets/testing/`: `SceneViewTestAccess`, the only way tests, benchmarks and browser probes read the view's

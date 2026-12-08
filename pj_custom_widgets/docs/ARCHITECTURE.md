@@ -64,8 +64,9 @@ them (drag and drop, or `setBinding` from the side panel).
   not replace each other on a normal input.
 - **Kinds.** A number input accepts plottable scalar series, a text input string series, an object input object topics
   (`kindOfKey`). A drop that wires nothing tells the user why (`showDropRejected`, opened with `show()` so the drop
-  handler does not nest an event loop); unknown keys stay silent. Object drops hover-check through
-  `IDataWidget::canAcceptObjectTopic`.
+  handler does not nest an event loop); unknown keys stay silent. `CustomWidgetDockWidget` inherits
+  `IDataWidget::canAcceptObjectTopic`'s default (`true`) and checks compatibility on drop in `tryAcceptObjectTopic()`,
+  reporting via `showDropRejected` if no object input matches.
 
 ## Delivering values
 

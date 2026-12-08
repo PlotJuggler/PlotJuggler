@@ -22,11 +22,15 @@ that stopped existing scripts from loading. That is why the reviewer below gets 
 - **Owner:** a change is yours unless it is a PR whose `gh pr view <N> --json author` differs from
   `gh api user --jq .login`.
 - **Your change:** work where its branch is checked out (`./scripts/worktree-new.sh` if it needs a new checkout).
-- **Someone else's PR:** `git fetch origin pull/<N>/head`, then
-  `git worktree add --detach .worktrees/review-pr-<N> FETCH_HEAD`, and review there. A maintainer (push rights to
-  `PlotJuggler/PlotJuggler`) treats it as their own change from step 5 on and applies the fixes: on the contributor's
-  branch when `gh pr view <N> --json maintainerCanModify` is true, otherwise on a branch of their own on top of it.
-  Anyone else reports only: their branch stays untouched. Nothing is posted to GitHub unless asked.
+- **Someone else's PR:** `git fetch origin pull/<N>/head`, then create a review checkout via
+  `./scripts/worktree-new.sh review-pr-<N> --base "$(git rev-parse FETCH_HEAD)"` (pass the resolved SHA, because
+  `worktree-new.sh` runs `git fetch origin` before creating the worktree and would overwrite `FETCH_HEAD`; this
+  symlinks `.qt` and initializes submodules for `./build.sh` / `./test.sh` in step 6, whereas a bare
+  `git worktree add --detach` works for read-only inspection only).
+  A maintainer (push rights to `PlotJuggler/PlotJuggler`) treats it as their own change from step 5 on and applies the
+  fixes: on the contributor's branch when `gh pr view <N> --json maintainerCanModify` is true, otherwise on a branch
+  of their own on top of it. Anyone else reports only: their branch stays untouched. Nothing is posted to GitHub
+  unless asked.
 
 ## 2. Pick the tier
 
@@ -36,7 +40,7 @@ Line counts are rough; the shape of the change decides.
 |---|---|---|
 | Purely mechanical: rename, comment, doc, pin bump | none | none |
 | Small and predictable: about 100 lines, one module, no new mechanism | 1 agent, `model: sonnet` | `model: opus`, `effort: xhigh` |
-| Medium: the typical PR | 4 agents, `model: sonnet` | `model: opus`, `effort: xhigh` |
+| Medium: the typical PR | 1 agent, `model: sonnet` | `model: opus`, `effort: xhigh` |
 | Large: several modules or a new mechanism | 4 agents, `model: opus` | `model: opus`, `effort: xhigh` |
 | Large with many implications: plugin C ABI, threading model, layout or other persisted formats | 4 agents, `model: opus` | `model: fable`, no `effort` |
 
@@ -49,11 +53,16 @@ State the tier and the reason in one line. For a mechanical change, say the cycl
 
 ## 3. Cleanup
 
-Load the `simplify` skill with the target as its argument. Its prompt always launches 4 agents and takes no tier, so
-its Phase 1 dispatch follows your tier instead:
+Load the `simplify` skill (if available in your harness; otherwise run the four cleanup angles — reuse, clarity,
+simplification/YAGNI, and efficiency — directly) with the target as its argument. Its prompt always launches 4 agents
+and takes no tier, so its Phase 1 dispatch follows your tier instead:
 
 - **1 agent:** one agent receives all four angles.
 - **4 agents:** one agent per angle, each with the tier's `model`.
+
+Below Large, one agent covers all four angles. On Medium fixes (2026-12) the four per-angle agents returned small
+findings, several on the same lines; Anthropic's harness guidance measured fixed sub-agent roles adding cost without
+better results. Go back to four if a merged Medium change shows a cleanup miss.
 
 Add a YAGNI check to the simplification angle's brief: an abstraction with one implementation, a parameter or setting
 no caller changes, a layer with one caller, code or flexibility for a need nobody has yet. Each finding names what to
@@ -80,8 +89,6 @@ confirm it.
 > leading to the wrong outcome); the consequence; whether a deterministic test could reproduce it; the smallest fix.
 > Drop any finding you cannot support from the code. Stay read-only (no edits, builds, tests, commits or GitHub
 > posts) and do not spawn agents.
-
-A change to concurrency, object lifetime or a new mechanism gets a second reviewer with the same brief.
 
 **Adversarial architect (`model: fable`, no `effort`), only when the change adds a mechanism, new shared state, a
 thread, a cross-module API, or special cases on shared infrastructure.** When it is self-contained and
@@ -207,17 +214,7 @@ QA <ran: charter | not needed: reason>. Cleanup: <one line>. <N> findings: <n> f
   build (a `./scripts/worktree-new.sh` checkout of `origin/main`, or the QA agent's shot of the bug), "after" from
   your branch, the same steps and window size in both. Crop around the change with context, and mark it with
   `scripts/qa/shots.py annotate` (a rectangle or an arrow and a label). Maintainers publish with
-  `scripts/qa/shots.py publish <branch> "Before: ...=before.png" "After: ...=after.png"`, which prints the Markdown;
+  `scripts/qa/shots.py publish <branch> "Before: ...=before.png" "After: ...=after.png"`, which prints stacked
+  `**Caption**` + `![Caption](url)` Markdown blocks (arrange them in a table if preferred);
   a contributor without push rights to `PlotJuggler/PlotJuggler` drags the PNGs into the PR description on GitHub.
 - **Review** is the record that this skill ran; the full decision table stays in the step 7 report.
-
-## Common mistakes
-
-| Mistake | Instead |
-|---|---|
-| A small diff gets the small tier | Apply the risk floor first |
-| Telling the reviewer what cleanup changed or what you suspect | It gets the goal and the code only |
-| Fixing every finding the reviewer returns | Each one goes through the table; skipping is a valid outcome |
-| Writing fixes while an architect's alternative is open | Settle the alternative first |
-| Opening the PR without the Review section | Every PR description says the skill ran, or why it was skipped |
-| A UI change without before/after shots | Take both from the same steps; drop the section only when nothing is visible |

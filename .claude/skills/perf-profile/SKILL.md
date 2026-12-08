@@ -10,23 +10,28 @@ description: Use for ANY PJ4 performance question on Linux — sluggish plot zoo
 Recorded failure modes: a 523 MB DWARF `perf.data` where **every** `perf report` took
 minutes; the hybrid-CPU event split silently hiding half the samples behind `| head`;
 DWARF user-stacks unwinding to nothing through stripped Qt while LBR resolved full
-chains (`paintGL` → `QOpenGL2PaintEngineEx` → libgallium). The rule: **count first,
+chains into Qt / Mesa (`libgallium`). The rule: **count first,
 record cheap and single-view, unwind exactly once, never re-process.**
 
-This machine: perf 7.0.14, i7-13700H hybrid (`cpu_core` = CPUs 0-11, `cpu_atom` = 12-19),
-Arch LBR depth 32 on both PMUs, tracefs root-only, `sudo` prompts. Check
-`cat /proc/sys/kernel/perf_event_paranoid` first: the recipes below assume ≤1; at ≥3
+Check `cat /proc/sys/kernel/perf_event_paranoid` first: the recipes below assume ≤1; at ≥3
 (the Debian/Ubuntu default) even user-space sampling of your own PID needs `sudo` or
-`sudo sysctl kernel.perf_event_paranoid=1` for the session.
+`sudo sysctl kernel.perf_event_paranoid=1` for the session. On hybrid Intel CPUs (P-cores +
+E-cores), pin the process to one PMU (P-cores) with `taskset` so events do not split across
+`cpu_core` and `cpu_atom`.
 
-## Step -1 — Cheap wall-clock A/B before any capture
+## Step -1 — Cheap wall-clock or Gate A benchmark before any capture
 
 A suspected regression ("load got several times slower since commit X") is settled by
-a number, not a profile. Run the same headless load on both builds first; profile
+a number, not a profile. For rendering/frame-time regressions, run the Gate A benchmarks
+under `scripts/perf/` (`gate_a.sh`, `gate_a_report.py`, `build_slot.sh`, exercising
+`scene3d_frame_benchmark`, `plot_canvas_benchmark`, and `mixed_layout_benchmark`; `gate_par.sh`
+is the parallel correctness/pixel-dump gate) first.
+For load/startup regressions, run the same headless load through `./run.sh` on both builds
+(never the bare binary: `run.sh` clears `QT_IM_MODULE` and sets `QT_PLUGIN_PATH`); profile
 only if the delta is real:
 
 ```bash
-/usr/bin/time -v ./build/pj_app/plotjuggler4 --nosplash --layout <layout.pj4.xml> --exit-after-layout
+/usr/bin/time -v ./run.sh --nosplash --layout <layout.pj4.xml> --exit-after-layout
 #   -> "Elapsed (wall clock)" + "Maximum resident set size"; repeat on a worktree at the suspect base
 ```
 
@@ -50,7 +55,7 @@ perf stat -p "$PID" -I 1000               # this CPU emits TopdownL1 + IPC for f
 ## Step 1 — Attach and record (default: LBR)
 
 ```bash
-taskset -acp 0-11 "$PID"   # pin to P-cores -> ONE PMU -> no hybrid split (unpin to re-verify)
+taskset -acp <p-core-range> "$PID"   # on hybrid Intel CPUs: pin to P-cores -> ONE PMU -> no hybrid split (unpin to re-verify)
 perf record -F 997 --call-graph lbr -N --switch-events -p "$PID" -o "$OUT/rec.data"
 ```
 
@@ -75,8 +80,8 @@ Sanity-check the events present (two `cpu_*` lines = the hybrid split is live):
 ## Step 3 — Views (text processing only from here)
 
 `views.sh` beside this file: per-second histogram, per-thread counts, flat leaves,
-per-TID leaves, time-window cut. Interactive: `~/Apps/hotspot-v1.6.0-x86_64.AppImage
-"$OUT/rec.data"` (per-thread timeline, drag a time range). Folded stacks without Perl:
+per-TID leaves, time-window cut. Interactive: `hotspot "$OUT/rec.data"` (per-thread
+timeline, drag a time range). Folded stacks without Perl:
 `perf report -i "$OUT/rec.data" --no-inline --stdio -g folded,0` (`,0` — the default
 0.5% threshold silently drops the tail). Caveat: LBR's 32-frame ceiling truncates
 outer frames, so flame graphs render disconnected towers (hot sub-trees, still
@@ -96,16 +101,22 @@ gaps in hotspot's GUI-thread band. For the switch-out **stacks** without root
 1. **Which thread?** PJ4 names none of its threads (`comm = plotjuggler4` for all);
    named ones are foreign: `<app>:gdrv0` = Mesa glthread, `QDBusConnection`, FFmpeg
    workers. Kernel frames print as raw `0xffffffff…` (kptr_restrict) — ignorable.
-2. **GUI thread ≥ ~90% busy**, leaves in Qwt/QPainter/paint code → event-loop
-   saturation. On the GL paint engine any **per-point QPainter call** is the classic
-   cause: path stroking CPU-triangulates, pixmap blits convert+re-upload textures
-   (fresh cacheKey per `QPixmap::toImage`). Batch the geometry instead.
+2. **GUI thread ≥ ~90% busy**, leaves in `PlotRhiGeometry` / `PlotRhiCanvas` / `SceneViewWidget` /
+   Qwt / `QPainter` → event-loop saturation or per-frame rebuild churn. GPU plots render
+   through `PlotRhiCanvas` (`QRhiWidget` + `PlotRhiGeometry`), falling back to raster
+   `QwtPlotCanvas` under `--disable-opengl`, headless/offscreen QPA, when Preferences →
+   Appearance → "GPU canvas:" (`Preferences::use_opengl`) is off, or after runtime QRhi
+   fallback (`fallBackToRasterCanvas()`): check whether curve/overlay layers or text atlases
+   are rebuilding every frame (missed `RevisionedSeries` caching or unnecessary full
+   `replot()` instead of `replotOverlays()`), or whether raster fallback is active.
 3. **GUI thread idle but janky** → off-CPU (Step 4): swapBuffers/vsync, QMutex, I/O.
 4. **Heavy `gdrv0`/libgallium** → driver-side; cross-check `./run.sh --apitrace`.
 5. **Workers hot, GUI starved** → record with `--latency`, report `--latency`
    (parallelism-weighted overhead finds the serialized critical path).
 
 ## Observed not to work on this machine (re-test if the condition changes)
+
+Measured with perf 7.0.14 on an i7-13700H (hybrid, LBR depth 32), `perf_event_paranoid` 1, tracefs root-only.
 
 - `perf record -a`, tracepoints (`sched:*`, `--filter`), `perf sched`, `perf trace`, `perf probe`: refused without
   root here (`perf_event_paranoid` 1, tracefs mode 0700). Re-test after relaxing either.

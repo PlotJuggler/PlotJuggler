@@ -9,8 +9,9 @@ it only through the C ABI. Timestamps are absolute int64 nanoseconds. How it wor
 
 ## Invariants
 
-- Every `DataEngine` access holds `lockEngine()`. `getTopicStorage()` and `typeRegistry()` do not lock: hold the lock
-  while using what they return, or a worker commit races the read.
+- Every `DataEngine` access holds `lockEngine()`. `getTopicStorage()`, `typeRegistry()`, `getDataset()`,
+  `getTimeDomain()`, and `commitRows()` do not lock: hold the lock while using what they return, or a worker commit
+  races the read or rehashes the underlying `tsl::robin_map`.
 - Nothing read from a chunk outlives the lock it was read under: a writer's commit grows a topic's last chunk in place
   and re-encodes it when it fills, on the writer's thread. A `TopicChunk*` survives that; a value's address, a
   `readString()` view or a column pointer does not. Copy what must last (`PointSeriesXY` copies its points).
@@ -30,8 +31,11 @@ it only through the C ABI. Timestamps are absolute int64 nanoseconds. How it wor
   `EntryTimestampsView` never call the store. Both deadlock.
 - Curves are keyed by (topic id, column index): reload and merge keep both, or saved layouts lose their curves.
 - Columns can appear mid-stream, so earlier chunks have fewer: bounds-check `col_index < chunk->columns.size()`.
-- `readNumericAsDouble()` returns 0.0 at a null: check `isNull()` or use `readColumnAsDoubles()` (NaN at nulls).
-  `readString()` views chunk memory.
+- `readNumericAsDouble()` returns 0.0 at a null: check `isNull()` or use `readColumnAsDoubles()` (NaN at nulls,
+  strings and `PackedBools`; returns 0.0 for `ConstantEncoded` bool columns — use `readBool()` for bools). `readString()` views chunk memory under the engine lock only.
+- Numeric coercion differs between internal `DataWriter::appendScalar()` (rounds into float columns, exact-or-null for
+  integer columns) and the plugin C-ABI write hosts (`coerceExact` even for float columns — e.g. `int64_t` > 2^53
+  becomes null + warning over the C ABI).
 - Transforms see input in ascending time order; whatever breaks that order must reset and replay the node, or derived
   values are wrong.
 - A dataset's name on every surface (tree, plugin catalog snapshot, `label:topic/field` qualifiers) is
@@ -60,8 +64,9 @@ it only through the C ABI. Timestamps are absolute int64 nanoseconds. How it wor
 ## Tests
 
 `./test.sh -R '^pj_datastore_tests\.'` runs the main runner (one process per case). Separate executables:
-`chunk_test` (death tests), and `engine_concurrency_test` and `engine_thread_safety_test`, the ThreadSanitizer entry
-points of `build.sh` and CI (90 s timeout). `plugin_host_write_test.cpp` and `plugin_host_read_test.cpp` are not
+`chunk_test` (death tests), `engine_concurrency_test` and `engine_thread_safety_test` (the ThreadSanitizer entry
+points of `build.sh` and CI, 90 s timeout), plus the sanitizer self-tests (`sanitizer_selftest`,
+`sanitizer_msan_selftest`, `sanitizer_race_selftest`). `plugin_host_write_test.cpp` and `plugin_host_read_test.cpp` are not
 built: they exercise a read/write ABI the SDK no longer has. `benchmarks/` prints numbers (read, ingest, writer
 against a GUI reader); `examples/parquet_import` builds with `PJ_BUILD_PARQUET_IMPORT_EXAMPLE`.
 

@@ -28,6 +28,8 @@ documentation rules.
 | [`WASM_DEPLOYMENT.md`](./WASM_DEPLOYMENT.md) | The browser build: build and packaging, built-in plugins, notices and source offer, browser Python, the HTTP contract, browser-local state, presets, local serving and test fixtures. |
 | [`WASM_PRESETS.md`](./WASM_PRESETS.md) | Browser presets: the layout contract, streaming sources, authoring, `package_wasm.mjs --presets` and what it refuses, tests, hosting. |
 | [`WASM_HOSTING.md`](./WASM_HOSTING.md) | Serving the browser app from a robot over HTTPS with Caddy ([`wasm/Caddyfile`](./wasm/Caddyfile)), which also proxies the PlotJuggler Bridge at `/bridge`. |
+| [`resources/ui_framework.md`](../resources/ui_framework.md) | UI design tokens (surfaces, semantic/interaction palettes, spacing, motion, radii) and `FrameworkTokens` API. |
+| [`resources/visual_guidelines.md`](../resources/visual_guidelines.md) | Visual review checklist: icons, SVG ink recolouring, QSS light/dark parity, focus/hover rules and `WidgetTuner`. |
 
 ## Research
 

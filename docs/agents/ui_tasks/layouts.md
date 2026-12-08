@@ -1,7 +1,8 @@
 # Layouts, files and undo
 
-Labels as the app shows them; `objectName`s in backticks. The menu bar (File, Toolbox, Help) sits in the window's title
-bar.
+Labels as the app shows them; `objectName`s in backticks. The menu bar (File, Toolbox, Help) sits in the top bar below
+the system window frame by default on desktop (or integrated into the custom title bar when Appearance → "Frameless
+window (needs restart):" is enabled, and in the browser).
 
 ## Open data files
 
@@ -107,13 +108,19 @@ Settings apply on OK.
 |---|---|---|
 | Appearance | "Theme:" (light/dark) | `themeToggle` |
 | Appearance | "Float precision:" | `scrubberFloatPrecision` |
+| Appearance | "Frameless window (needs restart):" (desktop, non-macOS) | `customTitleBarToggle` |
+| Appearance | "Splashscreen:" (desktop) | `splashMode` |
+| Appearance | "System file dialog:" (Windows / macOS) | `systemFileDialogToggle` |
 | Appearance | "GPU canvas:" (desktop) | `openglToggle` |
 | Appearance | "Check for updates on startup:" (desktop) | `checkUpdatesToggle` |
+| Appearance | "Anonymous usage statistics" / "Anonymous feature usage" (desktop) | `telemetryToggle`, `usageStatsToggle` |
 | Appearance | "Let AI agents control PlotJuggler (MCP server):" (desktop) | `mcpServerToggle` |
 | Plotting | "Auto-zoom plots:" | `autoZoomToggle` |
 | Plotting | "Curves color sequence:" global / per plot | `curveColorMode` |
 | Plotting | "Derived markers:" Automatic / Manual, and "Reload rate:" | `derivedBatchMode`, `scrubberDerivedReloadHz` |
 | Plotting | "Clock time zone:" local / UTC | `clockTimeZone` |
+| Scene 3D | "Interpolate transforms between samples:" (desktop, default on) | `interpolateTransformsToggle` |
+| Scene 3D | "Folders searched for robot packages (package://):" (desktop) | `listAssetFolders`, `buttonAddAssetsFolder`, `buttonRemoveAssetFolder` |
 | Plugins | "Local folders with custom plugins:", "Marketplace registry URL:" | `listCustomPluginFolders`, `registryUrlMode` |
 | Recording | "Recordings folder:", "Write queue per source (MiB):" | `lineEditRecordingDir`, `scrubberRecordingQueueMiB` |
 | Recording | "Source cache folder:", "Source cache budget (GB):", "Capture downloads for offline restore:" | `lineEditSourceCacheDir`, `scrubberSourceCacheBudgetGB`, `sourceCacheCaptureToggle` |

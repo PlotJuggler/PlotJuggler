@@ -59,13 +59,12 @@ no other family, and no family depends on it; `pj_app` creates the panel (kind a
 with plain `LogEntry` data), `log_dock_widget_test.cpp` (the dock over a real session). The shell paths (placeholder
 button, drops, layouts) are in `pj_app/tests/main_window_log_panel_test.cpp`.
 
-Benchmark (`PJ_BUILD_DEMOS`, no ctest): `benchmarks/log_panel_benchmark.cpp` prints the panel's GUI-thread CPU under
-playback, streaming and one-off loads (one `LOG_BENCH` line per run, then a summary). Build and run it under
-`host-job`, offscreen:
+Benchmark (`PJ_BUILD_DEMOS=ON`, no ctest): `benchmarks/log_panel_benchmark.cpp` prints the panel's GUI-thread CPU under
+playback, streaming and one-off loads (one `LOG_BENCH` line per run, then a summary). Build and run it offscreen:
 
 ```bash
-host-job log-bench-build bash -c 'PJ_BUILD_JOBS=8 ./build.sh --target log_panel_benchmark'
-host-job --light log-bench env QT_QPA_PLATFORM=offscreen ./build/pj_log/benchmarks/log_panel_benchmark \
+cmake --build build --target log_panel_benchmark   # configure with -DPJ_BUILD_DEMOS=ON
+QT_QPA_PLATFORM=offscreen ./build/pj_log/benchmarks/log_panel_benchmark \
     [--only playback|streaming|oneoff|bigload] [--stream-seconds 10] [--rows 1000000]
 ```
 

@@ -28,7 +28,7 @@ its API only once. Re-test on a Qt upgrade (`qbackingstorerhisupport.cpp`, `qrhi
 - **Overrides:** a non-default `PJ_GRAPHICS_API` is probed with a throwaway QRhi (Vulkan on Qt's default instance,
   which the window then reuses: about 10 ms net on Iris Xe); one that cannot start falls back with a `pj.graphics`
   warning.
-- **Metal on GitHub-hosted `macos-14`:** `MTLCreateSystemDefaultDevice` returns "Apple Paravirtual
+- **Metal on GitHub-hosted `macos-15` (and `macos-14`):** `MTLCreateSystemDefaultDevice` returns "Apple Paravirtual
   device", a `CAMetalLayer` drawable presents, and QRhi reports `Metal, deviceType=Integrated`.
 
 **macOS OpenGL fallback.** macOS gives an OpenGL QRhi a legacy 2.1 context unless the window asks for core, below

@@ -102,8 +102,9 @@ serving meshes, needs CORS (`Access-Control-Allow-Origin`) on every file (see
 
 Every path segment must match `[A-Za-z0-9_-][A-Za-z0-9._-]*`, and every file
 must have a deployable type (extension in any case): `.xml`, `.json`, `.csv`,
-`.mcap`, `.png`, `.md`, `.txt`, `.stl`, `.dae`, `.obj`, `.gltf`, `.glb`, or no
-extension (served as text, for `LICENSE`/`NOTICE`).
+`.mcap`, `.png`, `.svg`, `.html`, `.js`, `.wasm`, `.zip`, `.md`, `.txt`, `.stl`,
+`.dae`, `.obj`, `.gltf`, `.glb`, or no extension (served as text, for
+`LICENSE`/`NOTICE`).
 
 ### Streaming sources
 
@@ -216,10 +217,10 @@ node scripts/package_wasm.mjs --source build-wasm/pj_app --output build-wasm/dep
 and every file is declared in `manifest.json` with its MIME type, the `revalidate`
 cache class (`no-cache`: a sample may change under the same name, unlike the
 content-addressed bundle) and its representations, each with size and SHA-256.
-The identity file is the tree's own bytes. Text and mesh types (extensionless
-files such as `LICENSE`, `.csv`, `.dae`, `.gltf`, `.json`, `.md`, `.obj`,
-`.stl`, `.xml`, in any letter case) of at least 1 KiB also get `.br` and `.gz`
-siblings with the bundle's fixed settings (a 27 MB set of COLLADA robot
+The identity file is the tree's own bytes. Compressible types (extensionless
+files such as `LICENSE`, `.csv`, `.dae`, `.gltf`, `.html`, `.js`, `.json`, `.md`,
+`.obj`, `.stl`, `.svg`, `.txt`, `.wasm`, `.xml`, `.zip`, in any letter case) of
+at least 1 KiB also get `.br` and `.gz` siblings with the bundle's fixed settings (a 27 MB set of COLLADA robot
 meshes compresses to 7 MB). `.mcap` (zstd chunks), `.png` and `.glb` (embedded textures)
 are compressed inside and stay identity-only. The browser decodes
 `Content-Encoding` before the app reads a file, so a source's `content_sha256`
@@ -258,7 +259,8 @@ presets is in [`WASM_DEPLOYMENT.md`](./WASM_DEPLOYMENT.md#local-serving-and-rele
 The acceptance specs boot a package without presets, so no welcome dialog sits
 over their window. The sample cases in `tests/wasm/presets.spec.js` serve a
 second acceptance package that carries the samples' index, `build-wasm-probe/deploy-presets`
-(override with `PJ_WASM_PRESETS_PACKAGE_DIR`):
+(built with `-DPJ_WASM_ENABLE_INGRESS_PROBE=ON`, see [`WASM_DEPLOYMENT.md`](./WASM_DEPLOYMENT.md#browser-test-suite-testswasm-and-probe-builds);
+override with `PJ_WASM_PRESETS_PACKAGE_DIR`):
 
 ```bash
 node scripts/package_wasm.mjs --source build-wasm-probe/pj_app \
@@ -285,8 +287,8 @@ orbit view, the depth cloud, and its two plots; the UZH-FPV racing drone's
 fisheye and event cameras, its 3D view with the drone's trail, and its four plots;
 the Microduck biped with all its meshes, its two video cameras, its tilt plot and
 its two derived series (a number and a text state) restored from the layout;
-the built-in filters sample's raw and moving-average plots, its filter restored from
-the layout), check that seeking
+the built-in filters sample's three plots (raw, moving average and integral) with
+its two filters restored from the layout), check that seeking
 between two points inside the recording changes what each 3D view draws (a scene
 drawn once and then frozen fails), reopen ANYmal and the PandaSet car after switching sample while
 bounding the page's longest main-thread task (Chromium; Firefox, which has no
