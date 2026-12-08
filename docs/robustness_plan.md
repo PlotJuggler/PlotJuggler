@@ -1385,7 +1385,13 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
     import whose panel closes lost its TF (with and without progress), and a reload shut down after a tick kept its
     attempt's frames. The publication skips TF while a refill is open, so a reload's transforms appear at its end.
     Not done: a toolbox writing only TF through the write surface and closing without a notify still loses it.
-  - Order after it: the paused stores into a `pj_runtime` class, the removal storage core, a layout
+  - Third extraction, #1834 merged 2026-12-08 (853f2cbd5): `pj_runtime`'s `PauseBuffer` owns the paused stores and
+    reconciles against the primary before each resume flush, at each stream start and on `datasetRemoved` /
+    `objectTopicsEvicted`, so a remover no longer has to clean the buffer for correctness; a failed merge is a
+    `pause-merge-failed` diagnostic. Fixed a bug on main: trashing a stream's object topic while paused made every
+    later resume refuse the whole object merge. Two opus reviews (six fixes, then none). Defect 15 (a source's
+    `pj.source_object_write.v1` topic registered while paused exists only in the buffer) is next, its own PR.
+  - Order after it: the removal storage core, a layout
     restore session inside `pj_app`, the marketplace queue into `ExtensionManager`.
   - Already on main, seen by the review: a tap callback running while the lease is released is not waited for; a
     worker mid-callback at shutdown would reach a destroyed service. #1832 makes it rarer (the service now outlives
