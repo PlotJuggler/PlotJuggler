@@ -7340,7 +7340,16 @@ void MainWindow::restoreChromeAndPanels(
 void MainWindow::beginProgressiveLayoutRestore(
     QDomDocument doc, const LayoutOrigin& origin, MissingCurvePolicy policy,
     const std::shared_ptr<LayoutRestoreSession>& load, const LayoutTimelinePlan& stream_tracks) {
+  // Normally none: this load superseded at its commit point. One a nested event loop began since (a load started
+  // under this load's stream-failure report) ends here, and its waiter hears that it was replaced.
+  const std::shared_ptr<LayoutRestoreSession> replaced = progressive_restore_;
   cancelProgressiveLayoutRestore();
+  if (replaced != nullptr) {
+    emitDiagnostic(
+        DiagnosticLevel::kInfo, "Layout", "layout-superseded",
+        tr("A layout still waiting for its data was not loaded: another layout load replaced it."));
+    replaced->settle(false);
+  }
   if (!load->waitForData()) {
     return;  // settled already: nothing of it may apply
   }

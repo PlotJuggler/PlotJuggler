@@ -496,7 +496,8 @@ document, rollback workspace, stream tracks, stashed timeline sources, waiters).
 batch, an abort) resets `progressive_restore_` before any dialog and settles afterwards, so neither a dialog nor a
 settle handler sees the old restore in flight. A second load supersedes the one in flight only at its own commit
 point (`supersedeActiveRestore`: the reload branch, or the synchronous apply); cancelled earlier, it leaves the first
-draining. Closing the window drops the session unsettled. The import batch and the `kRetainAndDiagnose` retention
+draining. A progressive restore begun while another is in flight (one a nested event loop began after this load's
+commit point) ends that one the same way, with `layout-superseded`. Closing the window drops the session unsettled. The import batch and the `kRetainAndDiagnose` retention
 channel (`pending_items_added_conn_`) stay `MainWindow` members: the ingest strip reaches the batch, and the channel
 outlives the load. Tests: `LayoutRestoreSessionTest` (the table), `main_window_layout_settle_test` (one settle per
 path).

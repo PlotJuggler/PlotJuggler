@@ -849,6 +849,32 @@ TEST_F(MainWindowHistoryFixture, FailedProcessorRebuildLeavesUndoTransactionUnch
   EXPECT_EQ(PJ::MainWindowHistoryTestPeer::redoSize(window), 0U);
 }
 
+// A progressive restore begun while another is in flight ends the first: it settles false, once, and the second
+// settles on its own drain.
+TEST_F(MainWindowHistoryFixture, AProgressiveRestoreReplacingAnotherSettlesItFalse) {
+  PJ::MainWindow& window = mainWindow();
+  std::vector<std::pair<bool, quint64>> settles;
+  QObject scope;
+  QObject::connect(&window, &PJ::MainWindow::layoutRestoreSettled, &scope, [&settles](bool success, quint64 load) {
+    settles.emplace_back(success, load);
+  });
+  QDomDocument doc;
+  ASSERT_TRUE(static_cast<bool>(doc.setContent(PJ::MainWindowHistoryTestPeer::liveState(window))));
+
+  const quint64 first = window.nextLayoutLoad();
+  PJ::MainWindowHistoryTestPeer::beginProgressiveRestore(window, doc.cloneNode(true).toDocument());
+  ASSERT_TRUE(PJ::MainWindowHistoryTestPeer::progressiveRestoreInFlight(window));
+  ASSERT_TRUE(settles.empty());
+  const quint64 second = window.nextLayoutLoad();
+  PJ::MainWindowHistoryTestPeer::beginProgressiveRestore(window, doc.cloneNode(true).toDocument());
+  ASSERT_EQ(settles.size(), 1U) << "the replaced restore never settled";
+  EXPECT_EQ(settles.front(), std::make_pair(false, first));
+
+  PJ::MainWindowHistoryTestPeer::drainProgressiveRestore(window);
+  ASSERT_EQ(settles.size(), 2U);
+  EXPECT_EQ(settles.back(), std::make_pair(true, second));
+}
+
 TEST_F(MainWindowHistoryFixture, ProgressiveProcessorWaitsUntilDrainForLateInput) {
   PJ::MainWindow& window = mainWindow();
   PJ::AppSession& app_session = PJ::MainWindowHistoryTestPeer::appSession(window);
