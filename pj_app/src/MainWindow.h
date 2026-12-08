@@ -920,6 +920,9 @@ class MainWindow : public QMainWindow {
   void failReplayDownload(const QString& error);
   void failReplayOverCap();
   void addDownloadedReplaySource(quint64 generation, std::optional<LoadInput> input, const QString& error);
+  // Ends the browser layout replay in flight, if any, as "cancelled": at once before its imports start, else its
+  // imports are cancelled and the last terminal rolls back. A preset URL's and a picked-file replay alike.
+  void cancelBrowserReplay();
   // Cancels (discarding) every import of the replay still awaiting its terminal.
   void cancelBrowserReplayImports();
   void startBrowserReplayImports();

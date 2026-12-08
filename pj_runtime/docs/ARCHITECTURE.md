@@ -401,7 +401,8 @@ after every worker is joined and every host gone.
   the datasets of the `kFrameTransforms` ones through `on_transforms_written`, right after
   `on_data_changed`, and so does the host's destructor, so a toolbox that writes only TF and closes
   without a notify still has its frames drained. Both toolbox owners in `pj_app` drain those datasets from the store
-  (`TransformService::publishTransforms`); a write-surface TF entry of a dataset whose rows publish
+  (`SessionManager::publishDatasetTransforms`, the same step and guards as a row publication's: nothing while a
+  refill is open or for a removed dataset); a write-surface TF entry of a dataset whose rows publish
   (`on_rows_flushed`, a progress tick, the ingest end) is drained by that publication too. They stay out of
   `on_data_changed`'s list, which drives playback focus.
 - **Source capture.** With `ParserIngestDeps::capture_service` and `capture_provider_id`,

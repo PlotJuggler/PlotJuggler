@@ -239,7 +239,9 @@ policy is the table in `pj_runtime/tests/playhead_policy_test.cpp`.
 restart: nothing that waited for the removed data survives it, because it would bind when the same file is loaded or the
 same stream starts again, where a fresh start binds nothing. Before it erases anything it ends every load in flight, in
 the order `closeEvent` does: a progressive layout restore settles false and its import batch shuts down
-(`supersedeActiveRestore`), `FileLoader::discardAll` discards the file load (a reload rolls back first, so the wipe takes
+(`supersedeActiveRestore`), in the browser the layout replay in flight (a preset's or picked files') ends as cancelled
+(`cancelBrowserReplay`, before `discardAll`, whose terminals it then reads as its own cancel and rolls back quietly),
+`FileLoader::discardAll` discards the file load (a reload rolls back first, so the wipe takes
 its prior data too), cancels every queued file and fan-out entry and joins the worker, and every toolbox import is told
 to stop. Ending them first is what keeps a rollback or a queued load from adding data to the emptied session. It stops
 every stream and clears what waits for data: the binder's curve drops, then each dock's own through `IDataWidget::discardAllDataReferences`, which `DockWidget` forwards
@@ -1004,6 +1006,11 @@ Suites with their own executable and ctest entry, and why:
 - A kept transform restored into the history states (`addToHistoryStates`) is ordered by `DerivedObjects::orderEntries`
   over the state's entries, which leave out history-exempt transforms: where a non-exempt transform reads an exempt
   one's output, that order can differ from a `kHistory` capture's, which orders with the exempt one present.
+- "Remove all" only asks the toolbox imports to stop (`requestStopActiveIngests`, cooperative): a toolbox that
+  ignores it, or writes through its write surface, keeps running; its writes into a removed dataset fail, but it can
+  create a new dataset after the wipe.
+- "Remove all" during startup: a startup load's terminal that `discardAll` delivers can still post its
+  `loadLayoutFromPath` (`QTimer::singleShot(0)`), which then runs after the wipe (one event-loop window).
 - Startup with `-d` and `-l`: the batch question leaves out every file the layout configures, on the prediction that
   its preset is used. A plugin that refuses the preset, or a named plugin that is not installed, then opens one
   dialog per file with no "ask once" choice. Unattended, a preset the plugin refuses fails that file.

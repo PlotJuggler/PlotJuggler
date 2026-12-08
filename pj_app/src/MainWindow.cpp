@@ -3493,6 +3493,13 @@ void MainWindow::removeAllDatasets() {
   // then the file loads, then the toolbox imports.
   supersedeActiveRestore(
       "layout-removed-all", tr("A layout still waiting for its data was not loaded: all datasets were removed."));
+#ifdef PJ_TARGET_WASM
+  // Before discardAll: a cancelled replay takes the terminals discardAll delivers as its own cancel and ends
+  // quietly; otherwise it reads them as failed imports and warns, and a replay still downloading or staging would
+  // queue its imports after the wipe.
+  cancelLayoutFromUrl();
+  cancelBrowserReplay();
+#endif
   file_loader_->discardAll();
   stopAllToolboxImports();
   if (streaming_manager_ != nullptr &&
@@ -6922,11 +6929,18 @@ void MainWindow::cancelLayoutFromUrl() {
     finishBrowserLayoutLoad(runtime.loading_url.toString(), false, u"cancelled"_s);
     return;
   }
-  if (!runtime.replay.has_value() || runtime.replay->source_urls.isEmpty() || runtime.replay->cancelled) {
+  if (runtime.replay.has_value() && !runtime.replay->source_urls.isEmpty()) {
+    cancelBrowserReplay();
+  }
+}
+
+void MainWindow::cancelBrowserReplay() {
+  BrowserLayoutRuntime& runtime = *browser_layout_runtime_;
+  if (!runtime.replay.has_value() || runtime.replay->cancelled) {
     return;
   }
   if (runtime.replay->pending_tickets.isEmpty()) {
-    // Still downloading or staging: nothing was imported yet.
+    // Still downloading, picking or staging: nothing was imported yet.
     const QString name = runtime.replay->layout_name;  // finishing ends the replay
     finishBrowserLayoutLoad(name, false, u"cancelled"_s);
     return;
