@@ -237,8 +237,12 @@ policy is the table in `pj_runtime/tests/playhead_policy_test.cpp`.
 `MainWindow::removeAllDatasets` erases every dataset, for "Remove all Datasets" and for trash covering every curve
 (every curve selected, or none), once the user confirms the question `onRemoveAllDatasetsRequested` asks. It is a
 restart: nothing that waited for the removed data survives it, because it would bind when the same file is loaded or the
-same stream starts again, where a fresh start binds nothing. It stops every stream and clears what waits for data: the
-binder's curve drops, then each dock's own through `IDataWidget::discardAllDataReferences`, which `DockWidget` forwards
+same stream starts again, where a fresh start binds nothing. Before it erases anything it ends every load in flight, in
+the order `closeEvent` does: a progressive layout restore settles false and its import batch shuts down
+(`supersedeActiveRestore`), `FileLoader::discardAll` discards the file load (a reload rolls back first, so the wipe takes
+its prior data too), cancels every queued file and fan-out entry and joins the worker, and every toolbox import is told
+to stop. Ending them first is what keeps a rollback or a queued load from adding data to the emptied session. It stops
+every stream and clears what waits for data: the binder's curve drops, then each dock's own through `IDataWidget::discardAllDataReferences`, which `DockWidget` forwards
 to its plot or object widget. That drops a plot's retained curve drops and its hidden marker scopes for files not
 loaded, a scene's pending restores, every Log panel topic, every Custom Widget wire (a resolved one too, since a wire
 whose data goes turns pending) and the series a State Transitions strip waits for; a widget family that keeps another
@@ -923,7 +927,8 @@ update flushes); the step after its last row, or after an operation ended the lo
 rows go by steps, not by a clock, so every step sees the same rows and a replay on a slower machine draws the same
 sequence. An operation runs only where it applies (a reload needs a file's dataset, a merge two datasets that are not
 live streams), and one that does not is drawn again: "Remove all", a restart, save-load-save and undo-then-redo do not
-apply while a load is in flight, since "Remove all" does not stop one (Known gaps). After each step the audits run, the
+apply while a load is in flight, since the fan-out probe waits for the driver's next release, not for a stop, and a
+wipe that joins it would wait out the probe's timeout. After each step the audits run, the
 catalog equals a full rebuild of it, and once no step is pending the newest undo step is the workspace (not while a
 stream or a load in flight moves the views). Undo then redo restores the workspace (the redo's audit checks it); save,
 load and save, and a restart, give the same layout; "Remove all" leaves what a restart leaves (`restart_check.h`). The
@@ -999,10 +1004,6 @@ Suites with their own executable and ctest entry, and why:
 - A kept transform restored into the history states (`addToHistoryStates`) is ordered by `DerivedObjects::orderEntries`
   over the state's entries, which leave out history-exempt transforms: where a non-exempt transform reads an exempt
   one's output, that order can differ from a `kHistory` capture's, which orders with the exempt one present.
-- "Remove all" stops every stream and discards the file load or fan-out entry writing into a removed dataset (a
-  fan-out's finished entries are not reported loaded), but a file still queued, the fan-out entries after the one in
-  flight, a toolbox import, a layout-import batch or a progressive layout restore runs on: what it adds afterwards
-  lands in the emptied session.
 - Startup with `-d` and `-l`: the batch question leaves out every file the layout configures, on the prediction that
   its preset is used. A plugin that refuses the preset, or a named plugin that is not installed, then opens one
   dialog per file with no "ask once" choice. Unattended, a preset the plugin refuses fails that file.

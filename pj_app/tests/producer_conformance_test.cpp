@@ -74,6 +74,8 @@
 #include "support/modal_answerer.h"
 #include "support/preset_test_support.h"
 #include "support/probe_transforms.h"
+#include "support/remove_all.h"
+#include "ui/CurveListPanel.h"
 
 #ifndef PJ_MOCK_LAYOUT_STREAM_PLUGIN_PATH
 #error "PJ_MOCK_LAYOUT_STREAM_PLUGIN_PATH must be defined"
@@ -564,6 +566,13 @@ class ProducerConformanceTest : public ::testing::Test {
     ASSERT_NE(probe().dataset(), 0U) << "the load never published a first row";
   }
 
+  // The Datasets menu's "Remove all Datasets", confirmed.
+  void removeAll() const {
+    auto* panel = window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s);
+    ASSERT_NE(panel, nullptr);
+    pj_app_test::removeAllFromTheMenu(*panel);
+  }
+
   // `allowed_reruns` is 0 except where the rule is installed while rows flow: a run may then repeat its last run's
   // input once (pj_runtime ARCHITECTURE "Known gaps").
   void expectABCD(std::size_t allowed_reruns = 0) {
@@ -771,6 +780,43 @@ TEST_F(ProducerConformanceTest, AReloadShutDownAfterATickLeavesOnlyThePriorTrans
   pj_app_test::flushQueuedEvents(2);  // the tick the worker queued before it parked
   loader().joinForShutdown();
   probe().expectTransformsPublished();
+}
+
+// ---- "Remove all Datasets" with loads in flight ----
+
+// A restart: the load running and the one queued behind it end cancelled, and neither leaves a dataset.
+TEST_F(ProducerConformanceTest, RemoveAllCancelsTheRunningLoadAndTheQueuedOne) {
+  std::map<quint64, PJ::LoadOutcome> outcomes;
+  QObject context;
+  QObject::connect(
+      &loader(), &PJ::FileLoader::loadFinished, &context,
+      [&outcomes](quint64 ticket, PJ::LoadOutcome outcome) { outcomes[ticket] = outcome; });
+  const quint64 running = loader().loadFileTicketed(
+      PJ::LoadInput::fromNativePath(file(u"running.reloadprobe"_s)), nullptr, reloadHints(uR"({"park":true})"_s));
+  const quint64 queued = loader().loadFileTicketed(
+      PJ::LoadInput::fromNativePath(file(u"queued.reloadprobe"_s)), nullptr, reloadHints(u"{}"_s));
+  ASSERT_NE(running, 0U);
+  ASSERT_NE(queued, 0U);
+  ASSERT_TRUE(pumpUntil([] { return pj_app_test::reloadProbeParked(); }));
+  removeAll();
+  ASSERT_TRUE(pumpUntil([&] { return outcomes.size() == 2 && !loader().isBusy(); }));
+  pumpFor(200);
+  EXPECT_EQ(outcomes[running], PJ::LoadOutcome::kCancelled);
+  EXPECT_EQ(outcomes[queued], PJ::LoadOutcome::kCancelled) << "a load queued before Remove all ran after it";
+  EXPECT_EQ(sessionManager().dataEngine().listDatasets().size(), 0U) << "a dataset survived Remove all";
+}
+
+// A reload in flight rolls back to its prior data, which the restart then removes too.
+TEST_F(ProducerConformanceTest, RemoveAllDuringAReloadLeavesNoDataset) {
+  const QString path = file(u"reloaded.reloadprobe"_s);
+  ASSERT_TRUE(pj_app_test::loadAndWait(loader(), path, reloadHints(uR"({"first_value":-10,"rows":3})"_s)));
+  ASSERT_TRUE(loader().loadFile(path, nullptr, reloadHints(uR"({"first_value":-50,"rows":5,"park":true})"_s)));
+  ASSERT_TRUE(pumpUntil([] { return pj_app_test::reloadProbeParked(); }));
+  pj_app_test::flushQueuedEvents(2);  // the tick the worker queued before it parked
+  removeAll();
+  ASSERT_TRUE(pumpUntil([&] { return !loader().isBusy(); }));
+  pumpFor(200);
+  EXPECT_EQ(sessionManager().dataEngine().listDatasets().size(), 0U) << "a dataset survived Remove all";
 }
 
 // ---- Toolboxes ----
@@ -1003,6 +1049,15 @@ TEST_F(ToolboxConformanceTest, WritesThroughTheToolboxWriteSurfacePublishEveryRo
   probe().terminal();
   expectABCD();
   probe().expectTransformsPublished();
+}
+
+// "Remove all Datasets" is a restart: an import in flight is told to stop.
+TEST_F(ToolboxConformanceTest, RemoveAllStopsAnImportInFlight) {
+  ASSERT_NO_FATAL_FAILURE(importFirstRow(/*with_progress=*/true));
+  removeAll();
+  bool stop_requested = false;
+  onPluginThread([&] { stop_requested = toolbox_->ingest().isStopRequested(); });
+  EXPECT_TRUE(stop_requested) << "the import goes on after Remove all";
 }
 
 // ---- The headless import provider (a layout's cloud import) ----

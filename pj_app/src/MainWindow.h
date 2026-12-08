@@ -1047,6 +1047,8 @@ class MainWindow : public QMainWindow {
   // load goes through it: a load that stays synchronous never reaches beginProgressiveLayoutRestore to clean up the
   // old one.
   void supersedeActiveRestore();
+  // Same, reporting `message` under `diagnostic_id` to whoever waits on the restore.
+  void supersedeActiveRestore(const char* diagnostic_id, const QString& message);
   // Applies the timeline state a progressive restore stashed, once the reloaded datasets' paths are registered.
   // Runs before the processor replay (an all_datasets marker generator must see the settled offset) and before
   // the viewport re-frame (the saved window converts with it). Returns whether any offset moved.

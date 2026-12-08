@@ -257,6 +257,10 @@ class FileLoader : public QObject {
   // Call before the session or datastore is torn down; the destructor calls it too. The loader stays reusable.
   void joinForShutdown();
 
+  // "Remove all Datasets": joinForShutdown, then queueDrained when it ended a load, since the window lives on and
+  // what waits for the queue to drain (the stop dialog, the ingest strip) must hear it.
+  void discardAll();
+
   // The source identity a dataset was loaded from, from SessionManager's registry; empty for datasets no load
   // tracked (streaming, tests, removed datasets).
   [[nodiscard]] QString sourcePathForDataset(DatasetId dataset_id) const;
