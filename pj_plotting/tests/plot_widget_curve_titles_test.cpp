@@ -188,3 +188,12 @@ TEST(PlotWidgetCurveTitles, AnXYCurveKeepsItsAlias) {
   ASSERT_EQ(plot.curveList().size(), 1U);
   EXPECT_EQ(plot.curveList().front().curve->title().text(), u"path"_s);
 }
+
+// A stream dataset is "[stream] <label>": its title is bracketed once.
+TEST(PlotWidgetCurveTitles, AStreamLabelIsBracketedOnce) {
+  TitlesFixture fixture;
+  const QString key_b = fixture.loadSecond("[stream] Dummy Streamer");
+  ASSERT_NE(fixture.plot->addCurve(key_b), nullptr);
+
+  EXPECT_EQ(fixture.title(key_b), fixture.bare + u" [Dummy Streamer]"_s);
+}

@@ -952,6 +952,13 @@ TEST(FilterEditorPanelTest, FilteredCurveLegendUsesAlias) {
   ASSERT_FALSE(alias_text.isEmpty());               // auto-alias was filled in
   EXPECT_EQ(filtered->title().text(), alias_text);  // legend uses the alias
   EXPECT_NE(filtered->title().text(), u"filtered"_s);
+
+  // A catalog change retitles the plot's own curves, never the preview's filtered one.
+  addSource(session, catalog, *dataset, "/y");
+  for (int i = 0; i < 5; ++i) {
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+  }
+  EXPECT_EQ(filtered->title().text(), alias_text);
 }
 
 // "Copy into all others" stamps the visible filter onto every source, so each series shows (and would apply) it.
