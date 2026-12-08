@@ -562,6 +562,10 @@ class SessionManager : public QObject {
   // removeDataset erased the dataset, after re-basing the time origin.
   void datasetRemoved(PJ::DatasetId dataset_id);
 
+  // evictObjectTopics removed object topics from the store (a trash, a merge's folded sources, a refill's vanished
+  // topics). GUI thread. The streaming pause buffer drops their paused twins on it.
+  void objectTopicsEvicted();
+
   // A refill of the dataset begins: emitted before datasetAboutToBeReplaced, while the dataset still holds its prior
   // data and before refillOpen turns true. A listener reads now what it must keep for the refill's duration.
   void refillStarting(PJ::DatasetId dataset_id);
