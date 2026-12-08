@@ -155,7 +155,8 @@ While a stream is paused the GUI keeps showing the primary engine and store, and
   engine never saw (a loaded file's, a derived output's), so an id from the staging engine's own counter could name one
   of those. A mirror that finds its id taken by another topic fails instead of writing to it. Mirroring names the
   dataset by id, so the streaming manager creates the dataset on both engines with the same id. A parser binding
-  registers its object topic on both stores with the same id.
+  registers its object topic on both stores with the same id, and so does the source object write host given the
+  other store (`setSecondaryStore()`): it registers in the store it was built on, the primary, whatever the target.
 - **Resume** swaps the targets back first, so a push already in flight finishes on the staging side, then moves the
   staged data into the primary with `flushTo()`: zero-copy, topics matched by (dataset, name). Each `flushTo()`
   checks every topic before it moves anything, so a failure changes neither side. The paused tail's retention floor and
@@ -393,9 +394,6 @@ the Luau and Python filter classes on it ([FILTER_CLASS.md](../../pj_scripting/d
 
 ## Known gaps
 
-- The source object write host (`pj.source_object_write.v1`) registers a topic on the active store only, with no
-  twin: a topic it first sees while paused gets an id from the staging store's counter and none in the primary, so
-  the resume's `ObjectStore::flushTo()` fails. No official streaming plugin writes objects that way.
 - `SeriesReader`'s index-based lookups (`sampleAt()`, `indexAtOrBeforeTime()`, `indexAtOrAfterTime()`) assume
   time-ordered chunks and are wrong when chunks overlap. The plots use them only to size buffers.
 - A column added to a topic that has a schema exists only in the physical layout: `getTypeTree()` does not show it.

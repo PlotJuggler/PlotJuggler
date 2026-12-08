@@ -126,6 +126,66 @@ struct PausedTfRig {
   }
 };
 
+// A stream's dataset and runtime host as startSession builds them, the plugin's pj.source_object_write.v1 view, and
+// a topic `/other` the primary store already holds, so the two stores' id counters differ as they do once a file is
+// loaded beside the stream.
+struct PausedObjectRig {
+  AppSession session;
+  ExtensionCatalogService extensions{QString{}};
+  StreamingSourceManager manager{
+      session.sessionManager(), extensions, session.catalogModel(), session.topicDemandTracker(),
+      /*dialog_parent=*/nullptr};
+  DatasetId dataset_id{0};
+  ObjectTopicId other_topic{};
+  std::unique_ptr<DataSourceRuntimeHost> host;
+  ServiceRegistryBuilder registry;
+  sdk::SourceObjectWriteHostView writer;
+
+  ObjectStore& primary() {
+    return session.sessionManager().objectStore();
+  }
+
+  void SetUp() {
+    DataEngine& engine = session.sessionManager().dataEngine();
+    const auto td = engine.createTimeDomain("[stream] objects");
+    ASSERT_TRUE(td.has_value()) << td.error();
+    const auto ds = engine.createDataset(DatasetDescriptor{.source_name = "[stream] objects", .time_domain_id = *td});
+    ASSERT_TRUE(ds.has_value()) << ds.error();
+    dataset_id = static_cast<DatasetId>(*ds);
+    const auto other =
+        primary().registerTopic({.dataset_id = dataset_id, .topic_name = "/other", .metadata_json = "{}"});
+    ASSERT_TRUE(other.has_value()) << other.error();
+    other_topic = *other;
+    DataEngine& secondary = manager.secondaryEngineForTests();
+    ASSERT_TRUE(secondary.createTimeDomain("[stream] objects", *td).has_value());
+    ASSERT_TRUE(
+        secondary.createDataset(DatasetDescriptor{.source_name = "[stream] objects", .time_domain_id = *td}, dataset_id)
+            .has_value());
+    host = std::make_unique<DataSourceRuntimeHost>(
+        engine, extensions, dataset_id, PJ_data_source_handle_t{static_cast<uint32_t>(dataset_id)}, primary(),
+        "pause_object_source", /*parser_registrar=*/nullptr, &manager.secondaryStoreForTests(),
+        &manager.secondaryEngineForTests(), /*library_keepalive=*/nullptr);
+    ASSERT_TRUE(host->registerServices(registry).has_value());
+    sdk::ServiceRegistry services(registry.view());
+    auto writer_or = services.require<sdk::SourceObjectWriteHostService>();
+    ASSERT_TRUE(writer_or.has_value()) << writer_or.error();
+    writer = *writer_or;
+  }
+
+  void setPaused(bool paused) {
+    // The host is not in the manager's sessions, so onPauseToggled does not retarget it; at a resume it flushes
+    // before this retarget, where production retargets first. No assertion here depends on that order.
+    manager.onPauseToggled(paused);
+    manager.applyWriteTargetsForCurrentPauseState(*host);
+  }
+
+  void push(sdk::ObjectTopicHandle topic, Timestamp stamp) {
+    const std::vector<uint8_t> bytes{1, 2, 3};
+    const auto pushed = writer.pushOwned(topic, stamp, bytes);
+    ASSERT_TRUE(pushed.has_value()) << pushed.error();
+  }
+};
+
 [[nodiscard]] bool resolves(const pj::tf::TransformBuffer& buffer, Timestamp stamp) {
   return buffer
       .tryLookupTransform("world", "base", pj::tf::TimePoint{std::chrono::nanoseconds(stamp)}, pj::tf::Clock::kHeader)
@@ -223,6 +283,92 @@ TEST(StreamingPauseTargetTest, SessionCreatedWhilePausedWritesToSecondary) {
       << "a source added while paused must write into the secondary tail buffer";
   EXPECT_EQ(rowCount(primary, topic.id), 0U)
       << "the frozen primary gained a row during pause — the timeline would advance";
+}
+
+}  // namespace PJ
+
+namespace PJ {
+
+// A topic a source registers through pj.source_object_write.v1 during a pause reaches the primary at the resume with
+// what was pushed to it, and the handle the plugin holds keeps naming it afterwards.
+TEST(StreamingPauseTargetTest, AnObjectTopicRegisteredWhilePausedSurvivesTheResume) {
+  PausedObjectRig rig;
+  rig.SetUp();
+  rig.setPaused(true);
+  const auto cam = rig.writer.registerTopic("/cam", R"({"kind":"test"})");
+  ASSERT_TRUE(cam.has_value()) << cam.error();
+  rig.push(*cam, 10);
+  rig.push(*cam, 20);
+  EXPECT_TRUE(rig.manager.pauseBufferViolations().isEmpty())
+      << rig.manager.pauseBufferViolations().join(u'\n').toStdString();
+
+  rig.setPaused(false);
+  const auto in_primary = rig.primary().findTopic(rig.dataset_id, "/cam");
+  ASSERT_TRUE(in_primary.has_value()) << "the topic registered during the pause was dropped at the resume";
+  EXPECT_EQ(rig.primary().entryCount(*in_primary), 2U) << "the entries pushed during the pause were lost";
+  EXPECT_EQ(in_primary->id, cam->id) << "the plugin's handle does not name its topic in the primary";
+
+  rig.push(*cam, 30);
+  EXPECT_EQ(rig.primary().entryCount(*in_primary), 3U) << "a push after the resume missed the topic";
+  EXPECT_EQ(rig.primary().entryCount(rig.other_topic), 0U) << "a push after the resume landed in another topic";
+  EXPECT_TRUE(rig.manager.pauseBufferViolations().isEmpty())
+      << rig.manager.pauseBufferViolations().join(u'\n').toStdString();
+}
+
+// A trash can remove the primary topic between a registration's primary step and its mirror, which then recreates the
+// twin the reconcile just dropped (here: the primary topic removed with no eviction signal, so the twin stays). A later
+// registration of the name gets a new primary id; the stale twin gives way and the new id is mirrored.
+TEST(StreamingPauseTargetTest, ARegistrationReplacesAStalePausedTwinOfATrashedTopic) {
+  PausedObjectRig rig;
+  rig.SetUp();
+  const auto first = rig.writer.registerTopic("/cam", R"({"kind":"test"})");
+  ASSERT_TRUE(first.has_value()) << first.error();
+  rig.primary().removeTopic(ObjectTopicId{first->id});
+
+  const auto second = rig.writer.registerTopic("/cam", R"({"kind":"test"})");
+  ASSERT_TRUE(second.has_value()) << second.error();
+  EXPECT_NE(second->id, first->id);
+  ObjectStore& paused = rig.manager.secondaryStoreForTests();
+  EXPECT_TRUE(paused.isTopic(ObjectTopicId{second->id}, rig.dataset_id, "/cam"));
+  EXPECT_FALSE(paused.isTopic(ObjectTopicId{first->id}, rig.dataset_id, "/cam"));
+}
+
+// A topic registered live and pushed to during a pause: the paused pushes reach the primary at the resume.
+TEST(StreamingPauseTargetTest, AnObjectTopicRegisteredLiveTakesPushesWhilePaused) {
+  PausedObjectRig rig;
+  rig.SetUp();
+  const auto cam = rig.writer.registerTopic("/cam", R"({"kind":"test"})");
+  ASSERT_TRUE(cam.has_value()) << cam.error();
+  rig.push(*cam, 10);
+
+  rig.setPaused(true);
+  rig.push(*cam, 20);
+  EXPECT_EQ(rig.primary().entryCount(ObjectTopicId{cam->id}), 1U) << "a paused push reached the frozen primary";
+
+  rig.setPaused(false);
+  EXPECT_EQ(rig.primary().entryCount(ObjectTopicId{cam->id}), 2U) << "the entry pushed during the pause was lost";
+  EXPECT_TRUE(rig.manager.pauseBufferViolations().isEmpty())
+      << rig.manager.pauseBufferViolations().join(u'\n').toStdString();
+}
+
+// Removing the stream's dataset during a pause drops the paused twin of a topic registered in that pause, so the
+// resume's merge is not refused.
+TEST(StreamingPauseTargetTest, RemovingTheDatasetWhilePausedDropsAnObjectTopicRegisteredInThePause) {
+  PausedObjectRig rig;
+  rig.SetUp();
+  rig.setPaused(true);
+  const auto cam = rig.writer.registerTopic("/cam", R"({"kind":"test"})");
+  ASSERT_TRUE(cam.has_value()) << cam.error();
+  rig.push(*cam, 10);
+
+  (void)rig.session.sessionManager().removeDataset(rig.dataset_id);
+  EXPECT_FALSE(rig.manager.secondaryStoreForTests().findTopic(rig.dataset_id, "/cam").has_value())
+      << "the removed dataset's paused topic stayed in the buffer";
+  EXPECT_TRUE(rig.manager.pauseBufferViolations().isEmpty())
+      << rig.manager.pauseBufferViolations().join(u'\n').toStdString();
+  rig.setPaused(false);
+  EXPECT_TRUE(rig.manager.pauseBufferViolations().isEmpty())
+      << rig.manager.pauseBufferViolations().join(u'\n').toStdString();
 }
 
 }  // namespace PJ

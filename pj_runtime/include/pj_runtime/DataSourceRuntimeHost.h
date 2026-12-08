@@ -238,8 +238,8 @@ class DataSourceRuntimeHost {
   void setObjectRetentionBudget(int64_t time_window_ns, size_t max_memory_bytes);
 
   // Atomically retargets every object write host (source and bindings) on pause/resume. A parser binding's ids stay
-  // valid: its topic is registered on both stores. The source object write host registers on the active store only
-  // (pj_datastore ARCHITECTURE "Known gaps").
+  // valid: its topic is registered on both stores. So are the source object write host's: it registers on the primary
+  // and mirrors into the secondary under the same id (DatastoreSourceObjectWriteHost::setSecondaryStore).
   void setObjectStoreTarget(ObjectStore* target);
 
   void setDataEngineTarget(DataEngine* target);

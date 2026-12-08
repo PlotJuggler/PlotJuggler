@@ -91,6 +91,11 @@ class DatastoreSourceObjectWriteHost {
   // still receive pushes.
   void setTarget(ObjectStore* target) noexcept;
 
+  // Every topic this host registers goes into the store it was built on and is mirrored into `secondary` with the
+  // same id, so a handle stays valid across setTarget() swaps between the two. Set before the plugin's first call;
+  // nullptr stops mirroring. Not owning.
+  void setSecondaryStore(ObjectStore* secondary) noexcept;
+
  private:
   std::unique_ptr<DatastoreSourceObjectWriteHostState> state_;
 };
