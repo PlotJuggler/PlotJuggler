@@ -1210,7 +1210,7 @@ TEST_F(RemovalConformanceTest, RemovingAPausedStreamLeavesNothingOfIt) {
   expectNothingOf(dataset);
 }
 
-// A first load the user discards from its row (FileLoader::removeCreatedDataset).
+// A first load the user discards from its row (FileLoader).
 TEST_F(RemovalConformanceTest, DiscardingAFirstLoadLeavesNothingOfIt) {
   QObject context;
   PJ::IngestToken token{};
@@ -1239,7 +1239,7 @@ TEST_F(RemovalConformanceTest, DiscardingAFirstLoadLeavesNothingOfIt) {
   expectNothingOf(token.dataset_id);
 }
 
-// A stream start the user cancels at its dialog (StreamingSourceManager::discardDataset). The plugin writes nothing
+// A stream start the user cancels at its dialog (StreamingSourceManager). The plugin writes nothing
 // before it starts; the test fills the dataset the start created, as a plugin's start() that writes and then fails
 // would.
 TEST_F(RemovalConformanceTest, CancellingAStreamStartAtItsDialogLeavesNothingOfItsDataset) {

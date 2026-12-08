@@ -397,7 +397,7 @@ std::unique_ptr<StreamingSourceManager::StreamingSession> StreamingSourceManager
   // DataSourceRuntimeHost mirrors the topics under it (cbEnsureParserBinding).
   if (auto mirrored = pause_buffer_.mirrorDataset(dataset_id); !mirrored.has_value()) {
     error = QString::fromStdString(mirrored.error());
-    discardDataset(dataset_id);
+    session_manager_.removeDatasetStorage(dataset_id, catalog_);
     return nullptr;
   }
 
@@ -444,7 +444,7 @@ std::unique_ptr<StreamingSourceManager::StreamingSession> StreamingSourceManager
   if (auto status = session->runtime_host->bind(session->handle, QSettingsBackend::forPlugin(source.id)); !status) {
     error = tr("Plugin '%1': %2").arg(source_name, QString::fromStdString(status.error()));
     session.reset();
-    discardDataset(dataset_id);
+    session_manager_.removeDatasetStorage(dataset_id, catalog_);
     return nullptr;
   }
   return session;
@@ -452,15 +452,6 @@ std::unique_ptr<StreamingSourceManager::StreamingSession> StreamingSourceManager
 
 void StreamingSourceManager::removeSecondaryDataset(DatasetId dataset_id) {
   pause_buffer_.removeDataset(dataset_id);
-}
-
-void StreamingSourceManager::discardDataset(DatasetId dataset_id) {
-  removeSecondaryDataset(dataset_id);
-  session_manager_.evictDatasetObjects(dataset_id);
-  catalog_.removeDataset(dataset_id, /*tombstone=*/false);
-  if (session_manager_.removeDataset(dataset_id)) {
-    catalog_.rebuildIfChanged();
-  }
 }
 
 void StreamingSourceManager::startSession(
@@ -579,7 +570,7 @@ void StreamingSourceManager::configureAndLaunch(
     }
     if (!launched) {
       pending->session.reset();
-      discardDataset(dataset_id);
+      session_manager_.removeDatasetStorage(dataset_id, catalog_);
       if (!error.isEmpty()) {
         emit streamError(dataset_id, error);
       }
@@ -638,11 +629,11 @@ DatasetId StreamingSourceManager::startFromLayout(
     error = tr("Plugin '%1' refused the saved configuration: %2")
                 .arg(QString::fromStdString(plugin->name), QString::fromStdString(status.error()));
     session.reset();
-    discardDataset(dataset_id);
+    session_manager_.removeDatasetStorage(dataset_id, catalog_);
     return 0;
   }
   if (!launchSession(std::move(session), error)) {
-    discardDataset(dataset_id);
+    session_manager_.removeDatasetStorage(dataset_id, catalog_);
     return 0;
   }
   return dataset_id;

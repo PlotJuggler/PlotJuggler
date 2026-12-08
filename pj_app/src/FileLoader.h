@@ -258,10 +258,8 @@ class FileLoader : public QObject {
   void joinForShutdown();
 
   // The source identity a dataset was loaded from, from SessionManager's registry; empty for datasets no load
-  // tracked (streaming, tests, untracked ids).
+  // tracked (streaming, tests, removed datasets).
   [[nodiscard]] QString sourcePathForDataset(DatasetId dataset_id) const;
-  // Safe for unknown ids.
-  void untrackDataset(DatasetId dataset_id);
 
   // Exact match for browser-upload identities, canonical path identity otherwise. Use it instead of path equality.
   [[nodiscard]] static bool sameSourceIdentity(const QString& lhs, const QString& rhs);
@@ -335,15 +333,6 @@ class FileLoader : public QObject {
   // Owns the GUI prologue's coroutine frame, which holds the file lease, plugin handle, rollback state and dialog
   // inputs while the plugin dialog is open (no nested event loop).
   struct BeginLoadTask;
-
-  // Erases a dataset an abandoned load created: TF first (invalidateDataset walks listTopics, which eviction
-  // empties), then objects and the catalog item (no tombstone), then SessionManager::removeDataset, never the engine
-  // directly, so the time origin is re-evaluated. remove_from_catalog=false for a dataset already tombstoned;
-  // remove_dependent_processors=false keeps the processors reading it for a restore that rebinds them. Rebuilds the
-  // catalog when a removed processor's output lived in another dataset.
-  void removeCreatedDataset(
-      DatasetId dataset_id, bool evict_objects = true, bool remove_from_catalog = true,
-      bool remove_dependent_processors = true);
 
   // GUI thread: publishes the committed rows and TF, and advances the progress signals. `dataset_id` is the load's,
   // never the token's: a producer may tick without a start (the C ABI forwards the two independently), leaving the

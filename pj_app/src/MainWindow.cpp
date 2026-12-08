@@ -3422,21 +3422,9 @@ void MainWindow::removeDatasetData(DatasetId dataset_id) {
     session_->setActiveStreamingDataset(0);
     streaming_playback_seeded_ = false;
   }
-  // No tombstone: a later load of the same source mints a new DatasetId instead of reattaching to an empty shell.
-  // Order: TF first (invalidateDataset walks the object topics eviction removes), then objects (so itemsRemoved
-  // prunes the scene layers), then the catalog (tearing down every curve adapter), and only then the engine:
-  // DataEngine::removeDataset requires every reader invalidated first.
-  if (TransformService* const transforms = session_->transformService(); transforms != nullptr) {
-    transforms->invalidateDataset(dataset_id);
-  }
-  session_->sessionManager().evictDatasetObjects(dataset_id);
-  session_->catalogModel().removeDataset(dataset_id, /*tombstone=*/false);
-  if (session_->sessionManager().removeDataset(dataset_id)) {
-    session_->catalogModel().rebuildIfChanged();
-  }
   // loadedSources() stays whole for quick reload; appendDataSourceElement's liveness filter keeps the removed
   // source out of a saved layout.
-  file_loader_->untrackDataset(dataset_id);
+  session_->sessionManager().removeDatasetStorage(dataset_id, session_->catalogModel());
 #ifdef PJ_TARGET_WASM
   updateBrowserLayoutActions();
 #endif

@@ -217,7 +217,9 @@ prompt while `FileLoader` is busy; otherwise it routes by the strip's displayed 
 
 `MainWindow::removeDatasetData` erases one dataset, for the "Remove" prompt and MCP `unload_file` (through
 `removeDatasets`) and for a preset or layout-import rollback. It discards the dataset's Log panel topics and scene
-restores before the data goes; its paused rows go with the erase (see "Streaming sources"). A removal
+restores and stops a stream still writing into it, then erases the storage with `SessionManager::removeDatasetStorage`,
+the one single-dataset erase `FileLoader` (a load's cleanup) and `StreamingSourceManager` (a start that never launched)
+call too; its paused rows go with the erase (see "Streaming sources"). A removal
 keeps each plot's curve drops and the derived entries a layout kept, even when it removes the last dataset: they wait
 for a later file or stream.
 
@@ -225,7 +227,8 @@ A file load still writing into a removed dataset ends as its row's bin ends it, 
 `SessionManager::datasetRemoved` for the load in flight, or the fan-out entry in flight, so its writes into the erased
 dataset are no load failure and no `data-source-load-failed` reaches the user. A fan-out entry that finished before its
 dataset went is left out of what the load commits and reports. Every removal goes through
-`SessionManager::removeDataset`, "Remove all" too.
+`SessionManager::removeDataset`, "Remove all" too, which clears every store at once instead of erasing one dataset at a
+time.
 
 After `removeDatasets` and after trashing some curves, `AppSession::reseedPlaybackAfterRemoval` applies the playhead
 policy: playback pauses and re-seeds, unless a stream is followed, which keeps playing on a range scoped to its tip. The

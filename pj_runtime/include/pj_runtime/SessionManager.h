@@ -38,6 +38,7 @@ class TransformSnapshot;
 namespace PJ {
 
 class MessageParserPluginBase;
+class CatalogModel;
 class DataProcessorService;
 class BatchEngine;
 class EnginePool;
@@ -535,6 +536,18 @@ class SessionManager : public QObject {
   // removed one: an output can live in a surviving dataset, so the caller rebuilds the catalog. Without it the
   // processors stay bound to the erased topics, for a caller that restores them right after (a fan-out reload).
   bool removeDataset(DatasetId dataset_id, bool remove_dependent_processors = true);
+
+  // Erases one dataset's storage, with no tombstone: a later load of the same source mints a new DatasetId. Removing a
+  // single dataset goes through here, whoever removes it. The order is a memory-safety contract:
+  //   1. its TF buffer (TransformService::invalidateDataset walks the object topics step 2 removes);
+  //   2. its object topics, so the catalog's itemsRemoved finds them gone and the scene layers drop them;
+  //   3. its catalog items, so every curve adapter is torn down before its storage goes;
+  //   4. removeDataset: the engine erase requires every reader invalidated first. Its datasetRemoved drops the
+  //      dataset's paused rows from the streaming pause buffer.
+  // The catalog is rebuilt when a removed processor's output lived in another dataset. `remove_dependent_processors`
+  // as for removeDataset. The caller first stops every writer into the dataset (a stream, a load) and drops its own
+  // references to it. GUI thread.
+  void removeDatasetStorage(DatasetId dataset_id, CatalogModel& catalog, bool remove_dependent_processors = true);
 
   // Every topic removeDataset() erases, retired ones included: a merge or a reload retires topics a processor may
   // still read, and listTopics() hides them. Empty for an unknown dataset.

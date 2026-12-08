@@ -111,7 +111,7 @@ class StreamingSourceManager : public QObject {
   // withdrawn (and discards it).
   bool stopDatasetAndWait(DatasetId dataset_id, const QString& reason);
 
-  // Drops what `dataset_id` holds in the pause buffer (PauseBuffer::removeDataset). A stopped or discarded stream's
+  // Drops what `dataset_id` holds in the pause buffer (PauseBuffer::removeDataset). A stopped stream's
   // teardown does it, a stop requested without waiting included. An eraser need not: the manager drops the paused
   // twins of what the primary loses (SessionManager::datasetRemoved, objectTopicsEvicted) and the buffer reconciles
   // before each resume and stream start.
@@ -263,10 +263,6 @@ class StreamingSourceManager : public QObject {
   // demand, spawns the worker and emits streamStarted(). On a start() failure returns false with `error` set; the
   // session is destroyed, its dataset left for the caller.
   [[nodiscard]] bool launchSession(std::unique_ptr<StreamingSession> session, QString& error);
-
-  // Removes a dataset whose session never launched (or is gone) from both engines, the object stores and the
-  // catalog.
-  void discardDataset(DatasetId dataset_id);
 
   // DataSourceHandle::setActiveTopics ("pj.topic_subscription.v1"), a no-op without kCapabilityPerTopicPause. The
   // push right after start() is usually empty, so a demand-capable source starts subscribed to nothing.

@@ -131,10 +131,18 @@ does not link it.
   same `datasetTopicIds`; "Remove all Datasets", a load's cleanup, a stream discard and a
   preset or layout-import rollback remove them silently. A removed output can live in a
   surviving dataset (a transform's output lives in its first input's dataset), so
-  `removeDataset` returns whether it removed any and the caller then calls
-  `CatalogModel::rebuildIfChanged`. A fan-out reload erases the dataset it replaces with the
-  cascade off: the workspace restore that follows rebinds those processors. Calling
-  `dataEngine().removeDataset` directly leaves the memoized earliest-sample origin stale.
+  `removeDataset` returns whether it removed any. Calling `dataEngine().removeDataset`
+  directly leaves the memoized earliest-sample origin stale.
+- **Removing one dataset.** `removeDatasetStorage(DatasetId, CatalogModel&)` is the one
+  erase of a single dataset's storage, whoever removes it (the shell's "Remove", a load's
+  cleanup, a stream start that never launched): TF buffer, object topics, catalog items (no
+  tombstone), then `removeDataset`, rebuilding the catalog when a removed processor's output
+  lived in another dataset. Its header comment holds the order and what breaks if it changes.
+  The pause buffer and the active stream follow on `datasetRemoved`. The caller stops the
+  writers into the dataset first and keeps its own policy (references, undo, playhead). A
+  fan-out reload erases the dataset it replaces with the cascade off: the workspace restore
+  that follows rebinds those processors. "Remove all" is not N of these: it clears every
+  store at once (`pj_app`'s `MainWindow::removeAllDatasets`).
 - **Dataset identity registry.** `DatasetId` → normalized full path
   (`setDatasetSourcePath` / `datasetSourcePath`, written by `pj_app`'s `FileLoader`;
   `DatasetInfo::source_name` is only a display label and cannot tell same-basename files
@@ -854,8 +862,8 @@ depends on `pj_scene3D`). Each transform keeps its own stamp (plus
 clocks"). `AppSession` owns it once the shell calls `enableTransforms()` (a build with 3D views
 does, at startup), hands it to the `SessionManager`, and rebuilds the anchor's tree after a
 merge. `SessionManager::publishDatasetRows` calls `publishTransforms` after announcing a dataset's rows, so every
-producer that publishes rows publishes its TF ("Producer contract"). `pj_app` calls the other life-cycle hooks
-(`invalidateDataset`, `invalidateAll`, `beginReplacingLoad` / `commitReplacingLoad` / `abortReplacingLoad`,
+producer that publishes rows publishes its TF ("Producer contract"). `SessionManager::removeDatasetStorage` calls
+`invalidateDataset` for a removed dataset; `pj_app` calls the other life-cycle hooks (`invalidateAll`, `beginReplacingLoad` / `commitReplacingLoad` / `abortReplacingLoad`,
 `setLiveCacheWindow`) and `publishTransforms` for a toolbox's write-surface TF; `datasetTransformsReady` tells docks
 to refresh.
 A dataset's buffer object never changes, only its state (cleared on invalidation, removal
