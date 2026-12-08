@@ -22,9 +22,11 @@ that stopped existing scripts from loading. That is why the reviewer below gets 
 - **Owner:** a change is yours unless it is a PR whose `gh pr view <N> --json author` differs from
   `gh api user --jq .login`.
 - **Your change:** work where its branch is checked out (`./scripts/worktree-new.sh` if it needs a new checkout).
-- **Someone else's PR:** report-only. `git fetch origin pull/<N>/head`, then
-  `git worktree add --detach .worktrees/review-pr-<N> FETCH_HEAD`. Review there and remove it at the end. Their
-  branch stays untouched and nothing is posted to GitHub unless asked.
+- **Someone else's PR:** `git fetch origin pull/<N>/head`, then
+  `git worktree add --detach .worktrees/review-pr-<N> FETCH_HEAD`, and review there. A maintainer (push rights to
+  `PlotJuggler/PlotJuggler`) treats it as their own change from step 5 on and applies the fixes: on the contributor's
+  branch when `gh pr view <N> --json maintainerCanModify` is true, otherwise on a branch of their own on top of it.
+  Anyone else reports only: their branch stays untouched. Nothing is posted to GitHub unless asked.
 
 ## 2. Pick the tier
 
@@ -58,7 +60,7 @@ no caller changes, a layer with one caller, code or flexibility for a need nobod
 delete or inline, and what replaces it. Add to the reuse angle: the module `CLAUDE.md` key-header lists
 (`pj_widgets/CLAUDE.md` for Qt controls) before the code.
 
-For someone else's PR, skip its Phase 2 edits and carry the findings as suggestions.
+When you report only, skip its Phase 2 edits and carry the findings as suggestions.
 
 ## 4. Review
 
@@ -110,12 +112,13 @@ Use short words plus the concrete trigger, not scores. Decide each row:
   in the PR description.
 - **Ask:** the factors disagree and the fix is not small, such as severe but rare with a costly fix. Give options
   with pros and cons plus a recommendation, including a smaller mitigation if one exists.
-- **Report:** every row on someone else's PR, with your recommendation in place of a decision.
+- **Report:** every row, when you report only (someone else's PR and no push rights), with your recommendation
+  in place of a decision.
 
 An architect's alternative is always **Ask**, and is settled before any fix is written, because it may replace the
 code those fixes touch.
 
-## 6. Fix (your change only)
+## 6. Fix (unless you report only)
 
 Apply the Fix rows and any Ask rows the user approves, one at a time:
 
