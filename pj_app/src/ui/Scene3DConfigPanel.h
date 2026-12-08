@@ -11,8 +11,10 @@
 #include <vector>
 
 #include "pj_datastore/object_store.hpp"
+#include "pj_widgets/LayerListView.h"
 
 class QEvent;
+class QShowEvent;
 class QToolButton;
 class QVariant;
 class QVBoxLayout;
@@ -23,7 +25,6 @@ class ComboBox;
 class ConfigPanelHost;
 class DoubleScrubber;
 class IntScrubber;
-class LayerListView;
 class Scene3DDockWidget;
 
 // Persisted QSettings group of the scene controls, read by buildSceneControls and written by persistControl.
@@ -33,10 +34,13 @@ inline constexpr char kScene3dSceneControlsGroup[] = "pj_scene3d/scene_controls"
 // list. Scene controls are per dock: binding shows the dock's own look, an edit applies to the bound dock only and
 // is persisted in QSettings (kScene3dSceneControlsGroup) as the starting look of a new panel.
 //
-// Robot-model rows are derived from dock state, not from the act of adding: every kRobotDescription layer on the
-// bound dock gets exactly one row, rebuilt on bind, dock switch and layout restore. Robot layers stay out of the
-// Topics list; clicking their row deselects the list and binds the Settings host to the layer's config widget (source
-// combo, status, Retry). The browser build picks files by content and uses nonmodal topic/URL prompts.
+// The Topics list and the robot-model rows reconcile against the dock: when the page is shown, and once per
+// event-loop turn after any of the dock's layer signals (a wake-up only: what changed is read back from layers()), the
+// page compares the dock's layers with what it shows and applies only the difference. A path that changes the layers
+// without its own signal is caught at the next wake-up or show. Every kRobotDescription layer gets exactly one robot
+// row and stays out of the Topics list; clicking its row deselects the list and binds the Settings host to the layer's
+// config widget (source combo, status, Retry). The Settings area is rebuilt only when the layer it is for changes.
+// The browser build picks files by content and uses nonmodal topic/URL prompts.
 class Scene3DConfigPanel : public QWidget {
   Q_OBJECT
  public:
@@ -54,12 +58,8 @@ class Scene3DConfigPanel : public QWidget {
  public slots:
   void onStylesheetChanged(QString theme);
 
- private slots:
-  void onLayerSelectionChanged();
-  void onLayerAdded(ObjectTopicId topic_id);
-  void onLayerRemoved(ObjectTopicId topic_id);
-  void onLayerVisibilityChanged(ObjectTopicId topic_id, bool visible);
-  void onLayerWarningChanged(ObjectTopicId topic_id, bool warn, const QString& reason);
+ protected:
+  void showEvent(QShowEvent* event) override;
 
  private:
   void buildSceneControls(QVBoxLayout* root);
@@ -87,7 +87,13 @@ class Scene3DConfigPanel : public QWidget {
   void populateFollowCombo();
   void populateTrailCombo();
   void disconnectFromDock();
-  void rebuildLayerList();
+  void scheduleReconcile();
+  void reconcile();
+  // Called while the dock still holds the removed layer: the Settings widget it made, and its robot row, which listens
+  // to it, go before the layer does.
+  void releaseSettingsOf(ObjectTopicId topic_id);
+  // Drops every row and the Settings widget; on a rebind and when the bound dock is destroyed.
+  void forgetDock();
   void updateSelectedLayerPane();
   // Copy stashes the selected layer's serialized params and family in an app-wide clipboard; paste applies them when
   // the family matches; apply-to-family pushes them onto every other same-family layer of the dock.
@@ -137,6 +143,10 @@ class Scene3DConfigPanel : public QWidget {
   QVBoxLayout* robot_rows_layout_ = nullptr;
   // Layer topic id -> row; cleared on rebind (rows belong to the bound dock).
   std::vector<std::pair<uint32_t, QWidget*>> robot_rows_;
+  std::vector<LayerRow> shown_rows_;
+  // The layer, a Topics row's or a robot's, whose settings the Settings area shows; nullopt when it shows none.
+  std::optional<uint32_t> settings_for_;
+  bool reconcile_scheduled_ = false;
 };
 
 }  // namespace PJ

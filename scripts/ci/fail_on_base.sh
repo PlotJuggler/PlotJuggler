@@ -5,8 +5,10 @@
 #
 #   scripts/ci/fail_on_base.sh [<base-ref>] [-- <build.sh args>...]
 #
-# Puts back the base version of every product file the change modifies (tests, docs, build
-# files and added files stay: a CMakeLists registers the new tests, it holds no behaviour), rebuilds, runs the gtest cases the change adds, then restores the files.
+# Puts back the base version of every product file the change modifies, rebuilds, runs the gtest
+# cases the change adds, then restores the files. Tests, docs, build files, added files and the CI
+# scripts stay: a CMakeLists registers the new tests and holds no behaviour, and bash reads this
+# script while it runs.
 # <base-ref> defaults to the merge-base with origin/main; CI passes the merge commit's first
 # parent. Exits 2, touching nothing, when one of those files has uncommitted changes.
 #
@@ -53,7 +55,7 @@ fi
 
 mapfile -t files < <(git diff --name-only --diff-filter=M "$base" HEAD -- . \
   ':(exclude)*/tests/*' ':(exclude)*_test.cpp' ':(exclude)*.md' ':(exclude)docs/*' ':(exclude).github/*' \
-  ':(exclude)*CMakeLists.txt' ':(exclude)*.cmake')
+  ':(exclude)scripts/ci/*' ':(exclude)*CMakeLists.txt' ':(exclude)*.cmake')
 if [[ ${#files[@]} -eq 0 ]]; then
   report "fail-on-base: the change modifies no product file, so there is no base to run against."
   exit 0
@@ -77,15 +79,17 @@ if ! ./build.sh "$@" >build/fail_on_base_build.log 2>&1; then
   exit 1
 fi
 
-# Per ctest entry: "<name> <Passed|Failed|Timeout|NotRun|Skipped>". A crash reads as Failed.
+# Per ctest entry: "<name> <Passed|Failed|Timeout|NotRun|Skipped>". A crash reads as Failed. <name> is the ctest
+# name up to its first space: a TEST_P case's name goes on with its parameter's value, which can hold spaces
+# ("  # GetParam() = <value>" up to CMake 3.31, "/<value>" since).
 results=$(./test.sh -R "${regex}" --timeout 120 2>&1 || true)
 echo "${results}" | tail -n 40
 outcomes=$(echo "${results}" | sed -nE \
-  -e 's/.*Test +#[0-9]+: ([^ ]+) \.+ +Passed.*/\1 Passed/p' \
-  -e 's/.*Test +#[0-9]+: ([^ ]+) \.+.*\*\*\*Skipped.*/\1 Skipped/p' \
-  -e 's/.*Test +#[0-9]+: ([^ ]+) \.+.*\*\*\*Timeout.*/\1 Timeout/p' \
-  -e 's/.*Test +#[0-9]+: ([^ ]+) \.+.*\*\*\*Not Run.*/\1 NotRun/p' \
-  -e 's/.*Test +#[0-9]+: ([^ ]+) \.+.*(\*\*\*Failed|\*\*\*Exception|[^*]Failed).*/\1 Failed/p')
+  -e 's/.*Test +#[0-9]+: ([^ ]+)( .*)? \.+ +Passed.*/\1 Passed/p' \
+  -e 's/.*Test +#[0-9]+: ([^ ]+)( .*)? \.+.*\*\*\*Skipped.*/\1 Skipped/p' \
+  -e 's/.*Test +#[0-9]+: ([^ ]+)( .*)? \.+.*\*\*\*Timeout.*/\1 Timeout/p' \
+  -e 's/.*Test +#[0-9]+: ([^ ]+)( .*)? \.+.*\*\*\*Not Run.*/\1 NotRun/p' \
+  -e 's/.*Test +#[0-9]+: ([^ ]+)( .*)? \.+.*(\*\*\*Failed|\*\*\*Exception|[^*]Failed).*/\1 Failed/p')
 
 # Cases ctest does not list one by one: the ctest test that runs their file's whole binary, with no
 # arguments. "<n>: Test command: <path>" precedes "Test #<n>: <name>" in ctest's listing.

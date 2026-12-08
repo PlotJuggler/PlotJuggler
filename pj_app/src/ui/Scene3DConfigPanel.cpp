@@ -15,6 +15,7 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSize>
+#include <QTimer>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -301,7 +302,7 @@ Scene3DConfigPanel::Scene3DConfigPanel(QWidget* parent) : QWidget(parent) {
   settings_layout->addStretch(1);
   outer->addWidget(settings_host, /*stretch=*/1);
 
-  connect(layer_list_, &LayerListView::selectionChanged, this, &Scene3DConfigPanel::onLayerSelectionChanged);
+  connect(layer_list_, &LayerListView::selectionChanged, this, &Scene3DConfigPanel::updateSelectedLayerPane);
   connect(layer_list_, &LayerListView::visibilityToggled, this, [this](qint64 id, bool visible) {
     if (bound_dock_ != nullptr) {
       bound_dock_->setLayerVisible(topicFromRowId(id), visible);
@@ -896,7 +897,7 @@ void Scene3DConfigPanel::addRobotRow(uint32_t topic_id_value, const QString& lab
     if (bound_dock_ != nullptr) {
       ObjectTopicId topic_id;
       topic_id.id = topic_id_value;
-      bound_dock_->removeTopic(topic_id);  // the row is dropped by onLayerRemoved
+      bound_dock_->removeTopic(topic_id);  // the reconcile drops the row
     }
   });
   robot_rows_layout_->addWidget(row);
@@ -932,9 +933,10 @@ void Scene3DConfigPanel::showRobotLayerConfig(uint32_t topic_id_value) {
   }
   // The robot's settings replace the topic's, so the topic is deselected: a click on a still-selected topic is not a
   // selection change and would never bring its settings back. The deselection clears config_host_ (through
-  // onLayerSelectionChanged), so the robot's widget goes in after it.
+  // updateSelectedLayerPane), so the robot's widget goes in after it.
   layer_list_->setCurrentId(-1);
   config_host_->setConfigWidget(layer->createConfigWidget(config_host_));
+  settings_for_ = topic_id_value;
 }
 
 bool Scene3DConfigPanel::eventFilter(QObject* watched, QEvent* event) {
@@ -968,18 +970,8 @@ void Scene3DConfigPanel::bindDock(Scene3DDockWidget* dock) {
     return;
   }
   disconnectFromDock();
+  forgetDock();
   bound_dock_ = dock;
-
-  layer_list_->clearRows();
-  config_host_->clear();
-  // Robot rows belong to the bound dock; the previous dock keeps its layers.
-  for (const auto& [id, row] : robot_rows_) {
-    row->deleteLater();
-  }
-  robot_rows_.clear();
-  if (robot_rows_host_ != nullptr) {
-    robot_rows_host_->hide();
-  }
 
   if (dock == nullptr) {
     populateFollowCombo();  // reset to "None"
@@ -988,18 +980,20 @@ void Scene3DConfigPanel::bindDock(Scene3DDockWidget* dock) {
     return;
   }
 
-  rebuildLayerList();
+  reconcile();
   loadControlsFromDock(dock);
   populateFollowCombo();
   populateTrailCombo();
 
-  connect(dock, &SceneDockWidget::layerAdded, this, &Scene3DConfigPanel::onLayerAdded);
-  connect(dock, &SceneDockWidget::layerRemoved, this, &Scene3DConfigPanel::onLayerRemoved);
-  connect(dock, &SceneDockWidget::layerVisibilityChanged, this, &Scene3DConfigPanel::onLayerVisibilityChanged);
-  connect(dock, &SceneDockWidget::layerWarningChanged, this, &Scene3DConfigPanel::onLayerWarningChanged);
-  connect(dock, &SceneDockWidget::layerStatusChanged, this, [this](ObjectTopicId topic_id, const QString& status) {
-    layer_list_->setRowStatus(static_cast<qint64>(topic_id.id), status);
-  });
+  connect(dock, &SceneDockWidget::layerAdded, this, &Scene3DConfigPanel::scheduleReconcile);
+  connect(dock, &SceneDockWidget::layerRemoved, this, &Scene3DConfigPanel::releaseSettingsOf);
+  connect(dock, &SceneDockWidget::layerRemoved, this, &Scene3DConfigPanel::scheduleReconcile);
+  connect(dock, &SceneDockWidget::layersReordered, this, &Scene3DConfigPanel::scheduleReconcile);
+  connect(dock, &SceneDockWidget::layerVisibilityChanged, this, &Scene3DConfigPanel::scheduleReconcile);
+  connect(dock, &SceneDockWidget::layerWarningChanged, this, &Scene3DConfigPanel::scheduleReconcile);
+  connect(dock, &SceneDockWidget::layerStatusChanged, this, &Scene3DConfigPanel::scheduleReconcile);
+  // ~Scene3DDockWidget emits layerRemoved per layer before this runs.
+  connect(dock, &QObject::destroyed, this, &Scene3DConfigPanel::forgetDock);
   connect(dock, &Scene3DDockWidget::availableFramesChanged, this, [this](const QList<pj::tf::FrameRow>&) {
     populateFollowCombo();
     populateTrailCombo();
@@ -1012,6 +1006,23 @@ void Scene3DConfigPanel::disconnectFromDock() {
     disconnect(bound_dock_.data(), nullptr, this, nullptr);
   }
   bound_dock_ = nullptr;
+}
+
+void Scene3DConfigPanel::forgetDock() {
+  // From the dock's destroyed(), the QPointer still holds the half-destroyed dock: clearRows() below emits
+  // selectionChanged, whose handler would call into it.
+  bound_dock_ = nullptr;
+  config_host_->clear();
+  settings_for_.reset();
+  layer_list_->clearRows();
+  shown_rows_.clear();
+  for (const auto& [id, row] : robot_rows_) {
+    row->deleteLater();
+  }
+  robot_rows_.clear();
+  if (robot_rows_host_ != nullptr) {
+    robot_rows_host_->hide();
+  }
 }
 
 void Scene3DConfigPanel::populateTrailCombo() {
@@ -1062,71 +1073,69 @@ void Scene3DConfigPanel::populateFollowCombo() {
   }
 }
 
-void Scene3DConfigPanel::rebuildLayerList() {
-  if (bound_dock_ == nullptr) {
-    layer_list_->clearRows();
-    updateSelectedLayerPane();
+void Scene3DConfigPanel::scheduleReconcile() {
+  if (reconcile_scheduled_) {
     return;
   }
+  reconcile_scheduled_ = true;
+  QTimer::singleShot(0, this, &Scene3DConfigPanel::reconcile);
+}
 
+void Scene3DConfigPanel::reconcile() {
+  reconcile_scheduled_ = false;
   std::vector<LayerRow> rows;
-  const auto layers = bound_dock_->layers();
-  rows.reserve(layers.size());
-  for (const SceneLayerInfo& info : layers) {
-    if (info.object_type == sdk::BuiltinObjectType::kRobotDescription) {
-      addRobotRow(info.topic_id.id, info.display_name, info.display_name);
-      continue;
+  std::vector<SceneLayerInfo> robots;
+  if (bound_dock_ != nullptr) {
+    for (const SceneLayerInfo& info : bound_dock_->layers()) {
+      if (info.object_type == sdk::BuiltinObjectType::kRobotDescription) {
+        robots.push_back(info);
+        continue;
+      }
+      LayerRow row = rowFromLayerInfo(info);
+      const auto warning = bound_dock_->orphanState(info.topic_id);
+      row.warn = warning.is_orphan;
+      row.warning_reason = warning.reason;
+      row.status = bound_dock_->layerStatus(info.topic_id);
+      rows.push_back(std::move(row));
     }
-    rows.push_back(rowFromLayerInfo(info));
   }
-  layer_list_->setRows(rows);
-
-  for (const LayerRow& row : rows) {
-    const auto warning = bound_dock_->orphanState(topicFromRowId(row.id));
-    layer_list_->setRowWarning(row.id, warning.is_orphan, warning.reason);
-    layer_list_->setRowStatus(row.id, bound_dock_->layerStatus(topicFromRowId(row.id)));
+  std::vector<uint32_t> gone;
+  for (const auto& [id, row] : robot_rows_) {
+    if (std::ranges::none_of(robots, [id](const SceneLayerInfo& info) { return info.topic_id.id == id; })) {
+      gone.push_back(id);
+    }
   }
-  updateSelectedLayerPane();
-}
-
-void Scene3DConfigPanel::onLayerSelectionChanged() {
-  updateSelectedLayerPane();
-}
-
-void Scene3DConfigPanel::onLayerAdded(ObjectTopicId topic_id) {
-  if (bound_dock_ == nullptr) {
-    return;
+  for (const uint32_t id : gone) {
+    removeRobotRowFor(id);
   }
-  ISceneLayer* layer = bound_dock_->layerFor(topic_id);
-  if (layer == nullptr) {
-    return;
-  }
-  const SceneLayerInfo info = layer->info();
-  if (info.object_type == sdk::BuiltinObjectType::kRobotDescription) {
+  for (const SceneLayerInfo& info : robots) {
     addRobotRow(info.topic_id.id, info.display_name, info.display_name);
-    return;
   }
-  layer_list_->addRow(rowFromLayerInfo(info));
-  const auto warning = bound_dock_->orphanState(topic_id);
-  layer_list_->setRowWarning(static_cast<qint64>(topic_id.id), warning.is_orphan, warning.reason);
-  layer_list_->setRowStatus(static_cast<qint64>(topic_id.id), bound_dock_->layerStatus(topic_id));
-  // A new same-family sibling can enable the apply-to-family button.
-  updateParamsToolbarState();
+  if (rows != shown_rows_) {
+    layer_list_->syncRows(rows);
+    shown_rows_ = std::move(rows);
+    // A same-family sibling coming or going changes what apply-to-family can do.
+    updateParamsToolbarState();
+  }
+  // A layer removed and re-added under the same id within one call (an in-place restore) released its Settings while
+  // the selection stayed. Only with a list selection: a robot's Settings are shown with none.
+  if (layer_list_->currentId().has_value()) {
+    updateSelectedLayerPane();
+  }
 }
 
-void Scene3DConfigPanel::onLayerRemoved(ObjectTopicId topic_id) {
-  layer_list_->removeRow(static_cast<qint64>(topic_id.id));
-  // The only removal path for robot rows: their bin button only calls removeTopic.
+void Scene3DConfigPanel::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  reconcile();
+}
+
+void Scene3DConfigPanel::releaseSettingsOf(ObjectTopicId topic_id) {
+  if (settings_for_ == topic_id.id) {
+    config_host_->clear();
+    settings_for_.reset();
+  }
+  // A robot row is wired to its layer: a layer re-added under the same id (an in-place restore) needs a new row.
   removeRobotRowFor(topic_id.id);
-  updateSelectedLayerPane();
-}
-
-void Scene3DConfigPanel::onLayerVisibilityChanged(ObjectTopicId topic_id, bool visible) {
-  layer_list_->setRowVisible(static_cast<qint64>(topic_id.id), visible);
-}
-
-void Scene3DConfigPanel::onLayerWarningChanged(ObjectTopicId topic_id, bool warn, const QString& reason) {
-  layer_list_->setRowWarning(static_cast<qint64>(topic_id.id), warn, reason);
 }
 
 void Scene3DConfigPanel::onStylesheetChanged(QString theme) {
@@ -1136,12 +1145,15 @@ void Scene3DConfigPanel::onStylesheetChanged(QString theme) {
 }
 
 void Scene3DConfigPanel::updateSelectedLayerPane() {
-  config_host_->clear();
-  if (bound_dock_ != nullptr) {
-    if (const auto selected = selectedTopicId(); selected.has_value()) {
-      if (ISceneLayer* layer = bound_dock_->layerFor(*selected); layer != nullptr) {
-        config_host_->setConfigWidget(layer->createConfigWidget(config_host_));
-      }
+  const std::optional<ObjectTopicId> selected = bound_dock_ != nullptr ? selectedTopicId() : std::nullopt;
+  const std::optional<uint32_t> selected_id =
+      selected.has_value() ? std::optional<uint32_t>(selected->id) : std::nullopt;
+  if (selected_id != settings_for_) {
+    config_host_->clear();
+    settings_for_.reset();
+    if (ISceneLayer* layer = selected.has_value() ? bound_dock_->layerFor(*selected) : nullptr; layer != nullptr) {
+      config_host_->setConfigWidget(layer->createConfigWidget(config_host_));
+      settings_for_ = selected_id;
     }
   }
   updateParamsToolbarState();  // also with nothing selected: the buttons act on the selected topic only

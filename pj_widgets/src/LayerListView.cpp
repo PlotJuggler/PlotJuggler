@@ -22,7 +22,9 @@
 #include <cstddef>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include "pj_widgets/ElidingLabel.h"
 #include "pj_widgets/FrameworkTokens.h"
@@ -433,6 +435,32 @@ void LayerListView::setRows(const std::vector<LayerRow>& rows) {
     emit selectionChanged();
   }
   updateMinimumHeight();
+}
+
+void LayerListView::syncRows(const std::vector<LayerRow>& rows) {
+  std::unordered_set<qint64> wanted;
+  std::vector<qint64> ids;
+  ids.reserve(rows.size());
+  for (const LayerRow& row : rows) {
+    wanted.insert(row.id);
+    ids.push_back(row.id);
+  }
+  for (const qint64 id : order()) {
+    if (!wanted.contains(id)) {
+      removeRow(id);
+    }
+  }
+  for (const LayerRow& row : rows) {
+    if (!items_.contains(row.id)) {
+      addRow(row);
+      continue;
+    }
+    setRowName(row.id, row.name);
+    setRowVisible(row.id, row.visible);
+    setRowWarning(row.id, row.warn, row.warning_reason);
+    setRowStatus(row.id, row.status);
+  }
+  setOrder(ids);
 }
 
 void LayerListView::addRow(const LayerRow& row) {
