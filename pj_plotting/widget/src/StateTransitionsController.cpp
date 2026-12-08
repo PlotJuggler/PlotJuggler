@@ -97,8 +97,8 @@ void StateTransitionsController::connectRuntime() {
         refreshRowNames();  // a dataset sharing a row's name may have gone
       }
     });
-    // A dataset loading a series a row also names, or a relabel, moves the row's name.
-    connect(catalog_, &CatalogModel::itemsAdded, this, [this]() { refreshRowNames(); });
+    // A dataset loading a series a row also names moves the row's name.
+    connect(catalog_, &CatalogModel::itemsAdded, this, &StateTransitionsController::refreshRowNames);
     // A surviving key whose item changed (e.g. a float field's first fractional
     // value makes it non-discrete) re-resolves on the next refresh. Keyed on the
     // catalog's own signal so it does not depend on the catalog's samplesIngested
@@ -205,10 +205,7 @@ std::vector<StateTransitionsController::SeriesEntry> StateTransitionsController:
   std::vector<SeriesEntry> entries;
   entries.reserve(rows_.size());
   for (const RowBinding& binding : rows_) {
-    entries.push_back(
-        {.row_id = binding.row_id,
-         .name = binding.name,  // the label the strip shows
-         .visible = binding.visible});
+    entries.push_back({.row_id = binding.row_id, .name = binding.name, .visible = binding.visible});
   }
   return entries;
 }
@@ -337,7 +334,6 @@ StateRow StateTransitionsController::displayRow(const RowBinding& binding) const
 
 QString StateTransitionsController::rowName(const RowBinding& binding) const {
   const CurveDescriptor& source = binding.adapter->source();
-  // The full "topic/field" path, as the plot legend shows it.
   return curveDisplayName(source, sharedNameQualifier(catalog_, source.name));
 }
 

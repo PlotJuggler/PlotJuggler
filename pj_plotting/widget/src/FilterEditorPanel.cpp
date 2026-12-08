@@ -70,8 +70,8 @@ QString readableName(const CurveDescriptor& descriptor) {
   return descriptor.name;
 }
 
-// readableName with the dataset label while another dataset has a series of that name, for the lists and legends that
-// show sources side by side. Never for an output name: that would depend on which other datasets are loaded.
+// readableName with the dataset label while another dataset has a series of that name. Display titles only: the
+// applied output (its alias and topic) stays bare, so it does not depend on which other datasets are loaded.
 QString sourceLabel(const CatalogModel* catalog, const CurveDescriptor& descriptor) {
   return withDatasetQualifier(readableName(descriptor), sharedNameQualifier(catalog, descriptor.name));
 }
@@ -655,7 +655,6 @@ void FilterEditorPanel::refreshPreview() {
       if (preview_series_.size() == 1 && !alias.isEmpty()) {
         title = alias;
       } else {
-        // The output's name, then the dataset label as the source list shows it.
         title = withDatasetQualifier(
             readableName(entry.input) + "[" + transform_label + "]", sharedNameQualifier(catalog_, entry.input.name));
       }
