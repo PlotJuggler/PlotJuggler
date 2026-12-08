@@ -137,7 +137,9 @@ the reason. A finding that arrives after the merge is a regression's follow-up P
 End with: the tier, which agents ran and on which model, what cleanup changed, the decision table, build and test
 results, and anything not verified. Leave the changes uncommitted unless the user asks otherwise.
 
-For your change, draft the PR description with these sections, in this order and each short:
+For your change, and for someone else's PR you applied fixes to, draft the PR description with these sections, in
+this order and each short. On someone else's PR it never replaces their description: it is posted as a PR comment
+(`gh pr comment <N> --body-file <file>`), after the go-ahead the commit policy asks for.
 
 ```markdown
 ## Problem
