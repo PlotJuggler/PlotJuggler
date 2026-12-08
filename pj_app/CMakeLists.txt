@@ -125,6 +125,9 @@ add_library(pj_app_shell OBJECT
     src/ui/BatchLoadDialog.cpp
     src/ui/BatchLoadDialog.h
     src/ui/BatchLoadDialog.ui
+    src/ui/LoaderChoiceDialog.cpp
+    src/ui/LoaderChoiceDialog.h
+    src/ui/LoaderChoiceDialog.ui
     src/ui/LayoutDatasetDialog.cpp
     src/ui/LayoutDatasetDialog.h
     src/ui/LayoutDatasetDialog.ui

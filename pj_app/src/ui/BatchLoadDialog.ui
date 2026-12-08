@@ -19,6 +19,45 @@
     </widget>
    </item>
    <item>
+    <widget class="QLabel" name="labelLoaders">
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+     <property name="text">
+      <string>Several plugins can open these files. Which one should load them?</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QVBoxLayout" name="layoutLoaders"/>
+   </item>
+   <item>
+    <widget class="QCheckBox" name="checkLoadersThisSession">
+     <property name="text">
+      <string>Don't ask again for these file types in this session</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QFrame" name="lineLoaders">
+     <property name="minimumSize">
+      <size>
+       <width>0</width>
+       <height>1</height>
+      </size>
+     </property>
+     <property name="maximumSize">
+      <size>
+       <width>16777215</width>
+       <height>1</height>
+      </size>
+     </property>
+     <property name="separatorLine" stdset="0">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
     <layout class="QHBoxLayout" name="layoutDialogMode">
      <item>
       <widget class="QLabel" name="labelDialogMode">

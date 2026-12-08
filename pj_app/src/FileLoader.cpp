@@ -161,23 +161,26 @@ namespace {
 
 Q_LOGGING_CATEGORY(lcFileLoader, "pj.app.fileloader")
 
-// Awaits the callback-style dialog presenter, which may also complete synchronously (no dialog, contract error).
-// The shared state keeps a late QDialog callback off a coroutine frame destroyed during shutdown.
-class DataSourceDialogAwaiter {
+// Awaits a callback-style question (a plugin dialog, the loader choice), which may also complete synchronously (no
+// dialog, a pinned answer). `start` opens it and returns a function that closes it, or an empty one when nothing stays
+// open. The shared state keeps a late callback off a coroutine frame destroyed during shutdown.
+template <typename T>
+class CallbackAwaiter {
  public:
-  explicit DataSourceDialogAwaiter(dialog_presenter::DataSourceRequest request)
-      : request_(std::move(request)), state_(std::make_shared<State>()) {}
+  using Start = std::function<std::function<void()>(std::function<void(T)> complete)>;
 
-  DataSourceDialogAwaiter(const DataSourceDialogAwaiter&) = delete;
-  DataSourceDialogAwaiter& operator=(const DataSourceDialogAwaiter&) = delete;
+  explicit CallbackAwaiter(Start start) : start_(std::move(start)), state_(std::make_shared<State>()) {}
 
-  ~DataSourceDialogAwaiter() {
+  CallbackAwaiter(const CallbackAwaiter&) = delete;
+  CallbackAwaiter& operator=(const CallbackAwaiter&) = delete;
+
+  ~CallbackAwaiter() {
     // Also runs when a suspended frame is destroyed at shutdown. Neuter the completion first (resuming a frame
-    // mid-destruction is UB), then close a still-open dialog so the plugin gets its on_rejected while the frame's
+    // mid-destruction is UB), then close a still-open dialog so a plugin gets its on_rejected while the frame's
     // DataSourceHandle, declared before this awaiter and so destroyed after it, still owns a live context.
     state_->alive = false;
-    if (cancel_dialog_) {
-      cancel_dialog_();
+    if (cancel_) {
+      cancel_();
     }
   }
 
@@ -188,39 +191,36 @@ class DataSourceDialogAwaiter {
   bool await_suspend(std::coroutine_handle<> continuation) {
     state_->continuation = continuation;
     state_->inside_await_suspend = true;
-    const std::shared_ptr<State> state = state_;
-    cancel_dialog_ = dialog_presenter::showDataSourceDialogAsync(
-        request_, [state](dialog_presenter::DataSourceResult result) mutable {
-          if (!state->alive) {
-            return;
-          }
-          state->result = std::move(result);
-          state->completed = true;
-          if (!state->inside_await_suspend) {
-            state->continuation.resume();
-          }
-        });
+    cancel_ = start_([state = state_](T result) mutable {
+      if (!state->alive || state->completed) {
+        return;
+      }
+      state->result = std::move(result);
+      state->completed = true;
+      if (!state->inside_await_suspend) {
+        state->continuation.resume();
+      }
+    });
     state_->inside_await_suspend = false;
     return !state_->completed;
   }
 
-  dialog_presenter::DataSourceResult await_resume() {
+  T await_resume() {
     return std::move(*state_->result);
   }
 
  private:
   struct State {
-    std::optional<dialog_presenter::DataSourceResult> result;
+    std::optional<T> result;
     std::coroutine_handle<> continuation;
     bool inside_await_suspend = false;
     bool completed = false;
     bool alive = true;
   };
 
-  dialog_presenter::DataSourceRequest request_;
+  Start start_;
   std::shared_ptr<State> state_;
-  // Empty when the presenter completed without opening a dialog.
-  dialog_presenter::DialogCancelFn cancel_dialog_;
+  std::function<void()> cancel_;
 };
 
 // Runs a blocking importer body on a QThread and resumes the coroutine on the GUI thread after QThread::finished.
@@ -280,6 +280,8 @@ class GuiResumingWorkerAwaiter {
 #ifndef PJ_TARGET_WASM
 constexpr const char* kLastDirKey = "FileLoader/lastDir";
 #endif
+// Persisted name prefix: + the extension (".csv") -> manifest id of the loader last picked for it.
+constexpr auto kLastLoaderKeyPrefix = "FileLoader/lastLoader/";
 constexpr const char* kPluginConfigKeyPrefix = "PluginConfig/";
 
 struct LoadKeepalive {
@@ -1015,7 +1017,10 @@ void FileLoader::openFromDialog(QWidget* dialog_parent) {
 }
 
 void FileLoader::loadFiles(const QStringList& paths, QWidget* dialog_parent) {
-  if (paths.size() < 2 || dialog_parent == nullptr || !batch_asker_ || !batchRepeatsADialog(paths)) {
+  const std::vector<ExtensionLoaders> extensions = paths.size() >= 2 && dialog_parent != nullptr && batch_asker_
+                                                       ? loadersFor(paths)
+                                                       : std::vector<ExtensionLoaders>{};
+  if (!batchAsks(extensions)) {
     for (const QString& path : paths) {
       loadFile(path, dialog_parent);
     }
@@ -1023,28 +1028,95 @@ void FileLoader::loadFiles(const QStringList& paths, QWidget* dialog_parent) {
   }
   QPointer<FileLoader> self(this);
   QPointer<QWidget> parent(dialog_parent);
-  batch_asker_(dialog_parent, paths, [self, parent, paths](std::shared_ptr<LoadBatch> batch) {
-    if (self.isNull() || parent.isNull() || batch == nullptr) {
-      return;
-    }
-    LoadHints hints;
-    hints.batch = std::move(batch);
-    for (const QString& path : paths) {
-      self->loadFile(path, parent, hints);
-    }
-  });
+  batch_asker_(
+      dialog_parent, paths, extensions, [self, parent, paths](std::shared_ptr<LoadBatch> batch, bool this_session) {
+        if (self.isNull() || parent.isNull() || batch == nullptr) {
+          return;
+        }
+        for (auto it = batch->loaders.cbegin(); it != batch->loaders.cend(); ++it) {
+          self->rememberLoader(it.key(), {.manifest_id = it.value(), .this_session = this_session});
+        }
+        LoadHints hints;
+        hints.batch = std::move(batch);
+        for (const QString& path : paths) {
+          self->loadFile(path, parent, hints);
+        }
+      });
 }
 
-bool FileLoader::batchRepeatsADialog(const QStringList& paths) const {
-  QHash<QString, int> files_per_loader;
+ExtensionLoaders FileLoader::extensionLoaders(
+    const QString& extension, const std::vector<const RuntimeDataSourcePlugin*>& matches, int file_count) const {
+  ExtensionLoaders loaders{.extension = extension, .file_count = file_count, .choices = {}, .preselected = {}};
+  for (const LoadedDataSource* match : matches) {
+    loaders.choices.push_back({
+        .manifest_id = QString::fromStdString(match->id),
+        .name = QString::fromStdString(match->name),
+        .has_dialog = (match->capabilities & PJ_DATA_SOURCE_CAPABILITY_HAS_DIALOG) != 0,
+    });
+  }
+  for (const QString& candidate :
+       {session_loaders_.value(extension),
+        QSettings().value(QLatin1StringView(kLastLoaderKeyPrefix) + extension).toString()}) {
+    if (findDataSourceByIdentity(matches, candidate, {}) != nullptr) {
+      loaders.preselected = candidate;
+      break;
+    }
+  }
+  if (loaders.preselected.isEmpty() && !loaders.choices.empty()) {
+    loaders.preselected = loaders.choices.front().manifest_id;
+  }
+  return loaders;
+}
+
+std::vector<ExtensionLoaders> FileLoader::loadersFor(const QStringList& paths) const {
+  QStringList order;
+  QHash<QString, int> counts;
   for (const QString& path : paths) {
-    const auto matches = extensions_.findSourcesForExtension(normalizeExtension(path));
-    if (!matches.empty() && (matches.front()->capabilities & PJ_DATA_SOURCE_CAPABILITY_HAS_DIALOG) != 0 &&
-        ++files_per_loader[QString::fromStdString(matches.front()->id)] > 1) {
+    const QString ext = normalizeExtension(path);
+    if (counts[ext]++ == 0) {
+      order.push_back(ext);
+    }
+  }
+  std::vector<ExtensionLoaders> result;
+  for (const QString& ext : order) {
+    const auto matches = extensions_.findSourcesForExtension(ext);
+    if (!matches.empty()) {
+      result.push_back(extensionLoaders(ext, matches, counts.value(ext)));
+      // A pinned type is not asked again: it offers only its pin.
+      const QString pinned = session_loaders_.value(ext);
+      if (!pinned.isEmpty() && pinned == result.back().preselected) {
+        std::erase_if(result.back().choices, [&](const LoaderChoice& choice) { return choice.manifest_id != pinned; });
+      }
+    }
+  }
+  return result;
+}
+
+bool FileLoader::batchRepeatsADialog(
+    const std::vector<ExtensionLoaders>& extensions, const QHash<QString, QString>& chosen) {
+  QHash<QString, int> files_per_loader;
+  for (const ExtensionLoaders& loaders : extensions) {
+    const QString id = chosen.value(loaders.extension, loaders.preselected);
+    const auto it = std::ranges::find(loaders.choices, id, &LoaderChoice::manifest_id);
+    if (it != loaders.choices.end() && it->has_dialog && (files_per_loader[id] += loaders.file_count) > 1) {
       return true;
     }
   }
   return false;
+}
+
+bool FileLoader::batchAsks(const std::vector<ExtensionLoaders>& extensions) {
+  return std::ranges::any_of(extensions, [](const ExtensionLoaders& loaders) { return loaders.choices.size() > 1; }) ||
+         batchRepeatsADialog(extensions);
+}
+
+void FileLoader::rememberLoader(const QString& extension, const LoaderAnswer& answer) {
+  QSettings().setValue(QLatin1StringView(kLastLoaderKeyPrefix) + extension, answer.manifest_id);
+  if (answer.this_session) {
+    session_loaders_.insert(extension, answer.manifest_id);
+  } else {
+    session_loaders_.remove(extension);
+  }
 }
 
 QStringList FileLoader::droppedFilePaths(const QMimeData& mime) {
@@ -1219,30 +1291,89 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
     co_return;
   }
 
-  const auto matches = extensions_.findSourcesForExtension(ext);
+  auto matches = extensions_.findSourcesForExtension(ext);
   if (matches.empty()) {
     (void)fail(tr("No DataSource plugin handles %1 files. Install one from the Marketplace.").arg(ext));
     co_return;
   }
 
-  // The first match, unless the hints name an installed plugin: another match could parse the same bytes differently.
-  // `source` points into the GUI-owned catalog, which a marketplace reload can reallocate: use it only before the
+  // `source` points into the GUI-owned catalog, which a marketplace reload can reallocate: use it only before a
   // dialog suspends; after that, the snapshots below (the handle pins the DSO).
-  const LoadedDataSource* source = matches.front();
   const bool names_plugin = !hints.expected_manifest_id.isEmpty() || !hints.expected_plugin_id.isEmpty();
-  if (names_plugin || hints.require_expected_plugin) {
-    const LoadedDataSource* expected =
-        findDataSourceByIdentity(matches, hints.expected_manifest_id, hints.expected_plugin_id);
-    if (expected != nullptr) {
-      source = expected;
-    } else if (hints.require_expected_plugin) {
-      const QString expected_label = !hints.expected_plugin_id.isEmpty()     ? hints.expected_plugin_id
-                                     : !hints.expected_manifest_id.isEmpty() ? hints.expected_manifest_id
-                                                                             : tr("(unspecified)");
-      (void)fail(tr("The layout requires DataSource plugin '%1', but it is not installed for %2 files.")
-                     .arg(expected_label, ext));
+  const LoadedDataSource* source = nullptr;
+  if (names_plugin) {
+    source = findDataSourceByIdentity(matches, hints.expected_manifest_id, hints.expected_plugin_id);
+  }
+  if (source == nullptr && hints.require_expected_plugin) {
+    const QString expected_label = !hints.expected_plugin_id.isEmpty()     ? hints.expected_plugin_id
+                                   : !hints.expected_manifest_id.isEmpty() ? hints.expected_manifest_id
+                                                                           : tr("(unspecified)");
+    (void)fail(tr("The layout requires DataSource plugin '%1', but it is not installed for %2 files.")
+                   .arg(expected_label, ext));
+    co_return;
+  }
+  // Nothing names an installed loader and several claim the file: the batch's or this session's choice, else an
+  // interactive load asks; an unattended one takes the preselected loader. Another loader could parse the same bytes
+  // differently, so it is never picked silently.
+  if (source == nullptr && matches.size() > 1) {
+    if (hints.batch != nullptr && hints.batch->declined.contains(ext)) {
+      erase_created_live_dataset();
+      rollback_tombstones();
+      emitLoadFinished(ticket, LoadOutcome::kCancelled, source_identity, 0);
       co_return;
     }
+    QString chosen = hints.batch != nullptr ? hints.batch->loaders.value(ext) : QString();
+    if (findDataSourceByIdentity(matches, chosen, {}) == nullptr) {
+      chosen = session_loaders_.value(ext);
+    }
+    if (findDataSourceByIdentity(matches, chosen, {}) == nullptr) {
+      const ExtensionLoaders offered = extensionLoaders(ext, matches, 1);
+      if (hints.dialog_policy != DialogPolicy::kNever && loader_chooser_ && !dialog_parent.isNull()) {
+        // A named local, not a co_await temporary: see the plugin dialog's awaiter below.
+        CallbackAwaiter<std::optional<LoaderAnswer>> choice_awaiter(
+            [this, parent = dialog_parent.data(), &input,
+             &offered](std::function<void(std::optional<LoaderAnswer>)> complete) {
+              return loader_chooser_(parent, input.display_name, offered, std::move(complete));
+            });
+        const std::optional<LoaderAnswer> answer = co_await std::move(choice_awaiter);
+        if (!answer.has_value()) {
+          if (hints.batch != nullptr) {
+            hints.batch->declined.insert(ext);
+          }
+          erase_created_live_dataset();
+          rollback_tombstones();
+          emitLoadFinished(ticket, LoadOutcome::kCancelled, source_identity, 0);
+          co_return;
+        }
+        if (disallowed()) {
+          co_return;
+        }
+        chosen = answer->manifest_id;
+        rememberLoader(ext, *answer);
+        if (hints.batch != nullptr) {
+          hints.batch->loaders.insert(ext, chosen);
+        }
+        // A marketplace reload while the chooser was open can reallocate the catalog the old matches pointed into.
+        matches = extensions_.findSourcesForExtension(ext);
+        if (findDataSourceByIdentity(matches, chosen, {}) == nullptr) {
+          (void)fail(tr("DataSource plugin '%1' is no longer installed for %2 files.").arg(chosen, ext));
+          co_return;
+        }
+      } else {
+        chosen = offered.preselected;
+        const QString picked_name = QString::fromStdString(findDataSourceByIdentity(matches, chosen, {})->name);
+        emitDiagnosticTo(
+            diagnostic_sink_, DiagnosticLevel::kWarning, "File Loader", "loader-chosen",
+            tr("%1 installed plugins open %2 files; '%3' loaded '%4'.")
+                .arg(matches.size())
+                .arg(ext, picked_name, shownSourceName(source_identity))
+                .toStdString());
+      }
+    }
+    source = findDataSourceByIdentity(matches, chosen, {});
+  }
+  if (source == nullptr) {
+    source = matches.front();
   }
   const QString source_name = QString::fromStdString(source->name);
   const QString source_manifest_id = QString::fromStdString(source->id);
@@ -1475,7 +1606,7 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
     // A named local, not a co_await temporary: GCC 11.4 (linux-ci, AppImage) mishandles awaiter temporaries (the
     // DialogShutdownTest pair segfaulted on CI; newer GCC and MSVC were fine). Declared after `handle`, so frame
     // destruction rejects the dialog before the plugin context dies.
-    DataSourceDialogAwaiter dialog_awaiter({
+    const dialog_presenter::DataSourceRequest dialog_request{
         .source = *source,
         .handle = handle,
         .catalog = extensions_,
@@ -1490,7 +1621,11 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
                 self->rememberBrowserUpload(picked);
               }
             },
-    });
+    };
+    CallbackAwaiter<dialog_presenter::DataSourceResult> dialog_awaiter(
+        [&dialog_request](std::function<void(dialog_presenter::DataSourceResult)> complete) {
+          return dialog_presenter::showDataSourceDialogAsync(dialog_request, std::move(complete));
+        });
     auto dlg = co_await std::move(dialog_awaiter);
     if (dlg.outcome == dialog_presenter::Outcome::kPluginContractViolation) {
       (void)fail(tr("Plugin contract violation: %1. Reinstall the plugin from the Marketplace.")
@@ -2559,7 +2694,7 @@ void FileLoader::joinForShutdown() {
     session_.endIngest(token, IngestOutcome::kCancelled);
   }
   // Only after the join: a fan-out worker captures frame locals. A prologue suspended at its dialog closes it and
-  // rejects the plugin while the context is alive (~DataSourceDialogAwaiter).
+  // rejects the plugin while the context is alive (~CallbackAwaiter).
   begin_load_task_.reset();
   // onWorkerFinished will no-op: discard here, as it would. A first load's dataset is erased; a replacing reload
   // rolls back through the guard when ctx_ is reset.

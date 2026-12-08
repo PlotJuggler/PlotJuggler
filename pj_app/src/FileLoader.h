@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 #include "DialogWatch.h"
 #include "LoadInput.h"
@@ -44,6 +45,7 @@ class CatalogModel;
 class BrowserFileStore;
 class DataSourceRuntimeHost;
 class ExtensionCatalogService;
+struct RuntimeDataSourcePlugin;
 
 // Defined in FileLoader.cpp.
 struct PluginMessageGate;
@@ -75,6 +77,31 @@ struct LoadBatch {
   BatchDialogMode mode = BatchDialogMode::kShowFirst;
   QSet<QString> prompted;   // manifest ids of the loaders whose dialog this batch accepted (their settings saved)
   QSet<QString> cancelled;  // manifest ids of the loaders whose dialog was cancelled: their other files are cancelled
+  // Extension -> manifest id of the loader that reads the batch's files of that type, for the extensions several
+  // installed loaders claim. Filled by the batch question, or by the first file's loader choice.
+  QHash<QString, QString> loaders;
+  QSet<QString> declined;  // extensions whose loader choice was cancelled: their other files are cancelled
+};
+
+// One installed loader offered when several claim a file type.
+struct LoaderChoice {
+  QString manifest_id;
+  QString name;
+  bool has_dialog = false;  // PJ_DATA_SOURCE_CAPABILITY_HAS_DIALOG
+};
+
+// The loaders for one file type of a batch. `choices` has several entries when the user picks; one otherwise.
+struct ExtensionLoaders {
+  QString extension;  // normalized, with the dot
+  int file_count = 0;
+  std::vector<LoaderChoice> choices;  // catalog order
+  QString preselected;                // manifest id: this session's pin, else the last pick, else the first
+};
+
+// A loader choice: the manifest id, and whether it holds for the rest of this run without asking again.
+struct LoaderAnswer {
+  QString manifest_id;
+  bool this_session = false;
 };
 
 // For callers that already know the plugin and its config (layout replay, Replace, agents).
@@ -106,9 +133,9 @@ struct LoadHints {
   bool require_replacement = false;
   // Put before the plugin dialog's title (e.g. "An AI agent asked you to choose: "), so the user knows who opened it.
   QString dialog_title_prefix{};
-  // Asked when the request leaves the queue and again once its dialog is accepted: false cancels the load
-  // (kCancelled, no fileLoaded/fileLoadFailed) before anything is applied. For a caller whose right to load can lapse
-  // while it waits (an MCP agent's revoked token).
+  // Asked when the request leaves the queue, after the loader choice and again once its dialog is accepted: false
+  // cancels the load (kCancelled, no fileLoaded/fileLoadFailed) before anything is applied. For a caller whose right to
+  // load can lapse while it waits (an MCP agent's revoked token).
   std::function<bool()> still_allowed{};
   // Told when this load's plugin dialog opens and when it is gone; closing it cancels the load.
   dialog_presenter::DialogWatch on_dialog{};
@@ -122,7 +149,7 @@ using LoadRequestId = quint64;
 enum class LoadOutcome {
   kLoaded,     // fileLoaded fired for this request
   kFailed,     // fileLoadFailed carried the reason
-  kCancelled,  // user stop (keep or discard), config-dialog reject, queued cancel, or shutdown
+  kCancelled,  // user stop (keep or discard), loader-choice or config-dialog reject, queued cancel, or shutdown
 };
 
 // Picks the DataSource plugin for a file, runs its dialog and ingests into the SessionManager, one request at a time.
@@ -141,14 +168,24 @@ class FileLoader : public QObject {
   void openFromDialog(QWidget* dialog_parent);
 
   // Each file reports its own failures; one bad file does not stop the rest. Two or more files go through the batch
-  // question (setBatchAsker) when it can change something (batchRepeatsADialog), and a loader whose dialog is then
-  // cancelled cancels its other files.
+  // question (setBatchAsker) when it can change something (batchAsks): it also picks the loader of each file type
+  // several loaders claim. A loader whose dialog is then cancelled cancels its other files.
   void loadFiles(const QStringList& paths, QWidget* dialog_parent);
 
-  // True when a loader with a configuration dialog would get two or more of `paths`, each file's loader being the
-  // first match for its extension, as beginLoad picks it without a layout hint. Otherwise the batch question changes
-  // nothing.
-  [[nodiscard]] bool batchRepeatsADialog(const QStringList& paths) const;
+  // Per file type of `paths`, the installed loaders and the one preselected, in first-seen order. Types no loader
+  // claims are left out.
+  [[nodiscard]] std::vector<ExtensionLoaders> loadersFor(const QStringList& paths) const;
+
+  // True when the batch question changes something: a file type of `extensions` offers a loader choice, or a loader
+  // with a configuration dialog would get two or more of the files (each type read by its preselected loader).
+  [[nodiscard]] static bool batchAsks(const std::vector<ExtensionLoaders>& extensions);
+  // The dialog-repeat half of batchAsks, for the loaders `chosen` names (extension -> manifest id; others preselected).
+  [[nodiscard]] static bool batchRepeatsADialog(
+      const std::vector<ExtensionLoaders>& extensions, const QHash<QString, QString>& chosen = {});
+
+  // Records a loader choice for `extension`: the next question preselects it, and `this_session` stops asking until
+  // the app exits. Persisted name: "FileLoader/lastLoader/<extension>".
+  void rememberLoader(const QString& extension, const LoaderAnswer& answer);
 
   // The local regular files among a drag's URLs, in order.
   [[nodiscard]] static QStringList droppedFilePaths(const QMimeData& mime);
@@ -198,10 +235,25 @@ class FileLoader : public QObject {
 
   // Asked once when loadFiles gets two or more files: `done` receives the batch shared by their requests, or null to
   // load none of them. The shell injects BatchLoadDialog. Unset: each file loads on its own.
+  // `extensions` is loadersFor(paths). The answered batch carries LoadBatch::loaders for the types with a choice;
+  // `this_session` pins them like a LoaderAnswer.
   using BatchAsker = std::function<void(
-      QWidget* parent, const QStringList& paths, std::function<void(std::shared_ptr<LoadBatch>)> done)>;
+      QWidget* parent, const QStringList& paths, const std::vector<ExtensionLoaders>& extensions,
+      std::function<void(std::shared_ptr<LoadBatch> batch, bool this_session)> done)>;
   void setBatchAsker(BatchAsker asker) {
     batch_asker_ = std::move(asker);
+  }
+
+  // Asked when several loaders claim a file's extension and neither the hints, the batch nor this session's pin
+  // name an installed one: `done` receives the choice, or nullopt to cancel the load. Returns a function that closes
+  // a still-open question (its `done` is then never called). Never asked for a load without a dialog parent or with
+  // kNever (layout import, agents): those take the preselected loader and say so in the diagnostics. The shell
+  // injects LoaderChoiceDialog. Unset: the preselected loader loads.
+  using LoaderChooser = std::function<std::function<void()>(
+      QWidget* parent, const QString& file_name, const ExtensionLoaders& loaders,
+      std::function<void(std::optional<LoaderAnswer>)> done)>;
+  void setLoaderChooser(LoaderChooser chooser) {
+    loader_chooser_ = std::move(chooser);
   }
 
   // Receives load failures and the plugin's messages; unset logs only. A load in flight keeps the sink it started with.
@@ -368,6 +420,10 @@ class FileLoader : public QObject {
 
   // Emits queueDrained when the queue empties with no prologue or worker left.
   void startNext();
+  // The loaders `matches` (catalog order) offer for `extension`, preselecting this session's pin, else the last pick,
+  // else the first.
+  [[nodiscard]] ExtensionLoaders extensionLoaders(
+      const QString& extension, const std::vector<const RuntimeDataSourcePlugin*>& matches, int file_count) const;
   // The GUI prologue: resolves the plugin, awaits its dialog without a nested event loop, then hands off to the
   // worker or finishes.
   [[nodiscard]] BeginLoadTask beginLoad(LoadRequest request);
@@ -396,6 +452,9 @@ class FileLoader : public QObject {
   CatalogModel& catalog_;
   FilePicker file_picker_;
   BatchAsker batch_asker_;
+  LoaderChooser loader_chooser_;
+  // Extension -> manifest id the user pinned for this run ("Don't ask again this session"); never persisted.
+  QHash<QString, QString> session_loaders_;
   DiagnosticSink diagnostic_sink_;
   std::shared_ptr<BrowserFileStore> browser_file_store_;
   QHash<QString, QString> browser_content_sha256_;
