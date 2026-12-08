@@ -36,6 +36,7 @@
 #include <utility>
 #include <vector>
 
+#include "LayoutRestoreSession.h"
 #include "LayoutXml.h"
 #include "MainWindow.h"
 #include "SourceTimelineController.h"
@@ -102,7 +103,11 @@ class MainWindowHistoryTestPeer {
   }
 
   static void setProgressiveRestoreInFlight(MainWindow& window, bool active) {
-    window.progressive_layout_in_flight_ = active;
+    window.progressive_restore_ = nullptr;
+    if (active) {
+      window.progressive_restore_ = std::make_shared<MainWindow::LayoutRestoreSession>(0, nullptr);
+      static_cast<void>(window.progressive_restore_->waitForData());
+    }
     window.updateUndoRedoActions();
   }
 
@@ -112,7 +117,7 @@ class MainWindowHistoryTestPeer {
         std::move(doc),
         MainWindow::LayoutOrigin{
             .name = u"/tmp/progressive-test.pj4.xml"_s, .file_path = u"/tmp/progressive-test.pj4.xml"_s, .url = {}},
-        MainWindow::MissingCurvePolicy::kPrompt, window.nextLayoutLoad());
+        MainWindow::MissingCurvePolicy::kPrompt, window.startLayoutLoad());
   }
 
   static void drainProgressiveRestore(MainWindow& window) {
@@ -120,7 +125,7 @@ class MainWindowHistoryTestPeer {
   }
 
   [[nodiscard]] static bool progressiveRestoreInFlight(const MainWindow& window) {
-    return window.progressive_layout_in_flight_;
+    return window.progressive_restore_ != nullptr;
   }
 
   static void replaceUndoTarget(MainWindow& window, QByteArray state) {

@@ -65,6 +65,8 @@ add_library(pj_app_shell OBJECT
     src/LayoutXml.h
     src/LayoutImportBatch.cpp
     src/LayoutImportBatch.h
+    src/LayoutRestoreSession.cpp
+    src/LayoutRestoreSession.h
     src/IngestProgressController.cpp
     src/IngestProgressController.h
     src/SeriesProgressController.cpp
@@ -842,6 +844,8 @@ if(PJ_BUILD_TESTS)
     #            true, batch true only at batch finish — never mid-import).
     list(APPEND PJ_APP_GUI_TEST_SOURCES
         tests/main_window_layout_settle_test.cpp)
+    #   session — LayoutRestoreSession: its transition table, and one settle per load.
+    list(APPEND PJ_APP_GUI_TEST_SOURCES tests/layout_restore_session_test.cpp)
     #   e2e    — live cross-repo test: real plugin DSOs from $MCAP_CLOUD_E2E_EXTENSIONS, a live server at
     #            $MCAP_CLOUD_E2E_URL, descriptor vectors from $MCAP_CLOUD_E2E_VECTORS. SKIPs without that env;
     #            the e2e-layout-import.sh harness provides it and treats SKIP as failure.

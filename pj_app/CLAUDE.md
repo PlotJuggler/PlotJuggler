@@ -47,6 +47,10 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
 - Recording is a runtime capability: Record affordances follow `RecordingService::isSupported()`, never a build flag.
   A stream ending mid-capture finalizes only its own file (`RecordingService::onSourceEnded`); stopping the capture
   there would cut every other source's file short.
+- A layout load emits `layoutRestoreSettled` only through its `LayoutRestoreSession::settle()` (exactly once:
+  `--exit-after-layout` and an agent's `load_layout` wait for it), and `progressive_restore_` is reset before the
+  settle and before any dialog of an ending restore: a handler or a nested event loop that still saw it in flight
+  would refuse a load or suppress undo. ARCHITECTURE "A layout load's lifecycle".
 - `applyWorkspace` restores in order: read-only preflight, display offsets, processors, curve rebind. A processor
   restored before the offsets reads an unsettled display frame; a preflight after any mutation can no longer refuse
   cleanly. `syncCustomTopicsPanel` runs after every restore.
@@ -103,7 +107,8 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   plugin dialogs and the question asked once for a batch of files.
 - `IngestProgressController`, `IngestProgressWiring.h`, `SeriesProgressController`: progress rows in the curve tree.
 - `StreamingSourceManager`, `TopicDemandController`, `PendingDisplayBinder`: streaming sessions and topic demand.
-- `LayoutXml`, `LayoutReplayHints.h`: layout files. `LayoutImportBatch`, `HeadlessDescriptorProviderSession`,
+- `LayoutXml`, `LayoutReplayHints.h`: layout files. `LayoutRestoreSession`: one layout load's state and its single
+  settle. `LayoutImportBatch`, `HeadlessDescriptorProviderSession`,
   `SourcePromotionHost`, `LayoutExitWatch`: the cloud layout import.
 - `ToolboxPresenter`, `ToolboxChrome`, `ToolboxHostWiring.h`, `PluginPlotTabsController`,
   `PluginSceneViewsController`: toolbox presentation and plugin-owned views.

@@ -117,6 +117,7 @@
 #include "CustomWidgetController.h"
 #include "LayoutImportBatch.h"
 #include "LayoutReplayHints.h"
+#include "LayoutRestoreSession.h"
 #include "LayoutXml.h"
 #include "PendingDisplayBinder.h"
 #include "PluginPlotTabsController.h"
@@ -1439,7 +1440,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
     onUndoableChange(/*force_new_state=*/true);
   });
   connect(source_timeline_controller_, &SourceTimelineController::trackAdded, this, [this](DatasetId) {
-    if (applying_state_ || progressive_layout_in_flight_) {
+    if (applying_state_ || progressive_restore_ != nullptr) {
       return;
     }
     reconcileHistoryWithDataUniverse();
@@ -1708,7 +1709,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   connect(
       file_loader_.get(), &FileLoader::sourceReplacementAboutToCommit, this,
       [this](quint64 ticket, const QString& path, DatasetId replaced_id) {
-        if (progressive_layout_in_flight_) {
+        if (progressive_restore_ != nullptr) {
           return;
         }
         // The incoming path (Replace points at another file), so the post-load rebind maps onto the replacement.
@@ -3202,7 +3203,7 @@ QSet<QString> MainWindow::historyExemptOutputs() const {
 }
 
 void MainWindow::forgetRemovedExemptOutputs() {
-  if (applying_state_ || progressive_layout_in_flight_) {
+  if (applying_state_ || progressive_restore_ != nullptr) {
     return;
   }
   const QSet<QString> live = historyExemptOutputs();
@@ -3292,7 +3293,7 @@ void MainWindow::onFileLoaded(
   // A same-source reload evicts the old objects after removeDataset was signalled; a 2D viewer may still be bound
   // to one.
   syncWidgetsToCatalog();
-  if (!progressive_layout_in_flight_) {
+  if (progressive_restore_ == nullptr) {
     reconcileHistoryWithDataUniverse();
   }
   // currentTimeChanged fires only on a change: a load landing the cursor where it was would leave the Value column
@@ -4999,7 +5000,7 @@ void MainWindow::linkedZoomOut() {
 void MainWindow::closeEvent(QCloseEvent* event) {
   // First: the import batch's provider jobs are cancelled and joined and its tickets discarded, so no provider
   // worker calls into the loader or session while they tear down. Nothing settles: the window is going.
-  if (progressive_layout_in_flight_) {
+  if (progressive_restore_ != nullptr) {
     cancelProgressiveLayoutRestore();
   }
   resetLayoutImportBatch();
@@ -5393,7 +5394,7 @@ void MainWindow::loadLayoutFromPath(
         interactivity == LayoutLoadInteractivity::kInteractive ? MissingCurvePolicy::kPrompt
                                                                : MissingCurvePolicy::kRetainAndDiagnose,
         failure_id, error);
-    emit layoutRestoreSettled(false, ++layout_loads_);
+    startLayoutLoad()->settle(false);
     return;
   }
   loadLayoutDocument(
@@ -5401,18 +5402,23 @@ void MainWindow::loadLayoutFromPath(
       chosen_files);
 }
 
+std::shared_ptr<MainWindow::LayoutRestoreSession> MainWindow::startLayoutLoad() {
+  return std::make_shared<LayoutRestoreSession>(
+      ++layout_loads_, [this](bool success, quint64 load) { emit layoutRestoreSettled(success, load); });
+}
+
 void MainWindow::loadLayoutDocument(
     QDomDocument doc, const LayoutOrigin& origin, LayoutLoadInteractivity interactivity,
     const std::optional<QStringList>& current_data_files, const QStringList& chosen_files) {
-  const quint64 load = ++layout_loads_;
+  const std::shared_ptr<LayoutRestoreSession> load = startLayoutLoad();
   snapshotStreamWindowAtLayoutOpen();
   const bool interactive = interactivity == LayoutLoadInteractivity::kInteractive;
   // Governs every failure surface of this load, entry failures included: an automated (--layout) run must never
   // open a modal.
   const MissingCurvePolicy restore_policy =
       interactive ? MissingCurvePolicy::kPrompt : MissingCurvePolicy::kRetainAndDiagnose;
-  // Every terminal outcome (entry failures, user cancels, both restore legs' ends) emits layoutRestoreSettled
-  // exactly once: --exit-after-layout waits for it.
+  // Every terminal outcome (entry failures, user cancels, both restore legs' ends) settles `load`, which emits
+  // layoutRestoreSettled exactly once: --exit-after-layout waits for it.
   const QString layout_name = QFileInfo(origin.name).fileName();
   const std::optional<QDir> layout_dir = origin.folder();
   if (interactive) {
@@ -5428,7 +5434,7 @@ void MainWindow::loadLayoutDocument(
           &resource_error)) {
     reportLayoutRestoreIssue(
         restore_policy, "layout-resources-invalid", tr("'%1' cannot be loaded: %2").arg(origin.name, resource_error));
-    emit layoutRestoreSettled(false, load);
+    load->settle(false);
     return;
   }
 #endif
@@ -5604,7 +5610,7 @@ void MainWindow::loadLayoutDocument(
              {tr("Load Layout only"), MessageBox::kNeutralRole},
              {tr("Cancel"), MessageBox::kCancelRole}});
         if (choice == kCancel || choice < 0) {
-          emit layoutRestoreSettled(false, load);
+          load->settle(false);
           return;
         }
         do_reload = (choice == kReloadOriginal);
@@ -5618,7 +5624,7 @@ void MainWindow::loadLayoutDocument(
           batch_result = batch->start();
           if (batch_result == LayoutImportBatch::StartResult::kCancelledByUser) {
             // start() enqueued and captured nothing (the batch tests pin it): the old restore keeps draining.
-            emit layoutRestoreSettled(false, load);
+            load->settle(false);
             return;
           }
         }
@@ -5655,7 +5661,7 @@ void MainWindow::loadLayoutDocument(
         restore_policy, "layout-apply-no-data",
         tr("No data is loaded, and the layout's data sources could not be restored:\n\n%1")
             .arg(source_failures.join(u"\n\n"_s)));
-    emit layoutRestoreSettled(false, load);
+    load->settle(false);
     return;
   }
   if (!stream_failures.empty()) {
@@ -5676,10 +5682,10 @@ void MainWindow::loadLayoutDocument(
           reportLayoutRestoreIssue(restore_policy, "layout-datasets-removed", chosen.removed);
         }
         if (!chosen.doc.has_value()) {
-          emit layoutRestoreSettled(false, load);  // nothing was applied yet
+          load->settle(false);  // nothing was applied yet
           return;
         }
-        applyRestoredLayout(*chosen.doc, origin, restore_policy, tracks, load, chosen.compared);
+        applyRestoredLayout(*chosen.doc, origin, restore_policy, tracks, *load, chosen.compared);
       });
 }
 
@@ -5688,7 +5694,7 @@ void MainWindow::loadLayoutForAgent(QDomDocument doc, const LayoutOrigin& origin
 }
 
 bool MainWindow::layoutLoadInFlight() const {
-  return progressive_layout_in_flight_ || layout_selection_pending_;
+  return progressive_restore_ != nullptr || layout_selection_pending_;
 }
 
 bool MainWindow::layoutLoadWouldDiscardWork() {
@@ -7045,7 +7051,7 @@ void MainWindow::loadAtStartup(const QStringList& data_files, const QString& lay
           }
           if (!answer.has_value()) {
             if (!layout_path.isEmpty()) {
-              emit self->layoutRestoreSettled(false, ++self->layout_loads_);
+              self->startLayoutLoad()->settle(false);
             }
             return;
           }
@@ -7125,7 +7131,7 @@ void MainWindow::loadStartupFiles(
     QTimer::singleShot(0, this, [this, batch, layout_path, absolute_files, layout_interactivity, compared]() {
       if (!layout_path.isEmpty()) {
         if (batch->failed) {
-          emit layoutRestoreSettled(false, ++layout_loads_);
+          startLayoutLoad()->settle(false);
         } else {
           loadLayoutFromPath(layout_path, layout_interactivity, absolute_files, compared);
         }
@@ -7244,7 +7250,7 @@ void MainWindow::restoreBrowserChromeAndPanels(const QDomDocument& doc, const QS
 
 void MainWindow::applyRestoredLayout(
     QDomDocument doc, const LayoutOrigin& origin, MissingCurvePolicy policy, const LayoutTimelinePlan& stream_tracks,
-    quint64 load, const std::vector<DatasetId>& compared) {
+    LayoutRestoreSession& load, const std::vector<DatasetId>& compared) {
   // Each curve binds to the first loaded dataset (load order) holding its topic+field, so a multi-file layout
   // restores per source and a layout reuses on a similar recording; no "which dataset?" prompt. Never reached with
   // async work pending (that goes progressive).
@@ -7252,7 +7258,7 @@ void MainWindow::applyRestoredLayout(
     // A no-op: an in-flight previous restore keeps draining.
     reportLayoutRestoreIssue(
         policy, "layout-apply-no-data", tr("No data is loaded. Open a data source before applying this layout."));
-    emit layoutRestoreSettled(false, load);
+    load.settle(false);
     return;
   }
   // Commit point (a no-op when the do_reload branch already superseded).
@@ -7279,7 +7285,7 @@ void MainWindow::applyRestoredLayout(
   layout_issue_capture_ = nullptr;
   switch (restore_result) {
     case RestoreResult::kCancelled:
-      emit layoutRestoreSettled(false, load);
+      load.settle(false);
       return;  // the user aborted at the missing-curve prompt
     case RestoreResult::kFailed:
       // A data source reloaded above stays loaded: FileLoader has no unload and DataEngine no transactional commit.
@@ -7287,7 +7293,7 @@ void MainWindow::applyRestoredLayout(
           policy, "layout-apply-failed",
           tr("Layout was parsed but could not be applied. If a data source was reloaded, it is still loaded.") +
               (issues.isEmpty() ? QString{} : u"\n\n"_s + issues.join(u"\n\n"_s)));
-      emit layoutRestoreSettled(false, load);
+      load.settle(false);
       return;
     case RestoreResult::kApplied:
       break;
@@ -7295,7 +7301,7 @@ void MainWindow::applyRestoredLayout(
 
   restoreChromeAndPanels(doc, origin, &timeline_plan);
   commitRestoredLayout(doc, policy);
-  emit layoutRestoreSettled(true, load);
+  load.settle(true);
 }
 
 void MainWindow::restoreChromeAndPanels(
@@ -7311,9 +7317,11 @@ void MainWindow::restoreChromeAndPanels(
     // A progressive reload may not have registered every dataset path yet: re-resolved at drain, before the marker
     // generators replay.
     const QList<layout_xml::DataSourceRef> sources = layout_xml::extractDataSource(doc, origin.folder());
-    static_cast<void>(applyTimelineStateFromLayout(sources));
-    if (progressive_layout_in_flight_) {
-      pending_timeline_sources_ = sources;
+    if (progressive_restore_ != nullptr) {
+      static_cast<void>(applyTimelineStateFromLayout(sources, progressive_restore_->stream_tracks));
+      progressive_restore_->timeline_sources = sources;
+    } else {
+      static_cast<void>(applyTimelineStateFromLayout(sources));
     }
   }
 
@@ -7330,23 +7338,19 @@ void MainWindow::restoreChromeAndPanels(
 }
 
 void MainWindow::beginProgressiveLayoutRestore(
-    QDomDocument doc, const LayoutOrigin& origin, MissingCurvePolicy policy, quint64 load,
-    const LayoutTimelinePlan& stream_tracks) {
+    QDomDocument doc, const LayoutOrigin& origin, MissingCurvePolicy policy,
+    const std::shared_ptr<LayoutRestoreSession>& load, const LayoutTimelinePlan& stream_tracks) {
   cancelProgressiveLayoutRestore();
-  progressive_stream_tracks_ = stream_tracks;
-  if (layoutImportBatchActive() && batch_workspace_checkpoint_ != nullptr) {
-    // The checkpoint start() took: only async enqueues happened since, so it is the same state.
-    progressive_previous_workspace_ = *batch_workspace_checkpoint_;
-  } else {
-    progressive_previous_workspace_ = capturePortableWorkspace();
+  if (!load->waitForData()) {
+    return;  // settled already: nothing of it may apply
   }
-  batch_workspace_checkpoint_.reset();
+  load->stream_tracks = stream_tracks;
+  load->previous_workspace = capturePortableWorkspace();
   // The load's interactivity, never inferred from batch survival; consumed at the drain, after every caller has
   // returned.
-  progressive_missing_curve_policy_ = policy;
-  progressive_layout_in_flight_ = true;
-  progressive_load_ = load;
-  progressive_layout_doc_ = doc;
+  load->policy = policy;
+  load->doc = doc;
+  progressive_restore_ = load;
 
   bool applied = false;
   {
@@ -7369,7 +7373,7 @@ void MainWindow::beginProgressiveLayoutRestore(
     static_cast<void>(abortProgressiveRestore());
     reportLayoutRestoreIssue(
         policy, "layout-progressive-apply-failed", tr("Layout was parsed but could not be applied."));
-    emit layoutRestoreSettled(false, progressive_load_);
+    load->settle(false);
     return;
   }
 
@@ -7380,43 +7384,38 @@ void MainWindow::beginProgressiveLayoutRestore(
       });
   // Each waiter names a reason to keep waiting and the signal that may clear it. Plain connections the gate clears
   // when it settles: queueDrained can fire several times between sequential batch children.
-  addRestoreWaiter([this]() { return file_loader_->isBusy(); }, file_loader_.get(), &FileLoader::queueDrained);
+  load->addWaiter(
+      [this]() { return file_loader_->isBusy(); },
+      connect(file_loader_.get(), &FileLoader::queueDrained, this, &MainWindow::maybeSettleProgressiveRestore));
   if (layoutImportBatchActive()) {
-    addRestoreWaiter(
+    load->addWaiter(
         [this]() { return layout_import_batch_ != nullptr && !layout_import_batch_->isFinished(); },
-        layout_import_batch_.get(), &LayoutImportBatch::finished);
+        connect(
+            layout_import_batch_.get(), &LayoutImportBatch::finished, this,
+            &MainWindow::maybeSettleProgressiveRestore));
   }
   retryPendingSceneRestores({});
   flushPendingCurveBindings({});
 }
 
-void MainWindow::clearRestoreWaiters() {
-  for (const RestoreWaiter& waiter : restore_waiters_) {
-    QObject::disconnect(waiter.conn);
-  }
-  restore_waiters_.clear();
-}
-
 void MainWindow::cancelProgressiveLayoutRestore() {
   QObject::disconnect(pending_items_added_conn_);
   pending_items_added_conn_ = {};
-  clearRestoreWaiters();
+  if (progressive_restore_ != nullptr) {
+    progressive_restore_->clearWaiters();
+  }
   if (pending_binder_ != nullptr) {
     pending_binder_->clear();
   }
   clearPendingSceneRestores();
-  pending_timeline_sources_.clear();
-  progressive_stream_tracks_.clear();
-  progressive_layout_doc_.clear();
-  progressive_previous_workspace_.reset();
-  progressive_layout_in_flight_ = false;
+  progressive_restore_.reset();
 }
 
 bool MainWindow::rollbackProgressiveWorkspace() {
-  if (!progressive_previous_workspace_.has_value()) {
+  if (progressive_restore_ == nullptr || !progressive_restore_->previous_workspace.has_value()) {
     return false;
   }
-  CapturedWorkspace previous = *progressive_previous_workspace_;
+  CapturedWorkspace previous = *progressive_restore_->previous_workspace;
   const std::vector<std::pair<DatasetId, QString>> live_datasets = session_->catalogModel().datasets();
   previous.timeline.tracks.erase(
       std::remove_if(
@@ -7510,7 +7509,7 @@ void MainWindow::schedulePendingDisplayBindingRebuild() {
   pending_binding_rebuild_scheduled_ = true;
   QTimer::singleShot(0, this, [this]() {
     pending_binding_rebuild_scheduled_ = false;
-    if (applying_state_ || progressive_layout_in_flight_) {
+    if (applying_state_ || progressive_restore_ != nullptr) {
       return;
     }
     // Skips the full-workspace serialization when nothing waits.
@@ -7666,8 +7665,13 @@ bool MainWindow::finalizeUnresolvedRestoreState(MissingCurvePolicy policy, const
 }
 
 void MainWindow::onProgressiveLayoutDrained() {
+  // Held here, not only by progressive_restore_: a cancel resets the member while this still settles it.
+  const std::shared_ptr<LayoutRestoreSession> load = progressive_restore_;
+  if (load == nullptr || !load->dataArrived()) {
+    return;
+  }
   // Captured at begin, never read from live batch state.
-  const MissingCurvePolicy policy = progressive_missing_curve_policy_;
+  const MissingCurvePolicy policy = load->policy;
   // kRetainAndDiagnose keeps itemsAdded connected past the drain, so retained intents still bind when their data
   // arrives (main_window_layout_import_binder_test).
   if (policy != MissingCurvePolicy::kRetainAndDiagnose) {
@@ -7677,13 +7681,13 @@ void MainWindow::onProgressiveLayoutDrained() {
 
   // Offsets before generators: an all-datasets rule reads every dataset in the display frame. Processors before the
   // binder's last pass, so derived curves resolve to fresh outputs.
-  static_cast<void>(applyPendingTimelineState());
+  static_cast<void>(applyPendingTimelineState(*load));
   // Only the preflight refuses here: a derived object that cannot be restored is skipped (applyDataProcessors).
   QString refusal;
   QStringList skipped_derived;
-  if (!progressive_layout_doc_.isNull() &&
+  if (!load->doc.isNull() &&
       !restoreDataProcessors(
-          progressive_layout_doc_.documentElement(), RestoreIntent::kReplace, &refusal, policy, &skipped_derived)) {
+          load->doc.documentElement(), RestoreIntent::kReplace, &refusal, policy, &skipped_derived)) {
     const bool rolled_back = abortProgressiveRestore();
     reportLayoutRestoreIssue(
         policy, "processor-restore-refused",
@@ -7693,7 +7697,7 @@ void MainWindow::onProgressiveLayoutDrained() {
             : tr("The layout's derived objects could not be restored: %1 The previous workspace could not be fully "
                  "restored against the reloaded data. The partial layout was kept as the new undo baseline.")
                   .arg(refusal));
-    emit layoutRestoreSettled(false, progressive_load_);
+    load->settle(false);
     return;
   }
 
@@ -7708,17 +7712,20 @@ void MainWindow::onProgressiveLayoutDrained() {
   }
 
   if (!finalizeUnresolvedRestoreState(policy, skipped_derived)) {
-    emit layoutRestoreSettled(false, progressive_load_);
+    load->settle(false);
     return;  // the user cancelled at the missing-curve prompt
   }
+  // A load started under the missing-curve question superseded this one, which settled false: its document must not
+  // commit over the new workspace.
+  if (progressive_restore_ != load) {
+    return;
+  }
 
-  progressive_layout_in_flight_ = false;
-  commitRestoredLayout(progressive_layout_doc_, policy);
-  progressive_layout_doc_.clear();
-  progressive_previous_workspace_.reset();
+  progressive_restore_.reset();
+  commitRestoredLayout(load->doc, policy);
   // After the commit: every waiter is cleared and any batch finished, so a subscriber quitting here cannot tear down
   // an active batch. The caller retires the batch right after.
-  emit layoutRestoreSettled(true, progressive_load_);
+  load->settle(true);
 }
 
 void MainWindow::commitRestoredLayout(const QDomDocument& doc, MissingCurvePolicy policy) {
@@ -7822,8 +7829,7 @@ void MainWindow::resetLayoutImportBatch() {
   // A running batch takes its destructor's hard shutdown: children cancelled and joined, no rollback.
   teardownLayoutBatchObservation();
   layout_import_batch_.reset();
-  batch_workspace_checkpoint_.reset();
-  if (!progressive_layout_in_flight_) {
+  if (progressive_restore_ == nullptr) {
     // Only a kRetainAndDiagnose drain's retention channel can still be up. A restore in flight owns its own.
     QObject::disconnect(pending_items_added_conn_);
     pending_items_added_conn_ = {};
@@ -7838,15 +7844,15 @@ void MainWindow::supersedeActiveRestore() {
 void MainWindow::supersedeActiveRestore(const char* diagnostic_id, const QString& message) {
   // A superseding load on the sync path never reaches beginProgressiveLayoutRestore, and a stale waiter settled by
   // the old load's late queueDrained would commit the old document over the new workspace.
-  const bool superseded = progressive_layout_in_flight_;
-  if (superseded) {
+  const std::shared_ptr<LayoutRestoreSession> superseded = progressive_restore_;
+  if (superseded != nullptr) {
     cancelProgressiveLayoutRestore();
   }
   resetLayoutImportBatch();
-  if (superseded) {
+  if (superseded != nullptr) {
     // Whoever waits on the old load (an agent's load_layout) hears that it ended, and why.
     emitDiagnostic(DiagnosticLevel::kInfo, "Layout", diagnostic_id, message);
-    emit layoutRestoreSettled(false, progressive_load_);
+    superseded->settle(false);
   }
 }
 
@@ -7859,14 +7865,10 @@ bool MainWindow::restoreHasPendingAsyncWork(bool reload_requested) const {
 }
 
 void MainWindow::maybeSettleProgressiveRestore() {
-  if (!progressive_layout_in_flight_) {
-    return;
-  }
   // Each waiter's signal re-runs this check.
-  for (const RestoreWaiter& waiter : restore_waiters_) {
-    if (waiter.pending && waiter.pending()) {
-      return;
-    }
+  const std::shared_ptr<LayoutRestoreSession> load = progressive_restore_;
+  if (load == nullptr || load->waiting()) {
+    return;
   }
   // The batch's own rollback already removed its datasets and restored the pre-layout workspace: no commit, no
   // second rollback.
@@ -7876,25 +7878,22 @@ void MainWindow::maybeSettleProgressiveRestore() {
     emitDiagnostic(
         DiagnosticLevel::kInfo, "Layout", "layout-import-cancelled",
         tr("Layout import was cancelled; the previous workspace was restored."));
-    emit layoutRestoreSettled(false, progressive_load_);
+    load->settle(false);
     return;
   }
-  clearRestoreWaiters();
+  load->clearWaiters();
   onProgressiveLayoutDrained();
   // Observers go before the batch. Not resetLayoutImportBatch(): a kRetainAndDiagnose drain's retention channel
   // (pending_items_added_conn_) must survive.
   teardownLayoutBatchObservation();
   layout_import_batch_.reset();
-  batch_workspace_checkpoint_.reset();
 }
 
 std::unique_ptr<LayoutImportBatch> MainWindow::makeLayoutImportBatch(bool interactive) {
   LayoutImportBatch::Hooks hooks;
   hooks.begin_workspace_checkpoint = [this]() -> std::function<bool()> {
-    // One capture serves the batch's cancel rollback and beginProgressiveLayoutRestore, which would otherwise
-    // rebuild and serialize the whole DOM again. The batch cannot name the private CapturedWorkspace type.
+    // The batch's cancel rollback. The batch cannot name the private CapturedWorkspace type.
     auto captured = std::make_shared<const CapturedWorkspace>(capturePortableWorkspace());
-    batch_workspace_checkpoint_ = captured;
     return [this, captured]() {
       return restoreWorkspaceState(*captured, MissingCurvePolicy::kExact, TimelineRestoreMode::kExact) ==
              RestoreResult::kApplied;
@@ -7977,7 +7976,7 @@ bool MainWindow::standsForKept(const QDomElement& live_entry, const QDomElement&
 
 void MainWindow::retireReplacedKeptDerived() {
   QDomElement kept = kept_derived_.documentElement();
-  if (kept.firstChildElement().isNull() || applying_state_ || progressive_layout_in_flight_) {
+  if (kept.firstChildElement().isNull() || applying_state_ || progressive_restore_ != nullptr) {
     return;  // mid-restore, the live recipes may be rolled back
   }
   QDomDocument live_doc;
@@ -8033,7 +8032,7 @@ void MainWindow::retryKeptDerived() {
   retireReplacedKeptDerived();
   syncKeptDerivedDemand();  // also for a stream that started after the entries were kept
   const QDomElement kept = kept_derived_.documentElement();
-  if (kept.firstChildElement().isNull() || applying_state_ || progressive_layout_in_flight_) {
+  if (kept.firstChildElement().isNull() || applying_state_ || progressive_restore_ != nullptr) {
     return;
   }
   // The restore makes the live set what the snapshot wants, so the snapshot holds the live recipes too: unchanged,
@@ -8738,14 +8737,14 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void MainWindow::onUndoableChange(bool force_new_state) {
-  if (applying_state_ || progressive_layout_in_flight_) {
+  if (applying_state_ || progressive_restore_ != nullptr) {
     return;
   }
   pushUndoState(force_new_state);
 }
 
 bool MainWindow::beginAgentDockChange() {
-  if (applying_state_ || progressive_layout_in_flight_) {
+  if (applying_state_ || progressive_restore_ != nullptr) {
     return false;
   }
   if (scene_undo_debounce_.isActive()) {
@@ -9168,7 +9167,7 @@ MainWindow::RestoreResult MainWindow::restoreWorkspaceState(
 }
 
 void MainWindow::onUndo() {
-  if (progressive_layout_in_flight_ || undo_states_.size() <= 1) {
+  if (progressive_restore_ != nullptr || undo_states_.size() <= 1) {
     return;
   }
 
@@ -9177,7 +9176,7 @@ void MainWindow::onUndo() {
 }
 
 void MainWindow::onRedo() {
-  if (progressive_layout_in_flight_ || redo_states_.empty()) {
+  if (progressive_restore_ != nullptr || redo_states_.empty()) {
     return;
   }
 
@@ -9496,20 +9495,20 @@ void MainWindow::applyLayoutTimelineOrder(const LayoutTimelinePlan& plan) {
   source_timeline_controller_->setDisplayOrder(std::move(order));
 }
 
-bool MainWindow::applyTimelineStateFromLayout(const QList<layout_xml::DataSourceRef>& sources) {
-  const LayoutTimelinePlan plan = resolveLayoutTimelineTracks(sources, progressive_stream_tracks_);
+bool MainWindow::applyTimelineStateFromLayout(
+    const QList<layout_xml::DataSourceRef>& sources, const LayoutTimelinePlan& stream_tracks) {
+  const LayoutTimelinePlan plan = resolveLayoutTimelineTracks(sources, stream_tracks);
   const bool offset_changed = applyLayoutTimelineOffsets(plan);
   applyLayoutTimelineOrder(plan);
   return offset_changed;
 }
 
-bool MainWindow::applyPendingTimelineState() {
-  if (pending_timeline_sources_.isEmpty()) {
+bool MainWindow::applyPendingTimelineState(LayoutRestoreSession& restore) {
+  if (restore.timeline_sources.isEmpty()) {
     return false;
   }
-  const QList<layout_xml::DataSourceRef> sources = std::move(pending_timeline_sources_);
-  pending_timeline_sources_.clear();
-  return applyTimelineStateFromLayout(sources);
+  const QList<layout_xml::DataSourceRef> sources = std::exchange(restore.timeline_sources, {});
+  return applyTimelineStateFromLayout(sources, restore.stream_tracks);
 }
 
 QDomElement MainWindow::saveSourceTimelineViewState(QDomDocument& doc) const {
@@ -9930,7 +9929,7 @@ void MainWindow::pushUndoState(bool force_new_state) {
 }
 
 void MainWindow::hydrateCurrentUndoState(bool refresh_data_universe) {
-  if (applying_state_ || progressive_layout_in_flight_ || undo_states_.empty()) {
+  if (applying_state_ || progressive_restore_ != nullptr || undo_states_.empty()) {
     return;
   }
   undo_states_.back() = captureWorkspace(SnapshotScope::kHistory);
@@ -9963,7 +9962,7 @@ void MainWindow::addToHistoryStates(const std::vector<QDomElement>& entries) {
 }
 
 void MainWindow::refreshUndoBaselineForRemoval() {
-  if (applying_state_ || progressive_layout_in_flight_) {
+  if (applying_state_ || progressive_restore_ != nullptr) {
     return;
   }
   if (scene_undo_debounce_.isActive()) {
@@ -9979,10 +9978,10 @@ void MainWindow::refreshUndoBaselineForRemoval() {
 
 void MainWindow::updateUndoRedoActions() {
   if (undo_action_ != nullptr) {
-    undo_action_->setEnabled(!progressive_layout_in_flight_ && undo_states_.size() > 1);
+    undo_action_->setEnabled(progressive_restore_ == nullptr && undo_states_.size() > 1);
   }
   if (redo_action_ != nullptr) {
-    redo_action_->setEnabled(!progressive_layout_in_flight_ && !redo_states_.empty());
+    redo_action_->setEnabled(progressive_restore_ == nullptr && !redo_states_.empty());
   }
 }
 
@@ -10978,7 +10977,7 @@ std::shared_ptr<ToolboxPanelSession> MainWindow::buildToolboxPanelSession(
   // A plugin re-creating its nodes while a restore applies is part of that restore.
   session->derived_hosts = std::make_unique<DerivedRuntimeHosts>(
       session_->sessionManager(), session_->catalogModel(), plugin_id.toStdString(), [this] {
-        if (!applying_state_ && !progressive_layout_in_flight_) {
+        if (!applying_state_ && progressive_restore_ == nullptr) {
           plugin_history_step_.start();
         }
       });
