@@ -16,7 +16,14 @@ export QT_IM_MODULE=""
 # scans it first, picks up the cert-only TLS backend there, then fails to load
 # its OpenSSL sibling (symbol mismatch against the newer libstdc++) and all
 # HTTPS traffic breaks — including the marketplace registry fetch.
-export QT_PLUGIN_PATH="${SCRIPT_DIR}/.qt/${PJ_QT_VERSION}/gcc_64/plugins"
+QT_KIT=gcc_64
+if [[ "$(uname -s)" == "Linux" ]]; then
+  case "$(uname -m)" in
+    x86_64) QT_KIT=gcc_64 ;;
+    aarch64|arm64) QT_KIT=gcc_arm64 ;;
+  esac
+fi
+export QT_PLUGIN_PATH="${SCRIPT_DIR}/.qt/${PJ_QT_VERSION}/${QT_KIT}/plugins"
 
 BIN="${SCRIPT_DIR}/build/pj_app/plotjuggler4"
 

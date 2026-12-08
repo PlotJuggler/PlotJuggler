@@ -33,6 +33,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-tags: true
+
+      - name: Test snap packaging scripts
+        run: python3 packaging/snap/tests/test_snap_scripts.py -v
 
       - name: Normalize artifact ref
         id: artifact-ref
@@ -43,8 +49,8 @@ jobs:
       - name: Set up Snapcraft and LXD
         uses: canonical/craft-actions/snapcraft/setup@v1
         with:
-          # necessary due to
-          # https://github.com/canonical/snapcraft/issues/6410
+          # Snapcraft stable lacks core26 support until canonical/snapcraft#6410 lands;
+          # drop latest/edge once core26 reaches Snapcraft's stable channel.
           channel: latest/edge
 
       - name: Build snap

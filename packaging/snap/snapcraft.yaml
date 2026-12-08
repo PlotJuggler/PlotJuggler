@@ -46,7 +46,7 @@ parts:
       - ninja-build
       - git
       - pkg-config
-      # venv provides pip; CMake/Conan/aqt versions are pinned in build.sh.
+      # venv provides pip; CMake/Conan/aqt versions are pinned in snap/local/build.sh.
       - python3-venv
       - ca-certificates
       - binutils
@@ -81,60 +81,55 @@ parts:
       - libxcb-keysyms1
       - libxcb-shape0
       - libxkbcommon-x11-0
-      # Graphics/VAAPI closure is resolved at prime, then gpu-2604 removes it.
-      #- libegl1
-      #- libgl1
-      #- libgbm1
-      #- libx11-xcb1
-      #- libxcb-glx0
-      #- libxcb-randr0
-      #- libxcb-sync1
-      #- libxcb-xfixes0
+      # FFmpeg VAAPI runtime libraries preserved past gpu-2604 cleanup.
       - libva2
       - libva-drm2
-      # Optional SQL plugins present in the full Qt plugin tree.
-      #- libfbclient2
-      #- libodbc2
-      #- libpq5
     override-pull: |
       craftctl default
-      git -C "${CRAFT_PART_SRC}" submodule update --init --recursive -- \
-        3rdparty/Qt-Advanced-Docking 3rdparty/doomgeneric
-      . "${CRAFT_PART_SRC}/versions.env"
-      version="${PJ_APP_VERSION}"
-      if ! git -C "${CRAFT_PART_SRC}" describe --tags --exact-match HEAD >/dev/null 2>&1; then
-        revision=$(git -C "${CRAFT_PART_SRC}" rev-parse --short HEAD)
-        version="${version}-g${revision}"
+      if [ ! -f "${CRAFT_PART_SRC}/3rdparty/Qt-Advanced-Docking/CMakeLists.txt" ] || \
+         [ ! -f "${CRAFT_PART_SRC}/3rdparty/doomgeneric/LICENSE" ]; then
+        git -C "${CRAFT_PART_SRC}" submodule update --init --recursive -- \
+          3rdparty/Qt-Advanced-Docking 3rdparty/doomgeneric
+      fi
+      if [ -f "${CRAFT_PART_SRC}/snap/local/.snap-version" ]; then
+        version=$(head -n1 "${CRAFT_PART_SRC}/snap/local/.snap-version")
+      else
+        . "${CRAFT_PART_SRC}/versions.env"
+        tag=$(git -C "${CRAFT_PART_SRC}" describe --tags --exact-match HEAD 2>/dev/null || true)
+        if printf '%s\n' "${tag}" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([-.+].*)?$'; then
+          version="${tag#v}"
+        else
+          revision=$(git -C "${CRAFT_PART_SRC}" rev-parse --short HEAD)
+          version="${PJ_APP_VERSION}-g${revision}"
+        fi
       fi
       # Local-source refreshes can repeat this hook within the same lifecycle.
       if [ "$(craftctl get version)" != "${version}" ]; then
         craftctl set version="${version}"
       fi
     override-build: |
-      bash "${CRAFT_PART_SRC}/snap/local/build.sh"
+      SNAP_VERSION="$(craftctl get version)" bash "${CRAFT_PART_SRC}/snap/local/build.sh"
 
   pj-extensions:
     plugin: nil
     source: https://github.com/PlotJuggler/pj-plugin-registry.git
-    # Rebuilding an old checkout may fetch extensions requiring a newer app/SDK.
-    # Pin `source-commit: XXX` for reproducible builds,
-    # updating it when refreshing bundled extensions.
+    # Tracks the registry's default branch; install_extensions.py selects the
+    # newest release compatible with this build's plotjuggler_sdk version.
     source-depth: 1
-    build-packages: [python3, ca-certificates, git]
+    build-packages: [python3, ca-certificates]
     override-build: |
-      . "${CRAFT_PROJECT_DIR}/versions.env"
       sdk_version=$(sed -n 's|^plotjuggler_sdk/||p' "${CRAFT_PROJECT_DIR}/conanfile.txt")
       python3 "${CRAFT_PROJECT_DIR}/snap/local/install_extensions.py" \
         "${CRAFT_PART_SRC}/registry.json" "${CRAFT_ARCH_BUILD_FOR}" \
         "${CRAFT_PART_INSTALL}/usr/lib/plotjuggler/plugins" \
-        --app-version "${PJ_APP_VERSION}" --sdk-version "${sdk_version}"
+        --sdk-version "${sdk_version}"
     stage:
       - usr/lib/plotjuggler/plugins
 
   gpu-2604:
     after: [plotjuggler]
     source: https://github.com/canonical/gpu-snap.git
-    source-depth: 1
+    source-commit: 7c4091ddcea8f969b98a752c48841af9b0a659d8
     plugin: dump
     override-prime: |
       craftctl default

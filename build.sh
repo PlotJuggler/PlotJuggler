@@ -442,7 +442,7 @@ if [[ "$SKIP_CONAN_INSTALL" == "0" ]]; then
   # Linux: ConanCenter's luau recipe has no fPIC option and its prebuilt Release
   # binary is not PIC, so it cannot link into PIE executables. -fPIC in luau's
   # package_id makes Conan build it here (once, then cached) instead. Keep in sync
-  # with linux-ci.yml, linux-appimage-release.yml, Dockerfile.build and snap/local/build.sh.
+  # with linux-ci.yml, linux-appimage-release.yml and Dockerfile.build.
   CONAN_LUAU_PIC_ARGS=()
   if [[ "$(uname -s)" == "Linux" ]]; then
     CONAN_LUAU_PIC_ARGS=(-c "luau/*:tools.build:cxxflags=['-fPIC']"

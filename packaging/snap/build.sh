@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Copy the working tree and Git metadata into a stable build context.
+# Sync tracked working-tree files (including submodules) into a stable build context.
 set -euo pipefail
 
 usage() {
@@ -11,9 +11,9 @@ Usage: packaging/snap/build.sh [--context DIR] [--clean]
   --clean         Clean the cached plotjuggler part before building.
   -h, --help      Show this help.
 
-The working tree and .git are copied, including staged, unstaged and untracked files.
-The root build/ directory and packaging/snap/dist/ are excluded.
-Existing context contents are retained; a non-empty context produces a warning.
+Copies tracked files (with local edits) and initialized submodules into the build
+context, omitting .git, .qt, .worktrees, build directories and untracked files,
+and removes stale files left over from earlier runs. Works from git worktrees.
 Packages are written to packaging/snap/dist/. Builds use LXD.
 EOF
 }
@@ -38,15 +38,78 @@ while ((${#})); do
 done
 
 context=${context:-${HOME}/.cache/plotjuggler-snap}
+context=$(realpath -m -- "${context}")
 case "${context}/" in "${root}/"*) fail "context must be outside checkout: ${context}" ;; esac
-mkdir -p "${context}"
-if [[ -n "$(find "${context}" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
-  echo "snap build: warning: starting from a non-empty context: ${context}" >&2
+
+if [[ ! -f "${root}/3rdparty/Qt-Advanced-Docking/CMakeLists.txt" || \
+      ! -f "${root}/3rdparty/doomgeneric/LICENSE" ]]; then
+  fail "submodules missing; run: git submodule update --init --recursive"
 fi
-rsync -a --exclude=/build/ --exclude=/packaging/snap/dist/ --exclude=__pycache__/ \
-  "${root}/" "${context}/"
+
+# Compute the snap version on the host so git worktrees (whose .git file points
+# outside LXD) and release tag overrides resolve consistently.
+# shellcheck disable=SC1091
+. "${root}/versions.env"
+tag=$(git -C "${root}" describe --tags --exact-match HEAD 2>/dev/null || true)
+if [[ "${tag}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-.+].*)?$ ]]; then
+  snap_version="${tag#v}"
+else
+  revision=$(git -C "${root}" rev-parse --short HEAD)
+  snap_version="${PJ_APP_VERSION}-g${revision}"
+fi
+
+mkdir -p "${context}"
+files_list=$(mktemp)
+trap 'rm -f -- "${files_list}"' EXIT
+
+# Collect tracked files (including initialized submodules) that still exist in
+# the working tree, sync them while preserving mtimes, and prune stale files.
+python3 - "${root}" "${context}" "${files_list}" <<'PY'
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+context = Path(sys.argv[2])
+list_path = Path(sys.argv[3])
+
+raw = subprocess.check_output(
+    ["git", "-C", str(root), "ls-files", "--recurse-submodules", "-z"]
+)
+tracked = []
+keep = set()
+for entry in raw.split(b"\0"):
+    if not entry:
+        continue
+    rel = entry.decode("utf-8", "surrogateescape")
+    if os.path.lexists(root / rel):
+        tracked.append(entry)
+        keep.add(rel)
+
+list_path.write_bytes(b"\0".join(tracked) + (b"\0" if tracked else b""))
+
+for dirpath, dirnames, filenames in os.walk(context, topdown=False):
+    cur = Path(dirpath)
+    rel_dir = cur.relative_to(context)
+    if rel_dir.parts and rel_dir.parts[0] == "snap":
+        continue
+    for name in filenames:
+        rel_file = (rel_dir / name).as_posix() if rel_dir != Path(".") else name
+        if rel_file not in keep:
+            (cur / name).unlink()
+    if cur != context:
+        try:
+            cur.rmdir()
+        except OSError:
+            pass
+PY
+
+rsync -a --from0 --files-from="${files_list}" "${root}/" "${context}/"
+rm -rf "${context}/snap"
 cp -a "${context}/packaging/snap/." "${context}/snap/"
-echo "Build context: ${context}"
+printf '%s\n' "${snap_version}" > "${context}/snap/local/.snap-version"
+echo "Build context: ${context} (version ${snap_version})"
 mkdir -p "${packaging}/dist"
 cd "${context}"
 if [[ "${clean}" == true ]]; then
