@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -19,6 +20,7 @@
 #include "pj_base/dataset.hpp"
 #include "pj_base/sdk/plugin_data_api.hpp"
 #include "pj_base/types.hpp"
+#include "pj_datastore/chunk.hpp"
 #include "pj_datastore/engine.hpp"
 #include "pj_datastore/plugin_data_host.hpp"
 #include "pj_datastore/topic_storage.hpp"
@@ -242,6 +244,184 @@ TEST(ScalarSeriesTypeCoercionTest, AFloatSeriesRoundsAndNullsOnlyBeyondItsRange)
                      static_cast<double>(0.1F), std::nullopt, std::numeric_limits<double>::infinity(),
                      static_cast<double>(1 << 24)}));
   EXPECT_EQ(read(f64), (Values{static_cast<double>(int64_t{1} << 53), 0x1p64}));
+}
+
+// A schemaless topic with one column of each storage kind, in this order, written through DataWriter.
+struct KindTopic {
+  static constexpr std::array<PrimitiveType, 7> kTypes = {
+      PrimitiveType::kFloat32, PrimitiveType::kFloat64, PrimitiveType::kInt32, PrimitiveType::kInt64,
+      PrimitiveType::kUint64,  PrimitiveType::kBool,    PrimitiveType::kString};
+  static constexpr std::size_t kF32 = 0, kF64 = 1, kI32 = 2, kI64 = 3, kU64 = 4, kBool = 5, kString = 6;
+
+  DataEngine engine;
+  DataWriter writer{engine};
+  TopicId topic = 0;
+
+  KindTopic() {
+    const auto dataset = *engine.createDataset(DatasetDescriptor{.source_name = "src", .time_domain_id = 0});
+    TopicDescriptor desc;
+    desc.name = "t";
+    topic = *writer.registerTopic(dataset, desc);
+    for (std::size_t col = 0; col < kTypes.size(); ++col) {
+      EXPECT_EQ(*writer.ensureColumn(topic, "c" + std::to_string(col), kTypes[col]), col);
+    }
+  }
+
+  void commit() {
+    engine.commitChunks(writer.flushAll());
+  }
+
+  // Stored values of column `col` in row order, as doubles (bools 0 or 1); nullopt for null rows.
+  [[nodiscard]] Values read(std::size_t col) {
+    Values out;
+    for (const auto& chunk : engine.getTopicStorage(topic)->sealedChunks()) {
+      for (std::size_t row = 0; row < chunk.timestamps.size(); ++row) {
+        if (chunk.isNull(col, row)) {
+          out.emplace_back(std::nullopt);
+        } else if (kTypes[col] == PrimitiveType::kBool) {
+          out.emplace_back(chunk.readBool(col, row) ? 1.0 : 0.0);
+        } else {
+          out.emplace_back(chunk.readNumericAsDouble(col, row));
+        }
+      }
+    }
+    return out;
+  }
+};
+
+// Writes 0, 1, 0, 1, ... as T into every numeric and bool column, then reads them back.
+template <typename T>
+void expectEveryColumnHoldsAlternatingBits() {
+  KindTopic kt;
+  constexpr int kRows = 64;
+  for (int i = 0; i < kRows; ++i) {
+    ASSERT_TRUE(kt.writer.beginRow(kt.topic, i).has_value());
+    for (std::size_t col = 0; col < KindTopic::kString; ++col) {
+      kt.writer.set<T>(kt.topic, col, static_cast<T>(i % 2));
+    }
+    ASSERT_TRUE(kt.writer.finishRow(kt.topic).has_value());
+  }
+  kt.commit();
+  Values expected;
+  for (int i = 0; i < kRows; ++i) {
+    expected.emplace_back(i % 2);
+  }
+  for (std::size_t col = 0; col < KindTopic::kString; ++col) {
+    EXPECT_EQ(kt.read(col), expected) << "column " << col;
+  }
+}
+
+// DataWriter::set<T> stores a value of another storage kind as the column's kind: set at its own width, it left the
+// column short of (or past) its rows, and readers indexing at the declared width read out of its buffer.
+TEST(RowWriterTypeCoercionTest, ANumberOfAnotherKindIsStoredAsTheColumnKind) {
+  expectEveryColumnHoldsAlternatingBits<float>();
+  expectEveryColumnHoldsAlternatingBits<double>();
+  expectEveryColumnHoldsAlternatingBits<int32_t>();
+  expectEveryColumnHoldsAlternatingBits<int64_t>();
+  expectEveryColumnHoldsAlternatingBits<uint64_t>();
+  expectEveryColumnHoldsAlternatingBits<bool>();
+}
+
+// The rules appendScalar uses: a float column rounds (null only for a finite value beyond its range), an integer or
+// bool column takes the exact value or null.
+TEST(RowWriterTypeCoercionTest, ConversionRoundsIntoFloatsAndIsExactOrNullIntoIntegers) {
+  KindTopic kt;
+  ASSERT_TRUE(kt.writer.beginRow(kt.topic, 0).has_value());
+  kt.writer.set<double>(kt.topic, KindTopic::kF32, 0.1);
+  kt.writer.set<int64_t>(kt.topic, KindTopic::kF64, (int64_t{1} << 53) + 1);
+  kt.writer.set<double>(kt.topic, KindTopic::kI32, 1.5);
+  kt.writer.set<uint64_t>(kt.topic, KindTopic::kI64, std::numeric_limits<uint64_t>::max());
+  kt.writer.set<int64_t>(kt.topic, KindTopic::kU64, -1);
+  kt.writer.set<int32_t>(kt.topic, KindTopic::kBool, 2);
+  ASSERT_TRUE(kt.writer.finishRow(kt.topic).has_value());
+  ASSERT_TRUE(kt.writer.beginRow(kt.topic, 1).has_value());
+  kt.writer.set<double>(kt.topic, KindTopic::kF32, 1e300);
+  kt.writer.set<uint64_t>(kt.topic, KindTopic::kF64, std::numeric_limits<uint64_t>::max());
+  kt.writer.set<int64_t>(kt.topic, KindTopic::kI32, int64_t{1} << 40);
+  kt.writer.set<double>(kt.topic, KindTopic::kI64, -5.0);
+  kt.writer.set<double>(kt.topic, KindTopic::kU64, 3.0);
+  kt.writer.set<double>(kt.topic, KindTopic::kBool, 1.0);
+  ASSERT_TRUE(kt.writer.finishRow(kt.topic).has_value());
+  ASSERT_TRUE(kt.writer.beginRow(kt.topic, 2).has_value());
+  kt.writer.set<double>(kt.topic, KindTopic::kI32, -2.0);
+  kt.writer.set<double>(kt.topic, KindTopic::kI64, std::nan(""));
+  kt.writer.set<int32_t>(kt.topic, KindTopic::kU64, 7);
+  kt.writer.set<int64_t>(kt.topic, KindTopic::kBool, 0);
+  kt.writer.set<double>(kt.topic, KindTopic::kF32, std::numeric_limits<double>::infinity());
+  ASSERT_TRUE(kt.writer.finishRow(kt.topic).has_value());
+  kt.commit();
+
+  const double inf = std::numeric_limits<double>::infinity();
+  EXPECT_EQ(kt.read(KindTopic::kF32), (Values{static_cast<double>(0.1F), std::nullopt, inf}));
+  EXPECT_EQ(kt.read(KindTopic::kF64), (Values{0x1p53, 0x1p64, std::nullopt}));
+  EXPECT_EQ(kt.read(KindTopic::kI32), (Values{std::nullopt, std::nullopt, -2.0}));
+  EXPECT_EQ(kt.read(KindTopic::kI64), (Values{std::nullopt, -5.0, std::nullopt}));
+  EXPECT_EQ(kt.read(KindTopic::kU64), (Values{std::nullopt, 3.0, 7.0}));
+  EXPECT_EQ(kt.read(KindTopic::kBool), (Values{std::nullopt, 1.0, 0.0}));
+}
+
+// A string has no numeric meaning for a numeric or bool column, nor a number for a string column: both are null.
+TEST(RowWriterTypeCoercionTest, AStringInANumericColumnAndANumberInAStringColumnAreNull) {
+  KindTopic kt;
+  constexpr int kRows = 32;
+  for (int i = 0; i < kRows; ++i) {
+    ASSERT_TRUE(kt.writer.beginRow(kt.topic, i).has_value());
+    for (std::size_t col = 0; col < KindTopic::kString; ++col) {
+      kt.writer.set<std::string_view>(kt.topic, col, "1");
+    }
+    if (i % 2 == 0) {
+      kt.writer.set<double>(kt.topic, KindTopic::kString, i);
+    } else {
+      kt.writer.set<bool>(kt.topic, KindTopic::kString, true);
+    }
+    ASSERT_TRUE(kt.writer.finishRow(kt.topic).has_value());
+  }
+  kt.commit();
+  for (std::size_t col = 0; col < KindTopic::kTypes.size(); ++col) {
+    EXPECT_EQ(kt.read(col), Values(kRows, std::nullopt)) << "column " << col;
+  }
+}
+
+// appendColumns refuses a span whose kind is not the column's, before writing any row: converting whole spans is the
+// caller's job, and the rows of the other columns must not land without it.
+TEST(BulkWriterTypeCheckTest, AppendColumnsRefusesASpanOfAnotherKindAndWritesNothing) {
+  KindTopic kt;
+  const std::vector<Timestamp> times = {1, 2, 3};
+  const std::vector<double> doubles = {1.0, 2.0, 3.0};
+  const std::vector<int32_t> ints = {4, 5, 6};
+  const std::vector<ColumnData> good = {ColumnData::float64(KindTopic::kF64, doubles)};
+  ASSERT_TRUE(kt.writer.appendColumns(kt.topic, times, good).has_value());
+
+  const std::vector<Timestamp> later = {4, 5, 6};
+  const std::vector<ColumnData> mismatched = {
+      ColumnData::float64(KindTopic::kF64, doubles), ColumnData::int32(KindTopic::kF32, ints)};
+  EXPECT_FALSE(kt.writer.appendColumns(kt.topic, later, mismatched).has_value());
+  const std::vector<ColumnData> wide_into_narrow = {ColumnData::float64(KindTopic::kI32, doubles)};
+  EXPECT_FALSE(kt.writer.appendColumns(kt.topic, later, wide_into_narrow).has_value());
+  const std::vector<ColumnData> number_into_string = {ColumnData::int32(KindTopic::kString, ints)};
+  EXPECT_FALSE(kt.writer.appendColumns(kt.topic, later, number_into_string).has_value());
+  kt.commit();
+
+  EXPECT_EQ(kt.read(KindTopic::kF64), (Values{1.0, 2.0, 3.0}));
+  EXPECT_EQ(kt.read(KindTopic::kF32), Values(3, std::nullopt));
+  EXPECT_EQ(kt.read(KindTopic::kI32), Values(3, std::nullopt));
+}
+
+// A column index the topic does not have, or one given twice, would append past the builder's columns or leave a
+// column with more rows than the batch.
+TEST(BulkWriterTypeCheckTest, AppendColumnsRefusesAnUnknownOrRepeatedColumn) {
+  KindTopic kt;
+  const std::vector<Timestamp> times = {1, 2, 3};
+  const std::vector<double> doubles = {1.0, 2.0, 3.0};
+  const std::vector<ColumnData> repeated = {
+      ColumnData::float64(KindTopic::kF64, doubles), ColumnData::float64(KindTopic::kF64, doubles)};
+  EXPECT_FALSE(kt.writer.appendColumns(kt.topic, times, repeated).has_value());
+  const std::vector<ColumnData> unknown = {ColumnData::float64(KindTopic::kTypes.size() + 100, doubles)};
+  EXPECT_FALSE(kt.writer.appendColumns(kt.topic, times, unknown).has_value());
+  const std::vector<ColumnData> good = {ColumnData::float64(KindTopic::kF64, doubles)};
+  ASSERT_TRUE(kt.writer.appendColumns(kt.topic, times, good).has_value());
+  kt.commit();
+  EXPECT_EQ(kt.read(KindTopic::kF64), (Values{1.0, 2.0, 3.0}));
 }
 
 }  // namespace
