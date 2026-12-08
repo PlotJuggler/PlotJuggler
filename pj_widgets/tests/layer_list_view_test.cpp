@@ -225,6 +225,47 @@ TEST(LayerListViewTest, SetOrderDoesNotInventASelection) {
   EXPECT_EQ(selection.count(), 0);
 }
 
+// syncRows applies only the difference: an attribute change keeps the row's widget, rows come and go, the order
+// follows, and the selection stays on its row without a selectionChanged or a reordered.
+TEST(LayerListViewTest, SyncRowsAppliesTheDifferenceAndKeepsTheSelection) {
+  PJ::LayerListView view;
+  view.setRows({{.id = 1, .name = u"a"_s}, {.id = 2, .name = u"b"_s}, {.id = 3, .name = u"c"_s}});
+  view.setCurrentId(2);
+  auto* list = view.findChild<QListWidget*>();
+  ASSERT_NE(list, nullptr);
+  QPointer<QWidget> kept = list->itemWidget(list->item(1));
+  ASSERT_FALSE(kept.isNull());
+  QSignalSpy selection(&view, &PJ::LayerListView::selectionChanged);
+  QSignalSpy reordered(&view, &PJ::LayerListView::reordered);
+
+  view.syncRows(
+      {{.id = 1, .name = u"a"_s},
+       {.id = 2, .name = u"b2"_s, .visible = false, .warn = true, .warning_reason = u"lost"_s},
+       {.id = 3, .name = u"c"_s}});
+  EXPECT_EQ(view.order(), ids({1, 2, 3}));
+  EXPECT_EQ(list->itemWidget(list->item(1)), kept.data()) << "an attribute change rebuilt the row";
+  EXPECT_EQ(list->item(1)->toolTip(), u"lost"_s);
+  EXPECT_EQ(view.currentId(), 2);
+
+  view.syncRows({{.id = 2, .name = u"b2"_s}, {.id = 3, .name = u"c"_s}, {.id = 4, .name = u"d"_s}});
+  EXPECT_EQ(view.order(), ids({2, 3, 4}));
+  EXPECT_EQ(view.currentId(), 2);
+
+  view.syncRows({{.id = 4, .name = u"d"_s}, {.id = 2, .name = u"b2"_s}, {.id = 3, .name = u"c"_s}});
+  EXPECT_EQ(view.order(), ids({4, 2, 3}));
+  EXPECT_EQ(view.currentId(), 2);
+  EXPECT_EQ(reordered.count(), 0) << "reordered reports user drags only";
+
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  EXPECT_EQ(directChildWidgetCount(*list->viewport()), 3) << "a removed row's widget is left behind";
+
+  const int before = static_cast<int>(selection.count());
+  view.syncRows({{.id = 4, .name = u"d"_s}, {.id = 3, .name = u"c"_s}});
+  EXPECT_EQ(view.order(), ids({4, 3}));
+  EXPECT_TRUE(view.currentId().has_value()) << "removing the selected row leaves the list without a selection";
+  EXPECT_GT(selection.count(), before) << "removing the selected row must announce the new selection";
+}
+
 TEST(LayerListViewTest, AddRowIgnoresDuplicateId) {
   PJ::LayerListView view;
   view.addRow({.id = 5, .name = u"first"_s, .visible = true});

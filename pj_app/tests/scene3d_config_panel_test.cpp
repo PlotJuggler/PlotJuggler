@@ -7,6 +7,9 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QCoreApplication>
+#include <QDomDocument>
+#include <QEvent>
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
@@ -14,9 +17,13 @@
 #include <QMouseEvent>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <memory>
 
+#include "pj_plugins/host/message_parser_handle.hpp"
+#include "pj_plugins/sdk/message_parser_plugin_base.hpp"
 #include "pj_runtime/SessionManager.h"
 #include "pj_scene3d_widgets/Scene3DDockWidget.h"
+#include "pj_scene3d_widgets/layers/robot_model_layer.h"
 #include "pj_widgets/ConfigPanelHost.h"
 #include "ui/Scene3DConfigPanel.h"
 using namespace Qt::StringLiterals;
@@ -127,6 +134,49 @@ TEST_F(Scene3DConfigPanelTest, ParamsToolbarFollowsTheTopicSelection) {
   EXPECT_FALSE(copyParamsEnabled());
   clickTopicRow();
   EXPECT_TRUE(copyParamsEnabled());
+}
+
+// A restore in place (MCP set_widget_state reaches the dock's xmlLoadState) removes every layer and adds the same
+// topics back under the same ids within one call: the selected topic's settings are shown again.
+TEST_F(Scene3DConfigPanelTest, AnInPlaceRestoreShowsTheSelectedTopicsSettingsAgain) {
+  ASSERT_TRUE(showsTopicSettings());
+  QDomDocument doc;
+  ASSERT_TRUE(dock_.xmlLoadState(dock_.xmlSaveState(doc)));
+  QCoreApplication::processEvents();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  ASSERT_EQ(list_->count(), 1);
+  EXPECT_TRUE(showsTopicSettings()) << "the Settings area stayed blank";
+}
+
+// A robot model read from a robot_description topic comes back under the same id after an in-place restore: its row
+// follows the new layer, not the destroyed one.
+TEST_F(Scene3DConfigPanelTest, ARobotRowFollowsItsTopicLayerAcrossAnInPlaceRestore) {
+  const auto topic =
+      session_.objectStore().registerTopic({1, "/robot_description", R"({"builtin_object_type":"kRobotDescription"})"});
+  ASSERT_TRUE(topic.has_value());
+  auto parser = std::make_unique<MessageParserHandle>(MessageParserPluginBase::vtableWithCreate(
+      []() noexcept -> void* { return new MessageParserPluginBase(); },
+      R"({"id":"urdf-fixture","name":"URDF Fixture","version":"1.0.0","encoding":["fixture"]})"));
+  ASSERT_TRUE(parser->valid());
+  session_.registerObjectTopicParser(*topic, std::move(parser));
+  ASSERT_TRUE(dock_.addTopic(*topic, sdk::BuiltinObjectType::kRobotDescription, u"/robot_description"_s));
+  QCoreApplication::processEvents();
+  QDomDocument doc;
+  ASSERT_TRUE(dock_.xmlLoadState(dock_.xmlSaveState(doc)));
+  QCoreApplication::processEvents();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+  auto* robot = qobject_cast<pj::scene3d::RobotModelLayer*>(dock_.layerFor(*topic));
+  ASSERT_NE(robot, nullptr);
+  QLineEdit* name = nullptr;
+  for (QLineEdit* edit : panel_.findChildren<QLineEdit*>()) {
+    if (edit->property("robot_topic_id").toUInt() == topic->id) {
+      name = edit;
+    }
+  }
+  ASSERT_NE(name, nullptr);
+  emit robot->statusTextChanged(u"Mesh not found"_s);
+  EXPECT_EQ(name->toolTip().toStdString(), "Mesh not found") << "the row still listens to the destroyed layer";
 }
 
 }  // namespace

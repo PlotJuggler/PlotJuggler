@@ -424,6 +424,30 @@ TEST_F(CustomWidgetPagesTest, RemovingAWireCallsRemoveBinding) {
   EXPECT_EQ(panel->findChildren<QToolButton*>(u"buttonRemoveWire"_s).size(), 1) << "the page followed the dock";
 }
 
+// Renaming a dataset keeps its keys: the open chooser still shows the new name.
+TEST_F(CustomWidgetPagesTest, TheOpenChooserShowsARenamedDatasetsNewName) {
+  ASSERT_TRUE(plugins().registerStaticWidget(goodVtable()));
+  auto gauge = makeDock(u"test_widgets"_s, u"gauge"_s);
+  auto panel = makePanel(gauge.get());
+  withProperty<QPushButton>(panel.get(), "buttonChooseSeries", "pjInputName", QVariant(u"value"_s))->click();
+  auto* tree = panel->findChild<PJ::CurveTreeView*>(u"chooserTree"_s);
+  ASSERT_NE(tree, nullptr);
+  const auto labels = [tree]() {
+    QStringList shown;
+    for (QTreeWidgetItemIterator it(tree); *it != nullptr; ++it) {
+      shown << (*it)->text(0);
+    }
+    return shown;
+  };
+  ASSERT_TRUE(labels().contains(u"robot.mcap"_s)) << labels().join(u" | "_s).toStdString();
+
+  app_->catalogModel().setDatasetDisplayName(dataset_, u"renamed"_s);
+  QCoreApplication::processEvents();
+  ASSERT_NE(treeItemWithKey(tree, number_), nullptr);
+  EXPECT_TRUE(labels().contains(u"renamed"_s)) << labels().join(u" | "_s).toStdString();
+  EXPECT_FALSE(labels().contains(u"robot.mcap"_s)) << "the chooser keeps the old dataset name";
+}
+
 TEST_F(CustomWidgetPagesTest, ADockThatTurnsMissingTakesItsSettingsFormAway) {
   ASSERT_TRUE(plugins().registerStaticWidget(vtableWithManifest(kGaugeManifest)));
   auto dock = makeDock(u"ui_widgets"_s, u"gauge"_s);
@@ -882,17 +906,24 @@ TEST_F(CustomWidgetShellFlowTest, TheOpenChooserFollowsLoadsAndRemovalsAndKeepsT
   tree->setCurrentItem(treeItemWithKey(tree, battery));
   PJ::Search* search = config_->findChild<PJ::SectionHeaderBand*>(u"chooserBand"_s)->filterSearch();
   ASSERT_NE(search, nullptr);
-  search->setText(u"a"_s);  // matches /battery and /speed
+  // Each row matches on its dataset/topic/field path, so "y" fits /battery and /yaw, not /speed.
+  search->setText(u"y"_s);
 
-  const PJ::DatasetId other = pj_test::createDataset(app, "other.csv");
+  const PJ::DatasetId other = pj_test::createDataset(app, "log2.csv");
+  ASSERT_NE(pj_test::addScalarTopic(app, other, "/yaw"), 0U);
   ASSERT_NE(pj_test::addScalarTopic(app, other, "/speed"), 0U);
   QApplication::processEvents();
+  const QString yaw = keyOf(u"/yaw"_s);
   const QString speed = keyOf(u"/speed"_s);
+  ASSERT_FALSE(yaw.isEmpty());
   ASSERT_FALSE(speed.isEmpty());
-  EXPECT_NE(treeItemWithKey(tree, speed), nullptr) << "a series loaded while the chooser is open is missing";
+  ASSERT_NE(treeItemWithKey(tree, yaw), nullptr) << "a series loaded while the chooser is open is missing";
+  EXPECT_FALSE(treeItemWithKey(tree, yaw)->isHidden());
+  ASSERT_NE(treeItemWithKey(tree, speed), nullptr) << "a series loaded while the chooser is open is missing";
+  EXPECT_TRUE(treeItemWithKey(tree, speed)->isHidden()) << "the filter does not hide a series loaded meanwhile";
   ASSERT_NE(treeItemWithKey(tree, battery), nullptr);
   EXPECT_EQ(tree->currentItem(), treeItemWithKey(tree, battery)) << "the highlighted series was lost";
-  EXPECT_EQ(search->text(), u"a"_s) << "the filter was cleared";
+  EXPECT_EQ(search->text(), u"y"_s) << "the filter was cleared";
 
   pj_app_test::ModalAnswerer answerer;
   answerer.next(pj_app_test::messageBoxWithButton({u"Remove"_s}), [](QWidget* box) {
@@ -907,7 +938,7 @@ TEST_F(CustomWidgetShellFlowTest, TheOpenChooserFollowsLoadsAndRemovalsAndKeepsT
   }));
   QApplication::processEvents();
   EXPECT_EQ(treeItemWithKey(tree, battery), nullptr) << "a removed series is still offered";
-  EXPECT_NE(treeItemWithKey(tree, speed), nullptr);
+  EXPECT_NE(treeItemWithKey(tree, yaw), nullptr);
   EXPECT_EQ(config_->findChild<QStackedWidget*>(u"bodyStack"_s)->currentWidget()->objectName(), u"chooserPage"_s);
 }
 
