@@ -20,6 +20,7 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QDialog>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -58,6 +59,7 @@
 #include "pj_datastore/engine.hpp"
 #include "pj_datastore/object_store.hpp"
 #include "pj_datastore/reader.hpp"
+#include "pj_datastore/writer.hpp"
 #include "pj_runtime/AppSession.h"
 #include "pj_runtime/BatchEngine.h"
 #include "pj_runtime/CatalogModel.h"
@@ -1112,6 +1114,155 @@ TEST_F(ProducerConformanceTest, TheTestDataIsPublished) {
     probe().terminal();
     probe().expectEveryRowAnnouncedByTheTerminal();
   }
+}
+
+// ---- Removal ----
+
+// Each path that removes one dataset (the user's "Remove", a load the user discards, a stream start abandoned at its
+// dialog) leaves nothing of it: no rows, object topics, TF, catalog items, paused rows, registry entries or derived
+// recipes. The dataset holds every kind of state before it goes, whatever its producer did not bring added by
+// addTheRest.
+class RemovalConformanceTest : public ProducerConformanceTest {
+ protected:
+  // A canonical FrameTransforms topic published into the TF buffer, a source path, loader metadata, and the probe's
+  // filter and marker rule over `topic`.
+  void addTheRest(DatasetId dataset, const std::string& topic, const std::string& field) {
+    PJ::SessionManager& sm = sessionManager();
+    const auto tf = sm.objectStore().registerTopic(
+        {.dataset_id = dataset, .topic_name = "removal/tf", .metadata_json = pj_app_test::kProbeTransformsMetadata});
+    ASSERT_TRUE(tf.has_value()) << tf.error();
+    ASSERT_TRUE(sm.objectStore()
+                    .pushOwned(*tf, PJ::Timestamp{100}, pj_app_test::probeTransformPayload(99, PJ::Timestamp{100}))
+                    .has_value());
+    app().transformService()->publishTransforms(dataset);
+    sm.setDatasetSourcePath(dataset, data_dir_.filePath(u"removal.source"_s));
+    ASSERT_TRUE(sm.setDatasetMetadata(dataset, uR"({"removal":1})"_s, u"removal-test"_s).has_value());
+    probe().watch(dataset, topic, field);
+    ASSERT_NO_FATAL_FAILURE(probe().install());
+  }
+
+  // Rows of `topic` (field value), written as a producer's commit.
+  void writeRows(DatasetId dataset, const std::string& topic, int count) {
+    PJ::DataWriter writer = sessionManager().dataEngine().createWriter();
+    const auto id = writer.registerTopic(dataset, PJ::TopicDescriptor{.name = topic});
+    ASSERT_TRUE(id.has_value());
+    ASSERT_TRUE(writer.ensureColumn(*id, "value", PJ::PrimitiveType::kFloat64).has_value());
+    for (int row = 1; row <= count; ++row) {
+      ASSERT_TRUE(writer.beginRow(*id, PJ::Timestamp{row * 100}).has_value());
+      writer.set(*id, 0, -static_cast<double>(row));
+      ASSERT_TRUE(writer.finishRow(*id).has_value());
+    }
+    (void)sessionManager().commitChunks(writer.flushAll());
+  }
+
+  void expectHoldsEverything(DatasetId dataset) {
+    PJ::SessionManager& sm = sessionManager();
+    ASSERT_GT(probe().storedRows(), 0U) << "no rows";
+    ASSERT_FALSE(sm.objectStore().listTopics(dataset).empty()) << "no object topic";
+    ASSERT_FALSE(app().transformService()->transformBuffer(dataset)->getAllFrames().empty()) << "no TF";
+    ASSERT_TRUE(std::ranges::any_of(app().catalogModel().datasets(), [dataset](const auto& d) {
+      return d.first == dataset;
+    })) << "not in the catalog";
+    ASSERT_FALSE(sm.datasetSourcePath(dataset).isEmpty()) << "no source path";
+    ASSERT_NE(sm.datasetMetadata(dataset), nullptr) << "no loader metadata";
+    ASSERT_FALSE(sm.dataProcessorService().recipes().empty()) << "no filter";
+    ASSERT_FALSE(sm.batchEngine().generatorIds().empty()) << "no marker rule";
+  }
+
+  void expectNothingOf(DatasetId dataset) {
+    PJ::SessionManager& sm = sessionManager();
+    const auto holds = [dataset](const std::vector<DatasetId>& ids) {
+      return std::ranges::find(ids, dataset) != ids.end();
+    };
+    EXPECT_FALSE(holds(sm.dataEngine().listDatasets())) << "the engine holds the dataset";
+    EXPECT_TRUE(sm.objectStore().listTopics(dataset).empty()) << "the object store holds its topics";
+    EXPECT_TRUE(app().transformService()->transformBuffer(dataset)->getAllFrames().empty())
+        << "its TF buffer holds frames";
+    EXPECT_FALSE(std::ranges::any_of(app().catalogModel().datasets(), [dataset](const auto& d) {
+      return d.first == dataset;
+    })) << "the catalog lists it";
+    EXPECT_FALSE(holds(streams().secondaryEngineForTests().listDatasets())) << "the pause buffer holds the dataset";
+    EXPECT_TRUE(streams().secondaryStoreForTests().listTopics(dataset).empty())
+        << "the pause buffer holds its object topics";
+    EXPECT_TRUE(sm.datasetSourcePath(dataset).isEmpty()) << "its source path is registered";
+    EXPECT_EQ(sm.datasetMetadata(dataset), nullptr) << "its loader metadata is registered";
+    EXPECT_EQ(sm.sourceRecord(dataset), nullptr) << "its source record is registered";
+    EXPECT_TRUE(sm.dataProcessorService().recipes().empty()) << "a filter over it survives";
+    EXPECT_TRUE(sm.dataProcessorService().processorOutputTopics().empty()) << "a filter output survives";
+    EXPECT_TRUE(sm.batchEngine().generatorIds().empty()) << "a marker rule over it survives";
+    EXPECT_FALSE(sm.isLive(dataset)) << "it is live";
+  }
+};
+
+// "Remove" on a paused stream's row (MainWindow::removeDatasets).
+TEST_F(RemovalConformanceTest, RemovingAPausedStreamLeavesNothingOfIt) {
+  const DatasetId dataset = startStream({});
+  probe().watch(dataset, "robot/data", "value");
+  ASSERT_TRUE(pumpUntil([&] { return probe().storedRows() >= 2; }));
+  ASSERT_NO_FATAL_FAILURE(addTheRest(dataset, "robot/data", "value"));
+  auto* pause = window_->findChild<QPushButton*>(u"buttonStreamingPause"_s);
+  ASSERT_NE(pause, nullptr);
+  pause->click();
+  ASSERT_TRUE(pumpUntil([&] { return !streams().secondaryEngineForTests().listTopics(dataset).empty(); }))
+      << "no paused rows";
+  ASSERT_NO_FATAL_FAILURE(expectHoldsEverything(dataset));
+  window_->removeDatasets({dataset});
+  expectNothingOf(dataset);
+}
+
+// A first load the user discards from its row (FileLoader).
+TEST_F(RemovalConformanceTest, DiscardingAFirstLoadLeavesNothingOfIt) {
+  QObject context;
+  PJ::IngestToken token{};
+  bool discarded = false;
+  QObject::connect(&sessionManager(), &PJ::SessionManager::ingestBegan, &context, [&](PJ::IngestToken began) {
+    token = began;
+    QTimer::singleShot(
+        pj_app_test::kPastFlushInterval, &context, [] { pj_app_test::releaseFanoutProbeProgressStep(1); });
+  });
+  QObject::connect(
+      &sessionManager(), &PJ::SessionManager::ingestProgressed, &context, [&](PJ::IngestToken, quint64 current) {
+        if (current != 1) {
+          return;
+        }
+        QTimer::singleShot(0, &context, [&] {
+          ASSERT_NO_FATAL_FAILURE(addTheRest(token.dataset_id, "fanout_probe/value", "value"));
+          ASSERT_NO_FATAL_FAILURE(expectHoldsEverything(token.dataset_id));
+          discarded = sessionManager().requestCancel(token, /*keep_partial=*/false);
+          pj_app_test::releaseFanoutProbeProgressStep(2);
+        });
+      });
+  (void)pj_app_test::loadAndWait(
+      loader(), file(u"discard.fanoutprobe"_s),
+      fanoutHints(uR"({"display_suffix":"progressive","transforms":true})"_s));
+  ASSERT_TRUE(discarded) << "the load was never discarded";
+  expectNothingOf(token.dataset_id);
+}
+
+// A stream start the user cancels at its dialog (StreamingSourceManager). The plugin writes nothing
+// before it starts; the test fills the dataset the start created, as a plugin's start() that writes and then fails
+// would.
+TEST_F(RemovalConformanceTest, CancellingAStreamStartAtItsDialogLeavesNothingOfItsDataset) {
+  streams().onStartRequested(u"Mock Layout Stream"_s);
+  ASSERT_TRUE(streams().hasPendingStart());
+  const std::vector<DatasetId> datasets = sessionManager().dataEngine().listDatasets();
+  ASSERT_EQ(datasets.size(), 1U);
+  const DatasetId dataset = datasets.front();
+  ASSERT_NO_FATAL_FAILURE(writeRows(dataset, "removal/value", 3));
+  ASSERT_NO_FATAL_FAILURE(addTheRest(dataset, "removal/value", "value"));
+  ASSERT_NO_FATAL_FAILURE(expectHoldsEverything(dataset));
+  QDialog* dialog = nullptr;
+  ASSERT_TRUE(pumpUntil([&] {
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+      if (auto* candidate = qobject_cast<QDialog*>(widget); candidate != nullptr && candidate->isVisible()) {
+        dialog = candidate;
+      }
+    }
+    return dialog != nullptr;
+  })) << "the plugin's dialog never opened";
+  dialog->reject();
+  ASSERT_TRUE(pumpUntil([&] { return !streams().hasPendingStart(); }));
+  expectNothingOf(dataset);
 }
 
 }  // namespace

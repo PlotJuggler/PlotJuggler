@@ -38,6 +38,7 @@
 #include "pj_runtime/OnDemandService.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/Time.h"
+#include "pj_runtime/TransformService.h"
 using namespace Qt::StringLiterals;
 
 namespace PJ {
@@ -1553,6 +1554,18 @@ bool CatalogModel::removeDataset(DatasetId dataset_id, bool tombstone) {
     emit itemsRemoved(QStringList(keys.begin(), keys.end()));
   }
   return true;
+}
+
+void removeDatasetStorage(
+    SessionManager& session, CatalogModel& catalog, DatasetId dataset_id, bool remove_dependent_processors) {
+  if (TransformService* const transforms = session.transformService(); transforms != nullptr) {
+    transforms->invalidateDataset(dataset_id);
+  }
+  session.evictDatasetObjects(dataset_id);
+  catalog.removeDataset(dataset_id, /*tombstone=*/false);
+  if (session.removeDataset(dataset_id, remove_dependent_processors)) {
+    catalog.rebuildIfChanged();
+  }
 }
 
 }  // namespace PJ

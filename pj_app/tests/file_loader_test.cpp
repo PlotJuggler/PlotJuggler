@@ -1034,19 +1034,19 @@ TEST_F(FileLoaderTest, ReopeningAMergedAwayFileLoadsANewDataset) {
 }
 
 // The shell uses the dataset -> file mapping to drop the right loaded-source entry when a dataset is removed.
-TEST_F(FileLoaderTest, SourcePathForDatasetTracksLoadedFileAndUntracks) {
+TEST_F(FileLoaderTest, SourcePathForDatasetTracksLoadedFileUntilItsRemoval) {
   ASSERT_TRUE(load());
   const PJ::DatasetId id = datasetNamed("sensors.mock");
   ASSERT_NE(id, 0u);
   EXPECT_EQ(loader_->sourcePathForDataset(id), mock_path_);
   EXPECT_TRUE(loader_->sourcePathForDataset(id + 1000).isEmpty());
 
-  loader_->untrackDataset(id);
-  EXPECT_TRUE(loader_->sourcePathForDataset(id).isEmpty()) << "untrackDataset must drop the association";
+  removeDatasetStorage(session(), catalog(), id);
+  EXPECT_TRUE(loader_->sourcePathForDataset(id).isEmpty()) << "the removal must drop the association";
 }
 
 // Source-path identity has ONE owner: SessionManager's registry. FileLoader is a pass-through, so plots/scenes/
-// processors resolving through the session see what the loader recorded, and untrackDataset clears the shared entry.
+// processors resolving through the session see what the loader recorded, and the removal clears the shared entry.
 TEST_F(FileLoaderTest, SourcePathRegistryLivesInSessionManager) {
   ASSERT_TRUE(load());
   const PJ::DatasetId id = datasetNamed("sensors.mock");
@@ -1054,7 +1054,7 @@ TEST_F(FileLoaderTest, SourcePathRegistryLivesInSessionManager) {
   EXPECT_EQ(session().datasetSourcePath(id), mock_path_);
   EXPECT_EQ(loader_->sourcePathForDataset(id), session().datasetSourcePath(id));
 
-  loader_->untrackDataset(id);
+  removeDatasetStorage(session(), catalog(), id);
   EXPECT_TRUE(session().datasetSourcePath(id).isEmpty());
 }
 
@@ -1085,10 +1085,7 @@ TEST_F(FileLoaderTest, RemovedDatasetDropsFromLiveSourcePaths) {
   EXPECT_TRUE(live_paths().contains(path_a));
   EXPECT_TRUE(live_paths().contains(path_b));
 
-  // Remove dataset a the way MainWindow::removeDatasetData does.
-  session().evictDatasetObjects(id_a);
-  catalog().removeDataset(id_a);
-  loader_->untrackDataset(id_a);
+  removeDatasetStorage(session(), catalog(), id_a);
 
   const QSet<QString> live = live_paths();
   EXPECT_FALSE(live.contains(path_a)) << "removed dataset's file must not be a live source (no resurrection)";
@@ -1105,11 +1102,7 @@ TEST_F(FileLoaderTest, RealDeleteThenPreferReuseReloadReIngestsFreshDataset) {
   ASSERT_EQ(singleTopicRowCount(id), 3);
   ASSERT_EQ(catalog().items().size(), 1u);
 
-  // Real delete the way MainWindow::removeDatasetData does it: erase objects, drop catalog items WITHOUT a tombstone,
-  // then erase the engine's scalar storage.
-  session().evictDatasetObjects(id);
-  catalog().removeDataset(id, /*tombstone=*/false);
-  session().dataEngine().removeDataset(id);
+  removeDatasetStorage(session(), catalog(), id);
 
   EXPECT_TRUE(session().createReader().listDatasets().empty()) << "dataset truly erased from the engine";
   EXPECT_TRUE(catalog().items().empty()) << "no catalog items survive a real delete";
