@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QObject>
@@ -43,6 +44,7 @@ TEST(Scene2DConfigPanel, RowsCarryTheLayersWarning) {
   EXPECT_EQ(list->item(0)->toolTip(), u"error: boom"_s);
 
   ASSERT_TRUE(dock.addTopic(*second, sdk::BuiltinObjectType::kImage, u"b"_s));
+  QCoreApplication::processEvents();  // the page reconciles once per event-loop turn
   ASSERT_EQ(list->count(), 2);
   EXPECT_EQ(list->item(1)->toolTip(), u"missing input 'cloud'"_s);
 }

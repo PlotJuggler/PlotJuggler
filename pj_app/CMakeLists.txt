@@ -724,6 +724,10 @@ if(PJ_BUILD_TESTS)
     list(APPEND PJ_APP_GUI_TEST_SOURCES
         tests/scene2d_config_panel_test.cpp)
 
+    # The focused scene's side-panel page lists its layers in draw order, whatever path changed them.
+    list(APPEND PJ_APP_GUI_TEST_SOURCES
+        tests/main_window_scene_panel_test.cpp)
+
     # The 3D scene panel's Settings area follows the last row clicked, a robot model row included.
     if(TARGET pj_scene3d_widgets)
         list(APPEND PJ_APP_GUI_TEST_SOURCES
