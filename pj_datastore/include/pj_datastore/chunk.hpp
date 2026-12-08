@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "pj_base/span.hpp"
@@ -139,9 +140,14 @@ class TopicChunkBuilder {
 
   void beginRow(Timestamp timestamp);
 
-  /// T: float, double, int32_t, int64_t, uint64_t, bool, std::string_view.
+  /// T: float, double, int32_t, int64_t, uint64_t, bool, std::string_view. A value of another storage kind than the
+  /// column's is stored as setNumber() stores it (a bool as 0 or 1); a string in a numeric or bool column is null.
   template <typename T>
   void set(std::size_t col_index, T value);
+
+  /// `number` as the column's logical type: a float column takes the nearest value (null for a finite value beyond its
+  /// range), an integer or bool column the exact value or null, a string column null.
+  void setNumber(std::size_t col_index, const std::variant<int64_t, uint64_t, double>& number);
 
   void setNull(std::size_t col_index);
 
@@ -154,7 +160,8 @@ class TopicChunkBuilder {
 
   void appendTimestamps(Span<const Timestamp> timestamps);
 
-  /// T: float, double, int32_t, int64_t, uint64_t, uint8_t (bool bytes).
+  /// T: float, double, int32_t, int64_t, uint64_t, uint8_t (bool bytes); it must match columnKind(col_index), which
+  /// only debug builds assert (DataWriter::appendColumns refuses a mismatch first).
   template <typename T>
   void appendColumn(std::size_t col_index, Span<const T> data);
 
@@ -214,6 +221,10 @@ class TopicChunkBuilder {
 
   [[nodiscard]] std::size_t columnCount() const noexcept {
     return columns_.size();
+  }
+
+  [[nodiscard]] StorageKind columnKind(std::size_t col_index) const noexcept {
+    return columns_[col_index].kind();
   }
 
   /// The rows the builder takes before isFull(); for a builder with no row yet.

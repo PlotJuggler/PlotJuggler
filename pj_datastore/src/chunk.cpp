@@ -14,6 +14,7 @@
 #include <utility>
 #include <variant>
 
+#include "exact_number.hpp"
 #include "pj_base/assert.hpp"
 
 namespace PJ {
@@ -324,6 +325,10 @@ template <>
 void TopicChunkBuilder::set<float>(std::size_t col_index, float value) {
   PJ_ASSERT(row_in_progress_, "set<float> called without begin_row");
   PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
+  if (columns_[col_index].kind() != StorageKind::kFloat32) [[unlikely]] {
+    setNumber(col_index, double{value});
+    return;
+  }
   padColumn(col_index).appendFloat32(value);
   updateColumnStats(col_index, static_cast<double>(value));
   noteFloat(col_index, static_cast<double>(value));
@@ -333,6 +338,10 @@ template <>
 void TopicChunkBuilder::set<double>(std::size_t col_index, double value) {
   PJ_ASSERT(row_in_progress_, "set<double> called without begin_row");
   PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
+  if (columns_[col_index].kind() != StorageKind::kFloat64) [[unlikely]] {
+    setNumber(col_index, value);
+    return;
+  }
   padColumn(col_index).appendFloat64(value);
   updateColumnStats(col_index, value);
   noteFloat(col_index, value);
@@ -342,6 +351,10 @@ template <>
 void TopicChunkBuilder::set<int32_t>(std::size_t col_index, int32_t value) {
   PJ_ASSERT(row_in_progress_, "set<int32_t> called without begin_row");
   PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
+  if (columns_[col_index].kind() != StorageKind::kInt32) [[unlikely]] {
+    setNumber(col_index, int64_t{value});
+    return;
+  }
   padColumn(col_index).appendInt32(value);
   updateColumnStats(col_index, static_cast<double>(value));
 }
@@ -350,6 +363,10 @@ template <>
 void TopicChunkBuilder::set<int64_t>(std::size_t col_index, int64_t value) {
   PJ_ASSERT(row_in_progress_, "set<int64_t> called without begin_row");
   PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
+  if (columns_[col_index].kind() != StorageKind::kInt64) [[unlikely]] {
+    setNumber(col_index, value);
+    return;
+  }
   padColumn(col_index).appendInt64(value);
   updateColumnStats(col_index, static_cast<double>(value));
 }
@@ -358,6 +375,10 @@ template <>
 void TopicChunkBuilder::set<uint64_t>(std::size_t col_index, uint64_t value) {
   PJ_ASSERT(row_in_progress_, "set<uint64_t> called without begin_row");
   PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
+  if (columns_[col_index].kind() != StorageKind::kUint64) [[unlikely]] {
+    setNumber(col_index, value);
+    return;
+  }
   padColumn(col_index).appendUint64(value);
   updateColumnStats(col_index, static_cast<double>(value));
 }
@@ -366,6 +387,10 @@ template <>
 void TopicChunkBuilder::set<bool>(std::size_t col_index, bool value) {
   PJ_ASSERT(row_in_progress_, "set<bool> called without begin_row");
   PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
+  if (columns_[col_index].kind() != StorageKind::kBool) [[unlikely]] {
+    setNumber(col_index, int64_t{value});
+    return;
+  }
   padColumn(col_index).appendBool(value);
   updateColumnStats(col_index, value ? 1.0 : 0.0);
 }
@@ -374,6 +399,10 @@ template <>
 void TopicChunkBuilder::set<std::string_view>(std::size_t col_index, std::string_view value) {
   PJ_ASSERT(row_in_progress_, "set<string_view> called without begin_row");
   PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
+  if (columns_[col_index].kind() != StorageKind::kString) [[unlikely]] {
+    setNull(col_index);
+    return;
+  }
   padColumn(col_index).appendString(value);
   auto& cs = stats_.column_stats[col_index];
   const std::size_t current_row = columns_[col_index].rowCount() - 1;
@@ -385,6 +414,82 @@ void TopicChunkBuilder::set<std::string_view>(std::size_t col_index, std::string
       cs.is_constant = false;
       cs.run_count++;
     }
+  }
+}
+
+namespace {
+// `number` as the integer T, widened to Stored (the column's storage type), or nullopt unless T holds it exactly.
+template <typename T, typename Stored = T>
+[[nodiscard]] std::optional<Stored> exactStored(const ExactNumber& number) {
+  const std::optional<T> value = exactAs<T>(number);
+  return value ? std::optional<Stored>(*value) : std::nullopt;
+}
+
+// `number` as the nearest float T, or nullopt for a finite value beyond T's range (converting it is undefined).
+template <typename T>
+[[nodiscard]] std::optional<T> roundedAs(const ExactNumber& number) {
+  return std::visit(
+      [](auto x) -> std::optional<T> {
+        if constexpr (std::is_floating_point_v<decltype(x)>) {
+          if (std::isfinite(x) && std::fabs(x) > static_cast<double>(std::numeric_limits<T>::max())) {
+            return std::nullopt;
+          }
+        }
+        return static_cast<T>(x);
+      },
+      number);
+}
+}  // namespace
+
+void TopicChunkBuilder::setNumber(std::size_t col_index, const ExactNumber& number) {
+  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
+  const auto set_or_null = [this, col_index](const auto& value) {
+    if (value) {
+      set(col_index, *value);
+    } else {
+      setNull(col_index);
+    }
+  };
+  switch (columns_[col_index].descriptor().logical_type) {
+    case PrimitiveType::kFloat32:
+      set_or_null(roundedAs<float>(number));
+      break;
+    case PrimitiveType::kFloat64:
+    case PrimitiveType::kUnspecified:  // stored as float64, see storageKindOf()
+      set_or_null(roundedAs<double>(number));
+      break;
+    case PrimitiveType::kInt8:
+      set_or_null(exactStored<int8_t, int64_t>(number));
+      break;
+    case PrimitiveType::kInt16:
+      set_or_null(exactStored<int16_t, int64_t>(number));
+      break;
+    case PrimitiveType::kInt32:
+      set_or_null(exactStored<int32_t>(number));
+      break;
+    case PrimitiveType::kInt64:
+      set_or_null(exactStored<int64_t>(number));
+      break;
+    case PrimitiveType::kUint8:
+      set_or_null(exactStored<uint8_t, uint64_t>(number));
+      break;
+    case PrimitiveType::kUint16:
+      set_or_null(exactStored<uint16_t, uint64_t>(number));
+      break;
+    case PrimitiveType::kUint32:
+      set_or_null(exactStored<uint32_t, uint64_t>(number));
+      break;
+    case PrimitiveType::kUint64:
+      set_or_null(exactStored<uint64_t>(number));
+      break;
+    case PrimitiveType::kBool: {
+      const std::optional<uint8_t> bit = exactAs<uint8_t>(number);
+      set_or_null(bit && *bit <= 1 ? std::optional<bool>(*bit == 1) : std::nullopt);
+      break;
+    }
+    case PrimitiveType::kString:
+      setNull(col_index);
+      break;
   }
 }
 

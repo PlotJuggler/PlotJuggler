@@ -101,13 +101,18 @@ struct ColumnDescriptor {
 };
 
 /// One column's rows before sealing: fixed-width values, or strings as a byte buffer plus uint32 offsets. The validity
-/// bitmap exists only once a null or a bitmap is appended. The typed appends assert (debug builds only) that the type
-/// matches the column's StorageKind.
+/// bitmap exists only once a null or a bitmap is appended. A typed append must match kind(): the values are read back
+/// at that kind's width, so another width leaves the column short of or past its rows. Only debug builds assert it;
+/// TopicChunkBuilder converts or refuses a value of another kind before it gets here.
 class TypedColumnBuffer {
  public:
   explicit TypedColumnBuffer(ColumnDescriptor descriptor);
 
   [[nodiscard]] const ColumnDescriptor& descriptor() const noexcept;
+
+  [[nodiscard]] StorageKind kind() const noexcept {
+    return kind_;
+  }
 
   [[nodiscard]] std::size_t rowCount() const noexcept;
 
@@ -192,6 +197,7 @@ class TypedColumnBuffer {
 
  private:
   ColumnDescriptor descriptor_;
+  StorageKind kind_;
   RawBuffer values_;
   BitVector validity_;
   RawBuffer offsets_;

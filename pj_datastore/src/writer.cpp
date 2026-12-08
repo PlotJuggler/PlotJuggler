@@ -7,11 +7,8 @@
 #include <tsl/robin_map.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -345,7 +342,23 @@ PJ::Status DataWriter::appendColumns(
     return PJ::unexpected(fmt::format("Topic {} not found", topic_id));
   }
 
+  // Checked before any row is appended, so a refused call writes nothing. A later batch's builder has these columns
+  // too: columns are only added at the end and keep their type.
+  const TopicChunkBuilder& builder = getOrCreateBuilder(topic_id, storage);
+  std::vector<bool> given(builder.columnCount(), false);
   for (const auto& col : columns) {
+    if (col.col_index >= builder.columnCount()) {
+      return PJ::unexpected(fmt::format("Column {} is not a column of topic {}", col.col_index, topic_id));
+    }
+    if (given[col.col_index]) {
+      return PJ::unexpected(fmt::format("Column {} is given twice", col.col_index));
+    }
+    given[col.col_index] = true;
+    // Spans are not converted: the caller builds them in the column's kind.
+    if (col.kind() != builder.columnKind(col.col_index)) {
+      return PJ::unexpected(fmt::format("Column {} data is not of the column's storage kind", col.col_index));
+    }
+
     const std::size_t n = col.rowCount();
     if (n != timestamps.size()) {
       return PJ::unexpected(
@@ -424,45 +437,10 @@ Expected<ScalarSeriesHandle> DataWriter::registerScalarSeries(
   return handle;
 }
 
-namespace {
-// Sets `number` as the integer T, stored as Stored (the column's storage type), or null when T cannot hold it exactly.
-template <typename T, typename Stored = T>
-void setExact(TopicChunkBuilder& builder, std::size_t col, const ExactNumber& number) {
-  if (const auto value = exactAs<T>(number)) {
-    builder.set<Stored>(col, static_cast<Stored>(*value));
-  } else {
-    builder.setNull(col);
-  }
-}
-
-// Sets `number` as the nearest float T, or null for a finite value beyond T's range (converting it is undefined).
-template <typename T>
-void setRounded(TopicChunkBuilder& builder, std::size_t col, const ExactNumber& number) {
-  const std::optional<T> value = std::visit(
-      [](auto x) -> std::optional<T> {
-        if constexpr (std::is_floating_point_v<decltype(x)>) {
-          if (std::isfinite(x) && std::fabs(x) > static_cast<double>(std::numeric_limits<T>::max())) {
-            return std::nullopt;
-          }
-        }
-        return static_cast<T>(x);
-      },
-      number);
-  if (value) {
-    builder.set<T>(col, *value);
-  } else {
-    builder.setNull(col);
-  }
-}
-}  // namespace
-
 void DataWriter::appendScalar(const ScalarSeriesHandle& handle, Timestamp t, NumericValue value) {
   auto& builder = getOrCreateBuilder(handle.topic_id);
   builder.beginRow(t);
 
-  // Converted to the series' declared type, not set at the value's own width: the column's bytes are read at the
-  // declared width, so an int32 in a float64 column leaves it short of its rows and readers run past it.
-  const auto col = static_cast<std::size_t>(handle.value_field);
   const ExactNumber number = std::visit(
       [](auto v) -> ExactNumber {
         using T = decltype(v);
@@ -475,41 +453,8 @@ void DataWriter::appendScalar(const ScalarSeriesHandle& handle, Timestamp t, Num
         }
       },
       value);
-  switch (impl_->topic_columns.at(handle.topic_id)[col].logical_type) {
-    case PrimitiveType::kFloat32:
-      setRounded<float>(builder, col, number);
-      break;
-    case PrimitiveType::kFloat64:
-      setRounded<double>(builder, col, number);
-      break;
-    case PrimitiveType::kInt8:
-      setExact<int8_t, int64_t>(builder, col, number);
-      break;
-    case PrimitiveType::kInt16:
-      setExact<int16_t, int64_t>(builder, col, number);
-      break;
-    case PrimitiveType::kInt32:
-      setExact<int32_t>(builder, col, number);
-      break;
-    case PrimitiveType::kInt64:
-      setExact<int64_t>(builder, col, number);
-      break;
-    case PrimitiveType::kUint8:
-      setExact<uint8_t, uint64_t>(builder, col, number);
-      break;
-    case PrimitiveType::kUint16:
-      setExact<uint16_t, uint64_t>(builder, col, number);
-      break;
-    case PrimitiveType::kUint32:
-      setExact<uint32_t, uint64_t>(builder, col, number);
-      break;
-    case PrimitiveType::kUint64:
-      setExact<uint64_t>(builder, col, number);
-      break;
-    default:
-      builder.setNull(col);  // registerScalarSeries declares only numeric types
-      break;
-  }
+  // Through setNumber() even when the kinds match: an int8 series stored as int64 still takes only the int8 range.
+  builder.setNumber(static_cast<std::size_t>(handle.value_field), number);
 
   builder.finishRow();
 
