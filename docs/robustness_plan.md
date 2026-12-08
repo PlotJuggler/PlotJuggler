@@ -7,7 +7,7 @@ This file hands a study, its plan and the record of Stage 1 to whoever continues
 
 - **Status.** Stage 1 is done. Defects 1, 3, 5, 13 and 16 are fixed on `main`, and issue #1782 was fixed by #1784.
   [Stage 1 record](#stage-1-record) lists the PRs, the rulings made on the maintainer's behalf, and what was found and
-  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808). Stage 4 is done (#1809 to #1815). Stage 5 is done (#1817 to #1824); the TF merge-rebuild loss stays a known gap, and zoom limits and side-panel pages remain of its GUI projections.
+  deferred. Stage 2 is done too (#1791): [Stage 2 record](#stage-2-record). Stage 3 is done (#1796 to #1808). Stage 4 is done (#1809 to #1815). Stage 5 is done (#1817 to #1824); the TF merge-rebuild loss stays a known gap, and zoom limits and side-panel pages remain of its GUI projections (in progress). Stage 7 is done (#1832 to #1841).
 - **Base.** The study read PlotJuggler `7187feb5`, `plotjuggler_sdk` 1.2.0 (`7f827f4`) and `pj-official-plugins`
   `11ff266`; counts and "today" in the study sections refer to those commits. The defect list and the sections on
   publication, dataset removal and the streaming pause were brought up to date with `main` at `c12f17bc` plus #1787.
@@ -1412,8 +1412,19 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
     browser), a toolbox's TF-only writes were lost when it closed without a notify, and a tap lease's release did not
     wait for a callback in progress. Not done: a tap counts calls per kind, not per lease; a startup-layout post can
     still land after a wipe.
-  - In progress 2026-12-08: the layout restore session inside `pj_app` (the last Stage 7 candidate), and, in
-    parallel, Stage 5's zoom limits and side-panel pages.
+  - Sixth extraction, #1841 merged 2026-12-08 (fa5a73323): a layout load's state is one
+    `MainWindow::LayoutRestoreSession` (`Preparing`, `WaitingForData`, `Draining`, `Settled`) held while a
+    progressive restore is in flight; `settle()` is the only emit of `layoutRestoreSettled`, and the 18 former emit
+    sites go through it. Nine `MainWindow` members and the restore-waiter list are gone (`batch_workspace_checkpoint_`
+    was dead on main). Fixed on nested loads only: a replaced restore settles false, and a drain superseded under its
+    missing-curve question leaves the new restore alone (on main, Remove dropped the new load's curves and Cancel
+    rolled it back). Three opus reviews; the second caught a regression of the first fix (a plain Cancel no longer
+    settled), fixed test-first. Not done: a load begun under `restorePinnedToolboxes`' running-job question during an
+    old load's commit sees the old commit replace the toolboxes, left panel and undo history until its own commit.
+  - **Stage 7 is done**: all six candidates moved. The AddressSanitizer run over the layout, history and MCP suites
+    found a heap-buffer-overflow on main in `pj_datastore`'s multi-input transform (`runMimoIncremental` reading past
+    a chunk when the inputs have different lengths), fixed in its own PR.
+  - In progress 2026-12-08: Stage 5's zoom limits and side-panel pages (#1843).
   - Already on main, seen by the review: a tap callback running while the lease is released is not waited for; a
     worker mid-callback at shutdown would reach a destroyed service. #1832 makes it rarer (the service now outlives
     every producer `MainWindow` owns).
