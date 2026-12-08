@@ -400,9 +400,6 @@ class PlotWidget : public PlotWidgetBase {
   double last_tracker_time_sec_ = 0.0;
   bool show_points_ = true;
   bool loading_state_ = false;
-  // True while xmlLoadState swaps the curve set or restoreCurveOrder reorders it: the curveListChanged handler leaves
-  // the max zoom area alone, the caller recomputing it (xmlLoadState) or the bounds being unchanged (a reorder).
-  bool restoring_curves_ = false;
   std::vector<std::uint64_t> tracker_inputs_;  // trackerInputs() at the last re-sample
   std::uint64_t unrevisioned_serial_ = 0;
   // A zoomOut that found no curve data (an on-demand series computes only once shown) stays armed and re-runs on every

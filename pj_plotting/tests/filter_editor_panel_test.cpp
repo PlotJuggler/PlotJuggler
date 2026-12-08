@@ -20,8 +20,10 @@
 #include <QString>
 #include <QToolButton>
 #include <QtGlobal>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <string_view>
 #include <vector>
 
@@ -979,24 +981,30 @@ TEST(FilterEditorPanelTest, AutoZoomRefitsOnTransformChange) {
   ASSERT_NE(series_list, nullptr);
   ASSERT_NE(preview, nullptr);
 
-  const auto pump = [&](double until_top, int budget_ms) {
+  const auto pump = [&](const std::function<bool()>& done, int budget_ms) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budget_ms);
     while (std::chrono::steady_clock::now() < deadline) {
       QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-      if (preview->maxZoomRect().top() >= until_top) {
+      if (done()) {
         break;
       }
     }
   };
+  // An empty preview frames a placeholder range (+-1.05), so wait for samples before reading the extent.
+  const auto has_samples = [&] {
+    return std::any_of(preview->curveList().begin(), preview->curveList().end(), [](const auto& info) {
+      return info.curve != nullptr && info.curve->dataSize() > 0;
+    });
+  };
 
   series_list->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
-  pump(0.05, 1000);
+  pump(has_samples, 1000);
   EXPECT_LT(preview->maxZoomRect().top(), 0.5);  // No Transform: range hugs the small source
 
   // Switch to Binary Filter (default Greater > 0): output reaches 1.
   selectTransform(transform_list, u"binary_filter"_s);
-  pump(0.9, 2000);
-  EXPECT_GT(preview->maxZoomRect().top(), 0.9);  // refit to include the filtered max (1)
+  pump([&] { return preview->currentBoundingRect().top() >= 0.9; }, 2000);
+  EXPECT_GT(preview->currentBoundingRect().top(), 0.9);  // the view refits to include the filtered max (1)
 }
 
 // During streaming the filtered "after" curve tracks newly ingested samples. The ghost is datastore-backed and

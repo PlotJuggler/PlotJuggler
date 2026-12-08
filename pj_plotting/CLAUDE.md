@@ -45,6 +45,9 @@ Derived series reach this module as ordinary datastore topics through the catalo
   curves and leaves a stale tracker value box (the tracker re-samples when a revision moves); plain Qwt data rebuilds
   the curve layer and re-samples the tracker on every replot. Tracker-only updates go through
   `PlotWidgetBase::replotOverlays()` so the curve layer is not rebuilt.
+- **The zoom-out extent reconciles against its inputs** (`PlotWidgetBase::maxZoomRect`, `zoomLimitInputs`): at every
+  replot and on every read, never on an announcement. An input the key leaves out leaves Zoom Out, the wheel-out clamp
+  and the linked zoom-out union stale until another input moves.
 - **Keep the `Preferences::use_opengl` gate** ("GPU canvas", `--disable-opengl`), which selects the raster
   `QwtPlotCanvas` on desktop; the browser always uses `PlotRhiCanvas`. Reasoning, not measured here: software-raster
   rendering is CPU-heavy, so do not drop the GPU default without measuring.

@@ -54,6 +54,15 @@ void resizeAndSettle(QWidget& widget, int width, int height) {
   QApplication::processEvents();
 }
 
+// The zoom-out extent of an XY plot keeping its ratio has the canvas shape, so the wheel-out clamp and Zoom Out frame
+// the data without skewing it.
+void expectCanvasShape(PJ::PlotWidget& plot) {
+  const QRectF extent = plot.maxZoomRect().normalized();
+  const QSizeF area = plot.findChild<QwtPlot*>()->canvas()->contentsRect().size();
+  EXPECT_NEAR(extent.width() / extent.height(), area.width() / area.height(), 0.01 * area.width() / area.height())
+      << "the zoom-out extent does not have the canvas shape " << area.width() << "x" << area.height();
+}
+
 void expectSavedRange(const QDomElement& plot_element, double left, double right, double bottom, double top) {
   const QDomElement range = plot_element.firstChildElement(u"range"_s);
   ASSERT_FALSE(range.isNull());
@@ -206,4 +215,48 @@ TEST(PlotWidgetXyKeepRatio, SaveStoresRequestedRangeAcrossWindowShapes) {
   plot.setKeepRatioXY(true);  // the shell re-applies its global toggles to every restored plot
   resizeAndSettle(plot, 600, 800);
   expectSavedRange(plot.xmlSaveState(doc), -3.0, 3.0, -2.0, 2.0);
+}
+
+// Turning keep-ratio on fits the zoom-out extent to the canvas, as a reset would.
+TEST(PlotWidgetXyKeepRatio, ZoomOutExtentTakesTheCanvasShapeWhenKeepRatioTurnsOn) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "drive.mcap"});
+  ASSERT_TRUE(dataset.has_value()) << dataset.error();
+  const QString key_x = keyForTopic(catalog, addScalarTopic(session, *dataset, "/pos/x", {-1.0, 0.0, 1.0}));
+  const QString key_y = keyForTopic(catalog, addScalarTopic(session, *dataset, "/pos/y", {-1.0, 0.5, 1.0}));
+
+  PJ::PlotWidget plot(&session, &catalog);
+  plot.setModeXY(true);
+  ASSERT_NE(plot.addCurveXY(key_x, key_y, u"y vs x"_s), nullptr);
+  resizeAndSettle(plot, 900, 600);
+  plot.show();
+  QApplication::processEvents();
+  plot.zoomOut(/*emit_signal=*/false);
+
+  plot.setKeepRatioXY(true);
+  expectCanvasShape(plot);
+}
+
+// A resize changes the canvas shape and so the zoom-out extent.
+TEST(PlotWidgetXyKeepRatio, ZoomOutExtentFollowsTheCanvasShapeAcrossAResize) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "drive.mcap"});
+  ASSERT_TRUE(dataset.has_value()) << dataset.error();
+  const QString key_x = keyForTopic(catalog, addScalarTopic(session, *dataset, "/pos/x", {-1.0, 0.0, 1.0}));
+  const QString key_y = keyForTopic(catalog, addScalarTopic(session, *dataset, "/pos/y", {-1.0, 0.5, 1.0}));
+
+  PJ::PlotWidget plot(&session, &catalog);
+  plot.setModeXY(true);
+  plot.setKeepRatioXY(true);
+  ASSERT_NE(plot.addCurveXY(key_x, key_y, u"y vs x"_s), nullptr);
+  resizeAndSettle(plot, 900, 600);
+  plot.show();
+  QApplication::processEvents();
+  plot.zoomOut(/*emit_signal=*/false);
+  expectCanvasShape(plot);
+
+  resizeAndSettle(plot, 600, 900);
+  expectCanvasShape(plot);
 }

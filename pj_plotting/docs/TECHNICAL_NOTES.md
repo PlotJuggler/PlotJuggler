@@ -20,12 +20,29 @@ canvas performance baseline is in `pj_scene3D/docs/TECHNICAL_NOTES.md` "Performa
 ## Max zoom area on a layout restore
 
 - **Measured (2026-11-18, i7-13700H, offscreen, `UndoRedoLatencyBenchmark` in `pj_app`'s history tests, `PJ_BENCH=1`):**
-  `updateMaximumZoomArea` reads every sample of every curve (`SeriesReader::bounds`). Recomputed on every curve change,
+  `updateMaximumZoomArea` read every sample of every curve (`SeriesReader::bounds`). Recomputed on every curve change,
   a restored plot of n curves read about n(n+1) series: an undo of 16 plots of 5 curves of 100k samples took 1.74 s,
   69% of it in this recompute.
-- **What the code does:** `PlotWidget::xmlLoadState` swaps the curve set with the `curveListChanged` recompute
-  suspended, then recomputes once: 0.83 s for the same undo.
-- **Re-test:** when `bounds` stops reading every sample, or `addCurve` gains another caller that adds curves in bulk.
+  Suspending the recompute during the curve swap and recomputing once brought the same undo to 0.83 s.
+- **What the code does:** no suspension. `bounds` answers whole chunks from their statistics (pj_datastore
+  TECHNICAL_NOTES "Series bounds"), and the extent reconciles at each `addCurve` replot ("Zoom-out extent reconcile
+  key": no slower than one recompute at the end, measured on 16 plots of 5 curves).
+- **Re-test:** if a restore of many curves per plot gets slow, or `bounds` reads every sample again.
+
+## Zoom-out extent reconcile key
+
+- **Measured (2026-12-08, i7-13700H, Qt 6.12.0, offscreen, Release, a throwaway gtest; three runs each, other host jobs
+  running):** one shown plot of 8 curves of 10k samples. Building and comparing `PlotWidgetBase::zoomLimitInputs()`
+  with nothing changed costs 0.17 to 0.33 µs per replot or `maxZoomRect()` read. Following a live stream (600 ticks of
+  2 samples per curve, `notifyIngest(live)`: `resetZoom` and the replot) took a median of 572 to 586 µs per tick,
+  against 577 to 618 µs with the explicit recompute it replaced. Loading the state of a plot of 5 curves of 100k
+  samples into 16 fresh plots took 20.5 to 20.6 ms with the reconcile at each `addCurve` replot, against 20.3 to
+  20.7 ms with the recompute suspended until the end.
+- **What the code does:** compares the key at every replot and every `maxZoomRect()` read, recomputes only when it
+  moved. Hidden plots reconcile too, unlike the trackers: the key's 0.17 to 0.33 µs is about a thousandth of a tracker
+  re-sample's 190 to 310 µs on the same machine ("Tracker reconcile key"), and the recompute it guards ran at every
+  commit on hidden plots before the reconcile (reasoning, not measured: no slower now).
+- **Re-test:** if `boundingRect()` stops being cached by an adapter, since the key reads it on every replot.
 
 ## Tracker value box text
 
