@@ -28,7 +28,9 @@ class ObjectIngestTapRegistry {
   struct State;
 
  public:
-  /// Move-only ownership token that releases its object-kind claim on teardown.
+  /// Move-only ownership token that releases its object-kind claim on teardown. The release returns only once every
+  /// call of the callback already running has ended, so the owner may destroy what the callback reaches right after;
+  /// releasing from inside the callback therefore deadlocks.
   class TapLease {
    public:
     TapLease() = default;

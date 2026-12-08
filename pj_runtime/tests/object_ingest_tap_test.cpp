@@ -3,8 +3,12 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <future>
 #include <optional>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -80,6 +84,44 @@ TEST(ObjectIngestTapRegistry, InvokeForwardsIdentityTimestampAndBytes) {
   EXPECT_EQ(received_dataset, 7U);
   EXPECT_EQ(received_stamp, 123456);
   EXPECT_EQ(received_bytes, expected);
+}
+
+// The lease's owner destroys the callback's target right after the release returns (~TransformService), so a call
+// still running on an ingest worker must have ended by then.
+TEST(ObjectIngestTapRegistry, ReleaseWaitsForACallbackInFlight) {
+  ObjectIngestTapRegistry registry;
+  std::promise<void> entered;
+  std::promise<void> proceed;
+  std::shared_future<void> proceed_signal = proceed.get_future().share();
+  std::atomic<bool> callback_ended{false};
+  std::optional<ObjectIngestTapRegistry::TapLease> lease;
+  {
+    auto claimed = registry.claimExclusive(PJ::sdk::BuiltinObjectType::kFrameTransforms, [&](auto...) {
+      entered.set_value();
+      proceed_signal.wait();
+      callback_ended = true;
+    });
+    ASSERT_TRUE(claimed.has_value()) << claimed.error();
+    lease.emplace(std::move(*claimed));
+  }
+  std::thread worker([&registry] {
+    (void)registry.invoke(
+        PJ::sdk::BuiltinObjectType::kFrameTransforms, PJ::ObjectTopicId{1}, /*dataset_id=*/1, /*store_ts=*/1,
+        PJ::sdk::makePayloadView(std::vector<uint8_t>{1}));
+  });
+  entered.get_future().wait();
+
+  bool ended_when_released = false;
+  std::thread owner([&] {
+    lease.reset();
+    ended_when_released = callback_ended;
+  });
+  // Long enough for a release that does not wait to return while the callback is still blocked.
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  proceed.set_value();
+  owner.join();
+  worker.join();
+  EXPECT_TRUE(ended_when_released) << "the lease was released while its callback was still running";
 }
 
 }  // namespace

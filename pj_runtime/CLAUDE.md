@@ -127,7 +127,7 @@ Plugin hosts and extensions:
   injected providers, never fetches) and the manifest tags (`cloud`, `hidden`) the Toolbox menu, the Sources panel and
   the catalog read.
 - `ObjectIngestTap.h`: session-scoped exclusive consumers of builtin object bytes; the payload view is call-lifetime
-  only.
+  only, and releasing a lease waits for the callback's calls in flight.
 - `parse_locked.h`: decode one object through a topic's parser under the binding's per-topic mutex (parsers are not
   thread-safe).
 - `TransformService.h`: per-dataset TF buffers and TF ingest; lock-free immutable snapshots for scripts.

@@ -3,6 +3,7 @@
 
 #include "pj_runtime/ObjectIngestTap.h"
 
+#include <condition_variable>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -13,6 +14,9 @@ namespace PJ {
 struct ObjectIngestTapRegistry::State {
   std::mutex mutex;
   std::unordered_map<sdk::BuiltinObjectType, std::shared_ptr<const ObjectIngestTapFn>> taps;
+  // Calls running now per kind, under `mutex`; a release waits on `idle` until its kind has none.
+  std::unordered_map<sdk::BuiltinObjectType, int> in_flight;
+  std::condition_variable idle;
 };
 
 ObjectIngestTapRegistry::TapLease::TapLease(std::shared_ptr<State> state, sdk::BuiltinObjectType kind)
@@ -39,8 +43,10 @@ void ObjectIngestTapRegistry::TapLease::release() {
     return;
   }
   {
-    std::lock_guard lock(state_->mutex);
+    std::unique_lock lock(state_->mutex);
     state_->taps.erase(kind_);
+    const sdk::BuiltinObjectType kind = kind_;
+    state_->idle.wait(lock, [this, kind] { return state_->in_flight[kind] == 0; });
   }
   state_.reset();
   kind_ = sdk::BuiltinObjectType::kNone;
@@ -79,7 +85,20 @@ bool ObjectIngestTapRegistry::invoke(
       return false;
     }
     tap = it->second;
+    ++state_->in_flight[kind];
   }
+  // Also on a throwing callback, or its release would wait forever.
+  struct EndCall {
+    State& state;
+    sdk::BuiltinObjectType kind;
+    ~EndCall() {
+      {
+        std::lock_guard lock(state.mutex);
+        --state.in_flight[kind];
+      }
+      state.idle.notify_all();
+    }
+  } end_call{*state_, kind};
   (*tap)(topic_id, dataset_id, store_ts, std::move(bytes));
   return true;
 }
