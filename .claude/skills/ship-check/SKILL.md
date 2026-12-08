@@ -23,12 +23,16 @@ change to ingest, marker rules, streams or other timing, start it by hand before
 (`gh workflow run "macOS CI" --ref <branch>`). Its slower runner found a duplicate rule run the Linux lanes passed.
 
 **Sanitizers, before the PR.** A change to ingest, lifecycle (ownership, destruction order), threading or the
-datastore runs both local lanes, one at a time under `host-job` (Clang if present, else GCC 15:
-[docs/SANITIZERS.md](../../../docs/SANITIZERS.md)):
+datastore runs both local lanes, one at a time (compiler and version floors:
+[the GCC fallback](../../../docs/SANITIZERS.md#local-lanes-without-clang-the-gcc-fallback)). `--sanitize tsan` runs the
+whole suite after building; `PJ_BUILD_TARGET` narrows it to one test target's cases, so run it once per affected
+target:
 
 ```bash
-./build.sh --sanitize asan && ./test.sh --sanitize asan -j4 -R '<affected suites>'
-./build.sh --sanitize tsan && ./test.sh --sanitize tsan -j4 -R '<affected suites>'   # build.sh runs the whole suite first
+TMPDIR=$HOME/.cache/pj-build-tmp PJ_BUILD_JOBS=8 host-job san-asan taskset -c 0-9 bash -c \
+  "./build.sh --sanitize asan && ./test.sh --sanitize asan -j4 -R '<affected suites>'"
+TMPDIR=$HOME/.cache/pj-build-tmp PJ_BUILD_JOBS=8 host-job san-tsan taskset -c 0-9 bash -c \
+  "PJ_BUILD_TARGET=<affected test target> ./build.sh --sanitize tsan"
 ```
 
 Its result goes in the PR's Verification section. UI-only and docs-only changes skip it. Sanitizers stay local: never

@@ -35,9 +35,9 @@ usage() {
     "" \
     "The same settings are accepted as PJ_BUILD_TESTS, PJ_BUILD_DEMOS," \
     "PJ_BUILD_WIDGET_DEMOS, PJ_BUILD_MARKETPLACE_APP, PJ_BUILD_TARGET, PJ_DEBUG_INFO," \
-    "PJ_COMPRESS_DEBUG, PJ_SANITIZE, PJ_BUILD_JOBS and PJ_TEST_JOBS (the tsan lane's parallel" \
-    "test processes, default 4) environment variables (how CI and the" \
+    "PJ_COMPRESS_DEBUG, PJ_SANITIZE and PJ_BUILD_JOBS environment variables (how CI and the" \
     "container wrapper drive this script); an option always wins over the variable." \
+    "The tsan lane runs its tests CTEST_PARALLEL_LEVEL at a time (default 4)." \
     "PJ_DRY_RUN=1 prints the lane, build directory and CMake arguments without building."
 }
 
@@ -99,6 +99,9 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 set_sanitize "${PJ_SANITIZE}"
+# Major version the Clang sanitizer lanes are pinned to (container, CI) and the oldest
+# host clang++ they accept.
+PJ_SANITIZER_CLANG_VERSION="${PJ_SANITIZER_CLANG_VERSION:-22}"
 if [[ "${PJ_SANITIZE}" == tsan ]]; then
   TSAN=1
 fi
@@ -207,7 +210,7 @@ if [[ "$MSAN" == "1" ]]; then
   CONAN_LANE_ARGS+=(--build="gtest/*")
   CONAN_LANE_ARGS+=(
     -s compiler=clang
-    -s "compiler.version=${PJ_SANITIZER_CLANG_VERSION:-22}"
+    -s "compiler.version=${PJ_SANITIZER_CLANG_VERSION}"
     -s compiler.libcxx=libc++
     # compiler_executables, not just the settings above. `-s compiler=clang`
     # only labels the package_id and the generated toolchain; Conan still
@@ -267,38 +270,31 @@ PJ_FLAG_ARGS+=(
 # sanitizer runtimes of the app, the SDK and the plugins consistent. Named
 # explicitly because a cached compiler would otherwise be kept. The Conan profile
 # stays GCC: Clang compiles against the same libstdc++, so the prebuilt
-# dependency binaries link unchanged. A clang++ older than the pinned major (Clang
-# 15 cannot build the plugins and its TSan runtime crashes) is passed over; then
-# asan and tsan fall back to the host GCC from 15 on, the oldest verified (its
-# TSan intercepts pthread_cond_clockwait). See docs/SANITIZERS.md.
-compiler_major() {  # prints the leading major version of `$1 -dumpfullversion`, or nothing
+# dependency binaries link unchanged. Without a clang++ at the pinned major or
+# newer, asan and tsan build with the host GCC from SANITIZER_GCC_MIN on, the
+# oldest verified (its TSan intercepts pthread_cond_clockwait). See
+# docs/SANITIZERS.md.
+SANITIZER_GCC_MIN=15
+compiler_major() {  # `$1 -dumpversion` major (GCC and Clang both answer it), or nothing
   local v
-  v="$("$1" -dumpfullversion 2>/dev/null || true)"
-  [[ "$v" =~ ^([0-9]+) ]] && echo "${BASH_REMATCH[1]}"
+  v="$("$1" -dumpversion 2>/dev/null || true)"
+  [[ "${v%%.*}" =~ ^[0-9]+$ ]] && echo "${v%%.*}"
   return 0
 }
-SANITIZER_CLANG_MIN="${PJ_SANITIZER_CLANG_VERSION:-22}"
 SANITIZER_COMPILER_ARGS=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++)
 SANITIZER_COMPILER_ERROR=""
 if [[ "${PJ_SANITIZE}" =~ ^(asan|tsan)$ ]]; then
-  clang_note="clang++ not on PATH"
-  if command -v clang++ >/dev/null 2>&1; then
-    clang_major="$(compiler_major clang++)"
-    clang_note="clang++ ${clang_major:-of unknown version} is older than ${SANITIZER_CLANG_MIN}"
-  fi
-  gxx_major="$(command -v g++ >/dev/null 2>&1 && compiler_major g++ || true)"
-  gcc_major="$(command -v gcc >/dev/null 2>&1 && compiler_major gcc || true)"
-  if [[ -n "${clang_major:-}" ]] && (( clang_major >= SANITIZER_CLANG_MIN )); then
-    echo "Sanitizer lane ${PJ_SANITIZE}: Clang ${clang_major}"
-  elif [[ -z "${gxx_major}" || -z "${gcc_major}" ]]; then
-    SANITIZER_COMPILER_ERROR="${clang_note}, and could not read the gcc/g++ version"
-  elif (( gxx_major < 15 || gcc_major < 15 )); then
-    gcc_reason="GCC 15 is the oldest verified"
-    [[ "${PJ_SANITIZE}" == tsan ]] && gcc_reason="GCC 11's TSan misses pthread_cond_clockwait, GCC PR 101978; GCC 15 is the oldest verified"
-    SANITIZER_COMPILER_ERROR="${clang_note}, and gcc/g++ are GCC ${gcc_major}/${gxx_major}; the GCC fallback needs GCC 15 or newer (${gcc_reason})"
-  else
-    SANITIZER_COMPILER_ARGS=(-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++)
-    echo "Sanitizer lane ${PJ_SANITIZE}: GCC ${gxx_major} (${clang_note}; Release build only)"
+  clang_major="$(compiler_major clang++)"
+  if (( ${clang_major:-0} < PJ_SANITIZER_CLANG_VERSION )); then
+    clang_note="no clang++ ${PJ_SANITIZER_CLANG_VERSION} or newer on PATH${clang_major:+, only ${clang_major}}"
+    gcc_major="$(compiler_major gcc)"
+    gxx_major="$(compiler_major g++)"
+    if (( ${gcc_major:-0} < SANITIZER_GCC_MIN || ${gxx_major:-0} < SANITIZER_GCC_MIN )); then
+      SANITIZER_COMPILER_ERROR="${clang_note}, and the GCC fallback needs gcc and g++ ${SANITIZER_GCC_MIN} or newer (found ${gcc_major:-none}/${gxx_major:-none})"
+    else
+      SANITIZER_COMPILER_ARGS=(-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++)
+      echo "Sanitizer lane ${PJ_SANITIZE}: GCC ${gxx_major} (${clang_note})"
+    fi
   fi
 fi
 case "${PJ_SANITIZE}" in
@@ -380,7 +376,7 @@ fi
 # Checked after the dry-run preview so the preview works without a toolchain.
 if [[ -n "${SANITIZER_COMPILER_ERROR}" ]]; then
   echo "--sanitize ${PJ_SANITIZE}: ${SANITIZER_COMPILER_ERROR} (see docs/SANITIZERS.md)." >&2
-  echo "  Install clang-${PJ_SANITIZER_CLANG_VERSION:-22} from apt.llvm.org and link it as clang/clang++, or run the lane through" >&2
+  echo "  Install clang-${PJ_SANITIZER_CLANG_VERSION} from apt.llvm.org and link it as clang/clang++, or run the lane through" >&2
   echo "  packaging/appimage/build_in_docker.sh, which provisions it." >&2
   exit 2
 fi
@@ -418,13 +414,13 @@ fi
 # syscall is refused anyway, run unwrapped and let the runtime speak for itself
 # rather than skipping the lane and reporting success.
 SAN_LAUNCH=()
-if [[ "$TSAN" == "1" || "$MSAN" == "1" ]]; then
+if [[ "$MSAN" == "1" ]]; then
   if setarch -R true >/dev/null 2>&1; then
     SAN_LAUNCH=(setarch -R)
   else
-    echo "warning: 'setarch -R' unavailable; TSan aborts with 'unexpected memory mapping' and MSan with" >&2
-    echo "         'can not mmap the shadow memory' — both before running a single test." >&2
-    echo "         Run the lane through packaging/appimage/build_in_docker.sh --sanitize tsan, which relaxes seccomp." >&2
+    echo "warning: 'setarch -R' unavailable; MSan aborts with 'can not mmap the shadow memory'" >&2
+    echo "         before running a single test. Run the lane through packaging/appimage/build_in_docker.sh," >&2
+    echo "         which relaxes seccomp." >&2
   fi
 fi
 
@@ -526,9 +522,9 @@ if [[ "$TSAN" == "1" ]]; then
   fi
   # test.sh owns the test environment: headless Qt, no input-method plugin, the
   # TSan options and the suppression file that matches the tree's compiler.
-  # PJ_TEST_JOBS: parallel test processes (ctest -j; RUN_SERIAL and RESOURCE_LOCK
-  # still apply). See docs/SANITIZERS.md for the memory behind the default.
-  "${SCRIPT_DIR}/test.sh" --sanitize tsan --timeout 120 -j "${PJ_TEST_JOBS:-4}" \
+  # Four parallel test processes unless CTEST_PARALLEL_LEVEL says otherwise;
+  # RUN_SERIAL and RESOURCE_LOCK still apply. Measurements: docs/SANITIZERS.md.
+  CTEST_PARALLEL_LEVEL="${CTEST_PARALLEL_LEVEL:-4}" "${SCRIPT_DIR}/test.sh" --sanitize tsan --timeout 120 \
     ${tsan_filter[@]+"${tsan_filter[@]}"}
   exit 0
 fi

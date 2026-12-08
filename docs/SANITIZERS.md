@@ -28,7 +28,7 @@ lanes rebuild PJ4 and the pinned SDK from source.
 | --- | --- |
 | Ordinary builds, packaging, release | **GCC 11.4**, the image default and the compiler PJ4 ships with |
 | `asan`, `tsan`, `msan` | **Clang 22** from LLVM's apt repository, provisioned per run |
-| `asan`, `tsan` on a host without `clang++` 22 or newer | the host **GCC 15** or newer |
+| `asan`, `tsan` on a host without a recent enough Clang | the host **GCC** (the GCC fallback below) |
 
 The instrumented lanes do not use GCC 11:
 
@@ -107,22 +107,21 @@ compiler's version and redone when that changes.
 
 ## Local lanes without Clang: the GCC fallback
 
-On a host without `clang++` at the pinned major (`PJ_SANITIZER_CLANG_VERSION`,
-default 22) or newer, `build.sh --sanitize asan|tsan` compiles the lane with the
-host GCC instead of refusing, when `gcc` and `g++` are GCC 15 or newer; anything
-else is refused with the reason, and `msan` always needs Clang. A recent enough
-Clang stays preferred. The lane prints one line naming the compiler and, for
-GCC, why Clang was passed over (`PJ_DRY_RUN=1` shows it too). Otherwise it runs
-the Clang lane's path unchanged: the same Conan install and CMake configure, the
-same `build/asan` and `build/tsan` trees, ccache, and `test.sh --sanitize` with
-the same runtime options. A tree changes compiler when a suitable `clang++`
-appears on or leaves `PATH`: CMake then resets the cache and rebuilds the tree
-from scratch.
+`build.sh --sanitize asan|tsan` compiles with Clang when `clang++` on `PATH` is at
+least `PJ_SANITIZER_CLANG_VERSION` (the pinned major, default 22). Otherwise it
+compiles with the host GCC when `gcc` and `g++` are at least `SANITIZER_GCC_MIN`
+(15, the oldest verified), prints one line naming GCC and why Clang was passed
+over (`PJ_DRY_RUN=1` shows it too), and refuses anything older with the reason.
+`msan` always needs Clang. Apart from the compiler the lane is the Clang lane: the
+same Conan install and CMake configure, the same `build/asan` and `build/tsan`
+trees, ccache, and `test.sh --sanitize`. A tree changes compiler when a suitable
+`clang++` appears on or leaves `PATH`; CMake then resets the cache and the tree
+rebuilds from scratch.
 
 ```bash
 ./build.sh --sanitize asan
-./test.sh --sanitize asan -R '^pj_datastore_tests\.'
-./build.sh --sanitize tsan              # builds, then runs the whole suite at -j4
+./test.sh --sanitize asan -j4 -R '^pj_datastore_tests\.'
+./build.sh --sanitize tsan              # builds, then runs the whole suite
 ./test.sh --sanitize tsan -j4 -R 'engine_concurrency|engine_thread_safety'
 ```
 
@@ -130,35 +129,30 @@ GCC 15's TSan runtime intercepts `pthread_cond_clockwait`, so the GCC 11 false
 double lock above does not occur. GCC links its own shared `libasan`/`libtsan`,
 which is what `PjSanitizers.cmake` asks Clang for with `-shared-libsan`. Limits:
 
-- **Release only.** `build.sh` builds every lane `Release` with
-  `PJ_DEBUG_INFO=lines`; the Conan toolchain carries only Release package data,
-  so a hand-configured `RelWithDebInfo` tree gets imported targets with no
-  include directories.
 - **No `msan`**: MemorySanitizer exists only in Clang.
 - **PJ4 and the SDK only.** Plugins built by the container's Clang cannot load
   into a GCC-instrumented process; plugin coverage stays with
   `build_in_docker.sh`.
-- **Suppression names.** GCC's built-in symbolizer prints inlined frames by
-  their short name (`impl`, `runFunctor`), so the per-site `race:` entries in
-  `tsan.supp`, written against Clang's qualified `QCallableObject<…>` frames,
-  never match (full debug info does not change that, checked with GCC 15.2).
-  [`tsan-gcc.supp`](../cmake/sanitizers/tsan-gcc.supp) holds GCC twins written
-  from GCC reports; `test.sh` joins it to `tsan.supp` in the tree (TSan reads one
-  file) when the tree's cache records `PJ_TSAN_COMPILER_ID=GNU`, so Clang trees
-  and CI never read it. Not every per-site entry has a twin yet: the file lists
-  those without one, and each gets its twin when a GCC report shows its frames.
-  A report from a queued call's destruction (`~QCallableObject`, `impl`, then the
-  lambda's destructor) names the site only by file and line, so no twin can match
-  it and GCC still reports it: check such a report against the site's entry in
+- **Suppression names.** GCC's runtime symbolizes with its built-in symbolizer,
+  which prints an inlined frame by its short name (`impl`, `runFunctor`), so the
+  per-site `race:` entries in `tsan.supp`, written against Clang's qualified
+  `QCallableObject<…>` frames, never match. CMake records the compiler as
+  `PJ_TSAN_COMPILER_ID` in the tree's cache, and for a GNU tree `test.sh` appends
+  [`tsan-gcc.supp`](../cmake/sanitizers/tsan-gcc.supp), the GCC twins of those
+  entries, writing the joined file to `build/tsan/tsan-gcc-combined.supp` (TSan
+  reads one suppressions file). Clang trees and CI never read it. A hand-written
+  `TSAN_OPTIONS` on a GCC tree replaces that default and must name the joined
+  file itself. A report from a queued call's destruction (`~QCallableObject`,
+  `impl`, then the lambda's destructor) names its site only by file and line, so
+  no twin matches it and GCC reports it: check it against the site's entry in
   `tsan.supp`, or rerun the case on the Clang lane, before treating it as a new
   race.
-- **Uninstrumented-Qt noise.** `tsan.supp` was measured with Clang 22. A TSan
-  report whose stack has no PJ4 frame, such as one in
-  `dbus_connection_get_is_connected` inside `libdbus`, comes from uninstrumented
-  libraries and is not a PJ4 race. Its usual cause is a session's
-  `QT_IM_MODULES=…;ibus` loading Qt's D-Bus input plugin, which `test.sh` and the
-  lane's own run in `build.sh` clear. Under TSan, run a Qt binary by hand with
-  `setarch -R` and without `QT_IM_MODULES`, as `test.sh` does.
+- **Uninstrumented-library noise.** A TSan report whose stack has no PJ4 frame,
+  such as one in `dbus_connection_get_is_connected` inside `libdbus`, comes from
+  uninstrumented libraries and is not a PJ4 race. Its usual cause is a session's
+  `QT_IM_MODULES=…;ibus` loading Qt's D-Bus input plugin, which `test.sh` clears.
+  Run a Qt binary by hand under TSan with `setarch -R` and without
+  `QT_IM_MODULES`, as `test.sh` does.
 
 ## Ordinary build (`none`)
 
@@ -228,18 +222,11 @@ instrumented with `-fsanitize=thread`, in a separate `build/tsan` tree. `--tsan`
 is a deprecated alias. The lane covers everything rather than a list of threaded
 targets: a hand-maintained list stops covering new threaded code silently.
 
-The suite runs through `./test.sh --sanitize tsan -j4`: `PJ_TEST_JOBS` sets the
-number of parallel test processes (default 4), and ctest still honours
-`RUN_SERIAL` and `RESOURCE_LOCK`. Measured on the GCC 15 lane (7415 cases, cores
-0-9, other jobs sharing the host): serial 1537 s; `-j4` 444 s and 440 s at a
-peak of 2.5 GB for the whole run; `-j8` 398 s and 392 s at 3.5 GB. Eight jobs fit
-in memory but gain about a tenth on ten cores, and one of the two `-j8` runs had
-two extra timing failures, hence 4. Parallel runs add a timing failure a serial
-run does not have: `PythonSandbox.SmallObjectsAreStoppedAtTwiceTheCap` times out
-in its scope in every parallel run. One `-j8` run also failed
-`extension_manager_test` (its 30 s waits) and `sanitizer_race_selftest` (its
-race, missed about one run in thirty). Rerun a failure alone before reading it as
-a race. Re-measure when the suite or the core count changes.
+The suite runs through `test.sh` with `CTEST_PARALLEL_LEVEL` test processes at a
+time (default 4; ctest still honours `RUN_SERIAL` and `RESOURCE_LOCK`). Parallel
+runs carry timing failures a serial run does not: rerun a failure alone before
+reading it as a race. The nightly CI lane runs serially. The numbers behind the
+default are under Evidence.
 
 The lane also runs through the container, where it exercises the plugins and the
 SDK as well:
@@ -493,3 +480,27 @@ instrument it anyway.
 **MemorySanitizer covers the Qt-free `pj_datastore` closure only** (see its
 section above). The rest of the app would need an instrumented Qt, CPython and
 dependency closure, which this single-image design does not build.
+
+## Evidence
+
+GCC fallback, measured 2026-12-08 with GCC 15.2 (Ubuntu 15.2.0-16ubuntu1) on a
+ten-core slice (`taskset -c 0-9`) of a desktop shared with other build jobs, under
+`host-job`'s 14 GB scope. Re-measure when the suite, the GCC major or the core
+count changes.
+
+- **Symbol names.** Full debug info (`-g2`) does not give GCC's inlined frames
+  qualified names, and neither does `external_symbolizer_path` pointing at
+  `llvm-symbolizer-21`: the runtime keeps its built-in symbolizer. Hence
+  `tsan-gcc.supp`.
+- **Parallel suite** (7415 cases): serial 1537 s; `-j4` 444 s and 440 s at a
+  2.5 GB peak for the whole run (a third run through `build.sh`: 422 s, 2.7 GB); `-j8` 398 s and 392 s at 3.5 GB. Eight jobs fit
+  but gain about a tenth on ten cores, and one `-j8` run had two extra timing
+  failures, hence 4.
+- **Parallel-only failures.** `PythonSandbox.SmallObjectsAreStoppedAtTwiceTheCap`
+  timed out in its scope in four of five parallel runs and in no serial run. One
+  `-j8` run also failed `extension_manager_test` (its 30 s waits) and
+  `sanitizer_race_selftest`, which misses its race in about 1 of 30 runs under
+  GCC TSan (7 of 200 direct runs).
+- **ccache.** Removing `build/asan` and rebuilding took 72 s with 1355 of 1356
+  compiles served from the cache (`base_dir` set, `hash_dir=false`); the first
+  build of the lane took 39 minutes.
