@@ -36,7 +36,7 @@ Line counts are rough; the shape of the change decides.
 |---|---|---|
 | Purely mechanical: rename, comment, doc, pin bump | none | none |
 | Small and predictable: about 100 lines, one module, no new mechanism | 1 agent, `model: sonnet` | `model: opus`, `effort: xhigh` |
-| Medium: the typical PR | 4 agents, `model: sonnet` | `model: opus`, `effort: xhigh` |
+| Medium: the typical PR | 1 agent, `model: sonnet` | `model: opus`, `effort: xhigh` |
 | Large: several modules or a new mechanism | 4 agents, `model: opus` | `model: opus`, `effort: xhigh` |
 | Large with many implications: plugin C ABI, threading model, layout or other persisted formats | 4 agents, `model: opus` | `model: fable`, no `effort` |
 
@@ -54,6 +54,10 @@ its Phase 1 dispatch follows your tier instead:
 
 - **1 agent:** one agent receives all four angles.
 - **4 agents:** one agent per angle, each with the tier's `model`.
+
+Below Large, one agent covers all four angles. On Medium fixes (2026-12) the four per-angle agents returned small
+findings, several on the same lines; Anthropic's harness guidance measured fixed sub-agent roles adding cost without
+better results. Go back to four if a merged Medium change shows a cleanup miss.
 
 Add a YAGNI check to the simplification angle's brief: an abstraction with one implementation, a parameter or setting
 no caller changes, a layer with one caller, code or flexibility for a need nobody has yet. Each finding names what to
