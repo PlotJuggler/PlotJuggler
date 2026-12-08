@@ -282,7 +282,13 @@ class LayoutImportBatchTest : public ::testing::Test {
       ADD_FAILURE() << "start() did not report kRunning";
       return false;
     }
-    return pumpUntil([&batch]() { return batch.isFinished(); });
+    return pumpUntilFinished();
+  }
+
+  // Until the batch's finished() arrives: it is queued after isFinished() turns true, and an event loop may deliver
+  // it on a later pass.
+  [[nodiscard]] bool pumpUntilFinished() {
+    return pumpUntil([this]() { return finished_count_ > 0; });
   }
 
   [[nodiscard]] int diagnosticCount(const std::string& id) const {
@@ -682,7 +688,8 @@ TEST_F(LayoutImportBatchTest, MissJobsRunSequentiallyThroughTerminalChaining) {
 
   ASSERT_NE(g_instance, nullptr);
   g_instance->releaseStart();
-  ASSERT_TRUE(pumpUntil([&batch]() { return batch.isFinished(); }));
+  ASSERT_TRUE(pumpUntilFinished());
+  EXPECT_TRUE(batch.isFinished());
   EXPECT_EQ(g_log.snapshot(), (std::vector<std::string>{"first", "second"}));
   ASSERT_EQ(batch.result().sources.size(), 2);
   EXPECT_EQ(batch.result().sources[0].outcome, Outcome::kResolvedImported);
@@ -742,7 +749,7 @@ TEST_F(LayoutImportBatchTest, CancelRollsBackProducedDatasetsAndWorkspace) {
   EXPECT_EQ(g_log.snapshot(), (std::vector<std::string>{"first", "second"}));
 
   batch.cancel();
-  ASSERT_TRUE(pumpUntil([&batch]() { return batch.isFinished(); }));
+  ASSERT_TRUE(pumpUntilFinished());
 
   EXPECT_TRUE(batch.result().cancelled);
   EXPECT_EQ(batch.result().sources[1].outcome, Outcome::kCancelled);
@@ -765,7 +772,7 @@ TEST_F(LayoutImportBatchTest, FinishedIsEmittedExactlyOnceAndOnlyViaTheEventLoop
   PJ::LayoutImportBatch& batch = prepareBatch(doc, /*interactive=*/false);
   ASSERT_EQ(batch.start(), StartResult::kRunning);
   EXPECT_EQ(finished_count_, 0) << "finished must never fire synchronously from start()";
-  ASSERT_TRUE(pumpUntil([&batch]() { return batch.isFinished(); }));
+  ASSERT_TRUE(pumpUntilFinished());
   flushQueuedEvents();
   EXPECT_EQ(finished_count_, 1);
 }
@@ -803,7 +810,7 @@ TEST_F(LayoutImportBatchTest, ActiveImportDatasetTracksTheRunningJobsAnnouncedId
   EXPECT_FALSE(batch.isFinished());
 
   g_instance->releaseStart();  // let the second job run to its terminal
-  ASSERT_TRUE(pumpUntil([&batch]() { return batch.isFinished(); }));
+  ASSERT_TRUE(pumpUntilFinished());
   EXPECT_FALSE(batch.activeImportDataset().has_value());
   ASSERT_EQ(batch.result().sources.size(), 2);
   EXPECT_EQ(batch.result().sources[0].outcome, Outcome::kResolvedImported);
@@ -851,7 +858,7 @@ TEST_F(LayoutImportBatchTest, CancelActiveImportJobKeepsPartialAndContinues) {
 
   // Only the active job dies; the batch continues to the third, and nothing the earlier jobs produced is rolled back.
   batch.cancelActiveImportJob();
-  ASSERT_TRUE(pumpUntil([&batch]() { return batch.isFinished(); }));
+  ASSERT_TRUE(pumpUntilFinished());
   flushQueuedEvents();
 
   EXPECT_EQ(g_log.snapshot(), (std::vector<std::string>{"first", "second", "third"}))

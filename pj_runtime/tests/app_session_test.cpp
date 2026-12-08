@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -16,6 +17,8 @@
 
 #include "event_pump_test_utils.h"
 #include "marker_test_utils.h"
+#include "pj_base/builtin/frame_transforms.hpp"
+#include "pj_base/builtin/frame_transforms_codec.hpp"
 #include "pj_base/builtin/plot_markers.hpp"
 #include "pj_base/sdk/dataset_qualified_name.hpp"
 #include "pj_base/sdk/plugin_data_api.hpp"
@@ -39,8 +42,10 @@
 #include "pj_runtime/ResultHistory.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/TopicDemandTracker.h"
+#include "pj_runtime/TransformService.h"
 #include "pj_scripting/filter_catalogue.h"
 #include "pj_scripting/script_engine.h"
+#include "pj_tf/tf_buffer.h"
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -764,6 +769,74 @@ TEST(AppSessionMergeTest, CollapsesSelectionIntoMergedAnchor) {
   EXPECT_EQ(range->min, 0);                // anchor's absolute start
   EXPECT_EQ(range->max, 3'000'000'000LL);  // B folded in at display [2e9,3e9] -> raw 2e9..3e9
   EXPECT_EQ(mergedSampleCount(session, a, "/s"), 4U);
+}
+
+// One canonical FrameTransforms topic in `dataset` holding the edge parent->child, stamped `stamp_ns` in both the
+// store and the payload.
+void addTransformEdge(
+    PJ::AppSession& session, PJ::DatasetId dataset, const std::string& parent, const std::string& child,
+    PJ::Timestamp stamp_ns) {
+  PJ::ObjectStore& store = session.sessionManager().objectStore();
+  const auto topic = store.registerTopic(
+      PJ::ObjectTopicDescriptor{
+          .dataset_id = dataset,
+          .topic_name = "/tf",
+          .metadata_json = R"({"builtin_object_type":"kFrameTransforms"})",
+      });
+  ASSERT_TRUE(topic.has_value());
+  PJ::sdk::FrameTransforms transforms;
+  PJ::sdk::FrameTransform edge;
+  edge.timestamp_ns = stamp_ns;
+  edge.parent_frame_id = parent;
+  edge.child_frame_id = child;
+  edge.rotation = {0.0, 0.0, 0.0, 1.0};
+  transforms.transforms.push_back(std::move(edge));
+  ASSERT_TRUE(store.pushOwned(*topic, stamp_ns, PJ::serializeFrameTransforms(transforms)).has_value());
+}
+
+bool resolvesAt(PJ::AppSession& session, PJ::DatasetId dataset, const std::string& child, PJ::Timestamp stamp_ns) {
+  return session.transformService()
+      ->transformBuffer(dataset)
+      ->tryLookupTransform("f0", child, pj::tf::TimePoint{std::chrono::nanoseconds(stamp_ns)}, pj::tf::Clock::kHeader)
+      .has_value();
+}
+
+TEST(AppSessionTransformsTest, OffUntilEnabledThenSharedWithTheSessionManager) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  PJ::AppSession session(dir.path());
+  EXPECT_EQ(session.transformService(), nullptr);
+  EXPECT_EQ(session.sessionManager().transformService(), nullptr);
+
+  session.enableTransforms();
+  PJ::TransformService* const transforms = session.transformService();
+  ASSERT_NE(transforms, nullptr);
+  EXPECT_EQ(session.sessionManager().transformService(), transforms);
+  session.enableTransforms();
+  EXPECT_EQ(session.transformService(), transforms);
+}
+
+// The merge rebuilds the anchor's TF tree from the merged objects: a consumed dataset's edge resolves at its shifted
+// time in the anchor, not at its old one.
+TEST(AppSessionMergeTest, MergeRebuildsTheAnchorsTransformsWithTheShift) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  PJ::AppSession session(dir.path());
+  session.enableTransforms();
+
+  // A at display [0, 1e9]; B at raw [5e9, 6e9] shown at display [2e9, 3e9]: B folds in 3 s earlier.
+  const PJ::DatasetId a = makeShiftedDataset(session, "A", 0, "/s", {0, 1'000'000'000LL});
+  const PJ::DatasetId b = makeShiftedDataset(session, "B", 3'000'000'000LL, "/s", {5'000'000'000LL, 6'000'000'000LL});
+  addTransformEdge(session, a, "f0", "f1", 500'000'000LL);
+  addTransformEdge(session, b, "f0", "f2", 5'500'000'000LL);
+  session.catalogModel().rebuildFromDatastore();
+  ASSERT_FALSE(resolvesAt(session, a, "f2", 2'500'000'000LL));
+
+  ASSERT_EQ(session.mergeDatasets({a, b}), a);
+
+  EXPECT_TRUE(resolvesAt(session, a, "f1", 500'000'000LL));
+  EXPECT_TRUE(resolvesAt(session, a, "f2", 2'500'000'000LL));
+  EXPECT_FALSE(resolvesAt(session, a, "f2", 2'400'000'000LL)) << "the edge moved to its shifted time";
 }
 
 TEST(AppSessionMergeTest, AnchorIsLeftmostInDisplayNotRaw) {

@@ -794,7 +794,7 @@ class SessionManager : public QObject {
 /// lands in the same slot, so without them a rolled-back topic would decode prior bytes with the replacement's schema.
 ///
 /// GUI thread; no event loop between construction and commit/rollback. Does not touch the dataset's TF buffer:
-/// FileLoader owns the TransformService and rebuilds TF after a rollback from the restored ObjectStore.
+/// FileLoader rebuilds TF after a rollback from the restored ObjectStore (TransformService::abortReplacingLoad).
 class RefillGuard {
  public:
   RefillGuard(SessionManager& session, DatasetId dataset_id);

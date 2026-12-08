@@ -820,9 +820,11 @@ the `ObjectStore` by UID cursor when no tap is active, and decodes through the t
 parser or the canonical codec (not `pj_scene3D`'s `resolveObject`: `pj_runtime` never
 depends on `pj_scene3D`). Each transform keeps its own stamp (plus
 `payload_stamp_shift`) and the store timestamp as entry time (derived_objects "TF", "The two
-clocks"). `pj_app` constructs it and calls the life-cycle hooks (`invalidateDataset`,
-`invalidateAll`, `beginReplacingLoad` / `commitReplacingLoad` / `abortReplacingLoad`,
-`publishTransforms`, `setLiveCacheWindow`); `datasetTransformsReady` tells docks to refresh.
+clocks"). `AppSession` owns it once the shell calls `enableTransforms()` (a build with 3D views
+does, at startup), hands it to the `SessionManager`, and rebuilds the anchor's tree after a
+merge. `pj_app` calls the other life-cycle hooks (`invalidateDataset`, `invalidateAll`,
+`beginReplacingLoad` / `commitReplacingLoad` / `abortReplacingLoad`, `publishTransforms`,
+`setLiveCacheWindow`); `datasetTransformsReady` tells docks to refresh.
 A dataset's buffer object never changes, only its state (cleared on invalidation, removal
 and merge; adopted in O(1) from staging on a reload commit), so no holder rebinds.
 `snapshot(dataset)` is O(1) and copy-free, the same object per revision while held, readable

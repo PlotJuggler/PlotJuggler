@@ -73,11 +73,9 @@
 #include "pj_runtime/ExtensionCatalogService.h"
 #include "pj_runtime/QSettingsBackend.h"
 #include "pj_runtime/SessionManager.h"
+#include "pj_runtime/TransformService.h"
 #include "pj_runtime/TsanAnnotations.h"
 #include "pj_runtime/parse_locked.h"
-#ifdef PJ_WITH_SCENE3D
-#include "pj_runtime/TransformService.h"
-#endif
 #include "pj_widgets/Dialog.h"
 #include "pj_widgets/FileDialog.h"
 #include "pj_widgets/FrameworkTokens.h"
@@ -1619,11 +1617,9 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
     ctx_->file_total = request.file_total;
 
     if (replacing) {
-#ifdef PJ_WITH_SCENE3D
-      if (transform_service_ != nullptr) {
-        transform_service_->beginReplacingLoad(existing_primary_id);
+      if (TransformService* const transforms = session_.transformService(); transforms != nullptr) {
+        transforms->beginReplacingLoad(existing_primary_id);
       }
-#endif
       // Detaches the prior data (topics stay registered, so the refill reuses their ids). The last prologue step,
       // so a prologue failure never touches live data; a worker failure, discard or shutdown rolls back through it.
       ctx_->refill_guard = session_.beginRefill(existing_primary_id);
@@ -1964,13 +1960,11 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
 
   catalog_.rebuildFromDatastore();
 
-#ifdef PJ_WITH_SCENE3D
-  if (transform_service_ != nullptr) {
+  if (TransformService* const transforms = session_.transformService(); transforms != nullptr) {
     for (const DatasetId loaded_id : fanout_loaded_ids) {
-      transform_service_->publishTransforms(loaded_id);
+      transforms->publishTransforms(loaded_id);
     }
   }
-#endif
 
   // After start(), so the layout persists what the import discovered.
   std::string captured_config = captureSavedConfig(handle, source_name);
@@ -2268,22 +2262,18 @@ void FileLoader::publishIngestProgress(DatasetId dataset_id, IngestToken token, 
     // A producer that ticks without a start has no token; its rows still publish.
     session_.publishDatasetRows(dataset_id);
   }
-#ifdef PJ_WITH_SCENE3D
-  if (transform_service_ != nullptr) {
-    transform_service_->publishTransforms(dataset_id);
+  if (TransformService* const transforms = session_.transformService(); transforms != nullptr) {
+    transforms->publishTransforms(dataset_id);
   }
-#endif
   emit ingestProgress(static_cast<int>(current), static_cast<int>(total));
   emit loadProgress(current_load_ticket_, current, total);
 }
 
 void FileLoader::removeCreatedDataset(
     DatasetId dataset_id, bool evict_objects, bool remove_from_catalog, bool remove_dependent_processors) {
-#ifdef PJ_WITH_SCENE3D
-  if (transform_service_ != nullptr) {
-    transform_service_->invalidateDataset(dataset_id);
+  if (TransformService* const transforms = session_.transformService(); transforms != nullptr) {
+    transforms->invalidateDataset(dataset_id);
   }
-#endif
   if (evict_objects) {
     session_.evictDatasetObjects(dataset_id);
   }
@@ -2305,14 +2295,9 @@ void FileLoader::failReplacingLoad(DatasetId dataset_id, const QString& path, co
 void FileLoader::refreshAfterReplacingRollback(DatasetId dataset_id) {
   // The prior TF generation stayed active throughout: only the private one is dropped.
   catalog_.rebuildFromDatastore();
-#ifndef PJ_WITH_SCENE3D
-  Q_UNUSED(dataset_id)
-#endif
-#ifdef PJ_WITH_SCENE3D
-  if (transform_service_ != nullptr) {
-    transform_service_->abortReplacingLoad(dataset_id);
+  if (TransformService* const transforms = session_.transformService(); transforms != nullptr) {
+    transforms->abortReplacingLoad(dataset_id);
   }
-#endif
 }
 
 void FileLoader::finishLoadOnGui(bool fully_loaded) {
@@ -2350,15 +2335,13 @@ void FileLoader::finishLoadOnGui(bool fully_loaded) {
   catalog_.rebuildFromDatastore();
 
   // A replacement's TF generation is published atomically; a fresh load filled its active buffer on the worker.
-#ifdef PJ_WITH_SCENE3D
-  if (transform_service_ != nullptr) {
+  if (TransformService* const transforms = session_.transformService(); transforms != nullptr) {
     if (replacing) {
-      transform_service_->commitReplacingLoad(dataset_id);
+      transforms->commitReplacingLoad(dataset_id);
     } else {
-      transform_service_->publishTransforms(dataset_id);
+      transforms->publishTransforms(dataset_id);
     }
   }
-#endif
 
   // The plugin write host bypasses SessionManager::commitChunks: re-evaluate the time origin, and publish the rows,
   // or a curve bound to a refilled dataset keeps the empty window it re-indexed when the refill began.

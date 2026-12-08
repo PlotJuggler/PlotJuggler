@@ -211,6 +211,7 @@
 #include "pj_runtime/ToolboxRuntimeHost.h"
 #include "pj_runtime/ToolboxTags.h"
 #include "pj_runtime/TopicDemandTracker.h"
+#include "pj_runtime/TransformService.h"
 #include "pj_runtime/UpdateChecker.h"
 #include "pj_runtime/UsageCounters.h"
 #include "pj_runtime/UsageReporter.h"
@@ -222,7 +223,6 @@
 #include "pj_scene2d_widgets/Scene2DDockWidget.h"
 #endif
 #ifdef PJ_WITH_SCENE3D
-#include "pj_runtime/TransformService.h"
 #include "pj_scene3d_widgets/FixedFrameMemory.h"
 #include "pj_scene3d_widgets/Scene3DDockWidget.h"
 #include "pj_scene3d_widgets/layout_resources.h"
@@ -822,9 +822,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
       theme_(std::make_unique<Theme>()) {
   browser_layout_runtime_ = std::make_unique<BrowserLayoutRuntime>();
 #ifdef PJ_WITH_SCENE3D
-  transform_service_ = std::make_unique<PJ::TransformService>(session_->sessionManager());
-  transform_service_->activateIngestTap();
-  session_->sessionManager().setTransformService(transform_service_.get());  // on-demand runs read TF here
+  session_->enableTransforms();
   fixed_frame_memory_ = std::make_unique<pj::scene3d::FixedFrameMemory>(session_->sessionManager());
 #endif
 #ifdef PJ_WITH_SCENE2D
@@ -1171,18 +1169,6 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
     history_exempt_outputs_.unite(historyExemptOutputs());
   });
   connect(session_.get(), &AppSession::datasetsMerged, this, [this](DatasetId anchor, QList<DatasetId> consumed) {
-#ifdef PJ_WITH_SCENE3D
-    if (transform_service_ != nullptr) {
-      for (const DatasetId id : consumed) {
-        transform_service_->invalidateDataset(id);
-      }
-      transform_service_->invalidateDataset(anchor);
-      transform_service_->ingestFrameTransformsForDataset(anchor);
-    }
-#else
-    Q_UNUSED(anchor);
-    Q_UNUSED(consumed);
-#endif
     if (browser_layout_runtime_ != nullptr) {
       std::erase_if(browser_layout_runtime_->preset_data.datasets, [anchor, &consumed](DatasetId dataset_id) {
         return dataset_id == anchor || consumed.contains(dataset_id);
@@ -1590,16 +1576,14 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   });
   // A live stream's TF history follows the ObjectStore retention window (file loads keep everything). The headroom
   // covers the two trimming on independent ticks: a TF lookup must not fail for an object still stored.
-#ifdef PJ_WITH_SCENE3D
-  if (transform_service_ != nullptr) {
+  if (TransformService* const transforms = session_->transformService(); transforms != nullptr) {
     connect(
         streaming_manager_.get(), &StreamingSourceManager::retentionWindowChanged, this,
-        [this](DatasetId id, qint64 window_ns) {
+        [transforms](DatasetId id, qint64 window_ns) {
           constexpr int kTfWindowHeadroomFactor = 2;
-          transform_service_->setLiveCacheWindow(id, std::chrono::nanoseconds(kTfWindowHeadroomFactor * window_ns));
+          transforms->setLiveCacheWindow(id, std::chrono::nanoseconds(kTfWindowHeadroomFactor * window_ns));
         });
   }
-#endif
   connect(
       &session_->sessionManager(), &SessionManager::samplesIngested, this, [this](const QVector<TopicId>&, bool live) {
         auto& engine = session_->playbackEngine();
@@ -1671,9 +1655,6 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
 
   file_loader_ = std::make_unique<FileLoader>(
       session_->sessionManager(), session_->extensionCatalog(), session_->catalogModel(), this);
-#ifdef PJ_WITH_SCENE3D
-  file_loader_->setTransformService(transform_service_.get());
-#endif
   file_loader_->setDiagnosticSink(diagnosticSink());
   // Injected so FileLoader does not depend on MainWindow; the window is the dialog's chrome-metrics source.
   file_loader_->setFilePicker(
@@ -2072,7 +2053,7 @@ IDataWidget* MainWindow::makeSceneDock(const QString& kind, QWidget* parent) {
     });
     connect(widget, &SceneDockWidget::workspaceChanged, &scene_undo_debounce_, qOverload<>(&QTimer::start));
     widget->setSessionManager(&session_->sessionManager());
-    widget->setTransformService(transform_service_.get());
+    widget->setTransformService(session_->transformService());
     widget->setFixedFrameMemory(fixed_frame_memory_.get());
     widget->setSettings(app_settings_.get());
     topic_demand_controller_->registerSceneDock(widget);
@@ -3439,11 +3420,9 @@ void MainWindow::removeDatasetData(DatasetId dataset_id) {
   // Order: TF first (invalidateDataset walks the object topics eviction removes), then objects (so itemsRemoved
   // prunes the scene layers), then the catalog (tearing down every curve adapter), and only then the engine:
   // DataEngine::removeDataset requires every reader invalidated first.
-#ifdef PJ_WITH_SCENE3D
-  if (transform_service_ != nullptr) {
-    transform_service_->invalidateDataset(dataset_id);
+  if (TransformService* const transforms = session_->transformService(); transforms != nullptr) {
+    transforms->invalidateDataset(dataset_id);
   }
-#endif
   session_->sessionManager().evictDatasetObjects(dataset_id);
   session_->catalogModel().removeDataset(dataset_id, /*tombstone=*/false);
   if (session_->sessionManager().removeDataset(dataset_id)) {
@@ -3534,11 +3513,9 @@ void MainWindow::removeAllDatasets() {
   // is bound to the session, not a dataset: removeDataset() would leave it publishing onto whatever loads next.
   session_->sessionManager().batchEngine().clearAllGenerators();
   session_->sessionManager().clearAllObjects();
-#ifdef PJ_WITH_SCENE3D
-  if (transform_service_ != nullptr) {
-    transform_service_->invalidateAll();
+  if (TransformService* const transforms = session_->transformService(); transforms != nullptr) {
+    transforms->invalidateAll();
   }
-#endif
   // Objects go before the catalog, so its cleared() finds them gone and resets the 2D viewers. The catalog (no
   // tombstone) goes before the engine erase, so widgets drop their curve adapters on cleared() before the storage
   // goes (DataEngine::removeDataset's invalidate-first contract). Without the erase a reload would reattach to the
@@ -10853,15 +10830,11 @@ std::shared_ptr<ToolboxPanelSession> MainWindow::buildToolboxPanelSession(
       session_->sessionManager().refreshDatasetTimeReference(id);
     }
     // Publish worker-fed toolbox TF after the catalog exposes its object topics.
-#ifdef PJ_WITH_SCENE3D
-    if (transform_service_ != nullptr) {
+    if (TransformService* const transforms = session_->transformService(); transforms != nullptr) {
       for (const DatasetId id : ingested_datasets) {
-        transform_service_->publishTransforms(id);
+        transforms->publishTransforms(id);
       }
     }
-#else
-    Q_UNUSED(ingested_datasets);
-#endif
     // A parser-ingest import moves the playhead to its data, which the union of earlier loads would bury; plain
     // write-API toolboxes (empty list) seed as a file load does.
     if (ingested_datasets.empty() || !session_->focusPlaybackOnDatasets(ingested_datasets)) {
@@ -10940,11 +10913,9 @@ std::shared_ptr<ToolboxPanelSession> MainWindow::buildToolboxPanelSession(
     } else {
       session_->sessionManager().publishDatasetRows(dataset);
     }
-#ifdef PJ_WITH_SCENE3D
-    if (transform_service_ != nullptr) {
-      transform_service_->publishTransforms(dataset);
+    if (TransformService* const transforms = session_->transformService(); transforms != nullptr) {
+      transforms->publishTransforms(dataset);
     }
-#endif
     // Re-checked: the publishes above may have retired it.
     if (!tracked_token.has_value() || !toolbox_active_imports_.contains(dataset)) {
       return;

@@ -63,10 +63,9 @@ static auto* const kEnv = ::testing::AddGlobalTestEnvironment(new QtEnvironment)
 }
 
 // A stream's dataset, lockstep on both engines as startSession sets it up, its runtime host wired as startSession
-// wires it, a TF topic in it, and the TransformService the 3D view reads, tapped as MainWindow taps it.
+// wires it, a TF topic in it, and the session's TransformService, enabled as MainWindow enables it.
 struct PausedTfRig {
   AppSession session;
-  TransformService transforms{session.sessionManager()};
   ExtensionCatalogService extensions{QString{}};
   StreamingSourceManager manager{
       session.sessionManager(), extensions, session.catalogModel(), session.topicDemandTracker(),
@@ -76,8 +75,7 @@ struct PausedTfRig {
   std::unique_ptr<DataSourceRuntimeHost> host;
 
   void SetUp() {
-    transforms.activateIngestTap();
-    session.sessionManager().setTransformService(&transforms);
+    session.enableTransforms();
     DataEngine& primary = session.sessionManager().dataEngine();
     DataEngine& secondary = manager.secondaryEngineForTests();
     const auto td = primary.createTimeDomain("[stream] tf");
@@ -119,7 +117,7 @@ struct PausedTfRig {
   }
 
   [[nodiscard]] std::shared_ptr<pj::tf::TransformBuffer> view() {
-    return transforms.transformBuffer(dataset_id);
+    return session.transformService()->transformBuffer(dataset_id);
   }
 
   void pause() {
@@ -150,7 +148,7 @@ TEST(StreamingPauseTargetTest, APausedStreamsTfFreezesUntilTheResume) {
   for (Timestamp stamp = 200; stamp <= 400; stamp += 100) {
     rig.pushTf(stamp);
   }
-  rig.transforms.setLiveCacheWindow(rig.dataset_id, std::chrono::nanoseconds(50));
+  rig.session.transformService()->setLiveCacheWindow(rig.dataset_id, std::chrono::nanoseconds(50));
   EXPECT_EQ(view->revision(), revision) << "the paused 3D view's TF moved";
 
   rig.manager.onPauseToggled(false);
@@ -167,8 +165,8 @@ TEST(StreamingPauseTargetTest, RebuildingAPausedStreamsTfKeepsItFrozen) {
   rig.pushTf(100);
   rig.pause();
 
-  rig.transforms.invalidateDataset(rig.dataset_id);
-  rig.transforms.ingestFrameTransformsForDataset(rig.dataset_id);
+  rig.session.transformService()->invalidateDataset(rig.dataset_id);
+  rig.session.transformService()->ingestFrameTransformsForDataset(rig.dataset_id);
   const auto view = rig.view();
   const uint64_t revision = view->revision();
   rig.pushTf(300);
