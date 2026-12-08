@@ -32,6 +32,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QUrl>
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -2202,6 +2203,53 @@ TEST_F(ExtensionManagerTest, InstallFromLocalZipStagesConfirmedReplacement) {
   // The live install still reads as the old version until promotion.
   EXPECT_EQ(mgr_->installedExtensions()["mock-data-source"].version, "1.0.0");
   EXPECT_TRUE(mgr_->hasPendingInstall("mock-data-source"));
+}
+
+// The replace question runs a modal loop inside the sideload's completion handler. An install requested from inside it
+// (a second marketplace window, a queued action) must wait for the sideload's outcome: started there, it runs beside
+// the sideload, whose cleanup then clears the sweep guard of a download it does not own, and the next rescan deletes
+// that download's extraction directory under its worker.
+TEST_F(ExtensionManagerTest, InstallRequestedDuringReplaceQuestionWaitsForTheSideload) {
+  QTemporaryDir src;
+  ASSERT_TRUE(src.isValid());
+  ASSERT_TRUE(copyFixturePlugin(ext_dir_.path() + "/mock-data-source", "mock-data-source"));
+  const QString zip = writeZipFile(src, dummyPluginZip("mock-data-source", "2.0.0"), "v2.zip");
+  ASSERT_FALSE(zip.isEmpty());
+
+  // Never answers, so the second install stays in flight for the rest of the test.
+  QTcpServer hanging_server;
+  ASSERT_TRUE(hanging_server.listen(QHostAddress::LocalHost, 0));
+  const Extension other =
+      makeExtension("mock-file-source", "1.0.0", QUrl(u"http://127.0.0.1:%1/"_s.arg(hanging_server.serverPort())));
+
+  QSignalSpy spy_started(mgr_, &ExtensionManager::installStarted);
+  const auto started_other = [&spy_started]() {
+    return std::count_if(spy_started.cbegin(), spy_started.cend(), [](const QList<QVariant>& args) {
+      return args.at(0).toString() == u"mock-file-source"_s;
+    });
+  };
+  qsizetype started_during_question = -1;
+  QObject confirmation_owner;
+  mgr_->setReplaceConfirmation(&confirmation_owner, [&](const QString&, const QString&, const QString&) {
+    mgr_->install(other);
+    started_during_question = started_other();
+    return true;
+  });
+
+  QSignalSpy spy_pending(mgr_, &ExtensionManager::installPendingRestart);
+  mgr_->installFromLocalZip(zip);
+  ASSERT_TRUE(waitForSignal(spy_pending));
+  EXPECT_EQ(started_during_question, 0) << "an install started while the sideload still held its outcome";
+
+  // Once the sideload settled, the waiting install runs, and its extraction directory survives a rescan.
+  ASSERT_TRUE(waitUntil([&]() { return started_other() == 1; }, 5000));
+  const auto other_transactions = [this]() {
+    return QDir(mgr_->extensionsDir() + u".install_stage"_s)
+        .entryList(QStringList{u".pj_install_mock-file-source_*"_s}, QDir::Dirs | QDir::Hidden);
+  };
+  ASSERT_EQ(other_transactions().size(), 1);
+  mgr_->refreshInstalledFromDisk();
+  EXPECT_EQ(other_transactions().size(), 1) << "a rescan deleted the extraction directory of the download in flight";
 }
 
 // A rebuild that changed nothing is not an install: nothing is staged, no restart is demanded and the replacement
