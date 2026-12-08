@@ -3,17 +3,17 @@
 
 #include "ui/LoaderChoiceDialog.h"
 
+#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QLayout>
 #include <QListWidgetItem>
-#include <QPushButton>
+#include <QPointer>
 
 #include "ui_LoaderChoiceDialog.h"
 
 namespace PJ {
 
-LoaderChoiceDialog::LoaderChoiceDialog(
-    const QString& file_name, const std::vector<FileLoader::LoaderChoice>& choices, QWidget* parent)
+LoaderChoiceDialog::LoaderChoiceDialog(const QString& file_name, const ExtensionLoaders& loaders, QWidget* parent)
     : Dialog(parent), ui_(new Ui::LoaderChoiceDialog) {
   setDialogTitle(tr("Load Data"));
   auto* body = new QWidget;
@@ -21,11 +21,24 @@ LoaderChoiceDialog::LoaderChoiceDialog(
   contentLayout()->addWidget(body);
 
   ui_->labelPrompt->setText(tr("Several plugins can open %1. Which one should load it?").arg(file_name));
-  for (const FileLoader::LoaderChoice& choice : choices) {
-    auto* item = new QListWidgetItem(choice.name, ui_->listLoaders);
-    item->setData(Qt::UserRole, choice.manifest_id);
+  ui_->checkThisSession->setText(tr("Don't ask again for %1 files in this session").arg(loaders.extension));
+  QStringList names;
+  for (const LoaderChoice& choice : loaders.choices) {
+    names.push_back(choice.name);
   }
-  ui_->listLoaders->setCurrentRow(0);
+  for (const LoaderChoice& choice : loaders.choices) {
+    // Two loaders with one display name (a fork beside the official plugin) are told apart by their manifest id.
+    const QString label =
+        names.count(choice.name) > 1 ? QStringLiteral("%1 (%2)").arg(choice.name, choice.manifest_id) : choice.name;
+    auto* item = new QListWidgetItem(label, ui_->listLoaders);
+    item->setData(Qt::UserRole, choice.manifest_id);
+    if (choice.manifest_id == loaders.preselected) {
+      ui_->listLoaders->setCurrentItem(item);
+    }
+  }
+  if (ui_->listLoaders->currentItem() == nullptr) {
+    ui_->listLoaders->setCurrentRow(0);
+  }
   // As tall as its rows: a handful of loaders at most.
   ui_->listLoaders->setFixedHeight(
       ui_->listLoaders->sizeHintForRow(0) * ui_->listLoaders->count() + 2 * ui_->listLoaders->frameWidth());
@@ -43,25 +56,39 @@ LoaderChoiceDialog::~LoaderChoiceDialog() {
   delete ui_;
 }
 
-QString LoaderChoiceDialog::chosenManifestId() const {
+std::optional<LoaderAnswer> LoaderChoiceDialog::answer() const {
   const QListWidgetItem* item = ui_->listLoaders->currentItem();
-  return item != nullptr ? item->data(Qt::UserRole).toString() : QString();
+  if (item == nullptr) {
+    return std::nullopt;
+  }
+  return LoaderAnswer{
+      .manifest_id = item->data(Qt::UserRole).toString(),
+      .this_session = ui_->checkThisSession->isChecked(),
+  };
 }
 
-void LoaderChoiceDialog::ask(
-    QWidget* parent, const QString& file_name, const std::vector<FileLoader::LoaderChoice>& choices,
-    std::function<void(std::optional<QString>)> on_done) {
-  auto* dialog = new LoaderChoiceDialog(file_name, choices, parent);
+std::function<void()> LoaderChoiceDialog::ask(
+    QWidget* parent, const QString& file_name, const ExtensionLoaders& loaders,
+    std::function<void(std::optional<LoaderAnswer>)> on_done) {
+  auto* dialog = new LoaderChoiceDialog(file_name, loaders, parent);
   dialog->setAttribute(Qt::WA_DeleteOnClose);
-  connect(dialog, &QDialog::finished, dialog, [dialog, on_done = std::move(on_done)](int result) {
-    const QString chosen = dialog->chosenManifestId();
-    on_done(result == QDialog::Accepted && !chosen.isEmpty() ? std::optional<QString>(chosen) : std::nullopt);
+  auto done = std::make_shared<std::function<void(std::optional<LoaderAnswer>)>>(std::move(on_done));
+  connect(dialog, &QDialog::finished, dialog, [dialog, done](int result) {
+    if (*done) {
+      auto call = std::exchange(*done, nullptr);
+      call(result == QDialog::Accepted ? dialog->answer() : std::nullopt);
+    }
   });
-#ifdef PJ_TARGET_WASM
-  dialog->open();
-#else
-  dialog->exec();
-#endif
+  // show(), not open() or exec(): open() downgrades ApplicationModal to WindowModal (floating docks stay usable), and
+  // exec() would spin a nested event loop inside the load coroutine.
+  dialog->setWindowModality(Qt::ApplicationModal);
+  dialog->show();
+  return [guard = QPointer<LoaderChoiceDialog>(dialog), done]() {
+    *done = nullptr;
+    if (guard) {
+      guard->reject();
+    }
+  };
 }
 
 }  // namespace PJ

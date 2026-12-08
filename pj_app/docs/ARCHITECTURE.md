@@ -151,11 +151,17 @@ shows. The browser picker stages one file per pick, so it never
 forms a batch. Tests: `BatchLoadTest`.
 
 **Several loaders for one file type.** When more than one installed loader claims a file's extension, an interactive
-load (one with a dialog parent, a policy other than `kNever`, and hints that name no plugin) asks which one reads the
-file (`LoaderChoiceDialog`, injected with `setLoaderChooser`), before the loader's own dialog; Cancel cancels the
-load. A batch asks once per extension (`LoadBatch::chosen_loaders`). Hints that name a plugin (layout replay, reload)
-and loads without a parent (layout import, agents) take the named plugin or the first match, as does every load when
-no chooser is injected. The choice is not remembered across loads. Tests: `FileLoaderTest.LoaderChooser*`.
+load (one with a dialog parent, a policy other than `kNever`, and hints that name no installed plugin) asks which one
+reads the file (`LoaderChoiceDialog`, injected with `setLoaderChooser`), before the loader's own dialog; Cancel cancels
+the load. The dialog is application-modal and shown without a nested event loop (the coroutine awaits it), so shutdown
+closes it like a plugin dialog. The last pick per extension is saved in `QSettings` and preselected next time; "don't
+ask again in this session" pins it in memory (`FileLoader::session_loaders_`, never persisted) and the load stops
+asking. Several files picked or dropped together ask once, in the batch question (`BatchLoadDialog` lists the loaders
+of each ambiguous extension above the dialog-mode choice, which then counts repeats per chosen loader); the batch
+carries the picks (`LoadBatch::loaders`) and the extensions whose choice was cancelled (`LoadBatch::declined`). Hints
+that name an installed plugin (layout replay, reload) use it. Loads without a dialog parent (layout import, agents) or
+with `kNever` take the preselected loader and report it as a `loader-chosen` warning. Tests:
+`FileLoaderTest.LoaderChooser*`, `FileLoaderTest.LoadFilesAsksTheLoaderOnceInTheBatchQuestion`.
 
 **Object ingest policy.** `FileLoader::applyDefaultIngestPolicies` loads object topics as
 `kLazyObjectsEagerScalars` by default: each payload is read once at ingest for its scalar fields (so header-bearing
@@ -190,6 +196,8 @@ layout's data file that yields nothing fails the layout restore, as any load fai
 - `data-source-message`: the plugin's warnings and errors (source = plugin display name, message prefixed with the
   file or entry name), capped per load at `DataSourceRuntimeHost::kMaxForwardedMessages`; the next one yields a
   single `data-source-message-limit` warning and the rest stay in the log.
+- `loader-chosen` (warning, source "File Loader"): a load that could not ask which of several loaders reads a file
+  names the one it used.
 - A missing layout data file is reported before `FileLoader` runs, as `Layout`/`data-source-missing`.
 - Streaming sources are not wired to the sink.
 

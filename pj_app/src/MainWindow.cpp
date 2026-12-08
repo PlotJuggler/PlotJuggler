@@ -1675,16 +1675,18 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
         const QString path = FileDialog::getOpenFileName(dialog_parent, caption, dir, filter, metrics_source);
         return path.isEmpty() ? QStringList{} : QStringList{path};
       });
-  file_loader_->setBatchAsker([](QWidget* dialog_parent, const QStringList& paths, auto done) {
+  file_loader_->setBatchAsker([](QWidget* dialog_parent, const QStringList& paths, const auto& extensions, auto done) {
     BatchLoadDialog::ask(
-        dialog_parent, paths, /*ask_mode=*/true, /*list_files=*/false,
+        dialog_parent, paths, extensions, /*list_files=*/false,
         [done = std::move(done)](std::optional<BatchLoadDialog::Answer> answer) {
-          done(answer.has_value() ? answer->batch : nullptr);
+          if (answer.has_value()) {
+            done(answer->batch, answer->loaders_this_session);
+          } else {
+            done(nullptr, false);
+          }
         });
   });
-  file_loader_->setLoaderChooser([](QWidget* dialog_parent, const QString& file_name, const auto& choices, auto done) {
-    LoaderChoiceDialog::ask(dialog_parent, file_name, choices, std::move(done));
-  });
+  file_loader_->setLoaderChooser(&LoaderChoiceDialog::ask);
   // Reload/Replace only for file-backed datasets.
   ui_->curveListPanel->setDatasetSourcePathResolver(
       [this](DatasetId dataset_id) { return file_loader_->sourcePathForDataset(dataset_id); });
@@ -7044,11 +7046,11 @@ void MainWindow::loadAtStartup(const QStringList& data_files, const QString& lay
       dialog_files.push_back(path);
     }
   }
-  const bool ask_mode = file_loader_->batchRepeatsADialog(dialog_files);
-  if (interactive && absolute_files.size() >= 2 && (ask_mode || list_files)) {
+  const std::vector<ExtensionLoaders> extensions = file_loader_->loadersFor(dialog_files);
+  if (interactive && absolute_files.size() >= 2 && (FileLoader::batchAsks(extensions) || list_files)) {
     QPointer<MainWindow> self(this);
     BatchLoadDialog::ask(
-        this, absolute_files, ask_mode, list_files,
+        this, absolute_files, extensions, list_files,
         [self, absolute_files, layout_path, layout_sources](std::optional<BatchLoadDialog::Answer> answer) {
           if (self.isNull()) {
             return;
@@ -7058,6 +7060,10 @@ void MainWindow::loadAtStartup(const QStringList& data_files, const QString& lay
               self->startLayoutLoad()->settle(false);
             }
             return;
+          }
+          for (auto it = answer->batch->loaders.cbegin(); it != answer->batch->loaders.cend(); ++it) {
+            self->file_loader_->rememberLoader(
+                it.key(), {.manifest_id = it.value(), .this_session = answer->loaders_this_session});
           }
           self->loadStartupFiles(
               absolute_files, layout_path, layout_sources, /*interactive=*/true, answer->batch, answer->compared);

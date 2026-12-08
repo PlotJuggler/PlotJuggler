@@ -733,41 +733,53 @@ ChooserLoad loadWithParent(PJ::FileLoader& loader, const QString& path, QWidget*
   return result;
 }
 
-// Two loaders claim .mock and nothing names one: the chooser lists both in catalog order and its pick loads, also
-// when it answers after the load suspended.
-TEST_F(FileLoaderTest, LoaderChooserPicksAmongSeveralLoadersForTheExtension) {
-  auto& extensions = app_session_->extensionCatalog();
+// The alternate mock source claims .mock too, and no earlier pick of this test run is remembered.
+void FileLoaderTest_registerSecondMockLoader(PJ::AppSession& app_session) {
+  QSettings().remove(u"FileLoader/lastLoader"_s);
+  auto& extensions = app_session.extensionCatalog();
   const auto original_matches = extensions.findSourcesForExtension(u".mock"_s);
   ASSERT_EQ(original_matches.size(), 1u);
   ASSERT_TRUE(extensions.pluginCatalog().registerStaticDataSource(
       alternateMockSourceVtable(original_matches.front()->library.vtable())));
+}
 
-  std::vector<PJ::FileLoader::LoaderChoice> offered;
+constexpr auto kAlternateId = "alternate-mock-file-source";
+
+PJ::LoaderAnswer pick(const char* manifest_id, bool this_session = false) {
+  return {.manifest_id = QString::fromUtf8(manifest_id), .this_session = this_session};
+}
+
+// Two loaders claim .mock and nothing names one: the chooser lists both in catalog order, the first preselected, and
+// its pick loads, also when it answers after the load suspended.
+TEST_F(FileLoaderTest, LoaderChooserPicksAmongSeveralLoadersForTheExtension) {
+  FileLoaderTest_registerSecondMockLoader(*app_session_);
+  PJ::ExtensionLoaders offered;
   QString offered_file;
-  loader_->setLoaderChooser([&](QWidget*, const QString& file_name, const auto& choices, auto done) {
-    offered = choices;
+  loader_->setLoaderChooser([&](QWidget*, const QString& file_name, const PJ::ExtensionLoaders& loaders, auto done) {
+    offered = loaders;
     offered_file = file_name;
-    QTimer::singleShot(0, [done = std::move(done)]() { done(u"alternate-mock-file-source"_s); });
+    QTimer::singleShot(0, [done = std::move(done)]() { done(pick(kAlternateId)); });
+    return std::function<void()>{};
   });
   QWidget parent;
   const ChooserLoad run = loadWithParent(*loader_, mock_path_, &parent, PJ::LoadHints{});
 
   EXPECT_EQ(run.outcome, PJ::LoadOutcome::kLoaded);
   EXPECT_EQ(run.plugin_id, u"Alternate Mock File Source"_s);
-  ASSERT_EQ(offered.size(), 2u);
-  EXPECT_EQ(offered[0].name, u"Mock File Source"_s);
-  EXPECT_EQ(offered[1].manifest_id, u"alternate-mock-file-source"_s);
+  ASSERT_EQ(offered.choices.size(), 2u);
+  EXPECT_EQ(offered.choices[0].name, u"Mock File Source"_s);
+  EXPECT_EQ(offered.choices[1].manifest_id, QString::fromUtf8(kAlternateId));
+  EXPECT_EQ(offered.preselected, u"mock-file-source"_s);
+  EXPECT_EQ(offered.extension, u".mock"_s);
   EXPECT_EQ(offered_file, QFileInfo(mock_path_).fileName());
 }
 
-TEST_F(FileLoaderTest, CancelledLoaderChooserLoadsNothing) {
-  auto& extensions = app_session_->extensionCatalog();
-  const auto original_matches = extensions.findSourcesForExtension(u".mock"_s);
-  ASSERT_EQ(original_matches.size(), 1u);
-  ASSERT_TRUE(extensions.pluginCatalog().registerStaticDataSource(
-      alternateMockSourceVtable(original_matches.front()->library.vtable())));
-
-  loader_->setLoaderChooser([](QWidget*, const QString&, const auto&, auto done) { done(std::nullopt); });
+TEST_F(FileLoaderTest, LoaderChooserCancelLoadsNothing) {
+  FileLoaderTest_registerSecondMockLoader(*app_session_);
+  loader_->setLoaderChooser([](QWidget*, const QString&, const auto&, auto done) {
+    done(std::nullopt);
+    return std::function<void()>{};
+  });
   QWidget parent;
   const ChooserLoad run = loadWithParent(*loader_, mock_path_, &parent, PJ::LoadHints{});
 
@@ -776,13 +788,43 @@ TEST_F(FileLoaderTest, CancelledLoaderChooserLoadsNothing) {
   EXPECT_TRUE(session().createReader().listDatasets().empty());
 }
 
-// The chooser is not asked when there is nothing to choose or nobody to ask: a single match, hints that name the
-// plugin (layout replay, reload), a load without a dialog parent (layout import, agents).
+// The last pick is the next question's preselection and the unattended default; "this session" stops asking.
+TEST_F(FileLoaderTest, LoaderChooserRemembersTheLastPickAndTheSessionPin) {
+  FileLoaderTest_registerSecondMockLoader(*app_session_);
+  int asked = 0;
+  QString preselected;
+  bool pin = false;
+  loader_->setLoaderChooser([&](QWidget*, const QString&, const PJ::ExtensionLoaders& loaders, auto done) {
+    ++asked;
+    preselected = loaders.preselected;
+    done(pick(kAlternateId, pin));
+    return std::function<void()>{};
+  });
+  QWidget parent;
+  ASSERT_EQ(loadWithParent(*loader_, makeMockFile(u"a.mock"_s), &parent, {}).outcome, PJ::LoadOutcome::kLoaded);
+  ASSERT_EQ(loadWithParent(*loader_, makeMockFile(u"b.mock"_s), &parent, {}).outcome, PJ::LoadOutcome::kLoaded);
+  EXPECT_EQ(preselected, QString::fromUtf8(kAlternateId)) << "the last pick is preselected";
+  EXPECT_EQ(
+      loadWithParent(*loader_, makeMockFile(u"headless.mock"_s), nullptr, {}).plugin_id,
+      u"Alternate Mock File Source"_s)
+      << "an unattended load takes the last pick";
+
+  pin = true;
+  ASSERT_EQ(loadWithParent(*loader_, makeMockFile(u"c.mock"_s), &parent, {}).outcome, PJ::LoadOutcome::kLoaded);
+  EXPECT_EQ(asked, 3);
+  EXPECT_EQ(
+      loadWithParent(*loader_, makeMockFile(u"d.mock"_s), &parent, {}).plugin_id, u"Alternate Mock File Source"_s);
+  EXPECT_EQ(asked, 3) << "a session pin is not asked again";
+}
+
+// The chooser is not asked when there is nothing to choose or nobody to ask: a single match, hints that name an
+// installed plugin (layout replay, reload), a load without a dialog parent (layout import, agents) or with kNever.
 TEST_F(FileLoaderTest, LoaderChooserIsNotAskedWithoutAChoiceOrAParent) {
   int asked = 0;
   loader_->setLoaderChooser([&asked](QWidget*, const QString&, const auto&, auto done) {
     ++asked;
     done(std::nullopt);
+    return std::function<void()>{};
   });
   QWidget parent;
   EXPECT_EQ(
@@ -790,40 +832,53 @@ TEST_F(FileLoaderTest, LoaderChooserIsNotAskedWithoutAChoiceOrAParent) {
       u"Mock File Source"_s);
   EXPECT_EQ(asked, 0) << "a single match never asks";
 
-  auto& extensions = app_session_->extensionCatalog();
-  const auto original_matches = extensions.findSourcesForExtension(u".mock"_s);
-  ASSERT_EQ(original_matches.size(), 1u);
-  ASSERT_TRUE(extensions.pluginCatalog().registerStaticDataSource(
-      alternateMockSourceVtable(original_matches.front()->library.vtable())));
-
+  FileLoaderTest_registerSecondMockLoader(*app_session_);
   PJ::LoadHints named;
-  named.expected_manifest_id = u"alternate-mock-file-source"_s;
+  named.expected_manifest_id = QString::fromUtf8(kAlternateId);
   EXPECT_EQ(
       loadWithParent(*loader_, makeMockFile(u"named.mock"_s), &parent, named).plugin_id,
       u"Alternate Mock File Source"_s);
   EXPECT_EQ(
       loadWithParent(*loader_, makeMockFile(u"headless.mock"_s), nullptr, PJ::LoadHints{}).plugin_id,
       u"Mock File Source"_s)
-      << "without a parent the first match loads, as before";
+      << "without a parent the preselected (first) loader loads";
+  PJ::LoadHints never;
+  never.dialog_policy = PJ::DialogPolicy::kNever;
+  EXPECT_EQ(loadWithParent(*loader_, makeMockFile(u"never.mock"_s), &parent, never).plugin_id, u"Mock File Source"_s);
   EXPECT_EQ(asked, 0);
 }
 
-// A batch asks once per extension; its other files take the same loader.
-TEST_F(FileLoaderTest, LoaderChooserIsAskedOncePerBatch) {
-  auto& extensions = app_session_->extensionCatalog();
-  const auto original_matches = extensions.findSourcesForExtension(u".mock"_s);
-  ASSERT_EQ(original_matches.size(), 1u);
-  ASSERT_TRUE(extensions.pluginCatalog().registerStaticDataSource(
-      alternateMockSourceVtable(original_matches.front()->library.vtable())));
-
+// Hints naming a plugin that is not installed do not decide: an interactive load still asks.
+TEST_F(FileLoaderTest, LoaderChooserAsksWhenTheNamedPluginIsMissing) {
+  FileLoaderTest_registerSecondMockLoader(*app_session_);
   int asked = 0;
   loader_->setLoaderChooser([&asked](QWidget*, const QString&, const auto&, auto done) {
     ++asked;
-    done(u"alternate-mock-file-source"_s);
+    done(pick(kAlternateId));
+    return std::function<void()>{};
   });
+  PJ::LoadHints named;
+  named.expected_plugin_id = u"Uninstalled Loader"_s;
+  QWidget parent;
+  EXPECT_EQ(
+      loadWithParent(*loader_, makeMockFile(u"gone.mock"_s), &parent, named).plugin_id,
+      u"Alternate Mock File Source"_s);
+  EXPECT_EQ(asked, 1);
+}
+
+// A batch asks once per extension: its other files take the same loader, and a cancel cancels them all.
+TEST_F(FileLoaderTest, LoaderChooserIsAskedOncePerBatch) {
+  FileLoaderTest_registerSecondMockLoader(*app_session_);
+  int asked = 0;
+  bool cancel = false;
+  loader_->setLoaderChooser([&](QWidget*, const QString&, const auto&, auto done) {
+    ++asked;
+    done(cancel ? std::nullopt : std::optional(pick(kAlternateId)));
+    return std::function<void()>{};
+  });
+  QWidget parent;
   PJ::LoadHints hints;
   hints.batch = std::make_shared<PJ::LoadBatch>();
-  QWidget parent;
   EXPECT_EQ(
       loadWithParent(*loader_, makeMockFile(u"first.mock"_s), &parent, hints).plugin_id,
       u"Alternate Mock File Source"_s);
@@ -831,6 +886,76 @@ TEST_F(FileLoaderTest, LoaderChooserIsAskedOncePerBatch) {
       loadWithParent(*loader_, makeMockFile(u"second.mock"_s), &parent, hints).plugin_id,
       u"Alternate Mock File Source"_s);
   EXPECT_EQ(asked, 1);
+
+  cancel = true;
+  hints.batch = std::make_shared<PJ::LoadBatch>();
+  EXPECT_EQ(
+      loadWithParent(*loader_, makeMockFile(u"third.mock"_s), &parent, hints).outcome, PJ::LoadOutcome::kCancelled);
+  EXPECT_EQ(
+      loadWithParent(*loader_, makeMockFile(u"fourth.mock"_s), &parent, hints).outcome, PJ::LoadOutcome::kCancelled);
+  EXPECT_EQ(asked, 2) << "a cancelled choice is not asked again for the batch's other files";
+}
+
+// Several files of a type two loaders claim go through the batch question, which picks the loader, even when no
+// loader would repeat a configuration dialog (the mock sources have none): the chooser is never asked per file.
+TEST_F(FileLoaderTest, LoadFilesAsksTheLoaderOnceInTheBatchQuestion) {
+  FileLoaderTest_registerSecondMockLoader(*app_session_);
+  int batch_asked = 0;
+  std::vector<PJ::ExtensionLoaders> offered;
+  loader_->setBatchAsker(
+      [&](QWidget*, const QStringList&, const std::vector<PJ::ExtensionLoaders>& extensions, auto done) {
+        ++batch_asked;
+        offered = extensions;
+        auto batch = std::make_shared<PJ::LoadBatch>();
+        batch->mode = PJ::BatchDialogMode::kShowAll;
+        batch->loaders.insert(u".mock"_s, QString::fromUtf8(kAlternateId));
+        done(batch, false);
+      });
+  int chooser_asked = 0;
+  loader_->setLoaderChooser([&](QWidget*, const QString&, const auto&, auto done) {
+    ++chooser_asked;
+    done(std::nullopt);
+    return std::function<void()>{};
+  });
+  QStringList loaded_by;
+  QObject::connect(
+      loader_.get(), &PJ::FileLoader::fileLoaded, loader_.get(),
+      [&](const QString&, const QString&, const QString& plugin_id, const QString&, const QString&) {
+        loaded_by.push_back(plugin_id);
+      });
+  QWidget parent;
+  loader_->loadFiles({makeMockFile(u"x1.mock"_s), makeMockFile(u"x2.mock"_s)}, &parent);
+  ASSERT_TRUE(pj_app_test::pumpUntil([&loaded_by]() { return loaded_by.size() == 2; }));
+
+  EXPECT_EQ(batch_asked, 1);
+  EXPECT_EQ(chooser_asked, 0);
+  ASSERT_EQ(offered.size(), 1u);
+  EXPECT_EQ(offered[0].file_count, 2);
+  EXPECT_EQ(offered[0].choices.size(), 2u);
+  EXPECT_EQ(loaded_by, (QStringList{u"Alternate Mock File Source"_s, u"Alternate Mock File Source"_s}));
+}
+
+// Shutdown while the chooser is open closes it and ends the load once; a late answer is ignored.
+TEST_F(FileLoaderTest, ShutdownClosesAnOpenLoaderChooser) {
+  FileLoaderTest_registerSecondMockLoader(*app_session_);
+  std::function<void(std::optional<PJ::LoaderAnswer>)> late_done;
+  bool closed = false;
+  loader_->setLoaderChooser([&](QWidget*, const QString&, const auto&, auto done) {
+    late_done = std::move(done);
+    return std::function<void()>([&closed]() { closed = true; });
+  });
+  int finished = 0;
+  QObject::connect(loader_.get(), &PJ::FileLoader::loadFinished, loader_.get(), [&finished]() { ++finished; });
+  QWidget parent;
+  loader_->loadFile(PJ::LoadInput::fromNativePath(mock_path_), &parent, PJ::LoadHints{});
+  ASSERT_TRUE(pj_app_test::pumpUntil([&late_done]() { return static_cast<bool>(late_done); }));
+
+  loader_->joinForShutdown();
+  EXPECT_TRUE(closed);
+  late_done(pick(kAlternateId));
+  QCoreApplication::processEvents();
+  EXPECT_EQ(finished, 1);
+  EXPECT_TRUE(session().createReader().listDatasets().empty());
 }
 
 // With kNever, a preset written for a plugin that is not installed is not replayed into the plugin that loads instead:

@@ -5,7 +5,6 @@
 #include <QString>
 #include <functional>
 #include <optional>
-#include <vector>
 
 #include "FileLoader.h"
 #include "pj_widgets/Dialog.h"
@@ -16,22 +15,23 @@ class LoaderChoiceDialog;
 
 namespace PJ {
 
-// Asked when several installed loaders open the same file type and nothing names one: which loader reads the file.
+// Asked when several installed loaders open the same file type and nothing names one: which loader reads the file,
+// and whether that holds for the rest of this run.
 class LoaderChoiceDialog : public Dialog {
   Q_OBJECT
  public:
-  // `choices` in catalog order; the first is preselected.
-  LoaderChoiceDialog(const QString& file_name, const std::vector<FileLoader::LoaderChoice>& choices, QWidget* parent);
+  LoaderChoiceDialog(const QString& file_name, const ExtensionLoaders& loaders, QWidget* parent);
   ~LoaderChoiceDialog() override;
 
-  // `on_done` receives the chosen manifest id, or nullopt on Cancel; the same desktop-modal / browser-async contract
-  // as BatchLoadDialog::ask.
-  static void ask(
-      QWidget* parent, const QString& file_name, const std::vector<FileLoader::LoaderChoice>& choices,
-      std::function<void(std::optional<QString>)> on_done);
+  // Shows the dialog application-modal without a nested event loop (it is awaited inside the load coroutine) and
+  // returns at once: `on_done` receives the answer, or nullopt on Cancel. The returned function closes a still-open
+  // dialog without calling `on_done`. The FileLoader::LoaderChooser contract.
+  static std::function<void()> ask(
+      QWidget* parent, const QString& file_name, const ExtensionLoaders& loaders,
+      std::function<void(std::optional<LoaderAnswer>)> on_done);
 
  private:
-  [[nodiscard]] QString chosenManifestId() const;
+  [[nodiscard]] std::optional<LoaderAnswer> answer() const;
 
   Ui::LoaderChoiceDialog* ui_;
 };
