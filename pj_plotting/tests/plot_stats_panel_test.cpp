@@ -76,7 +76,7 @@ class PlotStatsPanelTest : public ::testing::Test {
     dataset_ = *dataset_or;
     plot_ = std::make_unique<PJ::PlotWidget>(&session_, &catalog_);
     key_ = addCurve("/imu/accel");
-    panel_ = std::make_unique<PJ::PlotStatsPanel>(plot_.get(), &session_, &catalog_);
+    panel_ = std::make_unique<PJ::PlotStatsPanel>(*plot_, session_, catalog_);
   }
 
   QString addCurve(std::string_view topic_name) {
@@ -173,18 +173,6 @@ TEST_F(PlotStatsPanelTest, AddingACurveAddsARowAfterTheRefreshDelay) {
     QTest::qWait(20);
   }
   EXPECT_EQ(table()->rowCount(), 2);
-}
-
-TEST_F(PlotStatsPanelTest, KeepsTheLastTableWhenThePlotIsDestroyed) {
-  panel_->refresh();
-  ASSERT_EQ(table()->rowCount(), 1);
-  const QString count_before = cell(0, kCount);
-
-  plot_.reset();
-  panel_->refresh();
-
-  EXPECT_EQ(table()->rowCount(), 1);
-  EXPECT_EQ(cell(0, kCount), count_before);
 }
 
 TEST_F(PlotStatsPanelTest, ShiftWheelScrollsTheTableSideways) {

@@ -9,6 +9,7 @@
 #include <QDomDocument>
 #include <QDomElement>
 #include <QMetaObject>
+#include <QPointer>
 #include <QRectF>
 #include <QStringList>
 #include <QTimer>
@@ -36,6 +37,7 @@ class QMimeData;
 namespace PJ {
 
 class CatalogModel;
+class Dialog;
 class SessionManager;
 class PlotMarkersItem;
 struct MarkerTarget;  // pj_plotting/PlotMarkersItem.h
@@ -65,6 +67,13 @@ class PlotWidget : public PlotWidgetBase {
   ~PlotWidget() override;
 
   void setDataServices(SessionManager* session, CatalogModel* catalog);
+  void setModeXY(bool enable) override;
+  // Opens this plot's non-modal statistics window, or raises the open one. The plot owns it: the window follows the
+  // plot into another dock (layout restore, undo) and dies with it.
+  void showStatsWindow();
+  // The name of the dock hosting this plot, empty when the user never named it; DockWidget keeps it current. It titles
+  // the statistics window.
+  void setHostName(const QString& name);
   using PlotWidgetBase::addCurve;
   CurveInfo* addCurve(const QString& name, QColor color = Qt::transparent);
   // Adds an XY (scatter) curve pairing the x_name and y_name series. `alias` is the curve's display title (legend and
@@ -269,9 +278,6 @@ class PlotWidget : public PlotWidgetBase {
   // "Apply Filter…" was chosen for this plot's curves: the host opens the Filter Editor panel scoped to `sources` and,
   // on Apply, calls `origin->replaceCurve()` so each filtered output replaces its source in place.
   void filterEditorRequested(std::vector<CurveDescriptor> sources, PlotWidget* origin);
-  // "Show Data Statistics…" was chosen: the host presents a PlotStatsPanel for `origin`, reusing the one it already
-  // shows.
-  void statsPanelRequested(PlotWidget* origin);
   // A dropped catalog key named an advertised (not yet subscribed) placeholder topic, not resolved data, so no curve is
   // created (there is no storage id yet); the shell resolves demand and a pending bind (pj_app's
   // TopicDemandController).
@@ -387,6 +393,8 @@ class PlotWidget : public PlotWidgetBase {
 
   SessionManager* session_ = nullptr;
   CatalogModel* catalog_ = nullptr;
+  QPointer<Dialog> stats_window_;
+  QString host_name_;
   QMetaObject::Connection samples_ingested_connection_;
   QMetaObject::Connection dataset_replace_connection_;
   QMetaObject::Connection markers_changed_connection_;

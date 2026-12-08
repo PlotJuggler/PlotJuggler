@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include <QPointer>
 #include <QTimer>
 #include <QVector>
 #include <QWidget>
@@ -21,17 +20,15 @@ class PlotWidget;
 class SessionManager;
 
 // Statistics table for the curves of one time-series plot: one row per curve, over either the plot's visible X range or
-// the whole series. A plain QWidget that knows nothing about the window or dock holding it, so the host picks the
-// presentation.
+// the whole series. PlotWidget::showStatsWindow hosts it in a window the plot owns.
 //
 // Reads the datastore through computeCurveStats, not the plot's curve adapters: they serve only the visible window, so
 // they cannot answer for the whole series.
 class PlotStatsPanel : public QWidget {
   Q_OBJECT
  public:
-  // `plot`, `session` and `catalog` must outlive the panel, except that `plot` may be destroyed first: the panel then
-  // keeps its last table and stops refreshing.
-  PlotStatsPanel(PlotWidget* plot, SessionManager* session, CatalogModel* catalog, QWidget* parent = nullptr);
+  // `plot`, `session` and `catalog` must outlive the panel: it reads them on every refresh.
+  PlotStatsPanel(PlotWidget& plot, SessionManager& session, CatalogModel& catalog, QWidget* parent = nullptr);
   ~PlotStatsPanel() override;
 
   // Recomputes every row now.
@@ -49,9 +46,9 @@ class PlotStatsPanel : public QWidget {
   void onSamplesIngested(const QVector<PJ::TopicId>& ids);
 
   Ui::PlotStatsPanel* ui_;
-  QPointer<PlotWidget> plot_;
-  SessionManager* session_;
-  CatalogModel* catalog_;
+  PlotWidget& plot_;
+  SessionManager& session_;
+  CatalogModel& catalog_;
   QTimer refresh_timer_;
 };
 

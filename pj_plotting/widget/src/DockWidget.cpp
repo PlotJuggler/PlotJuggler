@@ -107,6 +107,7 @@ DockWidget::DockWidget(
   toolbar_->label()->setText("...");
   qobject_cast<QBoxLayout*>(layout())->insertWidget(0, toolbar_);
 
+  connect(toolbar_, &DockToolbar::titleChanged, this, &DockWidget::pushNameToPlot);
   connect(toolbar_, &DockToolbar::titleChanged, this, &DockWidget::undoableChange);
   connect(toolbar_->buttonSplitHorizontal(), &QPushButton::clicked, this, [this]() { splitHorizontal(); });
   connect(toolbar_->buttonSplitVertical(), &QPushButton::clicked, this, [this]() { splitVertical(); });
@@ -185,6 +186,7 @@ void DockWidget::setPlotWidget(PlotWidget* plot) {
     return;
   }
   plot_widget_->setDataServices(session_, catalog_);
+  pushNameToPlot();
   setWidget(plot_widget_);
   connect(plot_widget_, &PlotWidget::splitHorizontal, this, [this]() { splitHorizontal(); });
   connect(plot_widget_, &PlotWidget::splitVertical, this, [this]() { splitVertical(); });
@@ -298,6 +300,15 @@ QString DockWidget::name() const {
 
 void DockWidget::setName(const QString& name) {
   toolbar_->label()->setText(name);
+  pushNameToPlot();
+}
+
+void DockWidget::pushNameToPlot() {
+  if (plot_widget_ != nullptr) {
+    const QString label = name();
+    // "..." is the label of a dock the user never named.
+    plot_widget_->setHostName(label == "..."_L1 ? QString() : label);
+  }
 }
 
 QString DockWidget::stateId() const {

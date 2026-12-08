@@ -31,6 +31,7 @@ pj_add_test_runner(pj_plotting_widget_tests
         plot_widget_replace_curve_test.cpp
         plot_stats_panel_test.cpp
         plot_widget_stats_menu_test.cpp
+        plot_stats_window_test.cpp
         plot_widget_curve_colors_test.cpp
         plot_scale_draw_test.cpp
         plot_widget_default_style_test.cpp

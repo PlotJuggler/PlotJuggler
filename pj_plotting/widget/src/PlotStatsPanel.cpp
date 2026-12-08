@@ -82,7 +82,7 @@ QString number(double value) {
 
 }  // namespace
 
-PlotStatsPanel::PlotStatsPanel(PlotWidget* plot, SessionManager* session, CatalogModel* catalog, QWidget* parent)
+PlotStatsPanel::PlotStatsPanel(PlotWidget& plot, SessionManager& session, CatalogModel& catalog, QWidget* parent)
     : QWidget(parent), ui_(new Ui::PlotStatsPanel), plot_(plot), session_(session), catalog_(catalog) {
   ui_->setupUi(this);
 
@@ -106,27 +106,23 @@ PlotStatsPanel::PlotStatsPanel(PlotWidget* plot, SessionManager* session, Catalo
   connect(ui_->comboRange, &QComboBox::currentIndexChanged, this, [this]() { refresh(); });
   connect(ui_->buttonClose, &QPushButton::clicked, this, [this]() { window()->close(); });
 
-  if (plot != nullptr) {
-    connect(plot, &PlotWidgetBase::curveListChanged, this, [this]() { requestRefresh(kViewChangeDelayMs); });
-    connect(plot, &PlotWidget::curveVisibilityChanged, this, [this]() { requestRefresh(kViewChangeDelayMs); });
-    // Reads the axis after the delay, not in the slot: the signal can fire before the axis map settles.
-    connect(plot, &PlotWidget::visibleXRangeChanged, this, [this]() {
-      if (ui_->comboRange->currentIndex() != kWholeSeriesIndex) {
-        requestRefresh(kViewChangeDelayMs);
-      }
-    });
-  }
-  if (session_ != nullptr) {
-    connect(session_, &SessionManager::samplesIngested, this, [this](const QVector<TopicId>& ids, bool) {
-      onSamplesIngested(ids);
-    });
-    connect(session_, qOverload<>(&SessionManager::displayOffsetChanged), this, [this]() {
+  connect(&plot, &PlotWidgetBase::curveListChanged, this, [this]() { requestRefresh(kViewChangeDelayMs); });
+  connect(&plot, &PlotWidget::curveVisibilityChanged, this, [this]() { requestRefresh(kViewChangeDelayMs); });
+  // Reads the axis after the delay, not in the slot: the signal can fire before the axis map settles.
+  connect(&plot, &PlotWidget::visibleXRangeChanged, this, [this]() {
+    if (ui_->comboRange->currentIndex() != kWholeSeriesIndex) {
       requestRefresh(kViewChangeDelayMs);
-    });
-    connect(session_, qOverload<DatasetId>(&SessionManager::displayOffsetChanged), this, [this](DatasetId) {
-      requestRefresh(kViewChangeDelayMs);
-    });
-  }
+    }
+  });
+  connect(&session, &SessionManager::samplesIngested, this, [this](const QVector<TopicId>& ids, bool) {
+    onSamplesIngested(ids);
+  });
+  connect(&session, qOverload<>(&SessionManager::displayOffsetChanged), this, [this]() {
+    requestRefresh(kViewChangeDelayMs);
+  });
+  connect(&session, qOverload<DatasetId>(&SessionManager::displayOffsetChanged), this, [this](DatasetId) {
+    requestRefresh(kViewChangeDelayMs);
+  });
 }
 
 PlotStatsPanel::~PlotStatsPanel() {
@@ -161,11 +157,8 @@ void PlotStatsPanel::requestRefresh(int delay_ms) {
 }
 
 void PlotStatsPanel::onSamplesIngested(const QVector<TopicId>& ids) {
-  if (plot_.isNull() || catalog_ == nullptr) {
-    return;
-  }
-  for (const auto& info : plot_->curveList()) {
-    const auto descriptor = catalog_->curveDescriptor(info.source_name);
+  for (const auto& info : plot_.curveList()) {
+    const auto descriptor = catalog_.curveDescriptor(info.source_name);
     if (descriptor.has_value() && ids.contains(descriptor->topic_id)) {
       requestRefresh(kIngestDelayMs);
       return;
@@ -174,18 +167,14 @@ void PlotStatsPanel::onSamplesIngested(const QVector<TopicId>& ids) {
 }
 
 void PlotStatsPanel::refresh() {
-  if (plot_.isNull() || session_ == nullptr || catalog_ == nullptr) {
-    return;
-  }
-
   const bool whole_series = ui_->comboRange->currentIndex() == kWholeSeriesIndex;
-  const QRectF view = plot_->currentBoundingRect();
+  const QRectF view = plot_.currentBoundingRect();
   const double x0 = std::min(view.left(), view.right());
   const double x1 = std::max(view.left(), view.right());
 
   std::vector<Row> rows;
-  for (const auto& info : plot_->curveList()) {
-    rows.push_back(readRow(info, *session_, *catalog_, whole_series, x0, x1));
+  for (const auto& info : plot_.curveList()) {
+    rows.push_back(readRow(info, session_, catalog_, whole_series, x0, x1));
   }
 
   QTableWidget* table = ui_->tableStats;

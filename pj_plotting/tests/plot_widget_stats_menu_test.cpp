@@ -1,8 +1,8 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 
-// "Show Data Statistics..." in a plot's right-click menu: offered on a time-series plot with a curve, asks the host for
-// the statistics window (statsPanelRequested), and is absent from an XY plot, where the series are not time series.
+// "Show Data Statistics..." in a plot's right-click menu: offered on a time-series plot with a curve, where it opens
+// the plot's statistics window, and absent from an XY plot, where the series are not time series.
 
 #include <gtest/gtest.h>
 #include <qwt_plot.h>
@@ -15,9 +15,9 @@
 #include <QTimer>
 #include <QWidget>
 #include <string_view>
-#include <vector>
 
 #include "pj_datastore/writer.hpp"
+#include "pj_plotting/PlotStatsPanel.h"
 #include "pj_plotting/PlotWidget.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/SessionManager.h"
@@ -90,7 +90,7 @@ MenuProbe rightClick(PJ::PlotWidget& plot, const QString& click = {}) {
 
 }  // namespace
 
-TEST(PlotWidgetStatsMenu, TimeSeriesPlotOffersShowStatisticsAndRequestsThePanel) {
+TEST(PlotWidgetStatsMenu, TimeSeriesPlotOffersShowStatisticsAndOpensTheWindow) {
   PJ::SessionManager session;
   PJ::CatalogModel catalog(&session);
   auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "drive.mcap"});
@@ -100,17 +100,15 @@ TEST(PlotWidgetStatsMenu, TimeSeriesPlotOffersShowStatisticsAndRequestsThePanel)
 
   PJ::PlotWidget plot(&session, &catalog);
   ASSERT_NE(plot.addCurve(key), nullptr);
-  std::vector<PJ::PlotWidget*> requested;
-  QObject::connect(
-      &plot, &PJ::PlotWidget::statsPanelRequested, [&](PJ::PlotWidget* origin) { requested.push_back(origin); });
 
   const MenuProbe probe = rightClick(plot, u"Show Data Statistics..."_s);
   if (!probe.opened) {
     GTEST_SKIP() << "this platform did not show the context menu";
   }
   EXPECT_TRUE(probe.labels.contains(u"Show Data Statistics..."_s));
-  ASSERT_EQ(requested.size(), 1U);
-  EXPECT_EQ(requested.front(), &plot);
+  auto* panel = plot.findChild<PJ::PlotStatsPanel*>();
+  ASSERT_NE(panel, nullptr);
+  EXPECT_TRUE(panel->window()->isVisible());
 }
 
 TEST(PlotWidgetStatsMenu, XyPlotDoesNotOfferShowStatistics) {

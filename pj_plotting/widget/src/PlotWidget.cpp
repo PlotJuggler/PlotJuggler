@@ -21,6 +21,7 @@
 #include <QHelpEvent>
 #include <QIODevice>
 #include <QIcon>
+#include <QLayout>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -52,6 +53,7 @@
 #include "pj_plotting/PlotLegend.h"
 #include "pj_plotting/PlotMarkersItem.h"
 #include "pj_plotting/PlotScaleDraw.h"
+#include "pj_plotting/PlotStatsPanel.h"
 #include "pj_plotting/PlotXml.h"
 #include "pj_plotting/PointSeriesXY.h"
 #include "pj_plotting/RevisionedSeries.h"
@@ -65,6 +67,7 @@
 #include "pj_runtime/XmlStateOptions.h"
 #include "pj_widgets/AppSettings.h"
 #include "pj_widgets/CurveTreeView.h"
+#include "pj_widgets/Dialog.h"
 #include "pj_widgets/FrameworkTokens.h"
 #include "pj_widgets/MessageBox.h"
 #include "pj_widgets/OwnedMenu.h"
@@ -306,6 +309,8 @@ PlotWidget::PlotWidget(SessionManager* session, CatalogModel* catalog, QWidget* 
 }
 
 PlotWidget::~PlotWidget() {
+  // Before any member goes: the statistics panel reads this plot's curves, and Qt would delete it only in ~QWidget.
+  delete stats_window_.data();
   if (markers_item_ != nullptr) {
     markers_item_->detach();
     delete markers_item_;
@@ -334,10 +339,45 @@ void PlotWidget::setDataServices(SessionManager* session, CatalogModel* catalog)
   }
   session_ = session;
   catalog_ = catalog;
+  // Its panel reads and listens to the services it was opened with.
+  delete stats_window_.data();
   if (markers_item_ != nullptr) {
     markers_item_->setSession(session_);
   }
   reconnectDataSignals();
+}
+
+void PlotWidget::setModeXY(bool enable) {
+  // Statistics are per time-series curve.
+  if (enable) {
+    delete stats_window_.data();
+  }
+  PlotWidgetBase::setModeXY(enable);
+}
+
+void PlotWidget::showStatsWindow() {
+  if (stats_window_ == nullptr) {
+    if (session_ == nullptr || catalog_ == nullptr) {
+      return;
+    }
+    // Not modal: the user zooms the plot while reading its statistics.
+    stats_window_ = new Dialog(this);
+    stats_window_->setAttribute(Qt::WA_DeleteOnClose);
+    stats_window_->contentLayout()->setContentsMargins(0, 0, 0, 0);
+    stats_window_->contentLayout()->addWidget(new PlotStatsPanel(*this, *session_, *catalog_, stats_window_));
+    stats_window_->resize(960, 340);
+    setHostName(host_name_);
+  }
+  stats_window_->show();
+  stats_window_->raise();
+  stats_window_->activateWindow();
+}
+
+void PlotWidget::setHostName(const QString& name) {
+  host_name_ = name;
+  if (stats_window_ != nullptr) {
+    stats_window_->setDialogTitle(name.isEmpty() ? tr("Statistics") : tr("Statistics | %1").arg(name));
+  }
 }
 
 PlotWidget::CurveInfo* PlotWidget::addCurve(const QString& name, QColor color) {
@@ -2157,10 +2197,9 @@ void PlotWidget::canvasContextMenuTriggered(const QPoint& pos) {
     menu->addAction(QIcon(loadSvg(":/resources/svg/function.svg", theme)), tr("Apply Filter..."), this, [this]() {
       launchFilterEditor();
     });
-    // Statistics are per time-series curve, so like filters the action is hidden on XY plots.
     menu->addAction(
         QIcon(loadSvg(":/resources/svg/view_list.svg", theme)), tr("Show Data Statistics..."), this,
-        [this]() { emit statsPanelRequested(this); });
+        [this]() { showStatsWindow(); });
     addActionCategorySeparator(*menu);
   }
 

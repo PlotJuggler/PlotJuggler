@@ -159,11 +159,9 @@
 #include "pj_marketplace/registry_manager.hpp"
 #include "pj_plotting/CurveEditor.h"
 #include "pj_plotting/CurveTracker.h"
-#include "pj_plotting/DockToolbar.h"
 #include "pj_plotting/DockWidget.h"
 #include "pj_plotting/FilterEditorPanel.h"
 #include "pj_plotting/PlotDocker.h"
-#include "pj_plotting/PlotStatsPanel.h"
 #include "pj_runtime/QtDiagnosticBridge.h"
 #ifdef PJ_TARGET_WASM
 #include "pj_plotting/PlotRhiCanvas.h"
@@ -2329,11 +2327,6 @@ MainWindow::~MainWindow() {
   if (current_panel_ != nullptr) {
     delete releaseCentralPanel();
   }
-  // A statistics window reads the session and watches a plot that dies with the tab widget below; its window is a
-  // child, which the base-class sweep would delete only after the members (session_) are gone.
-  for (const QPointer<QWidget>& window : stats_windows_.values()) {
-    delete window.data();
-  }
   // Docks go before session_ unloads the plugin libraries they may depend on (a Scene2D video layer keeps
   // parser-owned records and a decode thread). ~ads::CDockManager deletes its docks in place.
   plugin_plot_tabs_.reset();  // its tab-strip reference must not outlive the strip
@@ -4234,7 +4227,6 @@ void MainWindow::onPlotAdded(PlotWidget* plot) {
   connect(plot, &PlotWidget::curvesDropped, this, &MainWindow::seedStreamingPlaybackFromDrop, Qt::UniqueConnection);
   connect(plot, &PlotWidget::curvesDropped, this, &MainWindow::onPlotCurvesDropped, Qt::UniqueConnection);
   connect(plot, &PlotWidget::filterEditorRequested, this, &MainWindow::openFilterEditor, Qt::UniqueConnection);
-  connect(plot, &PlotWidget::statsPanelRequested, this, &MainWindow::openStatsPanel, Qt::UniqueConnection);
   connect(
       plot, &PlotWidget::pendingCurveIntentsChanged, this, &MainWindow::schedulePendingDisplayBindingRebuild,
       Qt::UniqueConnection);
@@ -4305,46 +4297,6 @@ void MainWindow::openFilterEditor(std::vector<CurveDescriptor> sources, PlotWidg
   presentPanel(panel);
   filter_editor_origin_ = origin;  // the preview mirrors this plot's grid/style/width
   syncFilterEditorPreviewDisplay();
-}
-
-void MainWindow::openStatsPanel(PlotWidget* plot) {
-  if (plot == nullptr || session_ == nullptr) {
-    return;
-  }
-  if (QWidget* open = stats_windows_.value(plot).data(); open != nullptr) {
-    open->show();
-    open->raise();
-    open->activateWindow();
-    return;
-  }
-
-  // Not modal: the user zooms the plot while reading its statistics.
-  auto* window = new Dialog(this);
-  window->setAttribute(Qt::WA_DeleteOnClose);
-  // The plot's title is the label of the dock that hosts it; the window follows a rename of it.
-  DockWidget* host_dock = nullptr;
-  for (QWidget* ancestor = plot; ancestor != nullptr && host_dock == nullptr; ancestor = ancestor->parentWidget()) {
-    host_dock = qobject_cast<DockWidget*>(ancestor);
-  }
-  const auto apply_title = [window](const QString& plot_name) {
-    const QString title = plot_name.isEmpty() ? tr("Statistics") : tr("Statistics | %1").arg(plot_name);
-    window->setDialogTitle(title);
-    window->setWindowTitle(title);
-  };
-  apply_title(host_dock != nullptr ? host_dock->name() : QString());
-  if (host_dock != nullptr) {
-    connect(host_dock->toolBar(), &DockToolbar::titleChanged, window, apply_title);
-  }
-  window->setChromeMetrics(chrome_metrics_);
-  window->contentLayout()->setContentsMargins(0, 0, 0, 0);
-  window->contentLayout()->addWidget(
-      new PlotStatsPanel(plot, &session_->sessionManager(), &session_->catalogModel(), window));
-  window->resize(960, 340);
-
-  stats_windows_.insert(plot, window);
-  connect(window, &QObject::destroyed, this, [this, plot]() { stats_windows_.remove(plot); });
-  connect(plot, &QObject::destroyed, window, &QWidget::close);
-  window->show();
 }
 
 void MainWindow::syncFilterEditorPreviewDisplay() {
