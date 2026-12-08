@@ -10,9 +10,10 @@ derived-data design (on-demand, batch and series engines, scheduling, TF) is in
 
 ## Invariants
 
-- **No `Qt6::Widgets` link**, no concrete widgets: headless providers, the agent tools and the tests link this module
+- **No `Qt6::Widgets` usage**, no concrete widgets: headless providers, the agent tools and the tests link this module
   without a GUI. Qt Core, Network and Xml are allowed; anything needing `QWidget` belongs in `pj_widgets` or a widget
-  family.
+  family. (Desktop builds currently inherit `Qt6::Widgets` transitively via `pj_marketplace`, so only the browser build
+  enforces this at compile time.)
 - **Host code stays domain-neutral**: no plugin-specific terms or per-plugin policy; mechanisms are generic and plugins
   supply the meaning.
 - **Pool workers touch only GUI-staged copies.** Derived runs (`BatchEngine`, `NodeScheduler`, `GridRunner`) stage their
@@ -49,6 +50,16 @@ derived-data design (on-demand, batch and series engines, scheduling, TF) is in
   values and replays at each slice.
 - **Parser routing lock order**: `ExtensionCatalogService` takes its routing lock before its catalog lock, in resolution
   and in `reload()` alike; the reverse order deadlocks a poll-thread resolution against a GUI reload.
+- **`TransformService` concurrency barriers**: `ingestTappedObject()` relies on its `routing_generation` retry loop so
+  concurrent tap writes are not lost across pause/resume/reload; `TransformService::snapshot()` calls
+  `buffer->revision()` (shared lock) *after* `weak_ptr::lock()` as a synchronization barrier against an in-place tap
+  write that observed `use_count() == 1` — removing or reordering it introduces a data race.
+- **`ToolboxRuntimeHost::IngestProgress` ordering**: progress slots are retained until host teardown (reused via
+  generation-tagged CAS), and `postIngestFinished` must use `Qt::QueuedConnection` (never `AutoConnection`) so a
+  GUI-thread release cannot overtake an off-thread `progress_start`.
+- **`object_ops_catalog.hpp` mirrors `pj_scripting`'s object binder by hand** (no automated test pins it): adding,
+  renaming or removing an object operation in `pj_scripting` without updating `object_ops_catalog.hpp` makes MCP
+  `describe_topic` advertise nonexistent operations or hide new ones.
 - **File-format and privacy contracts**: renaming anything in `RecordingFormat.h` is a recording file-format break (the
   MCAP replay path reads it); extending the telemetry payload means updating `telemetry_ping_test`'s allowed-key set and
   [docs/TELEMETRY.md](../docs/TELEMETRY.md) together. The same holds for the usage report (`usage_reporter_test`); a
@@ -153,8 +164,8 @@ Data processors and derived data:
 - `DerivedObjects.h`: layout persistence and the one restore of all derived recipes across the engines.
 - `CustomTopicsPolicy.h`: why the Custom Topics editor may not delete a row.
 
-Agent tools (`agent_tools/`, own target `pj_agent_tools`, Qt-free; [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) "Agent
-tools"):
+Agent tools (`include/pj_runtime/agent_tools/` and `src/agent_tools/`, own target `pj_agent_tools`, Qt-free;
+[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) "Agent tools"):
 - **`agent_tools/` is MIT-licensed code (several authors) inside this MPL module**: its files keep their
   `SPDX-License-Identifier: MIT` and copyright lines; do not relicense them.
 - `tool_registry.hpp`, `tool_context.hpp`: the tool catalog and no-throw dispatch the MCP server serves; the
@@ -178,7 +189,10 @@ Sanitizer support: `TsanAnnotations.h` (tells TSan about hand-offs inside prebui
 Private headers (`src/`): `RuntimeHostSlot.h` (the shared C-ABI slot guard of the SDK host bridges), `ObjectDecode.h`
 (parser-or-canonical object decode, shared by `InputStager`, `TransformService` and `CanonicalObjectPayload`),
 `OnDemandRun.h` (run result and lane choice), `SeriesKey.h` (`seriesKeyBelongsToTopic`: `imu` is not `imu_raw`),
-`TextCompare.h` (CRLF-insensitive text equality for recipe comparison).
+`TextCompare.h` (CRLF-insensitive text equality for recipe comparison), `TelemetryIdentity.h` (shared telemetry machine
+id and channel gate), `ShippedQtModules.h` (Qt module ABI check), `data_processor_flags.hpp` (shared ABI flag /
+v2-output validation between `DataProcessorsRuntimeHost` and `MarkersRuntimeHost`), and
+`agent_tools/tools_internal.hpp`.
 
 ## Tests
 
@@ -186,9 +200,9 @@ gtest runners in `tests/`: service suites link into `pj_runtime_tests` (shared `
 registered as `pj_runtime_tests.<Suite>.<Case>`, one process per case); add new sources to `PJ_RUNTIME_TEST_SOURCES`.
 Separate executables: `recorder_test` (Qt-free, compiles `Recorder.cpp` against the SDK only, so it stays in the TSan
 job, which filters on the target name), `transform_service_test` (custom main: its debug thread-affinity death test
-forks and aborts in the child), `extension_catalog_service_thread_safety_test`, and `pj_agent_tools_tests` (plain main,
+forks and aborts in the child), `extension_catalog_service_thread_safety_test`, `pj_agent_tools_tests` (plain main,
 no Qt: the agent tools against `tests/fake_*.hpp`, `tests/recording_dp_host.hpp` and the SDK's `ToolboxTestStore`; MIT
-like the code). Whole module:
+like the code), and the TSan-only `tsan_invoke_queued_selftest`. Whole module:
 
 ```bash
 ./test.sh -R '^(pj_runtime_tests\.|pj_agent_tools_tests\.|recorder_test$|transform_service_test$|extension_catalog_service_thread_safety_test$)'

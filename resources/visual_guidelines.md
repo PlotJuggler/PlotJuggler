@@ -35,9 +35,8 @@ and combo boxes read as one inset-input family. A radius that is not on the scal
 rule.
 
 App search/filter fields use the `PJ::Search` control (a non-interactive magnifier flush against a borderless field
-on one flat background, styled by the `PJ--Search` class rule), so they opt out of the inset-input family. Plugin
-fields that remain in a header band (`#seqFilter`, `#topicFilter`) and the prefix editor (`#lineEditPrefix`) opt
-out the same way through id selectors.
+on one flat background, styled by the `PJ--Search` class rule), so they opt out of the inset-input family. The prefix
+editor (`#lineEditPrefix`) opts out the same way through an id selector.
 
 All `QSplitter` instances use `setHandleWidth(1)` in C++; the handle paints with the divider outline token via QSS, so
 there is no separate handle widget to style.
@@ -85,8 +84,9 @@ fixed in the file:
 
 Some SVGs are not from Material Symbols and keep their own ink: `branch_*_light.svg` `#B8B8B8` and
 `branch_*_dark.svg` `#454545` (tree indicators), `close_windows_*`, `maximize` and `minimize` (strokes in the
-`#3D3D3D` / `#E0E0E0` family), `panel_*` and `play_arrow*` (`#3D3D3D`), and `plotjuggler.svg`, the logo, whose
-curves keep their brand colors while its axes are drawn in `#3D3D3D` and follow the theme ink.
+`#3D3D3D` / `#E0E0E0` family), and `plotjuggler.svg`, the logo, whose curves keep their brand colors while its axes
+are drawn in `#3D3D3D` and follow the theme ink. (`panel_*` and `play_arrow*` come from Material Symbols in
+`download_material_icons.py`.)
 
 ## QSS authoring discipline
 
@@ -129,10 +129,13 @@ Some chrome lives in C++ because Qt's default styling has internals QSS cannot r
 
 - `recolorSvgInk()` in `pj_widgets/include/pj_widgets/SvgUtil.h`, described above.
 - `pj_app/src/WidgetTuner`: an application-wide event filter that gives auto-generated context menus
-  `objectName="PJMenu"` (so the `QMenu#PJMenu` rules apply) and clamps `QComboBox` popup palettes.
+  `objectName="PJMenu"` (so the `QMenu#PJMenu` rules apply), clamps `QComboBox` popup palettes, strips frames/drop
+  shadows on `QComboBoxPrivateContainer`, makes `QMessageBox` frameless, and refreshes rich-text `QLabel` link colours
+  on `StyleChange`.
 - `PJ::Style` (`pj_widgets/include/pj_widgets/Style.h`): a `QProxyStyle` over Fusion that suppresses the platform's
-  dialog-button icons (`SH_DialogButtonBox_ButtonsHaveIcons`) and mnemonic underlines (`SH_UnderlineShortcut`) and
-  draws the push-button keyboard-focus ring (a `QPushButton` rule that declares `outline` replaces it: only the
-  `QMenu#PJMenu` rules do, which keeps the ring off menu items); installed in `pj_app/src/main.cpp`.
+  dialog-button icons (`SH_DialogButtonBox_ButtonsHaveIcons`) and mnemonic underlines (`SH_UnderlineShortcut`),
+  overrides `SP_LineEditClearButton` (`close-button.svg`), enforces the `kInputHeight = 20` fallback in
+  `sizeFromContents`, and draws the push-button keyboard-focus ring (a `QPushButton` rule that declares `outline`
+  replaces it: only the `QMenu#PJMenu` rules do, which keeps the ring off menu items); installed in `pj_app/src/main.cpp`.
 
 A new widget category that needs runtime polish extends one of these helpers.

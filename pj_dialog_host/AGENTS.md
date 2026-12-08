@@ -54,7 +54,8 @@ Private links: `pj_plotting` (the full `PlotWidget` for embedded chart frames) a
   a rows rewrite that changes a row's key text (`tableRowKeyText`) clears its lock, other cells keep it.
 - A table column never mixes typed (`TypedTableItem`) and plain cells: the comparison is then not a strict weak
   ordering and `std::stable_sort` is undefined. Code that writes cells keeps each column homogeneous.
-- The `.ui` contracts name no plugin widget: behaviour comes from properties and protocol keys.
+- The `.ui` contracts name no plugin-specific widget: behaviour comes from properties and protocol keys, plus three
+  generic structural `objectName`s the engines recognize (`buttonBox`, `pj_parser_slot`, `comboBoxProtocol`).
 
 ## Public headers (`include/pj_plugins/host_qt/`)
 
@@ -64,7 +65,9 @@ The namespace mirrors `pj_plugins`: this is its Qt-side companion. Each header's
   `DialogPresenter` wraps it.
 - `panel_engine.hpp`: `PanelEngine`, a long-lived interactive panel (toolboxes) returned as a bare `QWidget*`, closed
   through the plugin's `requestClose("<reason>")` and the `onCloseRequested` callback. A hidden root ticks at 1/10
-  rate with a catch-up tick on Show. A `requestSubDialog` is modal on desktop and non-blocking in the browser.
+  rate with a catch-up tick on Show. `requestSubDialog` is modal on desktop and non-blocking in the browser;
+  `requestSubPanel` opens an inline sub-panel that stays interactive on the tick loop and supports embedded scene
+  views.
 - `widget_binding.hpp`: `applyWidgetData`, `connectWidgetSignals`, the declarative `pj_enable_when` /
   `pj_visible_when` rules. `applyWidgetData` returns the `scene_view` requests it refused, for the engine to deliver
   after the apply.
@@ -98,8 +101,9 @@ reference for plugin authors.
 |---|---|---|
 | `pjColumnSelectorList` (string) | `QTableWidget` | Names a sibling `QListWidget` that drives the table's column selection. The table becomes a read-only mirror: selecting list rows highlights the table columns with matching header text, and direct selection on the table is blocked. |
 | `pjInteriorGrid` (bool) | `QTableView` / `QTableWidget` | An interior-only cell grid, with no outer border ruling. |
-| `pjInlineGroup` (bool) | the radio buttons of a group | Keeps the group in its authored layout slot instead of the host re-placing it when it adapts the radios into a `DualOptionsWidget`. |
-| `pjButtonsFillWidth` (bool) | `QDialogButtonBox` | The buttons share the full row width. |
+| `pjInlineGroup` (bool) | the first radio button of a group (in layout order) | Keeps the group in its authored layout slot instead of the host re-placing it when it adapts the radios into a `DualOptionsWidget`. |
+| `pjButtonsFillWidth` (bool) | `QDialogButtonBox` (`DialogEngine` only; ignored by `PanelEngine`) | The buttons share the full row width. |
+| `pjScrollbarAutoHide` (bool, default `true`), `pjScrollbarFadeMs` (int, default `150`) | `QAbstractScrollArea` | Forwarded by `adaptScrollAreas` to `PJ::attachPillScrollbars` (`Placement::kReservedGutter`) to configure pill-scrollbar auto-hide and fade duration. |
 | `pj_enable_when` (string) | any widget | `"<comboObjectName>:<index>[,<index>...]"`, or clauses joined by `;` (all must hold). The widget is enabled only while every clause's sibling `QComboBox` sits on one of its indices. Re-asserted after every data apply, so it wins over a plugin-pushed `enabled`. Needed in a modal sub-dialog, whose nested event loop the plugin cannot drive. A clause that fails to parse (unknown combo, no numeric index) invalidates the whole rule and the widget stays as authored. |
 | `pj_visible_when` (string) | any widget | Same syntax and semantics, for visibility (redirected through the checkbox or radio adapter when the widget was swapped for a styled replacement). Label and editor hide separately: tag both widgets of a `QFormLayout` / `QGridLayout` row for the row to collapse. |
 | `pjFollowTail` (bool) | `QPlainTextEdit` | A transcript or log: its first population and any wholesale replacement open on the newest lines; growth keeps a reader who scrolled up in place, and a "jump to the latest" button (`pj_widgets/TailFollowOverlay.h`) shows while they are away from the end. Untagged text opens at the top. |

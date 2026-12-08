@@ -40,7 +40,7 @@ PJ4's own FFmpeg is decoder-only — use a system `ffmpeg` with the encoders.
 stream with regular keyframes:
 
 ```bash
-ffmpeg -f lavfi -i testsrc=size=854x480:rate=30:duration=4 -c:v libx264 \
+ffmpeg -f lavfi -i testsrc=size=640x480:rate=30:duration=4 -c:v libx264 \
   -g 15 -keyint_min 15 -pix_fmt yuv420p -an pj_scene2D/testdata/test_480p.mp4
 ```
 

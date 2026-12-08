@@ -193,7 +193,8 @@ browsers use HTTP/2.
 `tests/wasm/robot_deployment.spec.js`, part of the Chromium functional suite,
 runs this Caddyfile unmodified and configured only through its environment. It
 serves the acceptance package (`PJ_WASM_ACCEPTANCE_PACKAGE_DIR`, by default
-`build-wasm-probe/deploy`) in front of the fake bridge
+`build-wasm-probe/deploy`, built with `-DPJ_WASM_ENABLE_INGRESS_PROBE=ON`; see
+[`WASM_DEPLOYMENT.md`](./WASM_DEPLOYMENT.md#browser-test-suite-testswasm-and-probe-builds)) in front of the fake bridge
 (`tests/wasm/support/bridge_server.py`), with a throwaway CA. Chromium maps
 `robot.test` to loopback and trusts exactly the test certificate. The spec
 checks:

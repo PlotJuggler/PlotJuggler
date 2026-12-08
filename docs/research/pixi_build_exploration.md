@@ -1,5 +1,11 @@
 # Building PJ4 with pixi instead of Conan — exploration findings
 
+> **Research note (conda packaging now shipped).** Production conda packages (`linux-64`,
+> `osx-arm64`) are now built and published to `https://prefix.dev/channels/plotjuggler` via
+> [`.github/workflows/conda-release.yml`](../../.github/workflows/conda-release.yml); see
+> [`packaging/conda/README.md`](../../packaging/conda/README.md) for the live conda recipe and
+> licensing pins. This file records the pixi dev-environment exploration and `pixi-ci.yml`.
+
 `pixi.toml`, `recipes/` and `.github/workflows/pixi-ci.yml` build PJ4 from a pixi / conda-forge environment; the
 Conan path (`./build.sh`) is the canonical build. This file records what that build needs and what was observed.
 Versions are in `pixi.toml`, `recipes/*/recipe.yaml`, `conanfile.txt` and `versions.env`, not here. The SDK's own
@@ -52,7 +58,7 @@ the trimmed build), the default solve picks `gpl_*`, and the win-64 build is GPL
 Build the channel with:
 
 ```bash
-pixi exec --spec "rattler-build>=0.66" \
+pixi exec --spec "rattler-build>=0.66,<0.67" \
   rattler-build build --recipe-dir recipes/ -m recipes/variants.yaml \
     -c conda-forge --output-dir local-channel
 ```
@@ -72,8 +78,9 @@ environment first, which needs the channel this step produces. `-m recipes/varia
 
 ## Semantic deltas
 
-- **libarchive** is shared. Its conda build string says `gpl_*` because of the bsdtar / bsdcpio tools; the library
-  itself is BSD, so linking it from an MPL app is fine.
+- **libarchive** is shared. Conda-forge's `gpl_*` build links GPL `lzo`, which is incompatible with PJ4's MPL-2.0, so
+  shipped conda packaging pins `libarchive 3.8.* lgpl_*` (see [`packaging/conda/README.md`](../../packaging/conda/README.md)
+  and `packaging/conda/recipe.yaml`).
 - **assimp** ships with every importer (bigger library, wider parse surface on untrusted mesh files), where Conan
   builds only the four PJ4 uses. A leaner build would be one more local recipe.
 - **Embedded Python** is the environment's shared `libpython`, so `pj_app` needs the environment (or a bundled
@@ -85,7 +92,7 @@ environment first, which needs the channel this step produces. `-m recipes/varia
 
 ```bash
 # 1. Build the local channel (once; again only when a recipe changes):
-pixi exec --spec "rattler-build>=0.66" \
+pixi exec --spec "rattler-build>=0.66,<0.67" \
   rattler-build build --recipe-dir recipes/ -m recipes/variants.yaml \
     -c conda-forge --output-dir local-channel
 # 2. Build and test (pixi solves the environment, Qt included, against local-channel):
@@ -135,7 +142,8 @@ Hardware decode uses `--enable-d3d11va --enable-dxva2` (header-only Windows SDK 
 lists DXVA2 first, so `FfmpegDecoder` asks for D3D11VA explicitly. The package test asserts D3D11VA hwaccel configs
 for h264 / hevc / av1, independent of the GPU.
 
-What a shipped pixi-built Windows artifact would still need (open, not scheduled):
+What a shipped pixi-built Windows artifact would still need (note: `linux-64` and `osx-arm64` conda packages are now
+published to `https://prefix.dev/channels/plotjuggler` via [`packaging/conda/README.md`](../../packaging/conda/README.md)):
 
 - a hosted channel (prefix.dev, beside `plotjuggler_sdk`) with the linux-64 and win-64 recipe outputs,
   `platforms = ["linux-64", "win-64"]` and a committed multi-platform `pixi.lock`;

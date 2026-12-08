@@ -63,7 +63,8 @@ when the `cpython` recipe moves macOS off 2.5.0.
 - CI wires it up in the "Seed Conan source download cache" step of every
   workflow that runs Conan: copy both files into `<download_cache>/s/` and
   append `core.sources:download_cache=<dir>` (plus the mirror's
-  `core.sources:download_urls=`) to `global.conf`. One lane escapes it: the
+  `core.sources:download_urls=` on Linux, Windows and sanitizer workflows;
+  `macos-ci.yml` and `macos-release.yml` set `download_cache` only) to `global.conf`. One lane escapes it: the
   MSan sanitizer lane switches to a dedicated `CONAN_HOME` (`build.sh`) after
   that step, and only rebuilds gtest, which is GitHub-hosted. A seeded source is
   served locally; anything not seeded falls through to the recipe's own URLs

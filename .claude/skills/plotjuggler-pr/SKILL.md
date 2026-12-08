@@ -22,11 +22,13 @@ that stopped existing scripts from loading. That is why the reviewer below gets 
 - **Owner:** a change is yours unless it is a PR whose `gh pr view <N> --json author` differs from
   `gh api user --jq .login`.
 - **Your change:** work where its branch is checked out (`./scripts/worktree-new.sh` if it needs a new checkout).
-- **Someone else's PR:** `git fetch origin pull/<N>/head`, then
-  `git worktree add --detach .worktrees/review-pr-<N> FETCH_HEAD`, and review there. A maintainer (push rights to
-  `PlotJuggler/PlotJuggler`) treats it as their own change from step 5 on and applies the fixes: on the contributor's
-  branch when `gh pr view <N> --json maintainerCanModify` is true, otherwise on a branch of their own on top of it.
-  Anyone else reports only: their branch stays untouched. Nothing is posted to GitHub unless asked.
+- **Someone else's PR:** `git fetch origin pull/<N>/head`, then create a review checkout via
+  `./scripts/worktree-new.sh review-pr-<N> --base FETCH_HEAD` (so `.qt` is symlinked and submodules are initialized
+  for `./build.sh` / `./test.sh` in step 6; a bare `git worktree add --detach` works for read-only inspection only).
+  A maintainer (push rights to `PlotJuggler/PlotJuggler`) treats it as their own change from step 5 on and applies the
+  fixes: on the contributor's branch when `gh pr view <N> --json maintainerCanModify` is true, otherwise on a branch
+  of their own on top of it. Anyone else reports only: their branch stays untouched. Nothing is posted to GitHub
+  unless asked.
 
 ## 2. Pick the tier
 
@@ -49,8 +51,9 @@ State the tier and the reason in one line. For a mechanical change, say the cycl
 
 ## 3. Cleanup
 
-Load the `simplify` skill with the target as its argument. Its prompt always launches 4 agents and takes no tier, so
-its Phase 1 dispatch follows your tier instead:
+Load the `simplify` skill (if available in your harness; otherwise run the four cleanup angles — reuse, clarity,
+simplification/YAGNI, and efficiency — directly) with the target as its argument. Its prompt always launches 4 agents
+and takes no tier, so its Phase 1 dispatch follows your tier instead:
 
 - **1 agent:** one agent receives all four angles.
 - **4 agents:** one agent per angle, each with the tier's `model`.
@@ -85,9 +88,9 @@ confirm it.
 > Drop any finding you cannot support from the code. Stay read-only (no edits, builds, tests, commits or GitHub
 > posts) and do not spawn agents.
 
-**Adversarial architect (`model: fable`, no `effort`), only when the change adds a mechanism, new shared state, a
-thread, a cross-module API, or special cases on shared infrastructure.** When it is self-contained and
-straightforward, skip it and say why in one line.
+**Adversarial architect (`model: fable`, no `effort`, or `opus` with `effort: xhigh` where `fable` is unavailable),
+only when the change adds a mechanism, new shared state, a thread, a cross-module API, or special cases on shared
+infrastructure.** When it is self-contained and straightforward, skip it and say why in one line.
 
 > First work out the problem this change solves. Then answer: was there a simpler and/or better way to solve the same
 > problem? "No, this is the right shape" is a valid answer. If yes: the alternative mechanism, what it removes, what
@@ -209,6 +212,7 @@ QA <ran: charter | not needed: reason>. Cleanup: <one line>. <N> findings: <n> f
   build (a `./scripts/worktree-new.sh` checkout of `origin/main`, or the QA agent's shot of the bug), "after" from
   your branch, the same steps and window size in both. Crop around the change with context, and mark it with
   `scripts/qa/shots.py annotate` (a rectangle or an arrow and a label). Maintainers publish with
-  `scripts/qa/shots.py publish <branch> "Before: ...=before.png" "After: ...=after.png"`, which prints the Markdown;
+  `scripts/qa/shots.py publish <branch> "Before: ...=before.png" "After: ...=after.png"`, which prints stacked
+  `**Caption**` + `![Caption](url)` Markdown blocks (arrange them in a table if preferred);
   a contributor without push rights to `PlotJuggler/PlotJuggler` drags the PNGs into the PR description on GitHub.
 - **Review** is the record that this skill ran; the full decision table stays in the step 7 report.

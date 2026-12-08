@@ -8,7 +8,10 @@ Using the pinned Qt/Emscripten environment:
 
 ```bash
 source "${EMSDK}/emsdk_env.sh"   # EMSDK points at your Emscripten SDK checkout
-cmake -S . -B build-wasm -DPJ_WASM_SCENE3D_CAPABILITY_PROBE=ON
+emcmake cmake -S . -B build-wasm \
+  -DCMAKE_PREFIX_PATH="$PWD/.qt/<PJ_QT_VERSION>/wasm_multithread" \
+  -DQT_HOST_PATH="$PWD/.qt/<PJ_QT_VERSION>/gcc_64" \
+  -DPJ_WASM_SCENE3D_CAPABILITY_PROBE=ON
 cmake --build build-wasm --target pj_scene3d_wasm_capability_probe -j4
 emrun --no-browser --serve-after-exit --port 6931 \
   build-wasm/pj_app/scene3d_capability_probe.html
@@ -36,7 +39,7 @@ fragment-stage sample from an RGBA16F target.
 
 The six `.qsb` files contain GLSL ES 300 payloads generated with the host Qt
 `qsb` from the pinned Qt in `versions.env`. Set `QSB` to that binary — CMake
-resolves the same tool as `$<TARGET_FILE:Qt6::qsb>`:
+resolves the same tool via `pj_find_host_qsb` (`cmake/PjQsb.cmake`):
 
 ```bash
 "${QSB}" --glsl "300 es" \

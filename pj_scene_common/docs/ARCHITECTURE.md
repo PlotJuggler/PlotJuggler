@@ -125,11 +125,9 @@ separates saved state that blocks an exact restore from advertised-topic intents
 `pending_intent`), which are durable workspace state. The topic-demand binder may hold demand for pending entries
 (`pendingRestoreDemands`) but never materializes them. `discardPendingRestoresFor*` match the `dataset_id` and
 `source_dataset_id` attributes anywhere in a payload. A family that defers its own element kinds (3D's
-`<config_topic>`) shares the queue and overrides `restoreOnePending`.
-
-A load that fails can be rolled back with `capturePendingRestoreState` / `restorePendingRestoreState`; the
-snapshot carries the open dataset choice too, or reloading the previous state would arm a gate that no settle
-follows.
+`<config_topic>`) shares the queue and overrides `restoreOnePending`, `acceptsStateChildTag`, `configTopics`, and
+`removeSceneConfigTopic`. `revalidateObjects()` is `final` and delegates to `pruneEvictedObjects()`; `detachTopic()` vs
+`removeTopic()` together with `ever_had_content_` govern whether an emptied dock resets or survives.
 
 ### Which dataset wins a mixed layout
 
@@ -162,7 +160,8 @@ a layer that skips a repeated time overrides it to drop that memo first. Design:
   layer repaints on every tick.
 - **New family:** subclass `SceneDockWidget`: `createSceneView`, `makeContext`, `acceptsObjectType`,
   `syncViewLayers`; call `clearLayers()` in the destructor; override `xmlTag`, `viewRenderKey`, `refreshView`,
-  `representativeDatasetId` and the restore hooks as the view needs.
+  `representativeDatasetId`, `pruneEvictedObjects` / `configTopics` / `removeSceneConfigTopic` /
+  `acceptsStateChildTag` and the restore hooks as the view needs.
 
 ## Known gaps
 

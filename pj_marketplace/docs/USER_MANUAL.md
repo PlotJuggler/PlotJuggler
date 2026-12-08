@@ -30,8 +30,8 @@
 ### Opening the Marketplace
 
 - Open the **File** menu and choose **Extensions Marketplace…**, or press Ctrl+Shift+M. The **Help ▸ Installed
-  Extensions** submenu lists the plugins already loaded (informational only; managing extensions happens in the
-  Marketplace).
+  Extensions** submenu lists the loaded DataSource, MessageParser and Toolbox plugins (informational only; managing
+  extensions happens in the Marketplace).
 - For development, the `pj_marketplace_app` target is a standalone harness around the same window.
 
 ### Browsing Extensions
@@ -77,7 +77,8 @@ The search box narrows the result further.
 
 If the extension needs a newer plugin SDK than this PlotJuggler ships, **Install** is disabled and the footer explains
 why (hover over the button too). Marketplace operations run one at a time: installs, updates, local ZIPs,
-uninstalls and downgrades requested meanwhile wait in a queue, and the footer of a waiting row says so.
+uninstalls and downgrades requested meanwhile wait in a queue (the status line shows `· N queued`, and each running or
+waiting row shows a disabled action badge in the footer).
 
 ### Updating an Extension
 
@@ -203,6 +204,7 @@ PJ_DATA_SOURCE_PLUGIN(MyPlugin,
 | `data_stream` | `PJ::DataSourcePluginBase` (`PJ_DATA_SOURCE_PLUGIN`) | Real-time data streaming |
 | `message_parser` | `PJ::MessageParserPluginBase` (`PJ_MESSAGE_PARSER_PLUGIN`) | Parse binary data to fields |
 | `toolbox` | `PJ::ToolboxPluginBase` (`PJ_TOOLBOX_PLUGIN`) | Custom tools with UI |
+| `widget` | `PJ::WidgetPluginBase` (`PJ_WIDGET_PLUGIN`) | Custom Qt widget panels (must match host Qt version) |
 
 A single `DataSourcePluginBase` serves both file and streaming sources; whether it loads files or streams live data is
 declared via `capabilities()`/manifest, not by a separate base class.
@@ -225,7 +227,8 @@ declared via `capabilities()`/manifest, not by a separate base class.
 
 A **Details** button appears next to the status line whenever diagnostics were recorded since the marketplace was
 opened, with a count when there are several. Click it to open a read-only log of marketplace lifecycle events
-(install/uninstall/staged-promotion failures, quarantine moves, registry-fetch failures). The most recent error also
+(install/uninstall/staged-promotion failures, quarantine moves; registry-fetch errors appear in the status line and a
+dialog). The most recent error also
 appears in the status line; a successful registry refresh clears the sticky error so progress messages are not
 suppressed.
 

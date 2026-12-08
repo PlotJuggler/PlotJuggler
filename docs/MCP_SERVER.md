@@ -43,7 +43,7 @@ external agent ──stdio──> pj_mcp_relay.py (127.0.0.1:<port>) <──long
 | `McpSkills` | `pj_app/src/mcp/` (QtCore only) | The agent guide as an MCP skill (see [Skills](#skills)): the catalog built from the resources, and the answers to `skills/*` and `resources/*` that the server and the bridge both send |
 | `McpServerTools.cpp` | `pj_app/src/mcp/` | The app tools: calls into existing services and the public "agent control" block of `MainWindow.h`, plus `export_series`' file writer, which runs on a worker |
 | `McpEndpointHost` | `pj_app/src/mcp/McpServer.h` | The host side of `pj.mcp_endpoint.v1`, one per toolbox session |
-| `pj_agent_tools` | `pj_runtime/{include,src}/agent_tools/` (static lib, MIT) | The agent tools (`ToolRegistry`) over a `ToolContext` of SDK host views; no Qt Widgets, no app types |
+| `pj_agent_tools` | `pj_runtime/{include/pj_runtime,src}/agent_tools/` (static lib, MIT) | The agent tools (`ToolRegistry`) over a `ToolContext` of SDK host views; no Qt Widgets, no app types |
 | `pj.mcp_endpoint.v1` | `plotjuggler_sdk` `pj_base/include/pj_base/plugin_data_api.h`, C++ view in `sdk/plugin_data_api.hpp` | The C-ABI service a toolbox plugin acquires an endpoint from (since SDK 0.40.0) |
 | The Assistant | `pj-official-plugins/toolbox_assistant_agent` | The first plugin consumer: chat panel, Claude and Codex backends, catalog digest |
 
@@ -91,7 +91,7 @@ Every tool's title and MCP hints (`readOnlyHint`, `destructiveHint`, `idempotent
 table, `mcp::toolHints`, which also covers the bridge's and the UI tools; `toolEntry` writes them into each
 `tools/list` entry and `isReadOnlyTool` reads the same table, so the two cannot drift. A tool is destructive when a
 call can remove or overwrite state that existed before it, the user's or the agent's own (a same-name replace
-included); only `start_stream` reaches outside the machine. `isReadOnlyTool` names the tools that may run while a
+included); only `start_stream` and `load_layout` reach outside the machine (`openWorldHint`). `isReadOnlyTool` names the tools that may run while a
 modal dialog is open; `job_kill` runs there too, though it is not read-only (it stops only the agent's own work).
 Reads and changes are separate tools (`widget_state` / `set_widget_state`; `screenshot` only reads, and `plot_tab` or
 `scene_view` `focus` brings an agent's tab forward), so a client can approve each by its name alone. Tool names stay
@@ -253,9 +253,9 @@ states: running · waiting_for_user · completed · failed · killed
 - **Hang-up.** Whether a foreground job dies with its call's connection is per tool (`diesWithItsCall`). An agent
   tool's does: it ends as killed, which also answers another session of the same client waiting on it. So does
   `unload_file`'s, whose prompt is withdrawn: a client that left must not have data deleted later
-  (`stillAuthorized` already refuses from the moment the call hung up, before the tick notices). An import, a
-  stream and an export carry on as background jobs their client finds with `jobs_list`. So does `load_layout`'s
-  while it asks or downloads: a client that left must not have the user's workspace replaced later. A background job
+  (`stillAuthorized` already refuses from the moment the call hung up, before the tick notices). So does
+  `load_layout`'s while it asks or downloads: a client that left must not have the user's workspace replaced later.
+  An import, a stream and an export carry on as background jobs their client finds with `jobs_list`. A background job
   ignores the connection of the call that started it.
 - **`notifications/cancelled`** kills the one foreground call of the same token and owner whose JSON-RPC id matches
   `requestId` (`McpServer::cancelRequest`); none or several matches stop nothing, since ids are per client session.
@@ -725,58 +725,24 @@ dock with no state).
 
 ## Tests
 
-- `pj_app/tests/mcp_server_test.cpp`:
-  - `McpServerTest`: protocol, security, owners, deferred results, public access.
-  - `McpJobTest`: the job table through synthetic continuations: the handoff at `wait_s`, `job_wait` and `job_kill`,
-    ownership, limits and expiry, hang-up, revocation, `notifications/cancelled`, the modal gate, the user's view,
-    and the MCP Tasks methods.
-  - `McpQueuedLoadTest`, `McpActiveLoadTest`: killing and revoking a load in the queue and one held active by an
-    in-test source, with and without `keep_partial`.
-  - `McpStreamAndDialogJobTest`: a stream as a job (kill, someone else's stop, revocation) and `job_kill` closing
-    each of the three dialogs an agent's call opens; a hung-up `unload_file` withdrawing its prompt.
-  - `tests/wasm/mcp_relay.spec.js`: the browser page driven through an in-test relay
-    (`tests/wasm/support/mcp_relay.js`, the page protocol of `pj_mcp_relay.py`): `reload_file` of a file the relay
-    served, and a stream dialog an agent asked for, opened and withdrawn.
-  - `McpEndpointTest`: plugin tokens. Covers the forced owner, refused app tools, the `tools/list` profile, no
-    discovery file, release and teardown revocation, disconnects, distinct tokens per plugin, and the same endpoint
-    on a repeated acquire. Also a session torn down from inside another's resume, and a revoked token's follow-up.
-  - Revocation of public access before or under an agent's queued dialog: nothing is applied.
-  - `UiToolsClick…`: the UI tools are hidden and refused unless the run asked for them; once on, `ui_tree` lists the
-    user's modal dialog first and `ui_click` closes it through the window system. `UiToolsAnswer…`: a click that opens
-    a modal dialog is answered while it is open, and `ui_key` Escape closes it. Both run again at
-    `QT_SCALE_FACTOR=2` (`pj_app_gui_tests.dpr2.*`), where unscaled input would miss its widget.
-  - `ARelayedCall…`, `ALinkForgotten…`, `OnlyALoopbackHttpRelay…`: the browser link against a fake relay.
-  - `WidgetStateReadsDescribesAndReplacesAUsersDock`: `widget_state` on a user's plot: listed, the options its parser
-    reports, a `set_widget_state` that is one undo step, the plot's own id kept from a copied element, refusals (bad
-    value, other root, missing series, unknown attribute) that change nothing, and the old `set` action refused.
-    `WidgetStateRefusesATopicThatIsNotLoaded`: a Log panel's `set_widget_state` naming a topic that is not loaded is
-    refused and the panel keeps its topic. `WidgetStateRefusesALayerOfAnotherDataset`: a 3D view's `set_widget_state` adding another dataset's layer is refused with the
-    view's reason and the view keeps its layers.
-    Each widget family tests its own `xmlValidateState` and option coverage.
-  - `McpLayoutTest`: `save_layout` writes what the menu's save writes and answers its path, overwrites only a layout
-    file, returns generic text unless asked and redacts a stream's secret in bound text; `load_layout` from text, a
-    file and a URL restores the agent's tab and series as its own, records only a file as a recent layout, asks when
-    something would be lost (a toolbox, undo history), refuses XML that is no layout before asking, ignores the
-    text's encoding declaration, reports a relative path in text, is refused while another load runs, and returns
-    the app's warnings and errors without opening a dialog; a URL download is killed by `job_kill`.
-  - `TheInstructionsListEveryTopicOrNoneAndStayUnderTheCap`, `InitializeSaysWhatIsLoaded`: the summary's
-    all-or-nothing rule, quoting and cap. `ConfigSecretsReadAsTheSentinel…`, `AStreamConfigsSecretsAreRedacted…`:
-    redaction and the sentinel (refused for a changed configuration), for a file and a stream.
-    `ANamedExportNeedsItsExtension…`, `ANamedExportKeepsAFileThatAppearedWhileItRan`: the export guard.
-- `pj_app/tests/mcp_protocol_test.cpp` (runner `pj_app_unit_tests`): the HTTP and JSON-RPC gates, `redactSecrets` and
-  `restoreSecrets`, `undeclaredArgument`, and `McpAnnotations`: every listed tool has a title, the four hints and
-  described parameters.
-- `pj_app/tests/mcp_skills_test.cpp` (runner `pj_app_unit_tests`): the skill's entry (name, sorted files, digests
-  and sizes that match what `resources/read` returns), refused URIs, `resources/list`, that every relative link
-  between the guide's pages resolves inside the skill, and that only the public token's handshake advertises it.
-- `pj_app/tests/mcp_bridge_test.cpp`: the bridge over stdio against the built app, and against a fake instance the
-  test answers by hand (a cancellation forwarded while its call is in flight).
+- `pj_app/tests/mcp_server_test.cpp` (runner `pj_app_gui_tests`, plus `pj_app_gui_tests.dpr2.*` at
+  `QT_SCALE_FACTOR=2` for UI tools): protocol, security, owners, deferred results, public-access revocation, the job
+  table and MCP Tasks methods, queued/active loads, streams and dialog watches, plugin `McpEndpointHost` tokens,
+  `--mcp-ui-tools`, the browser relay link (`McpBrowserLink`), `widget_state` / `set_widget_state` (each widget family
+  also tests its own `xmlValidateState` and option coverage), `save_layout` / `load_layout`, instructions summary and
+  secret redaction, and `export_series` destination guards.
+- `pj_app/tests/mcp_protocol_test.cpp` (runner `pj_app_unit_tests`): HTTP and JSON-RPC gates, `redactSecrets` /
+  `restoreSecrets`, `undeclaredArgument`, and tool title/hint/parameter metadata.
+- `pj_app/tests/mcp_skills_test.cpp` (runner `pj_app_unit_tests`): skill listing, digests and sizes, refused URIs,
+  `resources/list`, relative-link resolution across `docs/agents/*.md`, and public-token gating.
+- `pj_app/tests/mcp_bridge_test.cpp` (ctest `mcp_bridge_test`): stdio bridge against the built app and a fake instance
+  (including in-flight cancellation).
+- `tests/wasm/mcp_relay.spec.js`: browser page driven through an in-test relay (`tests/wasm/support/mcp_relay.js`).
 - `plotjuggler-agent/tests/test_relay.py`: the relay against a fake page (routing, `open_file` serving, origins).
-- `pj_runtime/tests/agent_tools_*` (runner `pj_agent_tools_tests`) for the agent tools, against the `PJ::testing`
-  fakes.
+- `pj_runtime/tests/agent_tools_*` (runner `pj_agent_tools_tests`): agent tools against `PJ::testing` fakes.
 - SDK: `pj_base/tests/mcp_endpoint_host_test.cpp` plus the ABI sentinels.
-- Assistant: its own suite in `toolbox_assistant_agent/tests` (`tests/support/test_endpoint.hpp`). Live tests against
-  a running instance are opt-in.
+- Assistant: `toolbox_assistant_agent/tests` (`tests/support/test_endpoint.hpp`). Live tests against a running
+  instance are opt-in.
 
 ## Known gaps
 

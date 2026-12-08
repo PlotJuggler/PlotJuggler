@@ -1,8 +1,7 @@
 # pj_scene3D — third-party derived GLSL
 
-Shader snippets in this module derived from external sources. Each file
-carrying derived shader code opens with a comment block naming the source;
-full license texts live here.
+Shader snippets in this module derived from external sources. Full license
+texts and file attributions live here.
 
 ## AgX tonemapper (`widgets/rhi/shaders/present.frag`)
 
@@ -43,10 +42,11 @@ from the glTF Sample Viewer, adopted via three.js `NeutralToneMapping`
 **MIT** (three.js port). The three.js MIT text is reproduced under the AgX
 section above; the Apache-2.0 grant is the standard Khronos license.
 
-## sRGB OETF (`widgets/rhi/shaders/srgb.glslinc`)
+## sRGB OETF / EOTF (`widgets/rhi/shaders/srgb.glslinc`)
 
-The piecewise sRGB encode function per **IEC 61966-2-1** (a standard formula,
-not copyrightable expression; listed for provenance).
+The piecewise sRGB encode (`linearToSrgb`) and decode (`srgbToLinear`) functions
+per **IEC 61966-2-1** (standard formulas, not copyrightable expression; listed
+for provenance).
 
 ## Analytic environment BRDF (`widgets/rhi/shaders/model.frag`)
 
@@ -57,9 +57,10 @@ by the author for free use; a short polynomial, listed for provenance. The
 surrounding analytic-IBL ambient (procedural ground→sky `environmentRadiance`,
 roughness-blurred reflection prefilter) is original PJ4 code.
 
-## SSAO (`widgets/rhi/shaders/ssao.frag`, `widgets/include/pj_scene3d_widgets/ssao_kernel.h`)
+## SSAO (`widgets/rhi/shaders/ssao.frag`, `widgets/rhi/shaders/present.frag`, `widgets/include/pj_scene3d_widgets/ssao_kernel.h`)
 
-Hemisphere-kernel SSAO and the 4×4 tile blur adapted from **LearnOpenGL**
+Hemisphere-kernel SSAO (`ssao.frag`, `ssao_kernel.h`) and the 4×4 tile blur
+(`present.frag`) adapted from **LearnOpenGL**
 ("SSAO", Joey de Vries), licensed **CC BY 4.0**
 (https://creativecommons.org/licenses/by/4.0/); source:
 https://learnopengl.com/Advanced-Lighting/SSAO. Modified: view-space position

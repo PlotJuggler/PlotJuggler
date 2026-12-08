@@ -39,7 +39,7 @@ The PR names the other callers the fix covers. If the right fix is a larger rede
 
 ## 4. Prove it
 
-Commit, then run `scripts/ci/fail_on_base.sh` under `host-job`. The defect's test must fail on the base and pass with
+Commit, then run `scripts/ci/fail_on_base.sh`. The defect's test must fail on the base and pass with
 the fix; a neighbour that passes on both is listed as a guard. Linux CI runs the same script on every PR titled `fix…`.
 
 Then follow `ship-check` from Gate 1. The Verification section of the PR description (the `plotjuggler-pr` template)

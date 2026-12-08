@@ -9,7 +9,15 @@ runtimes, and it never touches Qt. How it works: [docs/ARCHITECTURE.md](./docs/A
 ## Invariants
 
 - A `pj_scripting_core` source never includes `pj_datastore`, `pj_tf` or Qt: the standalone package (the SDK-only
-  headless runner links it) stops building.
+  headless runner links it) stops building. Adding any source or public header to `pj_scripting_core` also requires
+  updating `exports_sources` in `pj_scripting/conanfile.py` and the standalone `install(FILES ...)` list in
+  `pj_scripting/CMakeLists.txt`.
+- Any Luau global table whose fields change at runtime (`pj.time_origin`, `pj.tf.now`) must be listed in
+  `lua_CompileOptions::mutableGlobals` (`{"pj", nullptr}`): with `safeenv` on, Luau otherwise constant-folds lookups
+  at load time.
+- Luau userdata tags are coordinated across targets: `pj.int64` reserves `kInt64UserdataTag = 1` in
+  `pj_scripting_core` (`src/luau_int64.h`), and `object_binder.cpp` starts at `kObjectTag = kInt64UserdataTag + 1`;
+  colliding tags cause silent type-confusion UB.
 - The host checks the sticky `trip` after every protected Luau call, because a script's `pcall` can swallow the error;
   keep that check on any new call path or a runaway survives.
 - Anything reachable from the on-demand Luau shared state (one frozen state per worker thread) stays frozen or
@@ -21,7 +29,11 @@ runtimes, and it never touches Qt. How it works: [docs/ARCHITECTURE.md](./docs/A
   `python_sandbox.cpp`) and listed in the browser's `cmake/wasm_python/stdlib_zip.py` roots: an armed run cannot open
   the file, and the import fails.
 - No GUI-thread Python compile or GIL wait: use `deferOnDemandScriptPython`. The browser needs
-  `prestartPythonHelper()` at startup.
+  `prestartPythonHelper()` at startup, and `ensureInterpreter()` must never run on the browser main thread.
+- Python lock order and detached workers: `PythonCode::mutex` must be taken *before* acquiring the GIL (never while
+  holding it), and nothing may wait on `PersistentWatchdog` or `PythonHelper` while holding the GIL (deadlocks).
+  `PersistentWatchdog` and `PythonHelper` are detached daemon threads never joined (Windows loader lock), so
+  `pj_scripting` must stay statically linked into the executable and never an unloadable plugin.
 - CPython stays linked shared (`cpython/*:shared=True`); static breaks every stdlib C-extension import.
 - The script's `t` is seconds since the filter node's first sample, rebased on the int64 spine before the double cast;
   an absolute epoch in a double quantizes to ~256 ns and breaks every dt-based filter.

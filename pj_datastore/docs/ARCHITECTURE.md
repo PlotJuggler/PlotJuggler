@@ -126,8 +126,9 @@ The engine starts no threads. Its clients are the GUI thread (plots, catalog, de
 frees chunks) and the ingest worker threads (the plugin write hosts).
 
 - **One recursive mutex per engine, held for every access**, read or write, on any thread, through `lockEngine()`. The
-  raw `getTopicStorage()` and `typeRegistry()` do not lock: the caller holds the lock for as long as it uses what they
-  return. `TopicStorage` and `TypeRegistry` have no locks of their own.
+  raw `getTopicStorage()`, `typeRegistry()`, `getDataset()`, `getTimeDomain()`, and `commitRows()` do not lock: the
+  caller holds the lock for as long as it uses what they return (otherwise a concurrent insert can rehash
+  `tsl::robin_map` and dangle returned pointers). `TopicStorage` and `TypeRegistry` have no locks of their own.
 - **Cursors keep the lock.** `DataReader` moves the lock into the `RangeCursor` or `SeriesReader` it returns, because
   they read chunks lazily; a `SeriesCursor` relies on its parent's.
 - **Recursive**, so a thread may lock again: a held cursor that reads more, one mutator calling another, a write host's
@@ -153,8 +154,8 @@ frees chunks) and the ingest worker threads (the plugin write hosts).
 ## Streaming pause and resume
 
 While a stream is paused the GUI keeps showing the primary engine and store, and ingest continues into a staging
-`DataEngine` and `ObjectStore` owned by the streaming manager in `pj_app`. The write hosts switch between them with
-`setTarget()`.
+`DataEngine` and `ObjectStore` encapsulated in `PJ::PauseBuffer` (`pj_runtime`), owned by the streaming manager in
+`pj_app`. The write hosts switch between them with `setTarget()`.
 
 - **Ids stay in lockstep.** A write host given the other engine (`setSecondaryEngine()`) creates every topic and field
   on both, with the same ids, so a plugin that cached a topic or field handle keeps writing to the right column after a
@@ -217,9 +218,11 @@ between.
   shared name fuse by shifted timestamp with fresh UIDs; source-only ones move under the anchor and keep their id.
   Sources end empty but registered. A field's metadata document follows its column into the union by field path, the
   anchor's first, then the first kept source's; a topic's document likewise.
-- **Merged payload stamps.** A merge moves each entry's store timestamp but never rewrites its payload, so it records
-  the delta in the entry's `payload_stamp_shift`. A consumer that reads timestamps embedded in a payload (the TF
-  buffer, the scene layers, the marker and script engines) adds it; a consumer of the store timestamp ignores it.
+- **Merged payload stamps.** A merge moves each entry's store timestamp without rewriting opaque payloads, recording
+  the delta in the entry's `payload_stamp_shift` (exception: `kLog` / `LogEntries` shifts timestamps directly, so
+  generic reads see `payload_stamp_shift = 0` and decompress/re-serialize under the topic's shared lock). A consumer
+  that reads timestamps embedded in a payload (the TF buffer, the scene layers, the marker and script engines) adds
+  it; a consumer of the store timestamp ignores it.
 - **Removal.** `removeDataset()` erases the dataset and its topics; ids are never reused. `retireTopic()` frees a
   topic's chunks and hides it but keeps the `TopicStorage`, so a cached reader sees an empty topic rather than freed
   memory. `clearTopicHistory()` frees the chunks and resets the floor, for a replay that writes the same timestamps
@@ -256,7 +259,8 @@ column's type as a row write does (exact or null in an integer column).
   sample. A sample of any input at or before the watermark is late input, as above: the replay starts from the
   retained input, so rows whose held sample was evicted are not written again. For an input in a dataset marked live
   (`setDatasetLive()`, which `pj_runtime` sets while a stream runs), a row waits until that input has a sample at or
-  after its time; clearing the mark writes the rows still waiting, and `releaseHeldRows()` writes them in the
+  after its time; clearing the mark marks waiting nodes dirty so the next scheduling pass writes the rows still
+  waiting, and `releaseHeldRows()` writes them in the
   node's next run only, for a caller that reads the output once. A live input that stops publishing therefore
   stops the node's output until it publishes again or the mark is cleared; there is no time-out. Rows that wait
   longer than the retention window are lost with their chunk, without a recorded gap.

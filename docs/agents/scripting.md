@@ -78,8 +78,9 @@ end
 return Lowpass
 ```
 
-- **Class fields:** `id` (required), `name`, `description`, `version`, `output` (`"double"` default, `"int64"`, or
-  `"same"` to keep the input's column kind, double for text), `parameters`, `create` (required).
+- **Class fields:** `id` (required), `name`, `description`, `version`, `output` (`"double"` default, `"int64"`, `"same"`
+  to keep the input's column kind, double for text, or `"string"` for text outputs), `join` (`"exact"` default or
+  `"hold"` for multi-input/MIMO transforms), `parameters`, `create` (required).
 - **Parameters:** an array of `{name, type, default, label, tooltip, min, max, step, decimals, unit, values,
   visible_when}`. Types: `number`, `integer`, `boolean`, `enum` (`values = { {value=, label=}, ... }`), `string`,
   `text`. The Transform Editor and the Apply Filter... panel generate a form from it. `visible_when = { param = "x",
@@ -127,6 +128,7 @@ The host wraps `global` and `body` into a filter class, so an agent writes only 
   at or before the first input's time). It ends in `return`; returning nothing drops the sample; returning M values
   feeds M `outputs`.
 - `expression` is shorthand for a `body` of `return <expression>`.
+- `output_type: "string"` stores text outputs (shown in a State Transitions panel).
 
 ```text
 global: local prev_t, prev_v = nil, nil
@@ -186,7 +188,7 @@ class T:
 - Same time, return, join and sticky-error rules as Luau. `pj.time_origin` is an `int` (`None` in `create`), so
   `pj.time_origin + round(time * 1e9)` is the sample's time in nanoseconds, exact while `time` is under about
   11 days (past that the double `time` no longer carries every nanosecond). Optional `name`, `description`,
-  `version`, `output`, `reset`.
+  `version`, `output` (`"double"`, `"int64"`, `"same"`, `"string"`), `join` (`"exact"`, `"hold"`), `reset`.
 - No parameter schema: a Python filter gets no generated form; `create` reads the dict.
 - Imports: `math`, `cmath`, `statistics` only. No `open`, `os`, `subprocess`.
 - Each `calculate` runs on the GUI thread under a wall-clock watchdog: keep it cheap.
@@ -267,9 +269,11 @@ Crop, filter and transform copy whole records, so intensity, RGB, ring and other
 
 - `img:representation()`: `"jpeg"`, `"png"`, `"raw:<encoding>"`, `"compressed:<encoding>"` or `"depth:<encoding>"`.
 - `img:decode()` → decoded pixels, or `nil, reason`. Original samples, no display scaling (a 16-bit depth keeps its
-  millimetres). Decoded pixels have `width`, `height`, `channels`, `pixel(x, y)` (0-based; a number or
-  `{r, g, b[, a]}`), `to_gray()`, `crop(x, y, w, h)` (keeps the source coordinates), `stats()` (`{min, max, mean}`) and
-  `threshold(op, value[, channel])` → an `ImageAnnotations` of the matching pixels, or `pj.unavailable`.
+  millimetres). Decoded pixels have `width`, `height`, `channels`, `pixel(x, y)` (0-based; a number for 1-channel, or a
+  keyed table `{r = ..., g = ..., b = ...[, a = ...]}` in Luau / dict `{"r": ..., "g": ..., "b": ...[, "a": ...]}` in
+  Python — not a positional array), `to_gray()`, `crop(x, y, w, h)` (keeps the source coordinates), `stats()`
+  (`{min, max, mean}`) and `threshold(op, value[, channel])` → an `ImageAnnotations` of the matching pixels, or
+  `pj.unavailable`.
 - `depth:to_point_cloud(camera_info[, {step = n, max_depth = m}])` → an organized metric cloud in the camera frame
   (16UC1/mono16 in millimetres, 32FC1 in metres), or `pj.unavailable`. `camera_info` is a `CameraInfo` input.
 - `video:frame_at(t)` → `{image, presentation_ns}`, or `nil, reason`; `t` an integer of nanoseconds or a `pj.int64`
@@ -300,7 +304,7 @@ Builders chain and end with `:finish()`, which returns the object. Colours are `
   snapshot. Each evaluation replaces the whole set, so an empty builder clears it.
 - `pj.annotations.new{image_topic}` with `:points{points, type, thickness, outline_color, fill_color}` (`type`:
   `points`, `line_list`, `line_strip`, `line_loop`), `:circle{center, diameter, thickness, outline_color,
-  fill_color}`, `:text{position, text, font_size, text_color}`: pixel-space overlays for the image on
+  fill_color}`, `:text{position, text, font_size, text_color}`, `:count()`: pixel-space overlays for the image on
   `image_topic` (required). Naming an image input pairs them with that image and its stamp.
 - `pj.cloud.new{preset, frame_id}` (`preset` `"xyz"`, `"xyzi"`, `"xyzrgb"`) with `:add(x, y, z[, intensity | r, g,
   b])` and `:add_points{{...}, ...}`.
@@ -313,7 +317,9 @@ Same operations, Python style: fields are attributes, indices 0-based, vectors t
 options as keyword arguments (`pj.scene.new(frame_id=..., id=...).sphere(center=(x, y, z), diameter=0.2)`), and a
 fallible call returns `(value, None)` or `(None, reason)` where Luau returns `value` or `nil, reason`
 (`pj.tf.lookup`, `decode()`, `frame_at`). `pj.tf.now` is an int. Imports: `math`, `cmath`, `statistics`, `json`, each
-read-only; no `open`, `exec`, `eval`, `compile`, `getattr`, `setattr`, `type`.
+read-only; the AST validator blocks `open`, `exec`, `eval`, `compile`, `getattr`, `setattr`, `delattr`, `type`,
+`globals`, `locals`, `vars`, `input`, `help`, `breakpoint`, dunder attribute access, and `str.format()` /
+`str.format_map()` (use f-strings instead).
 
 ## Marker rules
 

@@ -23,8 +23,8 @@ is genuinely theirs (transport, request identity, trust, credentials).
 
 - A recording or cache artifact is a **standard MCAP file** that any MCAP tool, and PlotJuggler's stock loader, opens.
   There is no PlotJuggler-native format.
-- **No plugin change for recording**; **one plugin call for caching**. Every delegated-ingest source is recordable and
-  cacheable without knowing it.
+- **No plugin change for recording**; **minimal plugin involvement for caching** (`attach_source_record` +
+  `complete_ingest`). Every delegated-ingest source is recordable and cacheable without managing files or eviction.
 - Recording never slows ingest. Caching never slows a hit.
 - Failure containment: a slow disk, a full budget, a crash mid-write never damages the live session or another
   source's file.
@@ -64,7 +64,7 @@ plugin ──────────────► DataSourceRuntimeHost ─�
 | `Recorder` | `pj_runtime` | Per-source queue + writer thread. Overflow policy is a mode: drop-largest for live streams ("Recording (Record/Stop)"); blocking for captures ("Source cache"). |
 | `McapRecordingWriter` | `pj_runtime` | Checked file sink (exclusive create, errno latched, fsync before close), schema dedup, per-channel sequences, `pj.recording` metadata at open and close. |
 | `RecordingService` | `pj_runtime` | One Record press = N recorders, one file per source in one batch folder; transactional start, synchronous stop, one result per press. |
-| `SourceCacheStore` | `pj_runtime` | Cache root, index (identity → path, size, hash, last hit), cross-process lock, LRU eviction that skips pinned artifacts. |
+| `SourceCacheStore` | `pj_runtime` | Cache root, digest-addressed artifact files (no separate index file: filename, presence and LRU stamp are the index), cross-process lock, pin-then-validate, publish, quarantine, LRU eviction that skips pinned artifacts. |
 | `SourceCaptureService` | `pj_runtime` | Decides to capture a descriptor import, runs a lossless `Recorder` into a partial, publishes on clean completion. |
 | Shell wiring | `pj_app` | Record/Stop in the streaming strip, Preferences (folders, budgets, toggle), the one ABI vtable entry, the cache-first hook in layout restore. |
 
@@ -78,16 +78,18 @@ plugin ──────────────► DataSourceRuntimeHost ─�
   dropped (or the incoming one, if nothing queued is bigger; ties go against the newest). The recording continues with
   holes; only a sink error ends it.
 - Stop finalizes synchronously (bounded by the queue budget plus one `fsync` per file) and reports one outcome per
-  file: `clean`, `lossy` (drops), `truncated` (sink error), `incomplete` (could not finalize; `mcap recover` rebuilds
-  the index).
+  file: `clean`, `lossy` (drops, pure-lazy skips, or an early stop via `ended_reason`), `truncated` (sink error),
+  `incomplete` (could not finalize; `mcap recover` rebuilds the index).
 - The file at Stop **is the product**: the live source keeps running; the recording is opened like any MCAP.
 
 ### Source cache
 
-- **Host-driven and transparent.** The provider states once, at download start, "this dataset is request X"
-  (`attach_source_record(dataset, identity, descriptor_json)`, the one SDK call a provider makes). The host does the
-  rest: it captures every descriptor import (behind a Preferences toggle and a budget), publishes the artifact into its
-  index on a clean completion, and on layout restore **checks the index before asking the provider anything**.
+- **Host-driven and transparent.** The provider attaches the request descriptor (`attach_source_record(descriptor_json)`
+  on its per-dataset `DataSourceRuntimeHost`; the host derives the cache identity from the unspoofable plugin manifest
+  id plus `descriptor_json` via `sourceCacheIdentity()`) and signals clean completion with `complete_ingest`. The host
+  does the rest: it captures every descriptor import (when capture is enabled in Preferences and within budget),
+  publishes the self-describing artifact into the cache store on clean completion, and on layout restore **consults
+  `SourceCaptureService::resolve()` before asking the provider anything**.
 - A **hit** is a stock `data_load_mcap` load: no network, no trust prompt, and the provider plugin need not be
   installed. A **miss** is the ordinary trust-gated import, silently captured.
 - Captures are **lossless**: the push thread blocks at budget instead of dropping (a download is the one case where a
@@ -105,7 +107,8 @@ plugin ──────────────► DataSourceRuntimeHost ─�
   flag), a committed transaction, no cancellation, no latched callback failures, no pure-lazy skips, and a clean
   recorder close.
 - **Owner wiring.** `ToolboxRuntimeHost`'s parser-ingest life cycle drives the capture service: every context created
-  with a configured `capture_service` and provider manifest id (`ParserIngestDeps`) is armed at creation; RELEASE is
+  with a configured `capture_service`, `captureEnabled()` on, and a provider manifest id (`ParserIngestDeps`) is armed
+  at creation; RELEASE is
   the commit (the publication gate runs on the release caller's thread, then the store's budget cleanup); DISCARD and
   host teardown abort the capture, and a host-side stop refuses publication. A record-worthy release (attached
   descriptor and a clean COMPLETED terminal, whether or not the capture published) reports through
@@ -117,8 +120,10 @@ plugin ──────────────► DataSourceRuntimeHost ─�
   A hit loads the pinned artifact through the stock ticketed loader; the produced datasets hold the artifact's read pin
   for their lifetime (`SessionManager::pinDatasetResource`, released on dataset removal and merge); a hit whose stock
   load fails is quarantined and re-planned through the live provider.
-- **Validation on a hit is cheap** (present, size matches, footer intact). The **index is authoritative**; the
-  artifact stays a plain recording.
+- **Validation on a hit** has two layers: `SourceCacheStore` checks basic MCAP framing (`looksLikeMcap`: minimum size,
+  leading/trailing magic, footer frame sanity; there is no separate index file), and `SourceCaptureService::resolve()`
+  reads the embedded `pj.capture` completion manifest and verifies per-topic message counts against the MCAP
+  summary/statistics. A hit whose stock load still fails is quarantined and re-planned through the live provider.
 - **Contended misses.** A miss is contended (`SourceCacheStore::MissKind::kContended`, surfaced through
   `SourceCaptureService::resolve`) only on filesystem evidence of an active publisher: a fresh partial file for the
   identity (mtime within about a minute), which also detects contention on a first publication where no artifact
@@ -146,11 +151,11 @@ plugin ──────────────► DataSourceRuntimeHost ─�
 | **Captures block, never drop.** | A slow disk slows a download; in exchange the artifact is always complete. |
 | **File at Stop; no live-to-file switch.** | Plots stay bound to the live source; opening the recording is a separate, ordinary action. |
 | **Parser policy in the layout, not in the file.** | A recording opened directly uses the loader dialog's (remembered) settings; the layout persists the choice. |
-| **Provenance minimal; index authoritative.** | Losing the cache index costs a re-download, not data. |
-| **Host-driven cache, one plugin call.** | Providers cannot customize what is cached; the toggle is the only user control. |
+| **Self-describing cache artifacts (no separate index).** | Each hit verifies the MCAP footer and embedded `pj.capture` manifest against summary statistics instead of trusting a sidecar index; there is no index file to corrupt or lose. |
+| **Host-driven cache (`attach_source_record` + `complete_ingest`).** | Providers cannot customize eviction or file layout; the capture toggle is the only user control. |
 | **Capture all imports by default.** | Disk churn from one-off explorations, bounded by budget, LRU and the capture toggle. |
 | **Contended miss fails, never re-downloads.** | Two instances restoring the same layout concurrently: the second fails that source with "wait and reload" instead of downloading the same bytes twice or spinning on a retry loop. |
-| **Cheap hit validation, heal on failure.** | A same-size corrupt file reaches the loader before being evicted. |
+| **Structural + manifest validation, heal on failure.** | Payload-level corruption inside a valid MCAP reaches the loader before being quarantined and re-fetched. |
 | **Recordings never evicted; cache LRU-evicted.** | Two folders and two budgets to explain. |
 
 ## Known gaps

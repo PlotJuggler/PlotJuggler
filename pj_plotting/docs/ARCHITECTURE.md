@@ -140,7 +140,8 @@ markers" (`PJ::kAllDatasetsMarkerTopic`, `__all__`), each shown only when its to
 
 A time-series curve's title is `PlotWidget::curveTitle`: `curveDisplayName`, followed by " [label]" while another
 loaded dataset has a series of that name (`CatalogModel::sharedNameQualifier`). The legend, the tracker's value box,
-the hover inspector and the curve editor show it; the curve's identity stays its `source_name`. The catalog's
+the hover inspector, the curve editor and `PlotStatsPanel` show it (note: `PlotStatsPanel` reads `curve->title()` on
+refresh and does not subscribe to `curveTitlesChanged`); the curve's identity stays its `source_name`. The catalog's
 `itemsAdded`, `itemsRemoved`, `itemsChanged` and `cleared` schedule one `refreshCurveTitles` per event-loop turn, which
 re-titles what changed and emits `curveTitlesChanged`, never `curveListChanged`: the latter would re-fit the axes,
 rebuild the marker scopes, resync topic demand and record an undo step for a change that is display only. An XY
@@ -299,7 +300,8 @@ In `PlotRhiGeometry.h`, working in device pixels:
   by consecutive quads and their bevels (the bevel adds only its join point: 5 vertices and 9 indices per turning
   segment, 2 and 6 on a straight join; a collinear reversal starts a pair of its own, its normal flipped); fans, rings,
   boxes and dashed quads share their corners too.
-- The arrays are built in `QByteArray`s handed to `uploadStaticBuffer()` by implicit sharing (no copy).
+- The arrays are built in `QByteArray`s uploaded through `uploadStaticBufferInPieces()` (`pj_widgets/GraphicsApi.h`,
+  splitting at `kUploadGranule` = 64 KiB via `QByteArray::fromRawData` plus a tail copy under 64 KiB).
 
 ### Antialiasing
 
@@ -416,7 +418,7 @@ supported symbol, Lines and Dots, marker line/symbol/label, the legend, `PlotMar
   (`retainedSampleScratchBytes()`).
 - **Failure cases** make a named pipeline fail through the `pjTestFailPipeline` dynamic property and count pipeline
   builds through `pjTestPipelineAttempts` (both only under `PJ_RHI_TEST_HOOKS`, defined in test-enabled desktop
-  builds, with the `pjTestRhi*` lifecycle counters `rhi_mixed_dock_test` reads; see `pj_widgets/GraphicsApi.h`): the
+  builds, with the `pjTestRhi*` lifecycle counters `rhi_mixed_dock_test` reads; see `pj_widgets/RhiTestHooks.h`): the
   raster fallback beside a still-rendering sibling, deferred while a popup is open, the bare canvas's banner and
   recovery without a retry per frame, a text-only failure that keeps the curves, and a canvas with no QRhi. A canvas
   that initialized a backend and then failed fails the render cases instead of skipping them.

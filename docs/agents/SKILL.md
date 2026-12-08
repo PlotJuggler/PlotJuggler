@@ -13,7 +13,8 @@ too.
 ## Start
 
 1. Several windows or pages: `list_instances`, ask the user which one, then `select_instance`. None: `launch`.
-2. `get_status`: loaded datasets, time range, your tabs, and whether the user has a dialog open.
+2. `get_status`: loaded datasets, time range, your tabs, `derived_settled`, `rendering` stats (`frames_last_s`,
+   `ms_since_last_frame`), and whether the user has a dialog open.
 3. Data not loaded yet: `open_file` with the path. Loader defaults load everything with no dialog; pass `config` to
    choose topics, or `ask_user: true` when the user should pick in the loader dialog (the call returns when they
    press OK or cancel).
@@ -22,8 +23,10 @@ too.
    Topics appear while it runs: poll `list_topics`. `stop_stream` keeps the published data. Ask before starting a stream the
    user did not mention.
 
-In the browser, `open_file` still takes a path on the agent's computer (the relay hands the file to the page),
-`export_series` and `about` do not exist, and the data lives in that tab: closing it loses it.
+In the browser, `open_file` still takes a path on the agent's computer (the relay hands the file to the page, capped
+by `kMaxPresetDataBytes`, and cannot reuse `<redacted>` secrets), `save_layout`/`load_layout` refuse `path` (use layout
+XML text), `reload_file` only reloads files opened via `open_file`, `export_series` and `about` do not exist, and the
+data lives in that tab: closing it loses it.
 
 ## Long calls are jobs
 
@@ -34,15 +37,17 @@ In the browser, `open_file` still takes a path on the agent's computer (the rela
   restores the data it was replacing.
 - `start_stream` returns the `job_id` of a job that lives as long as the stream: `job_kill` or `stop_stream` stops
   it, and the published data stays (rows held back by a pause are dropped).
-- `wait_for` waits for a live series to cross a threshold. Only samples that arrive after the call count: use
-  `read_series` for what is already loaded.
+- `wait_for` either waits for `until: "derived_settled"` (derived transforms caught up with a load) or watches a live
+  series to cross a threshold. For threshold watching, only samples that arrive after the call count: use `read_series`
+  for what is already loaded.
 - The user sees your running jobs from PlotJuggler's status bar and can stop any of them. A job that reads `killed`
   was stopped, by you or by them: say so, and do not start it again without asking.
 
 ## Find and read data
 
 - `list_topics` (with `filter`) and `describe_topic` find paths. A unique suffix of a path resolves; an ambiguous one
-  comes back with the candidates. When several datasets hold the same path, name one as `dataset:topic/field`. Do
+  comes back with the candidates. When several datasets hold the same path, name one as `dataset:topic/field` (two files
+  with the same basename are labelled e.g. `data.csv` and `data.csv (2)`, shown in plots as `topic/field [label]`). Do
   not re-verify paths you were just given.
 - `describe_topic` also returns the `metadata` a plugin gave a topic or a field: a `description`, a `unit`, and any
   other key the plugin chose. Take units and meanings from it instead of guessing them from a name.
@@ -69,8 +74,9 @@ removing one they use.
   stops while another input is quiet (a latched or on-change topic), until that input publishes or the stream ends,
   and `points` counts rows the series reaches only then; `evaluate` never waits.
   `output_type: "string"` makes a text series (each sample returns a label such as "walking", nil skips it): shown
-  as coloured states in a State Transitions panel, not plotted, and refused by `read_series`/`export_series`. Never
-  feed a text series into a formula: it reads as 0.
+  as coloured states in a State Transitions panel, not plotted, and refused by `read_series`/`export_series`. A text
+  series *can* be an input to a formula or script: it arrives as a Luau string or Python `str` (compare it with labels
+  like `value == "walking"`; arithmetic on non-numeric strings fails the node).
 - `add_script_series`: the same in Luau **or Python**; a class with `output = "string"` returns text.
 - `add_filter`: one of the built-in filters (derivative, integral, moving average, ...).
 - `create_markers`: threshold or rule markers on the timeline.
@@ -95,11 +101,12 @@ class T:
 
 - `plot_tab` (create/add/remove/zoom/focus/close/list; zoom frames the one tab you name) and `scene_view` (3D/2D)
   open tabs that are YOURS, badge-marked; you cannot draw in or close the user's tabs.
-- `widget_state` reads the settings of any dock, the user's included: a point cloud's size and colours, a camera, a
-  plot's style, curve colours and ranges, a Log panel's filters. `list` finds the dock, `get` returns its XML and the
-  values each attribute accepts. To change them, send the whole element back with your edits through
-  `set_widget_state`. A refused change leaves the dock as it was and names the attribute; an accepted one is one
-  undo step for the user.
+- `widget_state` reads the settings of any populated dock, the user's included: plots, 3D/2D scenes, Log panels, State
+  Transitions panels, and Custom Widgets (`CustomWidget` XML is opaque/unchecked). `list` finds the dock, `get` returns
+  its XML and (except Custom Widgets) the values each attribute accepts. To change them, send the whole element back
+  with your edits through `set_widget_state`. (Creating new Log, State Transitions or Custom Widget docks from scratch
+  uses the UI or `load_layout`.) A refused change leaves the dock as it was and names the attribute; an accepted one is
+  one undo step for the user.
 - `save_layout` and `load_layout` read and replace the whole workspace as layout XML; `load_layout` asks the user
   before it replaces a workspace that holds anything.
 - `playback` moves the one time cursor every plot shares; move it only when it helps.

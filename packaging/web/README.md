@@ -18,8 +18,8 @@ telemetry Worker (`plotjuggler`, repository `PlotJuggler/pj-telemetry`) reachabl
 
 ## Releases
 
-Each deployment is one release, uploaded once under `releases/<first 16 hex of the manifest's
-SHA-256>/` and never changed. The Worker's `RELEASE` variable names the live one, so publishing or
+Each deployment is one release, uploaded once under `releases/<first 16 hex of the SHA-256 of
+manifest.json plus sources/SOURCE-OFFER.txt>/` and never changed. The Worker's `RELEASE` variable names the live one, so publishing or
 rolling back is one Worker deploy and a page never mixes two releases.
 
 ```bash

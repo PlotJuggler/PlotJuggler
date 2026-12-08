@@ -41,7 +41,7 @@ A class table:
 | `description` | no | catalogue / tooltip |
 | `version` | no | semver string |
 | `output` | no (⇒ `"double"`) | `"double"` \| `"int64"` \| `"same"` (`"mirror"` is an alias) \| `"string"`: the stored column kind; `"same"` keeps the input column's kind (a text input gives `"double"`); `"string"` stores text ("Text outputs") |
-| `join` | no (⇒ `"exact"`) | MIMO only: `"exact"` \| `"hold"`: how the inputs are matched to one timestamp ("MIMO"); any other text fails a multi-input transform, and a one-input class may use the name for itself |
+| `join` | no (⇒ `"exact"`) | MIMO only (`LuaMimoTransform`, including 1-input multi-output/grouped-output transforms): `"exact"` \| `"hold"`: how inputs are matched to one timestamp ("MIMO"); any other string fails the transform |
 | `parameters` | no (⇒ none) | the schema array below |
 | `create` | yes | `function(params) -> instance` factory |
 
@@ -62,7 +62,7 @@ params (so `name` must match what `create(params)` reads).
 | `type` | all (⇒ `"number"`) | one of the types below; an unknown type is a class error |
 | `default` | all | typed default value; without one the key is absent from `params` |
 | `label` | all | UI label (falls back to `name`) |
-| `tooltip` | all | hover help on the label |
+| `tooltip` | all | hover help on both the label and the editor widget |
 | `min`, `max` | number/integer | bounds: a number's validator, an integer's spin range |
 | `step` | integer | spin step (ignored for a number) |
 | `decimals` | number | allowed decimals (0 to 17) |
@@ -84,9 +84,10 @@ params (so `name` must match what `create(params)` reads).
 The form binds generically through the `saveParams()`/`loadParams()` JSON seam:
 the param `name` IS the JSON key, so no per-filter `static_cast` is needed.
 
-`create(params)` always receives a table seeded with **every declared default**,
-overlaid with the caller's values (so `"{}"` still yields all defaults; malformed
-params JSON leaves the defaults). Values are scalars: numbers, booleans, strings.
+In Luau, `create(params)` always receives a table seeded with **every declared default**, overlaid with the caller's
+values (so `"{}"` still yields all defaults; malformed or non-object params JSON leaves the defaults). Values are
+scalars: numbers, booleans, strings. (Python filters decode `params_json` directly with `json.loads`, so malformed JSON
+fails `createInstance()`.)
 
 ---
 
@@ -222,8 +223,8 @@ local Derivative = {
   parameters = {
     { name="use_custom_dt", type="boolean", default=false, label="Use fixed Δt",
       tooltip="Divide by a constant step instead of the sample interval." },
-    { name="custom_dt", type="number", default=0.01, label="Fixed Δt", unit="s",
-      min=1e-9, step=0.001, decimals=6,
+    { name="custom_dt", type="number", default=1.0, label="Fixed Δt", unit="s",
+      min=1e-9, decimals=6,
       visible_when={ param="use_custom_dt", equals=true } },
   },
 }
@@ -336,7 +337,7 @@ class T:
   ("Text outputs").
 - **No parameter schema.** The engine reads only `id`, `name`, `description`, `version`,
   `output` and `join` from the class, so a Python filter gets no generated `ParameterForm`; `create`
-  receives the params JSON as a dict.
+  receives `json.loads(params_json)` (or `{}` when empty; malformed JSON fails creation).
 - **Imports.** Only `math`, `cmath` and `statistics`; any other import is refused with an
   error naming the allowed set.
 - **Limits** (`BudgetLimits`, `sandbox.h`): each `calculate()` / `reset()` runs under a

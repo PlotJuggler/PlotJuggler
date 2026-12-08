@@ -49,4 +49,4 @@ Every loader, streamer, parser, toolbox and Custom Widget is an extension. Which
   ("Settings..." → "Backend": "Claude Code (subscription)" or "Codex (ChatGPT subscription)"), through PlotJuggler's
   own MCP tools. Conversations are listed on the left ("New chat", rename, trash). Type in the input row, "Send";
   "Cancel" stops a turn.
-- Desktop only; Linux AppImage bundles it, elsewhere it comes from the Marketplace.
+- Desktop only; Linux AppImage and `.deb` packages bundle it, elsewhere it comes from the Marketplace.

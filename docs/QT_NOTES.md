@@ -13,16 +13,22 @@
 ## Why 6.12 (LTS)
 
 6.12.0 is the LTS: Qt's cadence is every 4th minor (~2 years from 6.8 on), with 5
-years of support. Every channel moves together: `PJ_QT_VERSION` in `versions.env`, the
+years of support. The main channels move together: `PJ_QT_VERSION` in `versions.env`, the
 `qt6-main` pin in `pixi.toml`, and `PJ_EMSCRIPTEN_VERSION` (the 6.12 WebAssembly kit
-targets Emscripten 5.0.5). Qt 6 keeps source/binary compatibility across the 6.x
+targets Emscripten 5.0.5); `packaging/conda/variants.yaml` intentionally stays on Qt 6.11
+(`PJ_QT_MIN_VERSION`) to match RoboStack. Qt 6 keeps source/binary compatibility across the 6.x
 series, but `<rhi/qrhi.h>` has no cross-minor guarantee, so a channel never mixes minors.
 
 ## What PJ4 actually uses (so you can judge relevance)
 
 PJ4 is a **Qt Widgets** desktop app. It links Widgets, Core, Gui, Network, Xml,
-Svg/SvgWidgets, Concurrent, UiTools, and **GuiPrivate** (private headers —
-version-sensitive). No PJ4 code uses `QOpenGLWidget` outside display tests, and
+Svg/SvgWidgets, Concurrent, UiTools, PrintSupport (via Qwt), ShaderTools (host `qsb`),
+**GuiPrivate** (private headers — version-sensitive), and on WebAssembly **WidgetsPrivate**
+(for `pj_app/src/wasm/qt612_rhi_flush_override.cpp` under `PJ_WASM_QT_FLUSH_OVERRIDE=ON`).
+Note for any Qt bump: `qt612_rhi_flush_override.cpp` carries a hard `#if QT_VERSION !=
+QT_VERSION_CHECK(6, 12, 0) #error` (so even a patch bump to 6.12.1 requires retiring or
+re-deriving it), and `scripts/wasm_source_offer.mjs`'s `QT_SHA256` table needs the new
+version's tarball hashes. No PJ4 code uses `QOpenGLWidget` outside display tests, and
 the Qwt build leaves out `QwtPlotOpenGLCanvas`; OpenGLWidgets is still a required
 kit module and ships with the app, because `Qt6UiTools` depends on it (and the
 pixi path's prebuilt Qwt links it, see `3rdparty/qwt/README.PJ4.md`).

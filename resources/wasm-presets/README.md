@@ -30,7 +30,7 @@ The layouts, the thumbnails and this file are PlotJuggler's own and fall under
 this repository's license (MPL-2.0); the thumbnails are PlotJuggler renders of
 the loaded samples (browser screenshots, downscaled to 384x216, 8-bit palette; the
 ANYmal and PandaSet ones show only a 3D view, the built-in filters one its
-two plots; the LILocBench one is a desktop render of its orbit view; the Microduck one
+three plots; the LILocBench one is a desktop render of its orbit view; the Microduck one
 shows its 3D view, its cameras and its state strip).
 
 ## `builtin_filters` — built-in filters
@@ -139,7 +139,7 @@ It was converted from the PandaSet release as mirrored, unofficially, on
   counts per sweep, which step at the joins because each sequence was annotated on
   its own.
 
-`README_v3.txt` beside it gives the attribution and the citation and lists the changes
+`README.txt` beside it gives the attribution and the citation and lists the changes
 made. The layout shows the six cameras across the top with their box overlays;
 below them the yaw rate, the speed and an aerial (top-down orthographic) view
 coloured by intensity in a column, beside a large orbiting 3D view coloured by
@@ -153,7 +153,7 @@ not legible at that size.
 
 Redistribution basis: PandaSet (c) Scale AI, Inc. and Hesai Photonics Technology
 Co., Ltd, is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
-with the PandaSet Dataset Terms; the `README_v3.txt` beside the recording gives that
+with the PandaSet Dataset Terms; the `README.txt` beside the recording gives that
 attribution, lists the changes made, as the licence requires, and states that the
 recording is not endorsed by Scale AI or Hesai. The recording was made with a
 converter outside this repository; the topics and processing above are what it did.

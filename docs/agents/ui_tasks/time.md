@@ -28,7 +28,8 @@ The playback bar at the bottom of the window, left to right:
 ## Move the playhead
 
 - **UI:** click or drag the time slider; Shift + left-click (or drag) on a time-series plot; click or drag the ruler
-  of the Source Timeline, or drag its pink needle; double-click a row in a Log panel (while paused).
+  of the Source Timeline, or drag its blue playhead needle (magenta/pink is the reference needle); double-click a row
+  in a Log panel (while paused).
 - **MCP:** `playback` `action: "seek"` with `time_s` in display seconds; the reply says where the cursor landed after
   clamping to the data range.
 - **Gotchas:** the State Transitions playhead is display-only. Every plot, scene and panel follows the one playhead.
@@ -49,7 +50,7 @@ The playback bar at the bottom of the window, left to right:
 
 The bottom panel ("Toggle bottom panel" on the window title bar shows or hides it) draws one bar per dataset on the
 display axis, with the dataset names in a "Datasets" column on the left (`timelineDatasetsLabel`). A rail of buttons
-sits to its left.
+(`timelineAlignRail`) sits to its right.
 
 | Action | How |
 |---|---|
@@ -60,7 +61,7 @@ sits to its left.
 | Pan the timeline | drag the empty background |
 | Fit all bars | "Zoom out to fit all sources" (`buttonTimelineFit`) |
 | Reorder rows | drag a name in the "Datasets" column |
-| Seek | click or drag the ruler, or drag the pink needle |
+| Seek | click or drag the ruler, or drag the blue playhead needle |
 
 - **MCP:** UI only: no tool reads or sets a dataset's offset. `get_status` and `list_topics` report times after the
   offsets.

@@ -149,14 +149,14 @@ skip when `D` is effectively zero.
 ## Rectification cost
 
 **Measured.** The float CPU resample was 63-68 % of process CPU (profiled) across the per-camera decode workers.
-`rectifyFrameFast` (precomputed source index plus fixed-point bilinear weights into a reused buffer) is bit-for-bit
+`rectifyFrameFast` (precomputed source index plus float bilinear weights into a per-frame buffer) is bit-for-bit
 equal to `rectifyFrame` (a unit test asserts zero mismatches) and took 16.6 ms instead of 34.1 ms per 1920x1280 RGB
 frame. The GPU path costs one extra texture lookup per pixel and uploads the smaller raw frame.
 **Re-test** the CPU numbers if the GPU path ever has to be disabled by default.
 
 ## WebGL2 and RG32UI
 
-QRhi has no `RG32F` texture format (found on Qt 6.11.1; re-check on the pinned Qt), so the rectification LUT stores
+QRhi has no `RG32F` texture format (found on Qt 6.11.1; re-check on future Qt upgrades), so the rectification LUT stores
 the bits of two floats in `RG32UI` (8 B/px), fetched with `texelFetch` and decoded with `uintBitsToFloat`. Qt's
 GLES backend reports the 32-bit integer formats only from ES 3.1, although `RG32UI` is core in ES 3.0 (WebGL2), so
 GPU rectification is enabled when the base pipeline (which binds an `RG32UI` placeholder) builds, not by

@@ -24,7 +24,7 @@ Both follow the same build and automation gates below.
   so counting one would inflate the installed base rather than measure it.
 
 This is a denylist, not an allowlist: our own releases stamp `appimage`, `deb`,
-`windows` or `macos`, but any *other* non-empty stamp is sent as-is, so a downstream
+`windows`, `macos` or `conda`, but any *other* non-empty stamp is sent as-is, so a downstream
 packager who sets their own channel name still shows up rather than silently
 vanishing. The endpoint should treat an unrecognised channel as exactly that —
 a third-party package — and never expect `source`.
@@ -36,7 +36,7 @@ a third-party package — and never expect `source`.
 | `user_id` | `3f2c…` (SHA-256) | Salted hash of the OS machine id — counts unique machines; cannot be reversed or linked to other applications. `QSysInfo::machineUniqueId()` is empty on platforms Qt does not implement it for, and the `QSettings` fallback is only as durable as the settings backend: a build whose settings do not survive a restart mints a fresh id every launch and inflates the unique-user count. |
 | `os` / `os_version` | `ubuntu` / `24.04` | Platform-support decisions. |
 | `version` | `4.0.1` | Adoption per release. |
-| `installation` | `appimage` | Package-channel share. Our releases send `appimage`, `deb`, `windows` or `macos`; a downstream package sends whatever it stamped. A `source` or empty stamp suppresses the ping entirely. |
+| `installation` | `appimage` | Package-channel share. Our releases send `appimage`, `deb`, `windows`, `macos` or `conda`; a downstream package sends whatever it stamped. A `source` or empty stamp suppresses the ping entirely. |
 | `arch` | `x86_64` | Whether arm64 builds are worth shipping. |
 | `display_server` | `wayland` | Linux only: Wayland vs X11 session share. |
 
@@ -150,13 +150,13 @@ and what was counted is deleted). Headless `--screenshot` runs send neither.
 Each switch's label links to its section of this page ("what is sent"), so
 keep the `#what-is-sent` and `#daily-usage-report` headings stable.
 
-The ping is suppressed outright for an unpackaged build, as above — which
+Both senders are suppressed outright for an unpackaged build, as above — which
 already covers every developer and CI launch of a build from this tree, and
-does so in `TelemetryPing::send()` rather than at a call site, so no caller can
-reintroduce the leak. The remaining guards protect a *packaged* build that
-automation happens to launch.
+does so inside `TelemetryPing::send()` and `UsageReporter::send()` rather than
+at a call site, so no caller can reintroduce the leak. The remaining guards
+protect a *packaged* build that automation happens to launch.
 
-The ping is also suppressed automatically when the `CI` environment variable
+Both senders are also suppressed automatically when the `CI` environment variable
 is set (GitHub Actions and virtually every CI system export it) or when
 `PJ_DISABLE_TELEMETRY` is set (for non-CI automation such as docker builds or
 test harnesses). CI runners have ephemeral machine ids, so without this guard
@@ -178,8 +178,9 @@ since the kernel rewrites a connect to the unspecified address as a connect to
 loopback, quietly serving a foreign origin from the fixture server — and
 Firefox sends every non-localhost request to a dead proxy on port 9.
 
-Because a browser has neither guard nor a durable machine id, the Preferences
-switch is hidden in that build rather than offering control over nothing.
+Because a browser has neither guard nor a durable machine id, both Preferences
+switches (`telemetryToggle` and `usageStatsToggle`) are hidden in that build
+rather than offering control over nothing.
 
 ## Implementation
 
@@ -190,9 +191,9 @@ and a `#ifndef PJ_TARGET_WASM` guard. The usage report is `pj_runtime`'s
 `UsageReporter` (report building and upload), started by
 `MainWindow::startUsageReporting` behind `Preferences::send_usage_stats` and
 the same gates; both senders share the machine identity and channel gate in
-`pj_runtime/src/TelemetryIdentity.cpp`. The packaging channel comes from
-the `PJ_INSTALLATION` CMake cache variable (default `source`; release CI
-stamps `appimage` / `deb` / `windows` / `macos`).
+`pj_runtime/src/TelemetryIdentity.cpp`. The packaging channel comes from the `PJ_INSTALLATION` CMake cache variable
+(default `source`; release CI stamps `appimage` / `deb` / `windows` / `macos` /
+`conda`).
 
 The channel gate lives in `TelemetryPing::send()` and `UsageReporter::send()`
 (pinned by each test's `UnpackagedBuildsNeverReachTheEndpoint`);

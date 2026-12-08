@@ -6,7 +6,9 @@ The model behind the MCP tools and the UI. Exact labels and gestures are in the 
 ## Datasets, topics, fields, series
 
 - **Dataset:** one loaded file or one live stream. Each file opened becomes its own dataset, so two runs of the same
-  robot are two datasets side by side. `get_status` lists them with an id, a name and a path.
+  robot are two datasets side by side (two files with the same basename get unique labels like `data.csv` and
+  `data.csv (2)`, and plots/legends/Filter Editor disambiguate shared series names as `topic/field [label]`).
+  `get_status` lists them with an id, a name and a path.
 - **Topic:** a named stream inside a dataset (`/imu`, a CSV's table, an MCAP channel). A topic is either **scalar**
   (numeric or text fields stored as columns) or an **object topic** (images, point clouds, TF, scene entities, logs,
   markers...), which plots cannot draw but 2D/3D scenes and other panels can.

@@ -21,9 +21,12 @@ The compiled set is `RELEASE_FLAT_SOS` in `build_release_appimage.sh` plus the R
 ## Two build flows, tied together
 
 1. **ROS 2 (multi-distro)** — `data_stream_ros2/docker/run-local.sh --bundle` (in `pj-official-plugins`)
-   builds a distro-agnostic proxy plus one binary per ROS 2 distro (`--ros2-distros`, default `humble iron
-   jazzy rolling`), each compiled in its own Docker image. At load time the proxy dispatches to the binary
-   matching the ROS 2 distro installed on the user's machine.
+   builds a distro-agnostic proxy plus one binary per ROS 2 distro (each compiled in its own Docker image; note that
+   `--ros2-distros` is currently parsed by `build_release_appimage.sh` for logging only and not forwarded to
+   `run-local.sh`). At load time the proxy dispatches to the binary matching the ROS 2 distro installed on the user's
+   machine.
+   Note: `build_release_appimage.sh` requires `--sdk-dir` (or a sibling `../plotjuggler_sdk` checkout) even when
+   `--skip-ros2` is passed.
 2. **App + non-ROS 2 plugins + package** — the default is `packaging/appimage/build_in_docker.sh --plugins-dir
    <pj-official-plugins checkout>`, which compiles both the app and the aggregate plugin set in the Ubuntu
    22.04 builder image (glibc 2.35), picks up the ROS 2 bundle from step 1, keeps only the curated entries
@@ -36,7 +39,6 @@ The compiled set is `RELEASE_FLAT_SOS` in `build_release_appimage.sh` plus the R
 packaging/appimage/build_release_appimage.sh                       # DEFAULT: docker (portable, glibc 2.35)
 packaging/appimage/build_release_appimage.sh --host-build          # opt-in: host build (non-portable)
 packaging/appimage/build_release_appimage.sh --skip-ros2           # reuse a previous ROS 2 bundle
-packaging/appimage/build_release_appimage.sh --ros2-distros "jazzy"  # restrict the ROS 2 matrix
 packaging/appimage/build_release_appimage.sh --fresh               # (docker) wipe the Conan+ccache volumes
 ```
 

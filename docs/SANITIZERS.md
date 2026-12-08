@@ -313,7 +313,8 @@ and the suppression file, so rerunning a subset needs only a filter:
 ```
 
 Setting `TSAN_OPTIONS` yourself replaces those defaults wholesale, suppression
-file included — pass the full string when you do.
+file included — pass the full string when you do. (In `build.sh`, caller
+`MSAN_OPTIONS` are appended after the script's defaults.)
 
 The separately registered `sanitizer_race_selftest` deliberately races. CTest
 passes it only when the output carries a `ThreadSanitizer: data race` report
@@ -337,7 +338,8 @@ packaging/appimage/build_in_docker.sh --sanitize msan
 ```
 
 Covers the **Qt-free `pj_datastore` closure only**, and that is a hard limit
-rather than a starting point.
+rather than a starting point. Unlike `asan` and `tsan`, `./test.sh` does not accept
+`--sanitize msan`: `./build.sh --sanitize msan` runs the MSan tests directly.
 
 MSan reports reads of memory it never observed being **written**. Uninstrumented
 code that writes a buffer leaves the shadow poisoned, so the report fires later
@@ -393,27 +395,15 @@ plugin, and points `QT_PLUGIN_PATH` at the checkout's pinned Qt plugins.
 An explicit `--test-dir DIR` overrides the selected directory, with a warning
 if the paths differ; the runtime defaults still follow `--sanitize`.
 
-The authoritative policy is in
-[`cmake/sanitizers/README.md`](../cmake/sanitizers/README.md), with the shared
-file at [`lsan.supp`](../cmake/sanitizers/lsan.supp). Its three entries cover the
-deliberately retained CPython interpreter and released-GIL guards (a documented
-lifetime decision matched by function, not a blanket Python suppression), the
-`QOpenGLContext` Qt's `QOpenGLWidget` drops when a context cannot be created
-on the offscreen platform (matched on the context's constructor, with no PJ4
-frame in the stack), and the per-thread `QSettings` that `appSettings()` keeps
-for its thread's lifetime by design (matched on `appSettings`).
+The authoritative runtime-environment table, suppression policy and reviewed entry list for
+[`lsan.supp`](../cmake/sanitizers/lsan.supp) live in
+[`cmake/sanitizers/README.md`](../cmake/sanitizers/README.md) (kept in one place so the list
+cannot drift). Summary:
 
-Add a suppression only after an observed, symbolized leak report supports a
-narrow match. Every pattern must have an immediately preceding comment with
-its reason and exactly one category: `ours-by-design` for an intentional PJ4
-lifetime, or `third-party` identifying the dependency and its lifetime issue.
-Do not suppress fixable bugs, speculate about leaks, or add blanket Python/Qt
-matches. Entries must be compatible with every runtime reading the shared
-file and revisited when the relevant lifetime changes.
-
-There are **no UBSan suppressions**: `-fno-sanitize-recover=all` makes the
-handlers unrecoverable, so a runtime suppression file would promise an escape
-hatch that does not work. Fix the undefined behavior.
+- Add a leak suppression only after an observed, symbolized report supports a narrow match,
+  commented immediately above with its reason and category (`ours-by-design` or `third-party`).
+- There are **no UBSan suppressions**: `-fno-sanitize-recover=all` makes handlers
+  unrecoverable; fix the undefined behavior.
 
 ## Instrumented AppImages
 

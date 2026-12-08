@@ -21,6 +21,7 @@ packaging/installer/
 ├── config.xml                                     # installer identity — version tokenised as __PJ_VERSION__
 ├── build_windows_installer.ps1                    # staging + binarycreator orchestrator (run on Windows)
 ├── build_windows_portable.ps1                     # ZIP of the staged payload
+├── publish_update_repo.ps1                        # publishes IFW online update repository metadata
 └── packages/
     └── io.plotjuggler.application/
         └── meta/
@@ -44,8 +45,9 @@ the same convention the Linux AppImage uses (`bin` beside `lib`):
 ```
 <TargetDir>/                         # @ApplicationsDirX64@/PlotJuggler4
 ├── bin/
-│   ├── PlotJuggler4.exe             # + Qt DLLs, Qt plugins, MSVC runtime, FFmpeg, CPython (+ Lib/, DLLs/, ._pth)
+│   ├── PlotJuggler4.exe             # + pj-plugin-check.exe, Qt DLLs, Qt plugins, MSVC runtime, FFmpeg, CPython (+ Lib/, DLLs/, ._pth)
 │   └── platforms/ …
+├── licenses/                        # LICENSE, THIRD_PARTY_NOTICES.txt
 └── lib/plotjuggler/plugins/         # verified published plugins; app resolves bin/../lib/plotjuggler/plugins
     └── <registry-id>/
         ├── manifest.json
@@ -60,18 +62,14 @@ modules there too.
 
 ## Prerequisites on the Windows build host
 
-- **PJ4 already built** (Release) with CPython enabled:
+- **PJ4 already built** (Release) with CPython enabled (via `.\build.bat` or `.\build.bat --minimal`; `conanfile.txt`
+  already sets `cpython/*:shared=True` so `python3XX.dll` is built):
   ```powershell
-  conan install . --output-folder=build --build=missing `
-      -s build_type=Release -s compiler.cppstd=20 `
-      -o "cpython/*:shared=True"
-  cmake --preset ... ; cmake --build build --config Release
+  .\scripts\windows\install_qt6.ps1
+  .\build.bat --minimal
   ```
-  The `cpython/*:shared=True` override matches Windows CI and produces
-  `python3XX.dll` — the local default is static on MSVC and the installer
-  would then fail to find the runtime.
 - **The `msvc2022_64` Qt kit of `PJ_QT_VERSION`** (`versions.env`) — for `windeployqt.exe`. Auto-detected under `.qt`
-  (the `scripts/install_qt6.sh` / aqt layout); otherwise pass `-QtDir`.
+  (the `scripts/windows/install_qt6.ps1` / aqt layout); otherwise pass `-QtDir`.
 - **Qt Installer Framework tools** — for `binarycreator.exe`. Install via the Qt
   Maintenance Tool, or `aqt install-tool --outputdir .qt windows desktop tools_ifw`.
   Auto-detected next to `-QtDir` (aqt `.qt\Tools`) and under `C:\Qt\Tools`.

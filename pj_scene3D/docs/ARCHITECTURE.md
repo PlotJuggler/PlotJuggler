@@ -469,10 +469,12 @@ nothing to the scene bounds.
 
 The dock owns them (`Scene3DDockWidget::updateSceneBounds`): the union of every layer's `worldBounds()` placed as the
 view places the layer, hidden layers included, unresolvable ones skipped, recomputed on every layer-set change and
-`refreshView()`. The view forwards them to the camera for near/far, zoom limits and Fly speed. Point clouds, depth
-clouds, occupancy grids, voxel grids and grid maps report bounds; a robot does not, because its links move with TF
-and would pull the camera as joints move. A hidden cloud or voxel grid releases its data but keeps its bounds. The
-camera is never fitted to the bounds.
+`refreshView()`. The view forwards them to the camera for near/far, zoom limits and Fly speed. Point clouds, depth clouds, occupancy grids, voxel grids, grid maps and mesh maps report bounds; a robot does not,
+because its links move with TF and would pull the camera as joints move. A hidden cloud or voxel grid releases its data
+but keeps its bounds. `SceneViewWidget::setSceneBounds()` itself never moves the camera; the dock only auto-fits when
+`Scene3DDockWidget::frameInitialContent()` is armed (e.g. plugin-adopted views), switching to the first visible
+bounded layer's `sourceFrame()` (`FixedFrameMode::kExplicit`) and calling `camera().fitToBoundingBox(*placed)` once
+tracker time and valid bounds arrive.
 
 ### Failure state and fallbacks
 
@@ -731,8 +733,8 @@ An `sdk::GridMap` (canonical `grid_map_msgs/GridMap` and `foxglove.Grid`) as a l
 - **Shading** is Lambert key plus fill (`rhi/passes/lit_surface_uniforms.h`, shared with mesh maps), not the PBR
   path; no shadows. **Colour** through the shared colormap; a degenerate range paints the LUT midpoint.
 - **Lifecycle** follows the point cloud. On the parser route the cached grid's anchor was allocated in the plugin
-  DSO, so the layer keeps the binding keepalive declared after the cache: the grid dies first, or the catalog may
-  unmap the DSO before the cached grid's destructor runs at shutdown.
+  DSO, so the layer declares the binding keepalive (`cached_keepalive_`) **before** the cache (`cached_grid_`): C++
+  destroys members in reverse order, so the grid dies first before the catalog can unmap the DSO at shutdown.
 - **Config** (`ChannelColoring`, shared with the mesh map): the persisted field names are requests; a missing field
   falls back with a warning and is honoured again when it reappears.
 
@@ -936,13 +938,15 @@ decodes, never the producing plugin. `attach()` accepts a topic with either (`ha
 
 ## Scene-controls panel (`pj_app`)
 
-`Scene3DConfigPanel` drives scene-wide state, persisted in `QSettings` `pj_scene3d/scene_controls/*` and applied to
-every dock it binds (each dock also saves it in its layout `<scene_controls>`): grid style, size, divisions and
-visibility (colours from the theme), TF triad size, opacity and visibility, mesh and collision opacity and
-visibility, and the Model/URDF row (File/Topic/URL source plus add; Topic adds the dataset's only robot
-description topic without asking). Robot layers are filtered out of the Topics list:
-each has a panel row, and clicking it binds the Settings host to the layer's config widget. The look knobs
-(tonemap, exposure, saturation, SSAO, EDL) have baked defaults and no app UI.
+`Scene3DConfigPanel` drives per-dock state (`bindDock()` loads the dock's own controls via `loadControlsFromDock`,
+while `QSettings` `pj_scene3d/scene_controls/*` supplies the initial look for newly created docks via
+`applySceneControlsTo`; each dock persists its settings in `<scene_controls>`): grid style, size, divisions and
+visibility (colours from the theme), TF triad size, opacity, parent-connection lines and visibility, mesh and
+collision opacity and visibility, Camera > Follow frame/recenter, Create Trail, Copy/Paste/Apply-to-family layer
+parameters, and the Model/URDF row (File/Topic/URL source plus add; Topic adds the dataset's only robot description
+topic without asking). Note: the TF interpolation preference uses `QSettings` key `Scene3D/interpolateTransforms`.
+Robot layers are filtered out of the Topics list: each has a panel row, and clicking it binds the Settings host to the
+layer's config widget. The look knobs (tonemap, exposure, saturation, SSAO, EDL) have baked defaults and no app UI.
 
 ## Testing
 

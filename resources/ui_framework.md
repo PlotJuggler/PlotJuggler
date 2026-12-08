@@ -221,9 +221,8 @@ icons match the body-text ink; disabled icons drop to a muted mid-grey.
 **Stroke ink** for borders, dividers, gridlines, focus rings, and checked
 outlines — distinct from `Surface::Separation`, which is a background *fill*.
 Accessor: `outline(role, state)` with roles {Default, Interactive, Divider,
-Gridline} and states {Rest, Hovered, Focused, Checked, Disabled}. Rest reuses the
-old `border_default`, Hovered reuses `border_hover`, and **Focus is a distinct
-ring** (`outline_*_focused`) rather than being collapsed into hover. Focus is drawn as a
+Gridline} and states {Rest, Hovered, Focused, Checked, Disabled} (plus `outline_edge_rest` in the stylesheets). **Focus
+is a distinct ring** (`outline_*_focused`) rather than being collapsed into hover. Focus is drawn as a
 ring over the nominal fill, so `State::Focused` on the interaction grid resolves
 to Nominal. Push buttons are the exception: `PJ::Style` draws their keyboard-focus
 ring as the button's own 2px edge, the fill mixed half and half with the theme's `text`
@@ -261,7 +260,7 @@ stop:1 ${gradient_accent_end})`.
 
 Geometry, typography, and motion are semantic roles too (theme-agnostic; stored in
 the same palette). Accessors: `space()` (None/Tight/Snug/Comfortable/Section =
-0/2/4/8/16), `metric()` (the input min and outer heights), `radius()` (Square/Input/Card/Pill), `stroke()`
+0/2/4/8/16), `metric()` (the input min and outer heights), `radius()` (Square/Input/Card/Dialog/Pill), `stroke()`
 (Hairline/Emphasis), `duration()` (Fast/Base/Slow/RevealHold = 140/180/300/1200
 ms), and `type()` → `{size, weight, family}` for Caption/Body/Title/Heading.
 The values are the `space_*`, `radius_*`, `stroke_*`, `motion_*` and `type_*` keys of the palette; the family

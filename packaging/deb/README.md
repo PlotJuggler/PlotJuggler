@@ -1,6 +1,6 @@
 # PlotJuggler 4 — Debian/Ubuntu packaging
 
-Builds `plotjuggler4_<version>_amd64.deb` by repackaging the AppDir that
+Builds `plotjuggler4_<version>-1_amd64.deb` by repackaging the AppDir that
 [`packaging/appimage/build_appimage.sh`](../appimage/README.md) already produced. Nothing
 is compiled here.
 
@@ -9,7 +9,7 @@ is compiled here.
 ```bash
 ./build.sh                                        # build the app
 packaging/appimage/build_appimage.sh --plugins-registry     # populate build/AppDir
-packaging/deb/build_deb.sh                                  # -> packaging/deb/plotjuggler4_<ver>_amd64.deb
+packaging/deb/build_deb.sh                                  # -> packaging/deb/plotjuggler4_<ver>-1_amd64.deb
 ```
 
 Useful flags:
@@ -19,7 +19,7 @@ Useful flags:
 | `--appdir <path>` | Package an AppDir somewhere other than `build/AppDir`. |
 | `--binary <path>` | Substitute the app binary (release CI ships one stamped `PJ_INSTALLATION=deb`) and restore the deployed `RUNPATH`. Needs `patchelf`. |
 | `--output-dir <dir>` | Where to write the `.deb` (default: this folder). |
-| `--commit-hash <hash>` | Mark a non-tag build: version becomes `<ver>~<hash>`. |
+| `--commit-hash <hash>` | Mark a non-tag build: version becomes `<ver>~<hash>-1`. |
 
 ## What kind of package this is
 
@@ -28,7 +28,7 @@ and Conan runtime is installed under `/opt/plotjuggler4`, with only a launcher
 in `/usr/bin` plus a desktop entry and icon. `lintian` reports bundled
 libraries; that is inherent, not a defect to fix.
 
-A distro-native package is not achievable: `versions.env` pins Qt 6.12.0 and no
+A distro-native package is not achievable: `versions.env` pins `PJ_QT_VERSION` and no
 Ubuntu release ships it, and much of the Conan graph (mcap, cloudini, nanoarrow,
 nanocdr, backward-cpp) is not packaged by Debian at all.
 
@@ -38,7 +38,7 @@ jammy container the release build runs in.
 ## Layout
 
 ```
-/opt/plotjuggler4/bin/          plotjuggler4, qt.conf
+/opt/plotjuggler4/bin/          plotjuggler4, pj-plugin-check, qt.conf
 /opt/plotjuggler4/bin/3rdparty/retro/
                                 separately-licensed retro payload, when the
                                 AppDir was built with --retro-wad
@@ -112,7 +112,7 @@ non-ELF requirement the `DT_NEEDED` scan structurally cannot see.
 `smoke_test.sh` installs the package in a bare container and runs it:
 
 ```bash
-docker run --rm -v "$PWD/deb:/pkg:ro" -v "$PWD/packaging:/packaging:ro" \
+docker run --rm -v "$PWD/packaging/deb:/pkg:ro" -v "$PWD/packaging:/packaging:ro" \
   ubuntu:22.04 sh /packaging/deb/smoke_test.sh
 ```
 
