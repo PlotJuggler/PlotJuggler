@@ -284,4 +284,4 @@ materials) are data colors, not chrome, and are not part of this framework.
   the `link` and `on_input_muted` tokens reach `QPalette::Link`/`PlaceholderText` through pj_app `Theme.cpp`, and the
   `QLineEdit` rule sets `placeholder-text-color`.
 - The `chrome_*` palette keys (bar height, button size, icon size, spacing, border width) are not referenced by any
-  stylesheet rule or by C++; chrome heights come from `ChromeMetrics` (`pj_widgets/CLAUDE.md`).
+  stylesheet rule or by C++; chrome heights come from `ChromeMetrics` (`pj_widgets/AGENTS.md`).

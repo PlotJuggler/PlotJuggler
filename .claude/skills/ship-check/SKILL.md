@@ -9,7 +9,7 @@ description: Use when a PJ4 change is believed complete and it's time to prepare
 
 Recorded failure modes at the finish line: shipping with a stalled recompile, misreading a pre-existing red as a regression (or vice versa), hook-dirty commits after rebases, stale docs, acting without a go-ahead, a fix whose test passes without it, a sibling path left without the change, a feature that forgot a concern such as undo or layout restore, and a defect the checklist pass read past. Run the gates **in order**; each exists because skipping it has cost real time.
 
-**Gate 0 — the go-ahead.** Root `CLAUDE.md` "Commit policy" lists the actions that need the user's explicit go-ahead (PRs and issues, releases and uploads, deletions, force-pushing another's branch); it comes after the user has seen the diff. `git commit` and `git push` to your own branch need none.
+**Gate 0 — the go-ahead.** Root `AGENTS.md` "Commit policy" lists the actions that need the user's explicit go-ahead (PRs and issues, releases and uploads, deletions, force-pushing another's branch); it comes after the user has seen the diff. `git commit` and `git push` to your own branch need none.
 
 ## Gate 1 — Build proof + full tests
 
@@ -38,13 +38,13 @@ Mandatory after any rebase with manual conflict resolution (rebase skips hooks);
 
 ## Gate 4 — Docs freshness
 
-Behavior, public API, ABI structs, module ownership, or user-facing semantics changed? Then the owning module's `CLAUDE.md` / `docs/` must still be true — update in this same change or ask. **Do not commit known-stale docs.**
+Behavior, public API, ABI structs, module ownership, or user-facing semantics changed? Then the owning module's `AGENTS.md` / `docs/` must still be true — update in this same change or ask. **Do not commit known-stale docs.**
 
 ## Gate 5 — Diff self-review
 
 Read the full diff once, checking exactly:
 
-- [ ] No module-dependency violation (root CLAUDE.md → Architecture and Placement rules) in any `CMakeLists.txt` / `#include` change
+- [ ] No module-dependency violation (root AGENTS.md → Architecture and Placement rules) in any `CMakeLists.txt` / `#include` change
 - [ ] SPDX header on every new file
 - [ ] No `.ui` `objectName` renamed
 - [ ] No history or change-note comments ("previously", "changed from", "instead of", "NOT persisted"), no PR or phase numbers in comments and docs

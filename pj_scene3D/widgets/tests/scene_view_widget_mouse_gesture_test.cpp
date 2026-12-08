@@ -3,7 +3,7 @@
 //
 // Stuck camera gesture: a right-click off a TF frame shows the host DockWidget's context menu (Split
 // Horizontally/Vertically, Clear) through its event filter reacting to a QContextMenuEvent (SceneViewWidget ignores
-// the event there, see pj_scene3D/CLAUDE.md "Invariants"). The menu's QMenu::exec() runs a nested event loop that can
+// the event there, see pj_scene3D/AGENTS.md "Invariants"). The menu's QMenu::exec() runs a nested event loop that can
 // swallow the right button's mouseReleaseEvent before SceneViewWidget sees it, so the widget's press/release-latched
 // gesture state must not stay latched: the next mouse move with no button held must self-heal instead of
 // zooming/panning/rotating on every hover.

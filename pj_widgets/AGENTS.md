@@ -26,7 +26,7 @@ Each header's doc comment owns that widget's contract (threading, ownership, cal
 
 ## UI convention
 
-Per root CLAUDE.md: **prefer `.ui` files**. `AUTOUIC` is on, search path `src/`. The only `.ui` is `Dialog.ui`; keep new chromed dialogs on the same pattern.
+Per root AGENTS.md: **prefer `.ui` files**. `AUTOUIC` is on, search path `src/`. The only `.ui` is `Dialog.ui`; keep new chromed dialogs on the same pattern.
 
 ## Inventory
 

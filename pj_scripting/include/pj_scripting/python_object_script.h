@@ -16,7 +16,7 @@
 // `pythonAvailable()` is false (WASM without PJ_WASM_WITH_PYTHON) every entry point fails with "python is not available
 // in this build".
 //
-// A guardrail, not a sandbox (pj_scripting/CLAUDE.md): an AST check before compiling, gated builtins, read-only copies
+// A guardrail, not a sandbox (pj_scripting/AGENTS.md): an AST check before compiling, gated builtins, read-only copies
 // of the allowed modules, a process-wide audit hook shared with the filter engine, an allocation cap and a wall-clock
 // watchdog. Scripts are trusted input.
 

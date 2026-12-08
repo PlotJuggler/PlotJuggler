@@ -5,7 +5,7 @@ per-dataset forest of parent-child edges, lookups that hold or interpolate, fram
 `TransformSnapshot` (one immutable state of a buffer, what scripts read). A static Qt-free leaf: it links only `glm`,
 `plotjuggler_sdk::base` and `nlohmann_json`, so keep Qt and the datastore out. Consumers: `pj_scene3d_core`
 (geometry, frame picking), `pj_scripting` (the snapshot a script reads) and `pj_runtime`'s `TransformService`
-(ownership, load and streaming ingest, Qt signals; see [pj_runtime/CLAUDE.md](../pj_runtime/CLAUDE.md)). How the
+(ownership, load and streaming ingest, Qt signals; see [pj_runtime/AGENTS.md](../pj_runtime/AGENTS.md)). How the
 buffer is used and which consumer reads which clock:
 [docs/derived_objects/ARCHITECTURE.md](../docs/derived_objects/ARCHITECTURE.md) "TF" and "The two clocks".
 

@@ -1,6 +1,6 @@
 # pj_app architecture
 
-How the executable shell is put together. `../CLAUDE.md` holds the invariants; this document covers what spans
+How the executable shell is put together. `../AGENTS.md` holds the invariants; this document covers what spans
 several classes. The wiring is read best from `src/MainWindow.cpp` and `src/main.cpp`; per-class contracts are in
 the headers. The derived-data design the shell wires up is
 [`../../docs/derived_objects/ARCHITECTURE.md`](../../docs/derived_objects/ARCHITECTURE.md); the sections below cover

@@ -1,9 +1,9 @@
 # PJ4 top-level `docs/`
 
 Cross-cutting documentation: designs that span modules, build and deployment guides, and research notes. A module's
-own docs live in `<module>/`: its `CLAUDE.md` (purpose, invariants, key headers, tests) and, when warranted,
+own docs live in `<module>/`: its `AGENTS.md` (purpose, invariants, key headers, tests) and, when warranted,
 `docs/ARCHITECTURE.md` (how it works today, ending with its known gaps) and `docs/TECHNICAL_NOTES.md` (what was
-observed or tried, under which conditions). The root [`CLAUDE.md`](../CLAUDE.md) lists the modules and sets the
+observed or tried, under which conditions). The root [`AGENTS.md`](../AGENTS.md) lists the modules and sets the
 documentation rules.
 
 ## Designs

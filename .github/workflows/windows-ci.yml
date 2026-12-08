@@ -33,7 +33,7 @@ jobs:
     # Pinning this also lets CI and the installer share the same sccache objects
     # and Conan package IDs instead of maintaining two Windows toolchain graphs.
     runs-on: windows-2022
-    # Windows is a required shipped target (CLAUDE.md). The job blocks on its
+    # Windows is a required shipped target (AGENTS.md). The job blocks on its
     # compile, its unit suite and its D3D11 display runners (the Windows gate of
     # the QRhi renderer, pj_scene3D/docs/TECHNICAL_NOTES.md, CI lanes).
     # Backstop against hangs (a deadlocked build otherwise holds the runner for

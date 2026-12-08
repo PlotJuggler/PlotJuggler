@@ -555,7 +555,7 @@ class MainWindow : public QMainWindow {
   // those once per batch.
   void removeDatasetData(DatasetId dataset_id);
   // What "Remove all Datasets" does once the user confirms (onRemoveAllDatasetsRequested): a restart of the data.
-  // Stops every stream, erases every dataset and drops every waiting intent (pj_app/CLAUDE.md lists them), or it would
+  // Stops every stream, erases every dataset and drops every waiting intent (pj_app/AGENTS.md lists them), or it would
   // bind or merge when the same source returns. The derived entries a layout kept and the undo history go too.
   void removeAllDatasets();
 

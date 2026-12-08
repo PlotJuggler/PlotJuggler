@@ -2,7 +2,7 @@
 
 How the runtime services are wired to each other and to the shell, and the contracts
 that are not obvious from one header. Each public header's doc-comment owns its API
-contract; the module entry point is [../CLAUDE.md](../CLAUDE.md). The derived-data
+contract; the module entry point is [../AGENTS.md](../AGENTS.md). The derived-data
 engines (on-demand, batch and series, scheduling, TF clocks) are designed in
 [docs/derived_objects/ARCHITECTURE.md](../../docs/derived_objects/ARCHITECTURE.md), cited below as
 "derived_objects" plus a heading name. Evidence behind the choices is in

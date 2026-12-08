@@ -348,7 +348,7 @@ endif()
 add_subdirectory(pj_tf)
 
 # pj_scripting: Luau filter engine for Data Processors (self-describing filter
-# classes). Depends on pj_datastore (added above) + Conan Luau. See its CLAUDE.md.
+# classes). Depends on pj_datastore (added above) + Conan Luau. See its AGENTS.md.
 if(NOT EMSCRIPTEN OR PJ_WASM_WITH_LUAU)
     add_subdirectory(pj_scripting)
 endif()

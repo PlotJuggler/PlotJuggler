@@ -5,7 +5,7 @@ Where to start when changing PlotJuggler 4, and what a pull request has to pass.
 | To | Read |
 |---|---|
 | Build, run and test on Linux, Windows or macOS | [BUILDING.md](./BUILDING.md) |
-| Find the module that owns a piece of code, and the conventions a change follows | the root [CLAUDE.md](../CLAUDE.md), then that module's `CLAUDE.md` and `docs/` |
+| Find the module that owns a piece of code, and the conventions a change follows | the root [AGENTS.md](../AGENTS.md), then that module's `AGENTS.md` and `docs/` |
 | Run the suite under ASan, TSan or MSan | [SANITIZERS.md](./SANITIZERS.md) |
 | Build and serve the browser app | [WASM_DEPLOYMENT.md](./WASM_DEPLOYMENT.md) |
 | Produce an installer or package | [packaging/README.md](../packaging/README.md) |

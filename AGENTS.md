@@ -14,7 +14,7 @@ WebAssembly plugin; the desktop app stays MPL-2.0. `plotjuggler_sdk` is a separa
 
 ## Architecture
 
-Each module's `CLAUDE.md` and `docs/` describe its implementation. Cross-module designs: derived series and objects
+Each module's `AGENTS.md` and `docs/` describe its implementation. Cross-module designs: derived series and objects
 in [docs/derived_objects/](./docs/derived_objects/ARCHITECTURE.md), recording and the source cache in
 [RECORDING_AND_CACHING.md](./docs/RECORDING_AND_CACHING.md), AI agents over MCP in
 [MCP_SERVER.md](./docs/MCP_SERVER.md); the rest of `docs/` is indexed in [docs/README.md](./docs/README.md).
@@ -102,12 +102,12 @@ boundaries, ask before proceeding and suggest the closest fit.
 
 ## Documentation
 
-An agent reads root `CLAUDE.md` → the module's `CLAUDE.md` → its `docs/` → the code. A missing or wrong link in that
+An agent reads root `AGENTS.md` → the module's `AGENTS.md` → its `docs/` → the code. A missing or wrong link in that
 chain is a documentation bug.
 
 **Docs and comments say what is true now.** No history, no change notes, no plans, no PR, phase or decision
 numbers; git and the PRs keep the past. Before committing a change to behaviour, public APIs, ABI structs, module
-ownership or user-facing semantics, check that the affected `CLAUDE.md`, docs and comments still match; update
+ownership or user-facing semantics, check that the affected `AGENTS.md`, docs and comments still match; update
 them in the same change, or ask before committing. Never commit known-stale docs.
 
 **Past decisions are evidence, not rules.** Where a doc explains why something is built the way it is, it says what
@@ -117,7 +117,7 @@ data. (The commit policy below still applies.)
 
 Per module (`pj_*/`):
 
-- `CLAUDE.md`, always: purpose, the invariants a change would break (each with what breaks), one line per key
+- `AGENTS.md`, always: purpose, the invariants a change would break (each with what breaks), one line per key
   header, how to run its tests, pointers to its docs.
 - `docs/ARCHITECTURE.md`, when the internals are not obvious: how it works today (components, data and control
   flow, threading and lifetime, cross-module and behaviour contracts, recipes for common changes) and its known
@@ -246,7 +246,7 @@ Calibrate the claim to what you actually checked:
 - **A go-ahead names the action and comes after I have seen the diff.** One given for an earlier task does not
   carry over to the next.
 - **Exception, documentation only:** a change that touches nothing but documentation (`docs/`, module `docs/`,
-  `CLAUDE.md` files, `.claude/skills/` and `.claude/agents/`) is committed and pushed straight to `main` right away,
+  `AGENTS.md` files, `.claude/skills/` and `.claude/agents/`) is committed and pushed straight to `main` right away,
   with no PR, once `pre-commit` passes on it.
 - **No go-ahead needed:** `git commit`, `git push` to your own branch (force-push included; `main` only for the
   documentation exception above), `git fetch`, new worktrees and branches, builds, `./test.sh`, read-only `git` and
@@ -266,7 +266,7 @@ Calibrate the claim to what you actually checked:
 ### Reuse before writing
 
 - **Search before you add.** Before writing a widget, helper or service, look for one that exists: the owning
-  module's `CLAUDE.md` key-header list first (reusable Qt controls are listed in `pj_widgets/CLAUDE.md`), then the
+  module's `AGENTS.md` key-header list first (reusable Qt controls are listed in `pj_widgets/AGENTS.md`), then the
   code. Reuse or extend it; if nothing fits, say in the summary where you looked.
 - **Match the module you are in:** its file naming, namespace and member conventions. clang-format owns the layout
   (Google C++, 2-space, 120 columns).

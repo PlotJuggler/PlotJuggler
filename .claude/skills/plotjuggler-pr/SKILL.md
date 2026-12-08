@@ -57,8 +57,8 @@ its Phase 1 dispatch follows your tier instead:
 
 Add a YAGNI check to the simplification angle's brief: an abstraction with one implementation, a parameter or setting
 no caller changes, a layer with one caller, code or flexibility for a need nobody has yet. Each finding names what to
-delete or inline, and what replaces it. Add to the reuse angle: the module `CLAUDE.md` key-header lists
-(`pj_widgets/CLAUDE.md` for Qt controls) before the code.
+delete or inline, and what replaces it. Add to the reuse angle: the module `AGENTS.md` key-header lists
+(`pj_widgets/AGENTS.md` for Qt controls) before the code.
 
 When you report only, skip its Phase 2 edits and carry the findings as suggestions.
 

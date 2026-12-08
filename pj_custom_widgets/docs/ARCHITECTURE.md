@@ -1,7 +1,7 @@
 # pj_custom_widgets architecture
 
 How the module works today. Per-method contracts live in the headers; the module's invariants are in
-[../CLAUDE.md](../CLAUDE.md).
+[../AGENTS.md](../AGENTS.md).
 
 A Custom Widget panel is a dock whose content is a Qt widget created by a Widget plugin (the SDK family `Widget`, ABI
 in `pj_plugins/widget_protocol`). The module owns what the host does for such a panel: wiring series to the widget's

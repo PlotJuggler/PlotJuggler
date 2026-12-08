@@ -13,7 +13,7 @@ namespace PJ {
 
 class SvgButton;
 
-// The `.ui` dynamic property (a plugin-facing contract, see pj_dialog_host/CLAUDE.md) tagging the one widget a
+// The `.ui` dynamic property (a plugin-facing contract, see pj_dialog_host/AGENTS.md) tagging the one widget a
 // toolbox panel wants hoisted into a full-height column at the left of the chrome.
 inline constexpr const char* kToolboxSideDrawerProperty = "pjToolboxSideDrawer";
 

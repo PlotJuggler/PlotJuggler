@@ -443,4 +443,4 @@ The marketplace is one window: a toolbar (category filter toggles, search, "Inst
 
 ## 13. Code Structure
 
-The module layout and the key headers are in `pj_marketplace/CLAUDE.md`; the components and their responsibilities are in ARCHITECTURE.md, "Components".
+The module layout and the key headers are in `pj_marketplace/AGENTS.md`; the components and their responsibilities are in ARCHITECTURE.md, "Components".

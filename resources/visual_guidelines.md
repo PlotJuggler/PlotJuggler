@@ -14,7 +14,7 @@ change conflicts with it, update the file in the same change.
   widgets read the same tokens through `pj_widgets/include/pj_widgets/FrameworkTokens.h`; a value copied into C++
   stops following the theme.
 - **Chrome heights** (title bar, section header bands) are runtime metrics (`ChromeMetrics`, changed by the user
-  live): use `bandHeight()` / `titleBarHeight()`, never a literal (`pj_widgets/CLAUDE.md`).
+  live): use `bandHeight()` / `titleBarHeight()`, never a literal (`pj_widgets/AGENTS.md`).
 
 ## Border radii
 

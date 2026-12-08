@@ -1,6 +1,6 @@
 # pj_plotting architecture
 
-How the designs that span several classes work today. [`../CLAUDE.md`](../CLAUDE.md) holds the module's layout and
+How the designs that span several classes work today. [`../AGENTS.md`](../AGENTS.md) holds the module's layout and
 invariants; each header's doc-comment owns its API contract; measurements and platform findings are in
 [TECHNICAL_NOTES.md](./TECHNICAL_NOTES.md).
 

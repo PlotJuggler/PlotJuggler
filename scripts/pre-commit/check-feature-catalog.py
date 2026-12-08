@@ -3,7 +3,7 @@
 """Every `path#token` citation in resources/feature_catalog.json names a file that contains the token.
 
 Same rule as FeatureCatalogResourceTest.EvidenceTokensAppearInTheCitedFiles, run at commit time: the catalog cites
-docs (CLAUDE.md, docs/) as well as code, and docs-only commits reach main without a build.
+docs (AGENTS.md, docs/) as well as code, and docs-only commits reach main without a build.
 """
 import json
 import sys

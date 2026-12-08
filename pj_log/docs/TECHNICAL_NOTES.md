@@ -4,7 +4,7 @@ Measurements of the Log panel. Each entry says what was measured, under which co
 and when to measure again.
 
 The numbers come from `log_panel_benchmark` (`pj_log/benchmarks/`, built with `PJ_BUILD_DEMOS`; how to run it is in
-[../CLAUDE.md](../CLAUDE.md)). Conditions for every entry below, unless it says otherwise: Intel i7-13700H, Qt 6.12.0
+[../AGENTS.md](../AGENTS.md)). Conditions for every entry below, unless it says otherwise: Intel i7-13700H, Qt 6.12.0
 (`PJ_QT_VERSION`), Release build, `QT_QPA_PLATFORM=offscreen` (Qt's raster painting into an image, no compositor and
 no GPU, so painting costs differ from a real display), a 1280x720 panel, Qt's Fusion style without the app's
 stylesheet (the shell's `Theme` lives in `pj_app`, which the benchmark does not link), synthetic `kLog` entries
