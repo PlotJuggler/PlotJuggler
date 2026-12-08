@@ -383,35 +383,20 @@ void MarketplaceWindow::setupSignals() {
     setInfoStatus("Ready — " + QString::number(extensions_.size()) + " extensions loaded");
   });
 
+  // Outcome handlers run while the manager still reports the operation as running; installQueueSettled (or the next
+  // installStarted) repaints once it has moved on.
   connect(ext_mgr_, &ExtensionManager::installPendingRestart, this, [this](const QString& id) {
-    // Staging ends the active install like installFinished: clear the busy marker so the row shows "Needs Restart" and
-    // the queue can advance.
-    if (id == active_install_id_) {
-      active_install_id_.clear();
-    }
     installations_changed_ = true;
-    local_install_path_.clear();
     ui_->progress_bar_->setVisible(false);
     status_error_sticky_ = false;
-    ++restart_pending_count_;
     refreshAfterInstalledChange();
     setStatus(QString("Extension %1 staged — will be active after restart").arg(id));
-    processInstallQueue();
-    maybeShowRestartRequiredDialog();
-    // Staging is how every successful update ends, so this handler, not installFinished, closes a typical mixed batch.
-    // Must stay after processInstallQueue(): a dispatched next item makes both reports below suppress themselves
-    // mid-batch.
-    maybeShowBatchSummary();
   });
 
   connect(ext_mgr_, &ExtensionManager::installUnchanged, this, [this](const QString& id) {
     // A terminal outcome like installFinished, except installations_changed_ stays as it was: nothing reached the
     // extensions dir, so the host has nothing to reload.
-    if (id == active_install_id_) {
-      active_install_id_.clear();
-    }
     ui_->progress_bar_->setVisible(false);
-    local_install_path_.clear();
     status_error_sticky_ = false;
     refreshAfterInstalledChange();
     const QString version = ext_mgr_->installedVersion(id);
@@ -419,27 +404,35 @@ void MarketplaceWindow::setupSignals() {
         version.isEmpty()
             ? QString("%1 is already installed — the archive is identical, nothing changed").arg(id)
             : QString("%1 v%2 is already installed — the archive is identical, nothing changed").arg(id, version));
-    processInstallQueue();
-    maybeShowRestartRequiredDialog();
-    maybeShowBatchSummary();
   });
 
   connect(ext_mgr_, &ExtensionManager::uninstallPendingRestart, this, [this](const QString& id) {
     ui_->progress_bar_->setVisible(false);
     status_error_sticky_ = false;
-    ++restart_pending_count_;
     refreshAfterInstalledChange();
     setStatus(QString("Extension %1 staged — will be uninstalled after restart").arg(id));
-    maybeShowRestartRequiredDialog();
   });
 
   connect(ext_mgr_, &ExtensionManager::downgradePendingRestart, this, [this](const QString& id) {
     ui_->progress_bar_->setVisible(false);
     status_error_sticky_ = false;
-    ++restart_pending_count_;
     refreshAfterInstalledChange();
     setStatus(QString("Extension %1 will revert to its bundled version after restart").arg(id));
+  });
+
+  // One restart dialog per batch, not one per staged item; then a failure summary, so the last item's "Installed X"
+  // does not hide a mid-batch failure (the per-item errors are in Diagnostics).
+  connect(ext_mgr_, &ExtensionManager::installQueueSettled, this, [this](int staged, int failed) {
+    rebuildTable();
+    restart_pending_count_ += staged;
     maybeShowRestartRequiredDialog();
+    if (failed > 0) {
+      // Sticky (error) so a trailing non-error status cannot overwrite it.
+      setStatus(
+          failed == 1 ? tr("Finished with 1 failure — see Diagnostics for details.")
+                      : tr("Finished with %1 failures — see Diagnostics for details.").arg(failed),
+          /*is_error=*/true);
+    }
   });
 
   connect(registry_mgr_, &RegistryManager::fetchError, this, [this](const QString& error) {
@@ -448,11 +441,9 @@ void MarketplaceWindow::setupSignals() {
     setStatus("Registry error: " + error, true);
   });
 
-  connect(ext_mgr_, &ExtensionManager::installStarted, this, [this](const QString& id) {
-    active_install_id_ = id;
-    // A new operation starts: clear the previous item's sticky error before showInstallProgress(), or an Update All
-    // batch (which dispatches items straight from processInstallQueue()) would freeze the red error over the next
-    // item's progress.
+  connect(ext_mgr_, &ExtensionManager::installStarted, this, [this](const QString& /*id*/) {
+    // A new operation starts: clear the previous item's sticky error before showInstallProgress(), or a queue the
+    // manager drains on its own would freeze the red error over the next item's progress.
     clearStickyStatus();
     ui_->progress_bar_->setValue(0);
     ui_->progress_bar_->setRange(0, 100);
@@ -482,38 +473,20 @@ void MarketplaceWindow::setupSignals() {
       });
 
   connect(ext_mgr_, &ExtensionManager::installFinished, this, [this](const QString& id, bool success) {
-    // Clear the busy marker only for the install we started: a call rejected by an ExtensionManager guard before
-    // installStarted also emits installFinished(false) while another install is still in flight.
-    if (id == active_install_id_) {
-      active_install_id_.clear();
-    }
     ui_->progress_bar_->setVisible(false);
+    refreshAfterInstalledChange();
+    // On failure the status was already set by installError.
     if (success) {
       installations_changed_ = true;
-    }
-    refreshAfterInstalledChange();
-    const bool was_sideload = !local_install_path_.isEmpty();
-    local_install_path_.clear();
-    if (success) {
       status_error_sticky_ = false;
-      setStatus(installedStatusText(id, was_sideload));
-    } else {
-      // Count every failure of this run for the end-of-batch summary (installFinished(false) fires for a mid-download
-      // failure and for an op rejected before installStarted). The status was already set by installError.
-      ++batch_failed_count_;
+      const InstallRequest* finished = ext_mgr_->activeInstall();
+      setStatus(installedStatusText(id, finished != nullptr && finished->kind == InstallRequest::Kind::kLocalZip));
     }
-    processInstallQueue();
-    // A batch whose last item finishes without staging must still surface the dialog for the items that did stage.
-    maybeShowRestartRequiredDialog();
-    // Once everything settles, a failure summary: the last "Installed X" must not hide a mid-batch failure.
-    maybeShowBatchSummary();
   });
 
   connect(ext_mgr_, &ExtensionManager::installError, this, [this](const QString& /*id*/, const QString& error) {
     ui_->progress_bar_->setVisible(false);
     setStatus("Installation failed: " + error, true);
-    // Queue advance lives in installFinished only: emitInstallFailure fires both signals, so advancing here would pop
-    // twice.
   });
 
   connect(ext_mgr_, &ExtensionManager::uninstallFinished, this, [this](const QString& id, bool success) {
@@ -654,20 +627,10 @@ void MarketplaceWindow::rebuildTable(bool preserve_scroll) {
     updateDetailFooter();
   }
 
-  // Enable "Update All" if ANY loaded extension has an update, not just the filtered subset, excluding those already
-  // staged (a staged update keeps its old installed version, so hasUpdate stays true) and incompatible ones
-  // (install() would reject them).
-  bool any_updatable = false;
-  for (const Extension& ext : extensions_) {
-    if (ext_mgr_->hasUpdate(ext) && ext_mgr_->hostCompatibility(ext).ok && !ext_mgr_->hasPendingInstall(ext.id) &&
-        !ext_mgr_->hasPendingUninstall(ext.id)) {
-      any_updatable = true;
-      break;
-    }
-  }
-  // Stay disabled while anything is in flight: processInstallQueue() pops the last item before its install finishes,
-  // so update_queue_ empties while active_install_id_ is still downloading, and a click would re-dispatch it.
-  ui_->update_all_btn_->setEnabled(any_updatable && update_queue_.isEmpty() && active_install_id_.isEmpty());
+  // Enable "Update All" if ANY loaded extension can be updated, not just the filtered subset, and nothing is in flight.
+  const bool any_updatable =
+      std::ranges::any_of(extensions_, [this](const Extension& ext) { return ext_mgr_->isUpdateCandidate(ext); });
+  ui_->update_all_btn_->setEnabled(any_updatable && !ext_mgr_->isInstallBusy());
 
   if (preserve_scroll) {
     QTimer::singleShot(
@@ -794,9 +757,8 @@ void MarketplaceWindow::updateDetailFooter() {
   const bool has_update = ext_mgr_->hasUpdate(*ext);
   const bool has_newer_local = ext_mgr_->hasNewerInstalledVersion(*ext);
   const bool needs_restart = ext_mgr_->hasPendingInstall(ext_id) || ext_mgr_->hasPendingUninstall(ext_id);
-  const bool in_update_queue =
-      std::any_of(update_queue_.begin(), update_queue_.end(), [&](const Extension& e) { return e.id == ext_id; });
-  const bool installing = ext_id == active_install_id_ || pending_clicks_.contains(ext_id) || in_update_queue;
+  const InstallRequest* queued = ext_mgr_->queuedInstall(ext_id);
+  const bool installing = queued != nullptr;
   const bool is_bundled = ext_mgr_->isBundled(ext_id);
 
   // Leading stretch pushes the whole cluster to the right edge.
@@ -809,7 +771,10 @@ void MarketplaceWindow::updateDetailFooter() {
   auto* action = new QPushButton;
   mark_footer_button(action);
   if (installing) {
-    action->setText(tr("Installing"));
+    action->setText(
+        queued->kind == InstallRequest::Kind::kUninstall   ? tr("Uninstalling")
+        : queued->kind == InstallRequest::Kind::kDowngrade ? tr("Downgrading")
+                                                           : tr("Installing"));
     action->setObjectName("extBadgeInstalling");
     action->setEnabled(false);
   } else if (needs_restart) {
@@ -860,10 +825,7 @@ void MarketplaceWindow::updateDetailFooter() {
       auto* downgrade = new QPushButton(tr("Downgrade to bundled v%1").arg(bundled_version));
       mark_footer_button(downgrade);
       downgrade->setToolTip(tr("Reverts to the bundled version v%1 on the next launch").arg(bundled_version));
-      connect(downgrade, &QPushButton::clicked, this, [this, ext_id]() {
-        clearStickyStatus();
-        ext_mgr_->downgradeToBundled(ext_id);
-      });
+      connect(downgrade, &QPushButton::clicked, this, [this, ext_id]() { onDowngradeButtonClicked(ext_id); });
       ui_->detail_buttons_layout->addWidget(downgrade);
     } else {
       auto* uninstall = new QPushButton(tr("Uninstall"));
@@ -1027,20 +989,21 @@ void MarketplaceWindow::clearStickyStatus() {
 }
 
 QString MarketplaceWindow::queueSuffix() const {
-  const int queued = queuedCount();
+  const int queued = ext_mgr_->waitingInstallCount();
+  const int failed = ext_mgr_->installBatchFailures();
   QString suffix;
   if (queued > 0) {
     suffix += u"  ·  "_s + QString::number(queued) + u" queued"_s;
   }
   // Failures show live, so a mid-batch failure is visible while the queue still runs.
-  if (batch_failed_count_ > 0) {
-    suffix += u"  ·  "_s + QString::number(batch_failed_count_) + u" failed"_s;
+  if (failed > 0) {
+    suffix += u"  ·  "_s + QString::number(failed) + u" failed"_s;
   }
   return suffix;
 }
 
 void MarketplaceWindow::setInfoStatus(const QString& msg) {
-  if (isInstallBusy()) {
+  if (ext_mgr_->isInstallBusy()) {
     // An install owns the status line: show its live progress rather than a message that would desync from the bar.
     showInstallProgress();
     return;
@@ -1049,16 +1012,17 @@ void MarketplaceWindow::setInfoStatus(const QString& msg) {
 }
 
 void MarketplaceWindow::showInstallProgress(const QString& verb) {
-  if (!isInstallBusy()) {
+  const InstallRequest* active = ext_mgr_->activeInstall();
+  if (active == nullptr) {
     return;
   }
   QString name;
-  if (active_install_id_.isEmpty()) {
-    name = QFileInfo(local_install_path_).fileName();  // no id until the manifest is read
+  if (active->id.isEmpty()) {
+    name = QFileInfo(active->zip_path).fileName();  // no id until the manifest is read
   } else {
-    name = active_install_id_;
+    name = active->id;
     for (const auto& ext : extensions_) {
-      if (ext.id == active_install_id_) {
+      if (ext.id == active->id) {
         name = ext.name;
         break;
       }
@@ -1108,30 +1072,11 @@ void MarketplaceWindow::onInstallLocalClicked() {
     return;  // cancelled
   }
   clearStickyStatus();
-  // Canonical form, so the same archive reached by a relative path or a symlink is one file for the dedupe below.
-  const QFileInfo info(path);
-  const QString canonical = info.canonicalFilePath();
-  const QString zip_path = QDir::cleanPath(canonical.isEmpty() ? info.absoluteFilePath() : canonical);
-  // Something is already installing: queue behind it instead of hitting the manager's "already in progress" rejection;
-  // processInstallQueue() drains it.
-  if (isInstallBusy()) {
-    // A file already running or waiting is dropped: installing the same archive twice is a replace of the id the first
-    // pass just installed, which would stage it and demand a restart for no gain.
-    if (zip_path == local_install_path_ || pending_local_zips_.contains(zip_path)) {
-      return;
-    }
-    pending_local_zips_.append(zip_path);
-    showInstallProgress();  // keep the active op visible; reflect the new queue depth
-    rebuildTable();
-    return;
-  }
-  startLocalInstall(zip_path);
-}
-
-void MarketplaceWindow::startLocalInstall(QString zip_path) {
-  local_install_path_ = zip_path;
-  showInstallProgress();  // installStarted only arrives after the manifest read
-  ext_mgr_->installFromLocalZip(zip_path);
+  // The manager drops a file already running or waiting: installing the same archive twice would replace the id the
+  // first pass just installed, staging it and demanding a restart for no gain.
+  ext_mgr_->installFromLocalZip(path);
+  // Names the file while it runs (installStarted only arrives after the manifest read), or the new queue depth.
+  showInstallProgress();
 }
 
 QString MarketplaceWindow::installedStatusText(const QString& id, bool from_file) const {
@@ -1200,66 +1145,63 @@ void MarketplaceWindow::setRegistryUrl(const QUrl& registry_url) {
 }
 
 void MarketplaceWindow::onActionButtonClicked(const QString& ext_id) {
-  // Another install or update (registry op or sideload) is in flight: queue this click, and processInstallQueue()
-  // dispatches it later. The manager's one-install-at-a-time guard would otherwise reject it.
-  if (isInstallBusy()) {
-    const bool in_update_queue =
-        std::any_of(update_queue_.begin(), update_queue_.end(), [&](const Extension& e) { return e.id == ext_id; });
-    if (ext_id == active_install_id_ || pending_clicks_.contains(ext_id) || in_update_queue) {
-      return;  // deduplicate — running, queued by a click, or already in the Update All batch
-    }
-    pending_clicks_.append(ext_id);
-    showInstallProgress();  // keep the active install visible; reflect the new queue depth
-    rebuildTable();         // repaint so the queued card shows the "Installing" badge
+  const auto ext = std::ranges::find_if(extensions_, [&](const Extension& e) { return e.id == ext_id; });
+  if (ext == extensions_.cend()) {
     return;
   }
-
-  // Resolve against extensions_, not filtered_: a queued click must still be found after the user changed the filter.
-  for (const auto& ext : extensions_) {
-    if (ext.id != ext_id) {
-      continue;
-    }
+  // Behind an operation in flight the request waits in the manager's queue; a sticky error stays until it runs.
+  const bool queued_behind = ext_mgr_->isInstallBusy();
+  if (!queued_behind) {
     clearStickyStatus();
-    if (ext_mgr_->hasUpdate(ext)) {
-      ext_mgr_->update(ext);
-    } else if (ext_mgr_->hasNewerInstalledVersion(ext)) {
-      setStatus("Installed version is newer than registry version", true);
-    } else if (!ext_mgr_->isInstalled(ext.id)) {
-      ext_mgr_->install(ext);
-    }
+  }
+  if (ext_mgr_->hasUpdate(*ext)) {
+    ext_mgr_->update(*ext);
+  } else if (ext_mgr_->hasNewerInstalledVersion(*ext)) {
+    setStatus("Installed version is newer than registry version", true);
+    return;
+  } else if (!ext_mgr_->isInstalled(ext->id)) {
+    ext_mgr_->install(*ext);
+  } else {
     return;
   }
+  showQueuedRequest(queued_behind);
 }
 
 void MarketplaceWindow::onUninstallButtonClicked(const QString& ext_id) {
+  const bool queued_behind = ext_mgr_->isInstallBusy();
   clearStickyStatus();
   ext_mgr_->uninstall(ext_id);
+  showQueuedRequest(queued_behind);
+}
+
+void MarketplaceWindow::onDowngradeButtonClicked(const QString& ext_id) {
+  const bool queued_behind = ext_mgr_->isInstallBusy();
+  clearStickyStatus();
+  ext_mgr_->downgradeToBundled(ext_id);
+  showQueuedRequest(queued_behind);
+}
+
+void MarketplaceWindow::showQueuedRequest(bool queued_behind) {
+  if (queued_behind) {
+    showInstallProgress();  // keep the active operation visible; reflect the new queue depth
+    rebuildTable();         // the queued row shows its badge
+  }
 }
 
 void MarketplaceWindow::onUpdateAllClicked() {
   clearStickyStatus();
-  update_queue_.clear();
-  // Every loaded extension, not just the filtered subset. Skip ones staged for restart: a staged update leaves the
-  // installed version unchanged (hasUpdate() stays true), so re-queuing would re-download the same payload.
-  for (const auto& ext : extensions_) {
-    // Skip one in flight or queued by a click: the one downloading has not staged yet (hasPendingInstall() is false),
-    // so re-queuing it would call update() again once it stages and be rejected. Mirrors onActionButtonClicked.
-    if (ext.id == active_install_id_ || pending_clicks_.contains(ext.id)) {
-      continue;
-    }
-    // Skip incompatible updates: install() would reject them (rebuildTable keeps the button in step).
-    if (ext_mgr_->hasUpdate(ext) && ext_mgr_->hostCompatibility(ext).ok && !ext_mgr_->hasPendingInstall(ext.id) &&
-        !ext_mgr_->hasPendingUninstall(ext.id)) {
-      update_queue_.append(ext);
-    }
-  }
-  if (update_queue_.isEmpty()) {
+  // Every loaded extension, not just the filtered subset; the manager skips what isUpdateCandidate() refuses and what
+  // already runs or waits.
+  const auto count = std::ranges::count_if(extensions_, [this](const Extension& ext) {
+    return ext_mgr_->isUpdateCandidate(ext) && ext_mgr_->queuedInstall(ext.id) == nullptr;
+  });
+  if (count == 0) {
     return;
   }
   ui_->update_all_btn_->setEnabled(false);
-  setStatus("Updating " + QString::number(update_queue_.size()) + " extensions...");
-  rebuildTable();  // repaint so all queued cards show the "Installing" badge
-  processInstallQueue();
+  setStatus("Updating " + QString::number(count) + " extensions...");
+  ext_mgr_->updateAll(extensions_);
+  rebuildTable();  // the queued rows show the "Installing" badge
 }
 
 void MarketplaceWindow::onDiagnosticsClicked() {
@@ -1292,36 +1234,10 @@ void MarketplaceWindow::onDiagnosticsClicked() {
   dlg.exec();
 }
 
-void MarketplaceWindow::processInstallQueue() {
-  // One at a time, as ExtensionManager runs. A sideload sets no active_install_id_, so isInstallBusy() is the gate.
-  if (isInstallBusy()) {
-    return;
-  }
-  // Button clicks run ahead of Update All so an explicit click is not stuck behind a batch in flight.
-  if (!pending_clicks_.isEmpty()) {
-    const QString next_id = pending_clicks_.takeFirst();
-    onActionButtonClicked(next_id);
-    // If the dispatch started nothing (already installed, or "local newer" by now) no installFinished will advance the
-    // queue: keep draining.
-    if (!isInstallBusy()) {
-      processInstallQueue();
-    }
-    return;
-  }
-  // Queued sideloads run after button clicks and ahead of the Update All batch.
-  if (!pending_local_zips_.isEmpty()) {
-    startLocalInstall(pending_local_zips_.takeFirst());
-    return;
-  }
-  if (!update_queue_.isEmpty()) {
-    ext_mgr_->update(update_queue_.takeFirst());
-  }
-}
-
 void MarketplaceWindow::maybeShowRestartRequiredDialog() {
   // Wait for the whole batch (a sideload runs id-less until its manifest is read): the next completion handler calls
   // back here, so the dialog fires once when everything settles.
-  if (restart_pending_count_ == 0 || restart_dialog_open_ || !installBatchSettled()) {
+  if (restart_pending_count_ == 0 || restart_dialog_open_ || ext_mgr_->isInstallBusy()) {
     return;
   }
   const int staged = std::exchange(restart_pending_count_, 0);
@@ -1353,19 +1269,6 @@ void MarketplaceWindow::showInvalidRegistryDialog() {
          "machine are shown; new extensions and updates are unavailable until it loads correctly.") +
           detail);
   registry_error_dialog_open_ = false;
-}
-
-void MarketplaceWindow::maybeShowBatchSummary() {
-  // Only once the run has settled, and only if something failed; otherwise the per-item status and restart dialog tell
-  // the story.
-  if (batch_failed_count_ == 0 || !installBatchSettled()) {
-    return;
-  }
-  const int failed = std::exchange(batch_failed_count_, 0);
-  // Sticky (error) so a trailing non-error status cannot overwrite it; the per-item errors are in Diagnostics.
-  const QString summary = failed == 1 ? tr("Finished with 1 failure — see Diagnostics for details.")
-                                      : tr("Finished with %1 failures — see Diagnostics for details.").arg(failed);
-  setStatus(summary, /*is_error=*/true);
 }
 
 }  // namespace PJ

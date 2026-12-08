@@ -524,8 +524,8 @@ TEST_F(ExtensionManagerTest, InstallRejectsAlreadyInstalledExtension) {
   EXPECT_FALSE(spy_error.first().at(1).toString().isEmpty());
 }
 
-// A second install() while one is in progress is rejected at once via installError.
-TEST_F(ExtensionManagerTest, InstallBlocksConcurrentRequests) {
+// A second install() while one is in progress waits in the queue: no error, no second download.
+TEST_F(ExtensionManagerTest, InstallQueuesConcurrentRequests) {
   // A server that accepts connections but never answers keeps the first download pending without burning CPU.
   QTcpServer hanging_server;
   hanging_server.listen(QHostAddress::LocalHost, 0);
@@ -535,26 +535,61 @@ TEST_F(ExtensionManagerTest, InstallBlocksConcurrentRequests) {
   const Extension ext_b = makeExtension("mock-file-source", "1.0.0", hanging_url);
 
   QSignalSpy spy_error(mgr_, &ExtensionManager::installError);
+  QSignalSpy spy_started(mgr_, &ExtensionManager::installStarted);
 
   mgr_->install(ext_a);  // begins — will hang until TearDown cleans up
   QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
-  mgr_->install(ext_b);  // must be rejected immediately; pending_id_ is already set
+  mgr_->install(ext_b);
+  mgr_->install(ext_b);  // a duplicate of a waiting request is dropped
 
-  ASSERT_EQ(spy_error.count(), 1);
-  EXPECT_EQ(spy_error.first().at(0).toString(), "mock-file-source");
-  EXPECT_FALSE(spy_error.first().at(1).toString().isEmpty());
+  EXPECT_TRUE(spy_error.isEmpty());
+  ASSERT_EQ(spy_started.count(), 1);
+  EXPECT_EQ(spy_started.first().at(0).toString(), "mock-data-source");
+  EXPECT_TRUE(mgr_->isInstallBusy());
+  ASSERT_NE(mgr_->activeInstall(), nullptr);
+  EXPECT_EQ(mgr_->activeInstall()->id, "mock-data-source");
+  EXPECT_EQ(mgr_->waitingInstallCount(), 1);
+  EXPECT_NE(mgr_->queuedInstall("mock-file-source"), nullptr);
 }
 
-// installFromLocalZip() also rejects while a registry install is in flight (both share the pending_id_ guard): the UI
-// queues sideloads, but the manager enforces one install at a time at its boundary.
-TEST_F(ExtensionManagerTest, InstallFromLocalZipBlockedByConcurrentInstall) {
+// The queue drains in order and closes the batch once: a failing request is counted, then the next one runs, then
+// installQueueSettled reports the whole batch after the last outcome.
+TEST_F(ExtensionManagerTest, QueueRunsWaitingRequestsAndSettlesTheBatchOnce) {
+  server_.setBody(dummyPluginZip("mock-data-source"));
+  const Extension good = makeExtension("mock-data-source", "1.0.0", server_.url());
+  Extension incompatible = makeExtension("fft-toolbox", "1.0.0", server_.url());
+  incompatible.platforms.clear();
+  incompatible.platforms["nonexistent-platform"] = Platform{"http://example.com/dummy.zip", ""};
+
+  QSignalSpy spy_finished(mgr_, &ExtensionManager::installFinished);
+  QSignalSpy spy_settled(mgr_, &ExtensionManager::installQueueSettled);
+  QStringList order;
+  QObject::connect(mgr_, &ExtensionManager::installFinished, mgr_, [&](const QString& id, bool) {
+    order << id;
+    EXPECT_TRUE(spy_settled.isEmpty()) << "the batch settled before its last outcome";
+  });
+
+  mgr_->install(good);
+  mgr_->install(incompatible);
+  EXPECT_EQ(mgr_->waitingInstallCount(), 1);
+
+  ASSERT_TRUE(waitForSignal(spy_settled));
+  EXPECT_EQ(order, (QStringList{"mock-data-source", "fft-toolbox"}));
+  ASSERT_EQ(spy_settled.count(), 1);
+  EXPECT_EQ(spy_settled.first().at(0).toInt(), 0);  // staged
+  EXPECT_EQ(spy_settled.first().at(1).toInt(), 1);  // failed
+  EXPECT_FALSE(mgr_->isInstallBusy());
+  EXPECT_TRUE(mgr_->isInstalled("mock-data-source"));
+}
+
+// installFromLocalZip() waits behind a registry install in flight: both go through the one queue.
+TEST_F(ExtensionManagerTest, InstallFromLocalZipQueuesBehindConcurrentInstall) {
   QTcpServer hanging_server;
   hanging_server.listen(QHostAddress::LocalHost, 0);
   const QUrl hanging_url = QUrl(u"http://127.0.0.1:%1/"_s.arg(hanging_server.serverPort()));
 
   const Extension ext_a = makeExtension("mock-data-source", "1.0.0", hanging_url);
 
-  // A real on-disk zip: installFromLocalZip() reads the file before the pending_id_ guard.
   QTemporaryDir src;
   ASSERT_TRUE(src.isValid());
   const QString zip_path = QDir(src.path()).absoluteFilePath("pkg.zip");
@@ -568,12 +603,13 @@ TEST_F(ExtensionManagerTest, InstallFromLocalZipBlockedByConcurrentInstall) {
 
   mgr_->install(ext_a);  // begins — will hang until TearDown cleans up
   QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
-  mgr_->installFromLocalZip(zip_path);  // must be rejected immediately
+  mgr_->installFromLocalZip(zip_path);
+  // The same file by another spelling is the same request.
+  mgr_->installFromLocalZip(QDir(src.path()).absoluteFilePath("./pkg.zip"));
 
-  ASSERT_EQ(spy_error.count(), 1);
-  // Reported against the sideload's file label, not the running download's id.
-  EXPECT_EQ(spy_error.first().at(0).toString(), "pkg.zip");
-  EXPECT_TRUE(spy_error.first().at(1).toString().contains("already in progress"));
+  EXPECT_TRUE(spy_error.isEmpty());
+  EXPECT_EQ(mgr_->waitingInstallCount(), 1);
+  EXPECT_EQ(mgr_->activeInstall()->id, "mock-data-source");
 }
 
 // install() with no artifact for the current platform emits installError and starts no download.
@@ -1564,7 +1600,7 @@ TEST_F(ExtensionManagerTest, StageInstallRejectsEmbeddedIdMismatchBeforeRestart)
   QSignalSpy spy_finished(mgr_, &ExtensionManager::installFinished);
   QSignalSpy spy_error(mgr_, &ExtensionManager::installError);
 
-  mgr_->testDoInstall(ext, /*staging=*/true);
+  mgr_->update(ext);
 
   ASSERT_TRUE(waitForInstallOutcome(spy_finished, spy_pending));
   EXPECT_EQ(spy_pending.count(), 0);
@@ -1584,7 +1620,7 @@ TEST_F(ExtensionManagerTest, StageInstallRejectsEmbeddedVersionMismatchBeforeRes
   QSignalSpy spy_finished(mgr_, &ExtensionManager::installFinished);
   QSignalSpy spy_error(mgr_, &ExtensionManager::installError);
 
-  mgr_->testDoInstall(ext, /*staging=*/true);
+  mgr_->update(ext);
 
   ASSERT_TRUE(waitForInstallOutcome(spy_finished, spy_pending));
   EXPECT_EQ(spy_pending.count(), 0);
@@ -1603,7 +1639,7 @@ TEST_F(ExtensionManagerTest, ApplyPendingInstallsRejectsStagedVersionMismatchAga
   QSignalSpy spy_pending(mgr_, &ExtensionManager::installPendingRestart);
   QSignalSpy spy_stage_finished(mgr_, &ExtensionManager::installFinished);
 
-  mgr_->testDoInstall(ext, /*staging=*/true);
+  mgr_->update(ext);
 
   ASSERT_TRUE(waitForInstallOutcome(spy_stage_finished, spy_pending));
   ASSERT_EQ(spy_pending.count(), 1);
