@@ -148,7 +148,7 @@ class TopicChunkBuilder {
 
   /// `number` as the column's logical type: a float column takes the nearest value (null for a finite value beyond its
   /// range), an integer or bool column the exact value or null, a string column null.
-  void setNumber(std::size_t col_index, const std::variant<int64_t, uint64_t, double>& number);
+  void setNumber(std::size_t col_index, std::variant<int64_t, uint64_t, double> number);
 
   /// An unknown column index is ignored.
   void setNull(std::size_t col_index);

@@ -470,7 +470,7 @@ template <typename T>
 }
 }  // namespace
 
-void TopicChunkBuilder::setNumber(std::size_t col_index, const ExactNumber& number) {
+void TopicChunkBuilder::setNumber(std::size_t col_index, ExactNumber number) {
   PJ_ASSERT(row_in_progress_, "setNumber called without begin_row");
   if (col_index >= columns_.size()) [[unlikely]] {
     return;
