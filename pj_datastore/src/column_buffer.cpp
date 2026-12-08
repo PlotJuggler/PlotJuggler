@@ -15,7 +15,10 @@ namespace PJ {
 // Construction
 // ---------------------------------------------------------------------------
 
-TypedColumnBuffer::TypedColumnBuffer(ColumnDescriptor descriptor) : descriptor_(std::move(descriptor)) {}
+TypedColumnBuffer::TypedColumnBuffer(ColumnDescriptor descriptor)
+    : descriptor_(std::move(descriptor)),
+      kind_(storageKindOf(descriptor_.logical_type)),
+      bounds_(integerBoundsOf(descriptor_.logical_type)) {}
 
 // ---------------------------------------------------------------------------
 // Accessors
@@ -104,38 +107,38 @@ T TypedColumnBuffer::readFixed(std::size_t row) const {
 // ---------------------------------------------------------------------------
 
 void TypedColumnBuffer::appendFloat32(float value) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kFloat32);
+  assert(kind_ == StorageKind::kFloat32);
   appendFixed(value);
 }
 
 void TypedColumnBuffer::appendFloat64(double value) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kFloat64);
+  assert(kind_ == StorageKind::kFloat64);
   appendFixed(value);
 }
 
 void TypedColumnBuffer::appendInt32(int32_t value) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kInt32);
+  assert(kind_ == StorageKind::kInt32);
   appendFixed(value);
 }
 
 void TypedColumnBuffer::appendInt64(int64_t value) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kInt64);
+  assert(kind_ == StorageKind::kInt64);
   appendFixed(value);
 }
 
 void TypedColumnBuffer::appendUint64(uint64_t value) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kUint64);
+  assert(kind_ == StorageKind::kUint64);
   appendFixed(value);
 }
 
 void TypedColumnBuffer::appendBool(bool value) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kBool);
+  assert(kind_ == StorageKind::kBool);
   const auto byte = static_cast<uint8_t>(value ? 1 : 0);
   appendFixed(byte);
 }
 
 void TypedColumnBuffer::appendString(std::string_view value) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kString);
+  assert(kind_ == StorageKind::kString);
   if (row_count_ == 0) {
     const uint32_t zero = 0;
     offsets_.append(&zero, sizeof(zero));
@@ -167,8 +170,7 @@ void TypedColumnBuffer::appendNulls(std::size_t count) {
   validity_.setNullRange(row_count_, row_count_ + count);
 
   // A null still takes a value slot, so values stay row-aligned.
-  const StorageKind kind = storageKindOf(descriptor_.logical_type);
-  if (kind == StorageKind::kString) {
+  if (kind_ == StorageKind::kString) {
     if (row_count_ == 0) {
       const uint32_t zero = 0;
       offsets_.append(&zero, sizeof(zero));
@@ -181,7 +183,7 @@ void TypedColumnBuffer::appendNulls(std::size_t count) {
       std::memcpy(offsets_.mutableData() + first + i * sizeof(uint32_t), &current_offset, sizeof(uint32_t));
     }
   } else {
-    values_.resize(values_.size() + count * storageKindSize(kind));  // zero-filled
+    values_.resize(values_.size() + count * storageKindSize(kind_));  // zero-filled
   }
 
   row_count_ += count;
@@ -215,38 +217,38 @@ void TypedColumnBuffer::appendFixedBulk(Span<const T> data) {
 // ---------------------------------------------------------------------------
 
 void TypedColumnBuffer::appendFloat32Bulk(Span<const float> data) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kFloat32);
+  assert(kind_ == StorageKind::kFloat32);
   appendFixedBulk(data);
 }
 
 void TypedColumnBuffer::appendFloat64Bulk(Span<const double> data) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kFloat64);
+  assert(kind_ == StorageKind::kFloat64);
   appendFixedBulk(data);
 }
 
 void TypedColumnBuffer::appendInt32Bulk(Span<const int32_t> data) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kInt32);
+  assert(kind_ == StorageKind::kInt32);
   appendFixedBulk(data);
 }
 
 void TypedColumnBuffer::appendInt64Bulk(Span<const int64_t> data) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kInt64);
+  assert(kind_ == StorageKind::kInt64);
   appendFixedBulk(data);
 }
 
 void TypedColumnBuffer::appendUint64Bulk(Span<const uint64_t> data) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kUint64);
+  assert(kind_ == StorageKind::kUint64);
   appendFixedBulk(data);
 }
 
 void TypedColumnBuffer::appendBoolBulk(Span<const uint8_t> data) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kBool);
+  assert(kind_ == StorageKind::kBool);
   // One byte per bool, unpacked.
   appendFixedBulk(data);
 }
 
 void TypedColumnBuffer::appendStringsBulk(Span<const uint32_t> offsets, Span<const char> data) {
-  assert(storageKindOf(descriptor_.logical_type) == StorageKind::kString);
+  assert(kind_ == StorageKind::kString);
   if (offsets.empty()) {
     return;
   }
@@ -351,7 +353,7 @@ bool TypedColumnBuffer::isNull(std::size_t row) const {
 }
 
 double TypedColumnBuffer::readAsDouble(std::size_t row) const {
-  switch (storageKindOf(descriptor_.logical_type)) {
+  switch (kind_) {
     case StorageKind::kFloat32:
       return static_cast<double>(readFloat32(row));
     case StorageKind::kFloat64:

@@ -7,10 +7,8 @@
 #include <tsl/robin_map.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -19,7 +17,6 @@
 #include <variant>
 #include <vector>
 
-#include "exact_number.hpp"
 #include "pj_base/assert.hpp"
 #include "pj_base/expected.hpp"
 #include "pj_base/type_tree.hpp"
@@ -345,11 +342,44 @@ PJ::Status DataWriter::appendColumns(
     return PJ::unexpected(fmt::format("Topic {} not found", topic_id));
   }
 
+  // Spans are not converted: the caller builds them in the column's kind.
+  const auto column_error = [topic_id](
+                                const TopicChunkBuilder& b, const ColumnData& col) -> std::optional<std::string> {
+    if (col.col_index >= b.columnCount()) {
+      return fmt::format("Column {} is not a column of topic {}", col.col_index, topic_id);
+    }
+    if (col.kind() != b.columnKind(col.col_index)) {
+      return fmt::format("Column {} data is not of the column's storage kind", col.col_index);
+    }
+    return std::nullopt;
+  };
+
+  // Checked before any row is appended, so a refused call writes nothing.
+  TopicChunkBuilder* builder = &getOrCreateBuilder(topic_id, storage);
+  if (builder->isRowInProgress()) {
+    return PJ::unexpected(fmt::format("Topic {} has a row in progress; finish it before appending columns", topic_id));
+  }
+  std::vector<bool> given(builder->columnCount(), false);
   for (const auto& col : columns) {
+    if (auto error = column_error(*builder, col)) {
+      return PJ::unexpected(std::move(*error));
+    }
+    if (given[col.col_index]) {
+      return PJ::unexpected(fmt::format("Column {} is given twice", col.col_index));
+    }
+    given[col.col_index] = true;
+
     const std::size_t n = col.rowCount();
     if (n != timestamps.size()) {
       return PJ::unexpected(
           fmt::format("Column {} has {} rows but {} timestamps provided", col.col_index, n, timestamps.size()));
+    }
+    // Offsets need not start at 0 (a sliced Arrow array), but they must stay inside the bytes.
+    if (const auto* strings = std::get_if<ColumnData::StringData>(&col.data); strings != nullptr && n > 0) {
+      const Span<const uint32_t> offsets = strings->offsets;
+      if (!std::is_sorted(offsets.begin(), offsets.end()) || offsets[n] > strings->values.size()) {
+        return PJ::unexpected(fmt::format("Column {} string offsets are not inside its data", col.col_index));
+      }
     }
 
     if (!col.validity.empty()) {
@@ -371,7 +401,7 @@ PJ::Status DataWriter::appendColumns(
   const std::size_t total = timestamps.size();
 
   while (offset < total) {
-    auto& b = getOrCreateBuilder(topic_id);
+    TopicChunkBuilder& b = *builder;
     const std::size_t batch_size = std::min(total - offset, static_cast<std::size_t>(b.remainingCapacity()));
 
     b.appendTimestamps(timestamps.subspan(offset, batch_size));
@@ -379,12 +409,20 @@ PJ::Status DataWriter::appendColumns(
       appendSingleColumnToBuilder(b, col, offset, batch_size);
     }
     b.finishBulkAppend();
+    offset += batch_size;
 
     if (b.isFull()) {
       setBuilderAside(topic_id);
+      if (offset < total) {
+        // The next builder is made from the topic's layout as it is then: it must still have the columns checked above.
+        builder = &getOrCreateBuilder(topic_id);
+        for (const auto& col : columns) {
+          if (auto error = column_error(*builder, col)) {
+            return PJ::unexpected(fmt::format("{}; {} of {} rows written", *error, offset, total));
+          }
+        }
+      }
     }
-
-    offset += batch_size;
   }
 
   return PJ::okStatus();
@@ -424,92 +462,25 @@ Expected<ScalarSeriesHandle> DataWriter::registerScalarSeries(
   return handle;
 }
 
-namespace {
-// Sets `number` as the integer T, stored as Stored (the column's storage type), or null when T cannot hold it exactly.
-template <typename T, typename Stored = T>
-void setExact(TopicChunkBuilder& builder, std::size_t col, const ExactNumber& number) {
-  if (const auto value = exactAs<T>(number)) {
-    builder.set<Stored>(col, static_cast<Stored>(*value));
-  } else {
-    builder.setNull(col);
-  }
-}
-
-// Sets `number` as the nearest float T, or null for a finite value beyond T's range (converting it is undefined).
-template <typename T>
-void setRounded(TopicChunkBuilder& builder, std::size_t col, const ExactNumber& number) {
-  const std::optional<T> value = std::visit(
-      [](auto x) -> std::optional<T> {
-        if constexpr (std::is_floating_point_v<decltype(x)>) {
-          if (std::isfinite(x) && std::fabs(x) > static_cast<double>(std::numeric_limits<T>::max())) {
-            return std::nullopt;
-          }
-        }
-        return static_cast<T>(x);
-      },
-      number);
-  if (value) {
-    builder.set<T>(col, *value);
-  } else {
-    builder.setNull(col);
-  }
-}
-}  // namespace
-
 void DataWriter::appendScalar(const ScalarSeriesHandle& handle, Timestamp t, NumericValue value) {
   auto& builder = getOrCreateBuilder(handle.topic_id);
   builder.beginRow(t);
 
-  // Converted to the series' declared type, not set at the value's own width: the column's bytes are read at the
-  // declared width, so an int32 in a float64 column leaves it short of its rows and readers run past it.
+  // Widened to the carrier of its kind; set() stores it as the series' declared type, an int8 series stored as int64
+  // taking only the int8 range.
   const auto col = static_cast<std::size_t>(handle.value_field);
-  const ExactNumber number = std::visit(
-      [](auto v) -> ExactNumber {
+  std::visit(
+      [&builder, col](auto v) {
         using T = decltype(v);
         if constexpr (std::is_floating_point_v<T>) {
-          return double{v};
+          builder.set<double>(col, v);
         } else if constexpr (std::is_signed_v<T>) {
-          return int64_t{v};
+          builder.set<int64_t>(col, v);
         } else {
-          return uint64_t{v};
+          builder.set<uint64_t>(col, v);
         }
       },
       value);
-  switch (impl_->topic_columns.at(handle.topic_id)[col].logical_type) {
-    case PrimitiveType::kFloat32:
-      setRounded<float>(builder, col, number);
-      break;
-    case PrimitiveType::kFloat64:
-      setRounded<double>(builder, col, number);
-      break;
-    case PrimitiveType::kInt8:
-      setExact<int8_t, int64_t>(builder, col, number);
-      break;
-    case PrimitiveType::kInt16:
-      setExact<int16_t, int64_t>(builder, col, number);
-      break;
-    case PrimitiveType::kInt32:
-      setExact<int32_t>(builder, col, number);
-      break;
-    case PrimitiveType::kInt64:
-      setExact<int64_t>(builder, col, number);
-      break;
-    case PrimitiveType::kUint8:
-      setExact<uint8_t, uint64_t>(builder, col, number);
-      break;
-    case PrimitiveType::kUint16:
-      setExact<uint16_t, uint64_t>(builder, col, number);
-      break;
-    case PrimitiveType::kUint32:
-      setExact<uint32_t, uint64_t>(builder, col, number);
-      break;
-    case PrimitiveType::kUint64:
-      setExact<uint64_t>(builder, col, number);
-      break;
-    default:
-      builder.setNull(col);  // registerScalarSeries declares only numeric types
-      break;
-  }
 
   builder.finishRow();
 

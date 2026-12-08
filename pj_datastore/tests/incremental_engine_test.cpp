@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <limits>
@@ -506,6 +507,49 @@ TEST(IncrementalEngineFieldSelectTest, StringOutputWritesTextColumn) {
   auto cursor = rangeQuery(storage->sealedChunks(), 0, std::numeric_limits<PJ::Timestamp>::max());
   cursor.forEach([&](const SampleRow& row) { labels.emplace_back(row.chunk->readString(0, row.row_index)); });
   EXPECT_EQ(labels, (std::vector<std::string>{"low", "low", "high", "high"}));
+}
+
+// Emits 1.5, NaN, 1e30, 7.0 for the first four samples: only the last is a value an integer column holds.
+class InexactIntegerTransform : public ISISOTransform {
+ public:
+  [[nodiscard]] StorageKind outputKind(StorageKind /*input_kind*/) const override {
+    return StorageKind::kInt64;
+  }
+  bool calculate(PJ::Timestamp time, const VarValue& /*input*/, PJ::Timestamp& out_time, VarValue& out_value) override {
+    static constexpr std::array<double, 4> kOut = {1.5, std::numeric_limits<double>::quiet_NaN(), 1e30, 7.0};
+    out_time = time;
+    out_value = kOut[next_++ % kOut.size()];
+    return true;
+  }
+  void reset() override {
+    next_ = 0;
+  }
+
+ private:
+  std::size_t next_ = 0;
+};
+
+// An integer output column takes a computed double only when it is exact: casting NaN or an out-of-range double to an
+// integer is undefined, and truncating 1.5 would store a value the transform never produced.
+TEST(IncrementalEngineFieldSelectTest, IntegerOutputStoresExactValuesOrNull) {
+  DataEngine engine;
+  IncrementalEngine derived(engine);
+  PJ::DatasetId ds = makeDataset(engine);
+  PJ::TopicId tid = make_three_column_topic(engine, ds, 4);
+
+  auto node = derived.addSisoTransform(tid, "ints", ds, std::make_unique<InexactIntegerTransform>(), 1);
+  ASSERT_TRUE(node.has_value()) << node.error();
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  const TopicStorage* storage = engine.getTopicStorage(derived.outputTopics(*node)[0]);
+  ASSERT_NE(storage, nullptr);
+  std::vector<std::optional<int64_t>> stored;
+  auto cursor = rangeQuery(storage->sealedChunks(), 0, std::numeric_limits<PJ::Timestamp>::max());
+  cursor.forEach([&](const SampleRow& row) {
+    stored.push_back(
+        row.chunk->isNull(0, row.row_index) ? std::nullopt
+                                            : std::optional(row.chunk->readNumericAsInt64(0, row.row_index)));
+  });
+  EXPECT_EQ(stored, (std::vector<std::optional<int64_t>>{std::nullopt, std::nullopt, std::nullopt, 7}));
 }
 
 // The output column keeps its kind across a replacement, so text in a number column would read as 0 and numbers in a

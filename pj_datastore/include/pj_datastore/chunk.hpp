@@ -139,10 +139,15 @@ class TopicChunkBuilder {
 
   void beginRow(Timestamp timestamp);
 
-  /// T: float, double, int32_t, int64_t, uint64_t, bool, std::string_view.
+  /// T: float, double, int32_t, int64_t, uint64_t, bool, std::string_view. A number (a bool as 0 or 1) is stored as
+  /// the column's logical type: a float column takes the nearest value (null for a finite value beyond its range), an
+  /// integer or bool column the exact value or null (a narrow integer column, int8/16 or uint8/16/32, checks its own
+  /// range), a string column null. A string in a numeric or bool column is null. A column index the builder does not
+  /// have drops the value.
   template <typename T>
   void set(std::size_t col_index, T value);
 
+  /// An unknown column index is ignored.
   void setNull(std::size_t col_index);
 
   /// Columns not set become null.
@@ -154,7 +159,8 @@ class TopicChunkBuilder {
 
   void appendTimestamps(Span<const Timestamp> timestamps);
 
-  /// T: float, double, int32_t, int64_t, uint64_t, uint8_t (bool bytes).
+  /// T: float, double, int32_t, int64_t, uint64_t, uint8_t (bool bytes); it must match columnKind(col_index), which
+  /// only debug builds assert (DataWriter::appendColumns refuses a mismatch first).
   template <typename T>
   void appendColumn(std::size_t col_index, Span<const T> data);
 
@@ -216,6 +222,10 @@ class TopicChunkBuilder {
     return columns_.size();
   }
 
+  [[nodiscard]] StorageKind columnKind(std::size_t col_index) const noexcept {
+    return columns_[col_index].kind();
+  }
+
   /// The rows the builder takes before isFull(); for a builder with no row yet.
   void setMaxRows(uint32_t max_rows) noexcept {
     max_rows_ = max_rows;
@@ -262,6 +272,12 @@ class TopicChunkBuilder {
   void appendRowsOf(const TopicChunk& chunk);
   void appendRowsOf(const TopicChunkBuilder& other);
   void updateColumnStats(std::size_t col_index, double value);
+  // Appends `value`, already of the column's kind and range, and folds it into the stats.
+  template <typename T>
+  void store(std::size_t col_index, T value);
+  // set() for a number of another storage kind than the column's.
+  template <typename S>
+  void convertAndStore(std::size_t col_index, S value);
   // Float columns only: keeps ColumnStats::all_integral.
   void noteFloat(std::size_t col_index, double value);
 

@@ -60,7 +60,14 @@ rows in one chunk builder per topic and commits them with `DataWriter::commitRow
   to the topic's expansion limit; past it the extra elements are dropped and counted.
 - **A column keeps its first type.** The write host stores a value of another type when the conversion is exact;
   otherwise that field is null for the row, the rest of the row is written, and the field is reported once through the
-  ingest-warning handler. Registering an existing field with another type is an error.
+  ingest-warning handler. Registering an existing field with another type is an error. Under every writer, a chunk
+  builder (`TopicChunkBuilder::set`) stores a row value as its column's type: a value of another storage kind is
+  converted (a float column rounds, an integer or bool column takes the exact value or null; a string in a numeric
+  column and a number in a string column are null), since a value at another width would leave the column short of its
+  rows, and a narrow integer column (int8/16, uint8/16/32, stored widened) nulls a value beyond its own range. A value for a column index the
+  builder does not have is dropped. `DataWriter::appendColumns` refuses, writing nothing, a batch whose span is not its
+  column's kind (or names an unknown column, one twice, string offsets outside the bytes, or comes while a row is in
+  progress).
 - **Out-of-order timestamps are kept.** The rows of one commit are stable-sorted, so every chunk is ascending. Rows
   older than the last chunk's newest (a topic of several publishers) are merged into it in timestamp order, under a
   new id (`TopicChunk::replaced_id` keeps the first); readers rebuild and a derived node that read it replays ("Late
@@ -226,7 +233,8 @@ its operator's `JoinPolicy`: where every input has a sample at exactly the same 
 once per sample of the first input with every other input at its newest sample at or before it (`kHold`). Nodes run
 in topological order; a cycle is refused when the node is added. Each output column takes the kind its operator
 reports when the node is added (`outputKind(s)`), numbers or text (`kString`); a value of the other family is coerced
-(a string into a number column writes 0, a number into a text column leaves the cell empty).
+(a string into a number column writes 0, a number into a text column leaves the cell empty); a number takes the
+column's type as a row write does (exact or null in an integer column).
 
 - **Sequential contract.** A transform sees its input in ascending timestamp order, its state carries across chunks,
   and only `reset()` clears it. Anything that would break the order (late input, input lost to retention, a failed

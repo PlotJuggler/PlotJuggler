@@ -144,6 +144,27 @@ void BM_Builder_Bulk_Int64(benchmark::State& state) {
 BENCHMARK(BM_Builder_RowAtATime_Int64);
 BENCHMARK(BM_Builder_Bulk_Int64);
 
+// A narrow integer column (stored as uint64): each value is range-checked against uint8.
+void BM_Builder_RowAtATime_Uint8(benchmark::State& state) {
+  const auto& data = getTestData();
+  std::vector<ColumnDescriptor> cols = {makeDescriptor(PrimitiveType::kUint8, "value")};
+
+  for (auto _ : state) {
+    TopicChunkBuilder builder(1, 1, cols, kRowCount);
+    for (int i = 0; i < kRowCount; ++i) {
+      builder.beginRow(data.timestamps[static_cast<std::size_t>(i)]);
+      builder.set(0, static_cast<uint64_t>(data.int32s[static_cast<std::size_t>(i)]));
+      builder.finishRow();
+    }
+    auto chunk = builder.seal();
+    benchmark::DoNotOptimize(chunk);
+    benchmark::ClobberMemory();
+  }
+  state.SetItemsProcessed(static_cast<int64_t>(state.iterations()) * kRowCount);
+}
+
+BENCHMARK(BM_Builder_RowAtATime_Uint8);
+
 // ===========================================================================
 // Multi-column: row-at-a-time vs bulk (10 float32 columns)
 // ===========================================================================

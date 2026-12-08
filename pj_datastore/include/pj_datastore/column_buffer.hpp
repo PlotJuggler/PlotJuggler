@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -62,6 +63,31 @@ enum class StorageKind : uint8_t {
   return StorageKind::kFloat64;
 }
 
+/// The values a column of type `t` holds, in its storage carrier: narrower than int64_t / uint64_t only for the
+/// integers storageKindOf() widens. A wide or non-integer type gets the carriers' full ranges.
+struct IntegerBounds {
+  int64_t min = std::numeric_limits<int64_t>::min();
+  int64_t max = std::numeric_limits<int64_t>::max();
+  uint64_t umax = std::numeric_limits<uint64_t>::max();
+};
+
+[[nodiscard]] constexpr IntegerBounds integerBoundsOf(PrimitiveType t) noexcept {
+  switch (t) {
+    case PrimitiveType::kInt8:
+      return {.min = std::numeric_limits<int8_t>::min(), .max = std::numeric_limits<int8_t>::max()};
+    case PrimitiveType::kInt16:
+      return {.min = std::numeric_limits<int16_t>::min(), .max = std::numeric_limits<int16_t>::max()};
+    case PrimitiveType::kUint8:
+      return {.umax = std::numeric_limits<uint8_t>::max()};
+    case PrimitiveType::kUint16:
+      return {.umax = std::numeric_limits<uint16_t>::max()};
+    case PrimitiveType::kUint32:
+      return {.umax = std::numeric_limits<uint32_t>::max()};
+    default:
+      return {};
+  }
+}
+
 /// Element size in bytes; 0 for kString.
 [[nodiscard]] constexpr std::size_t storageKindSize(StorageKind k) noexcept {
   switch (k) {
@@ -101,13 +127,23 @@ struct ColumnDescriptor {
 };
 
 /// One column's rows before sealing: fixed-width values, or strings as a byte buffer plus uint32 offsets. The validity
-/// bitmap exists only once a null or a bitmap is appended. The typed appends assert (debug builds only) that the type
-/// matches the column's StorageKind.
+/// bitmap exists only once a null or a bitmap is appended. A typed append must match kind(): the values are read back
+/// at that kind's width, so another width leaves the column short of or past its rows. Only debug builds assert it;
+/// TopicChunkBuilder converts or refuses a value of another kind before it gets here.
 class TypedColumnBuffer {
  public:
   explicit TypedColumnBuffer(ColumnDescriptor descriptor);
 
   [[nodiscard]] const ColumnDescriptor& descriptor() const noexcept;
+
+  [[nodiscard]] StorageKind kind() const noexcept {
+    return kind_;
+  }
+
+  /// integerBoundsOf() the column's type: a narrow integer column's values must lie inside them.
+  [[nodiscard]] const IntegerBounds& bounds() const noexcept {
+    return bounds_;
+  }
 
   [[nodiscard]] std::size_t rowCount() const noexcept;
 
@@ -192,6 +228,8 @@ class TypedColumnBuffer {
 
  private:
   ColumnDescriptor descriptor_;
+  StorageKind kind_;
+  IntegerBounds bounds_;
   RawBuffer values_;
   BitVector validity_;
   RawBuffer offsets_;

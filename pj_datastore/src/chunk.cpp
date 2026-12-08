@@ -14,6 +14,7 @@
 #include <utility>
 #include <variant>
 
+#include "exact_number.hpp"
 #include "pj_base/assert.hpp"
 
 namespace PJ {
@@ -320,60 +321,98 @@ void TopicChunkBuilder::beginRow(Timestamp timestamp) {
   last_timestamp_ = timestamp;
 }
 
-template <>
-void TopicChunkBuilder::set<float>(std::size_t col_index, float value) {
-  PJ_ASSERT(row_in_progress_, "set<float> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  padColumn(col_index).appendFloat32(value);
+namespace {
+template <typename T>
+constexpr StorageKind kKindOf = std::is_same_v<T, float>      ? StorageKind::kFloat32
+                                : std::is_same_v<T, double>   ? StorageKind::kFloat64
+                                : std::is_same_v<T, int32_t>  ? StorageKind::kInt32
+                                : std::is_same_v<T, int64_t>  ? StorageKind::kInt64
+                                : std::is_same_v<T, uint64_t> ? StorageKind::kUint64
+                                                              : StorageKind::kBool;
+}  // namespace
+
+template <typename T>
+void TopicChunkBuilder::store(std::size_t col_index, T value) {
+  TypedColumnBuffer& column = padColumn(col_index);
+  if constexpr (std::is_same_v<T, float>) {
+    column.appendFloat32(value);
+  } else if constexpr (std::is_same_v<T, double>) {
+    column.appendFloat64(value);
+  } else if constexpr (std::is_same_v<T, int32_t>) {
+    column.appendInt32(value);
+  } else if constexpr (std::is_same_v<T, int64_t>) {
+    column.appendInt64(value);
+  } else if constexpr (std::is_same_v<T, uint64_t>) {
+    column.appendUint64(value);
+  } else {
+    column.appendBool(value);
+  }
   updateColumnStats(col_index, static_cast<double>(value));
-  noteFloat(col_index, static_cast<double>(value));
+  if constexpr (std::is_floating_point_v<T>) {
+    noteFloat(col_index, static_cast<double>(value));
+  }
 }
 
-template <>
-void TopicChunkBuilder::set<double>(std::size_t col_index, double value) {
-  PJ_ASSERT(row_in_progress_, "set<double> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  padColumn(col_index).appendFloat64(value);
-  updateColumnStats(col_index, value);
-  noteFloat(col_index, value);
-}
-
-template <>
-void TopicChunkBuilder::set<int32_t>(std::size_t col_index, int32_t value) {
-  PJ_ASSERT(row_in_progress_, "set<int32_t> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  padColumn(col_index).appendInt32(value);
-  updateColumnStats(col_index, static_cast<double>(value));
-}
-
-template <>
-void TopicChunkBuilder::set<int64_t>(std::size_t col_index, int64_t value) {
-  PJ_ASSERT(row_in_progress_, "set<int64_t> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  padColumn(col_index).appendInt64(value);
-  updateColumnStats(col_index, static_cast<double>(value));
-}
-
-template <>
-void TopicChunkBuilder::set<uint64_t>(std::size_t col_index, uint64_t value) {
-  PJ_ASSERT(row_in_progress_, "set<uint64_t> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  padColumn(col_index).appendUint64(value);
-  updateColumnStats(col_index, static_cast<double>(value));
-}
-
-template <>
-void TopicChunkBuilder::set<bool>(std::size_t col_index, bool value) {
-  PJ_ASSERT(row_in_progress_, "set<bool> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  padColumn(col_index).appendBool(value);
-  updateColumnStats(col_index, value ? 1.0 : 0.0);
+template <typename S>
+void TopicChunkBuilder::convertAndStore(std::size_t col_index, S value) {
+  // The source widened to the carrier exactAs() takes.
+  using Carrier = std::conditional_t<
+      std::is_floating_point_v<S>, double,
+      std::conditional_t<std::is_unsigned_v<S> && !std::is_same_v<S, bool>, uint64_t, int64_t>>;
+  const Carrier x = static_cast<Carrier>(value);
+  const auto store_or_null = [this, col_index](const auto& converted) {
+    if (converted) {
+      store(col_index, *converted);
+    } else {
+      setNull(col_index);
+    }
+  };
+  const TypedColumnBuffer& column = columns_[col_index];
+  switch (column.kind()) {
+    case StorageKind::kFloat32:
+      // Rounded; only a finite value beyond float's range is null (converting it is undefined).
+      if constexpr (std::is_floating_point_v<Carrier>) {
+        if (std::isfinite(x) && std::fabs(x) > static_cast<double>(std::numeric_limits<float>::max())) {
+          setNull(col_index);
+          return;
+        }
+      }
+      store(col_index, static_cast<float>(x));
+      return;
+    case StorageKind::kFloat64:
+      store(col_index, static_cast<double>(x));
+      return;
+    case StorageKind::kInt32:
+      store_or_null(exactAs<int32_t>(x));
+      return;
+    case StorageKind::kInt64: {
+      const std::optional<int64_t> v = exactAs<int64_t>(x);
+      store_or_null(v && *v >= column.bounds().min && *v <= column.bounds().max ? v : std::nullopt);
+      return;
+    }
+    case StorageKind::kUint64: {
+      const std::optional<uint64_t> v = exactAs<uint64_t>(x);
+      store_or_null(v && *v <= column.bounds().umax ? v : std::nullopt);
+      return;
+    }
+    case StorageKind::kBool: {
+      const std::optional<uint8_t> bit = exactAs<uint8_t>(x);
+      store_or_null(bit && *bit <= 1 ? std::optional<bool>(*bit == 1) : std::nullopt);
+      return;
+    }
+    case StorageKind::kString:
+      setNull(col_index);
+      return;
+  }
 }
 
 template <>
 void TopicChunkBuilder::set<std::string_view>(std::size_t col_index, std::string_view value) {
   PJ_ASSERT(row_in_progress_, "set<string_view> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
+  if (col_index >= columns_.size() || columns_[col_index].kind() != StorageKind::kString) [[unlikely]] {
+    setNull(col_index);
+    return;
+  }
   padColumn(col_index).appendString(value);
   auto& cs = stats_.column_stats[col_index];
   const std::size_t current_row = columns_[col_index].rowCount() - 1;
@@ -388,9 +427,44 @@ void TopicChunkBuilder::set<std::string_view>(std::size_t col_index, std::string
   }
 }
 
+template <typename T>
+void TopicChunkBuilder::set(std::size_t col_index, T value) {
+  PJ_ASSERT(row_in_progress_, "set called without begin_row");
+  if (col_index >= columns_.size()) [[unlikely]] {
+    return;
+  }
+  const TypedColumnBuffer& column = columns_[col_index];
+  if (column.kind() != kKindOf<T>) [[unlikely]] {
+    convertAndStore(col_index, value);
+    return;
+  }
+  // A narrow integer column is stored widened: its own range is checked here.
+  if constexpr (std::is_same_v<T, int64_t>) {
+    if (value < column.bounds().min || value > column.bounds().max) {
+      setNull(col_index);
+      return;
+    }
+  } else if constexpr (std::is_same_v<T, uint64_t>) {
+    if (value > column.bounds().umax) {
+      setNull(col_index);
+      return;
+    }
+  }
+  store(col_index, value);
+}
+
+template void TopicChunkBuilder::set<float>(std::size_t, float);
+template void TopicChunkBuilder::set<double>(std::size_t, double);
+template void TopicChunkBuilder::set<int32_t>(std::size_t, int32_t);
+template void TopicChunkBuilder::set<int64_t>(std::size_t, int64_t);
+template void TopicChunkBuilder::set<uint64_t>(std::size_t, uint64_t);
+template void TopicChunkBuilder::set<bool>(std::size_t, bool);
+
 void TopicChunkBuilder::setNull(std::size_t col_index) {
   PJ_ASSERT(row_in_progress_, "set_null called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
+  if (col_index >= columns_.size()) [[unlikely]] {
+    return;
+  }
   padColumn(col_index).appendNull();
   stats_.column_stats[col_index].null_count++;
 }
