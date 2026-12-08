@@ -63,7 +63,7 @@ class TransformService : public QObject {
   void ingestFrameTransformsForDataset(PJ::DatasetId dataset_id);
 
   /// Drains the store entries the tap does not feed (every topic without the tap; with it, the topics no parser
-  /// binds), then signals docks.
+  /// binds), then signals docks. SessionManager::publishDatasetRows calls it after each row publication.
   void publishTransforms(PJ::DatasetId dataset_id);
 
   // Bounds the dataset's TransformBuffer to a rolling cache window so a live-streaming session does not retain every TF

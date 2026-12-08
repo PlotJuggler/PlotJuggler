@@ -352,8 +352,10 @@ class SessionManager : public QObject {
   /// Publishes rows a producer wrote straight into `dataset_id`'s topics (a write host's flush during a file load or a
   /// toolbox import): the eager filters advance one time slice (`DataProcessorService::advanceSliced`; the rest
   /// follows on later event-loop turns, until derivedSettled), the marker rules on the topics go stale, then
-  /// notifyIngest announces the topics and the filter outputs the slice advanced. While a refill is open it only
-  /// announces. A removed dataset publishes nothing. Live streams use their own tick.
+  /// notifyIngest announces the topics and the filter outputs the slice advanced, then the dataset's TF is published
+  /// (TransformService::publishTransforms: the store entries no ingest tap feeds, and datasetTransformsReady). While a
+  /// refill is open the rows are only announced; the TF step still runs. A removed dataset publishes nothing. Live
+  /// streams use their own tick.
   void publishDatasetRows(DatasetId dataset_id);
 
   /// No filter or transform has work left (`DataProcessorService::materializationPending`): every derived output is
@@ -793,8 +795,9 @@ class SessionManager : public QObject {
 /// retired or removed with their parsers, and the UI is re-notified. The parsers matter: a replacement load's parser
 /// lands in the same slot, so without them a rolled-back topic would decode prior bytes with the replacement's schema.
 ///
-/// GUI thread; no event loop between construction and commit/rollback. Does not touch the dataset's TF buffer:
-/// FileLoader rebuilds TF after a rollback from the restored ObjectStore (TransformService::abortReplacingLoad).
+/// GUI thread; no event loop between construction and commit/rollback. Does not touch the dataset's TF buffer: the
+/// replacement's transforms go to TransformService's staging buffer, which FileLoader commits or drops
+/// (commitReplacingLoad / abortReplacingLoad); publishDatasetRows drains no TF while the refill is open.
 class RefillGuard {
  public:
   RefillGuard(SessionManager& session, DatasetId dataset_id);

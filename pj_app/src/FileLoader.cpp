@@ -1960,12 +1960,6 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
 
   catalog_.rebuildFromDatastore();
 
-  if (TransformService* const transforms = session_.transformService(); transforms != nullptr) {
-    for (const DatasetId loaded_id : fanout_loaded_ids) {
-      transforms->publishTransforms(loaded_id);
-    }
-  }
-
   // After start(), so the layout persists what the import discovered.
   std::string captured_config = captureSavedConfig(handle, source_name);
 
@@ -2262,9 +2256,6 @@ void FileLoader::publishIngestProgress(DatasetId dataset_id, IngestToken token, 
     // A producer that ticks without a start has no token; its rows still publish.
     session_.publishDatasetRows(dataset_id);
   }
-  if (TransformService* const transforms = session_.transformService(); transforms != nullptr) {
-    transforms->publishTransforms(dataset_id);
-  }
   emit ingestProgress(static_cast<int>(current), static_cast<int>(total));
   emit loadProgress(current_load_ticket_, current, total);
 }
@@ -2334,13 +2325,10 @@ void FileLoader::finishLoadOnGui(bool fully_loaded) {
   }
   catalog_.rebuildFromDatastore();
 
-  // A replacement's TF generation is published atomically; a fresh load filled its active buffer on the worker.
-  if (TransformService* const transforms = session_.transformService(); transforms != nullptr) {
-    if (replacing) {
-      transforms->commitReplacingLoad(dataset_id);
-    } else {
-      transforms->publishTransforms(dataset_id);
-    }
+  // A replacement's TF generation is published atomically; publishDatasetRows below then drains the canonical TF the
+  // tap does not feed, which the commit replaced.
+  if (TransformService* const transforms = session_.transformService(); transforms != nullptr && replacing) {
+    transforms->commitReplacingLoad(dataset_id);
   }
 
   // The plugin write host bypasses SessionManager::commitChunks: re-evaluate the time origin, and publish the rows,

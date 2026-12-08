@@ -10829,12 +10829,6 @@ std::shared_ptr<ToolboxPanelSession> MainWindow::buildToolboxPanelSession(
     for (const DatasetId id : ingested_datasets) {
       session_->sessionManager().refreshDatasetTimeReference(id);
     }
-    // Publish worker-fed toolbox TF after the catalog exposes its object topics.
-    if (TransformService* const transforms = session_->transformService(); transforms != nullptr) {
-      for (const DatasetId id : ingested_datasets) {
-        transforms->publishTransforms(id);
-      }
-    }
     // A parser-ingest import moves the playhead to its data, which the union of earlier loads would bury; plain
     // write-API toolboxes (empty list) seed as a file load does.
     if (ingested_datasets.empty() || !session_->focusPlaybackOnDatasets(ingested_datasets)) {
@@ -10912,9 +10906,6 @@ std::shared_ptr<ToolboxPanelSession> MainWindow::buildToolboxPanelSession(
       session_->sessionManager().updateIngest(*tracked_token, current, total);
     } else {
       session_->sessionManager().publishDatasetRows(dataset);
-    }
-    if (TransformService* const transforms = session_->transformService(); transforms != nullptr) {
-      transforms->publishTransforms(dataset);
     }
     // Re-checked: the publishes above may have retired it.
     if (!tracked_token.has_value() || !toolbox_active_imports_.contains(dataset)) {

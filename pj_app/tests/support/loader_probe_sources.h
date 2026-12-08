@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -24,11 +25,36 @@
 #include "FileLoadFlushInterval.h"
 #include "pj_base/sdk/data_source_plugin_base.hpp"
 #include "pj_base/sdk/service_traits.hpp"
+#include "probe_transforms.h"
 
 namespace pj_app_test {
 
 // Long enough for FileLoader's throttled flush to run.
 inline constexpr auto kPastFlushInterval = PJ::kFileLoadFlushInterval + std::chrono::milliseconds(50);
+
+// Writes one probeTransformPayload entry per row to `topic_name` through a DataSource's object write host.
+class ProbeTransformWriter {
+ public:
+  PJ::Status write(
+      const PJ::sdk::SourceObjectWriteHostView* host, const char* topic_name, std::uint64_t index,
+      PJ::Timestamp stamp) {
+    if (host == nullptr) {
+      return PJ::unexpected(std::string("no object write host"));
+    }
+    if (!topic_.has_value()) {
+      auto topic = host->registerTopic(topic_name, kProbeTransformsMetadata);
+      if (!topic) {
+        return PJ::unexpected(topic.error());
+      }
+      topic_ = *topic;
+    }
+    const std::vector<std::uint8_t> bytes = probeTransformPayload(index, stamp);
+    return host->pushOwned(*topic_, stamp, PJ::Span<const std::uint8_t>(bytes.data(), bytes.size()));
+  }
+
+ private:
+  std::optional<PJ::sdk::ObjectTopicHandle> topic_;
+};
 
 // In-process DataSource that puts fan-out cancellation at an exact point: entry 1 has completed, entry 2 has
 // appended one row, entry 3 has not started. Living in this executable makes the GUI/worker handoff a
@@ -214,6 +240,10 @@ class FanoutProbeSource final : public PJ::DataSourcePluginBase {
   PJ::Status loadConfig(std::string_view config_json) override {
     config_.assign(config_json);
     suffix_ = fanoutProbeSuffix(config_json);
+    transforms_ = QJsonDocument::fromJson(QByteArray(config_json.data(), static_cast<qsizetype>(config_json.size())))
+                      .object()
+                      .value(QStringLiteral("transforms"))
+                      .toBool(false);
     recordFanoutProbeCall("load_config", suffix_);
     if (suffix_ == "settings") {
       useSettingsStore();
@@ -309,6 +339,13 @@ class FanoutProbeSource final : public PJ::DataSourcePluginBase {
       if (auto status = append(index); !status) {
         return fail(status.error());
       }
+      if (transforms_) {
+        if (auto status = transform_writer_.write(
+                objectWriteHost(), "fanout_probe/tf", index, PJ::Timestamp{static_cast<int64_t>(index * 100)});
+            !status) {
+          return fail(status.error());
+        }
+      }
       if (!runtimeHost().progressUpdate(index)) {
         return fail("cancelled via progress");
       }
@@ -350,6 +387,8 @@ class FanoutProbeSource final : public PJ::DataSourcePluginBase {
 
   std::string config_ = "{}";
   std::string suffix_;
+  bool transforms_ = false;  // a FrameTransforms entry per row, on "fanout_probe/tf"
+  ProbeTransformWriter transform_writer_;
   PJ::DataSourceState state_ = PJ::DataSourceState::kIdle;
 };
 
@@ -423,6 +462,7 @@ class ReloadProbeSource final : public PJ::DataSourcePluginBase {
     warning_ = object.value(QStringLiteral("warning")).toString().toStdString();
     stop_failure_ = object.value(QStringLiteral("stop_failure")).toString().toStdString();
     object_only_ = object.value(QStringLiteral("object_only")).toBool(false);
+    transforms_ = object.value(QStringLiteral("transforms")).toBool(false);
     if (const QString config_warning = object.value(QStringLiteral("config_warning")).toString();
         !config_warning.isEmpty()) {
       runtimeHost().reportMessage(PJ::DataSourceMessageLevel::kWarning, config_warning.toStdString());
@@ -481,6 +521,14 @@ class ReloadProbeSource final : public PJ::DataSourcePluginBase {
           {{.name = "value", .value = first_value_ + static_cast<double>(index)}});
       if (!status) {
         return fail(status.error());
+      }
+      if (transforms_) {
+        if (auto written = transform_writer_.write(
+                objectWriteHost(), "reload_probe/tf", static_cast<std::uint64_t>(index),
+                PJ::Timestamp{static_cast<int64_t>(index) * 100});
+            !written) {
+          return fail(written.error());
+        }
       }
       if (park_ && index == rows_) {
         // FileLoader throttles worker-side flushes: sleep past it so the progressUpdate below commits these rows into
@@ -547,6 +595,8 @@ class ReloadProbeSource final : public PJ::DataSourcePluginBase {
   std::string warning_;       // reported as a WARNING before any row
   std::string stop_failure_;  // a FAILED request_stop, then success with no row
   bool object_only_ = false;  // one object entry, no scalar topic
+  bool transforms_ = false;   // a FrameTransforms entry per row, on "reload_probe/tf"
+  ProbeTransformWriter transform_writer_;
   PJ::DataSourceState state_ = PJ::DataSourceState::kIdle;
 };
 

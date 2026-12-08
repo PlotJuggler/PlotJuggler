@@ -586,9 +586,10 @@ void Scene3DDockWidget::reconnectLiveSamples(SessionManager* session) {
   if (session == nullptr) {
     return;
   }
-  // A live stream has no FileLoader driving datasetTransformsReady, so streamed FrameTransform messages are folded
-  // into the TF buffer here; without it every sensor frame is orphan. samplesIngested fires on the UI thread after the
-  // retention trim; live=false (file load) is served by the FileLoader path.
+  // A live stream never reaches SessionManager::publishDatasetRows, so no datasetTransformsReady: streamed
+  // FrameTransform messages are folded into the TF buffer here; without it every sensor frame is orphan.
+  // samplesIngested fires on the UI thread after the retention trim; live=false (a publication) is served by
+  // datasetTransformsReady.
   live_samples_conn_ =
       connect(session, &SessionManager::samplesIngested, this, [this](const QVector<TopicId>&, bool live) {
         if (!live || transform_service_ == nullptr || tf_buffer_ == nullptr) {

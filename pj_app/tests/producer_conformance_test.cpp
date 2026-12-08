@@ -10,7 +10,10 @@
 //   B. after pumping, an every-sample marker rule's markers equal a fresh run over the stored input;
 //   C. every stored row was announced (samplesIngested) after it became readable and before the producer's terminal;
 //   D. no rule ran twice over the same rows;
-//   E. nothing is published for a removed dataset, and no ingest token reports after its terminal.
+//   E. nothing is published for a removed dataset, and no ingest token reports after its terminal;
+//   F. after the producer's terminal, the dataset's TF buffer holds every transform stored in its FrameTransforms
+//   object
+//      topics (canonical entries, which no ingest tap sees: only the publication step drains them).
 // The contract: pj_runtime/docs/ARCHITECTURE.md "SessionManager", "Producer contract".
 
 #include <gtest/gtest.h>
@@ -29,6 +32,7 @@
 #include <QThread>
 #include <QTimer>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -60,11 +64,14 @@
 #include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/ExtensionCatalogService.h"
 #include "pj_runtime/SessionManager.h"
+#include "pj_runtime/TransformService.h"
+#include "pj_tf/tf_buffer.h"
 #include "support/fake_import_provider.h"
 #include "support/loader_probe_sources.h"
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
 #include "support/preset_test_support.h"
+#include "support/probe_transforms.h"
 
 #ifndef PJ_MOCK_LAYOUT_STREAM_PLUGIN_PATH
 #error "PJ_MOCK_LAYOUT_STREAM_PLUGIN_PATH must be defined"
@@ -314,6 +321,47 @@ class Conformance {
     EXPECT_FALSE(app_.sessionManager().isLive(dataset_)) << "E: a removed dataset is live again";
   }
 
+  // F: every edge of every entry in the dataset's FrameTransforms topics resolves in its TF buffer at its own stamp.
+  void expectTransformsPublished() const {
+    PJ::TransformService* const transforms = app_.transformService();
+    ASSERT_NE(transforms, nullptr) << "transforms are not enabled";
+    const PJ::ObjectStore& store = app_.sessionManager().objectStore();
+    const auto buffer = transforms->transformBuffer(dataset_);
+    std::size_t edges = 0;
+    std::vector<std::string> missing;
+    std::set<std::string> stored_frames;
+    for (const PJ::ObjectTopicId topic : store.listTopics(dataset_)) {
+      if (store.descriptor(topic).metadata_json != pj_app_test::kProbeTransformsMetadata) {
+        continue;
+      }
+      for (std::size_t index = 0; index < store.entryCount(topic); ++index) {
+        const auto entry = store.at(topic, index);
+        ASSERT_TRUE(entry.has_value() && !entry->fetch_failed);
+        const auto decoded = PJ::deserializeFrameTransforms(entry->payload.bytes.data(), entry->payload.bytes.size());
+        ASSERT_TRUE(decoded.has_value()) << decoded.error();
+        for (const PJ::sdk::FrameTransform& edge : decoded->transforms) {
+          ++edges;
+          stored_frames.insert(edge.parent_frame_id);
+          stored_frames.insert(edge.child_frame_id);
+          const pj::tf::TimePoint stamp{std::chrono::nanoseconds(edge.timestamp_ns + entry->payload_stamp_shift)};
+          if (!buffer->tryLookupTransform(edge.parent_frame_id, edge.child_frame_id, stamp, pj::tf::Clock::kHeader)
+                   .has_value()) {
+            missing.push_back(edge.parent_frame_id + "->" + edge.child_frame_id);
+          }
+        }
+      }
+    }
+    EXPECT_GT(edges, 0U) << "F: the producer stored no transform";
+    EXPECT_TRUE(missing.empty()) << "F: " << missing.size() << " of " << edges
+                                 << " stored transforms are not in the dataset's TF buffer, first " << missing.front();
+    // Nothing beyond the store either: a frame no stored transform names is left over from data that is gone (an
+    // aborted reload's attempt).
+    for (const std::string& frame : buffer->getAllFrames()) {
+      EXPECT_TRUE(stored_frames.contains(frame))
+          << "F: frame " << frame << " is in the TF buffer, in no stored transform";
+    }
+  }
+
   void expectNoLifecycleAfterTheEnd() const {
     EXPECT_TRUE(lifecycle_after_end_.empty()) << "E: a token reported after its terminal: "
                                               << (lifecycle_after_end_.empty() ? "" : lifecycle_after_end_.front());
@@ -371,6 +419,7 @@ class ProducerConformanceTest : public ::testing::Test {
       ASSERT_TRUE(QFile::copy(path, extensions_dir_.filePath(QFileInfo(path).fileName())));
     }
     window_ = std::make_unique<PJ::MainWindow>(extensions_dir_.path());
+    app().enableTransforms();  // F reads the TF buffers; a no-op where the window enabled them
     auto& catalog = app().extensionCatalog().pluginCatalog();
     pj_app_test::resetFanoutProbe();
     pj_app_test::resetReloadProbe();
@@ -627,16 +676,22 @@ TEST_F(ProducerConformanceTest, AStreamTickQueuedBeforeItsDatasetsRemovalPublish
 
 TEST_F(ProducerConformanceTest, AFileLoadPublishesEveryRowBeforeItFinishes) {
   ASSERT_NO_FATAL_FAILURE(loadProgressive(
-      file(u"single.fanoutprobe"_s), fanoutHints(uR"({"display_suffix":"progressive"})"_s), "single.fanoutprobe"));
+      file(u"single.fanoutprobe"_s), fanoutHints(uR"({"display_suffix":"progressive","transforms":true})"_s),
+      "single.fanoutprobe"));
   expectABCD();
+  probe().expectTransformsPublished();
 }
 
 TEST_F(ProducerConformanceTest, AFanoutLoadPublishesEveryEntrysRowsBeforeItFinishes) {
   // Outside the assertion macro: MSVC 14.4x misreads a raw string holding \" in a macro argument (C2017).
-  const auto hints =
-      fanoutHints(uR"({"__pj_fanout":["{\"display_suffix\":\"progressive\"}","{\"display_suffix\":\"plain\"}"]})"_s);
+  const auto hints = fanoutHints(
+      uR"({"__pj_fanout":["{\"display_suffix\":\"progressive\",\"transforms\":true}",)"
+      uR"("{\"display_suffix\":\"plain\",\"transforms\":true}"]})"_s);
   ASSERT_NO_FATAL_FAILURE(loadProgressive(file(u"fan.fanoutprobe"_s), hints, "fan/progressive"));
   expectABCD();
+  probe().expectTransformsPublished();
+  probe().watch(datasetNamed("fan/plain"), "fanout_probe/value", "value");
+  probe().expectTransformsPublished();
 }
 
 // A first load that fails after its progress began: its dataset is removed, and its end publishes nothing for it.
@@ -672,17 +727,20 @@ TEST_F(ProducerConformanceTest, AFanoutEntryRemovedBeforeItsQueuedEndPublishesNo
 
 TEST_F(ProducerConformanceTest, AReloadPublishesItsNewRowsBeforeItFinishes) {
   const QString path = file(u"reload.reloadprobe"_s);
-  ASSERT_TRUE(pj_app_test::loadAndWait(loader(), path, reloadHints(uR"({"first_value":-10,"rows":3})"_s)));
+  ASSERT_TRUE(
+      pj_app_test::loadAndWait(loader(), path, reloadHints(uR"({"first_value":-10,"rows":3,"transforms":true})"_s)));
   probe().watch(datasetNamed("reload.reloadprobe"), "reload_probe/value", "value");
   ASSERT_NO_FATAL_FAILURE(probe().install());
   pumpFor(200);
-  EXPECT_TRUE(loadToTerminal(path, reloadHints(uR"({"first_value":-50,"rows":5})"_s)));
+  EXPECT_TRUE(loadToTerminal(path, reloadHints(uR"({"first_value":-50,"rows":5,"transforms":true})"_s)));
   expectABCD();
+  probe().expectTransformsPublished();
 }
 
 TEST_F(ProducerConformanceTest, ARolledBackReloadRestoresWhatItPublished) {
   const QString path = file(u"rollback.reloadprobe"_s);
-  ASSERT_TRUE(pj_app_test::loadAndWait(loader(), path, reloadHints(uR"({"first_value":-10,"rows":3})"_s)));
+  ASSERT_TRUE(
+      pj_app_test::loadAndWait(loader(), path, reloadHints(uR"({"first_value":-10,"rows":3,"transforms":true})"_s)));
   probe().watch(datasetNamed("rollback.reloadprobe"), "reload_probe/value", "value");
   ASSERT_NO_FATAL_FAILURE(probe().install());
   pumpFor(200);
@@ -694,6 +752,23 @@ TEST_F(ProducerConformanceTest, ARolledBackReloadRestoresWhatItPublished) {
   // published from the attempted data meanwhile. A second would be the failed load's end running the rules again.
   probe().expectRuleReruns(1);
   probe().expectNoLifecycleAfterTheEnd();
+  probe().expectTransformsPublished();
+}
+
+// A reload that published a tick, then was shut down: the rollback restores the prior rows, and the TF buffer holds
+// only the prior transforms. The attempt writes more child frames than the first load, so its leftovers show.
+TEST_F(ProducerConformanceTest, AReloadShutDownAfterATickLeavesOnlyThePriorTransforms) {
+  const QString path = file(u"shutdown.reloadprobe"_s);
+  ASSERT_TRUE(
+      pj_app_test::loadAndWait(loader(), path, reloadHints(uR"({"first_value":-10,"rows":3,"transforms":true})"_s)));
+  probe().watch(datasetNamed("shutdown.reloadprobe"), "reload_probe/value", "value");
+  ASSERT_TRUE(
+      loader().loadFile(
+          path, nullptr, reloadHints(uR"({"first_value":-50,"rows":5,"park":true,"transforms":true})"_s)));
+  ASSERT_TRUE(pumpUntil([] { return pj_app_test::reloadProbeParked(); }));
+  pj_app_test::flushQueuedEvents(2);  // the tick the worker queued before it parked
+  loader().joinForShutdown();
+  probe().expectTransformsPublished();
 }
 
 // ---- Toolboxes ----
@@ -765,6 +840,22 @@ class ToolboxProducer {
     }
   }
 
+  // FrameTransforms entries on `/tf` through the toolbox's write surface, one child frame each.
+  void writeTransforms(int count) {
+    if (!tf_topic_.has_value()) {
+      const auto topic = toolbox_.registerObjectTopic(source_, "/tf", pj_app_test::kProbeTransformsMetadata);
+      ASSERT_TRUE(topic.has_value()) << topic.error();
+      tf_topic_ = *topic;
+    }
+    for (int index = 0; index < count; ++index) {
+      ++transforms_written_;
+      const PJ::Timestamp stamp{transforms_written_ * 1000};
+      const std::vector<uint8_t> bytes =
+          pj_app_test::probeTransformPayload(static_cast<uint64_t>(transforms_written_), stamp);
+      ASSERT_TRUE(toolbox_.pushOwnedObject(*tf_topic_, stamp, {bytes.data(), bytes.size()}).has_value());
+    }
+  }
+
   [[nodiscard]] PJ::DatasetIngestHostView& ingest() {
     return ingest_;
   }
@@ -786,7 +877,9 @@ class ToolboxProducer {
   PJ::DatasetIngestHostView ingest_;
   PJ::ParserBindingHandle binding_{};
   std::optional<PJ::sdk::TopicHandle> written_topic_;
+  std::optional<PJ::sdk::ObjectTopicHandle> tf_topic_;
   int64_t pushed_ = 0;
+  int64_t transforms_written_ = 0;
 };
 
 class ToolboxConformanceTest : public ProducerConformanceTest {
@@ -834,6 +927,7 @@ TEST_F(ToolboxConformanceTest, AnImportThatReportsProgressPublishesEveryRowWhenR
   ASSERT_NO_FATAL_FAILURE(importFirstRow(/*with_progress=*/true));
   onPluginThread([&] {
     toolbox_->push(3);
+    toolbox_->writeTransforms(2);
     (void)toolbox_->ingest().progressUpdate(4);
     toolbox_->push(2);  // the final flush, after the last tick
     toolbox_->ingest().progressFinish();
@@ -842,18 +936,21 @@ TEST_F(ToolboxConformanceTest, AnImportThatReportsProgressPublishesEveryRowWhenR
   });
   ASSERT_TRUE(pumpUntil([&] { return probe().terminalSeen(); }));
   expectABCD();
+  probe().expectTransformsPublished();
 }
 
 TEST_F(ToolboxConformanceTest, AnImportThatReportsProgressPublishesEveryRowWhenItsPanelCloses) {
   ASSERT_NO_FATAL_FAILURE(importFirstRow(/*with_progress=*/true));
   onPluginThread([&] {
     toolbox_->push(3);
+    toolbox_->writeTransforms(2);
     (void)toolbox_->ingest().progressUpdate(4);
     toolbox_->push(2);
   });
   toolbox_->teardown();
   ASSERT_TRUE(pumpUntil([&] { return probe().terminalSeen(); }));
   expectABCD();
+  probe().expectTransformsPublished();
 }
 
 // No progress, so no ingest lifecycle: its terminal is the release and the notify that follows it.
@@ -861,21 +958,27 @@ TEST_F(ToolboxConformanceTest, AnImportWithoutProgressPublishesEveryRowWhenRelea
   ASSERT_NO_FATAL_FAILURE(importFirstRow(/*with_progress=*/false));
   onPluginThread([&] {
     toolbox_->push(4);
+    toolbox_->writeTransforms(2);
     ASSERT_TRUE(toolbox_->runtime().releaseDatasetIngest(toolbox_->source()).has_value());
     toolbox_->runtime().notifyDataChanged();
   });
   pumpFor(300);
   probe().terminal();
   expectABCD();
+  probe().expectTransformsPublished();
 }
 
 TEST_F(ToolboxConformanceTest, AnImportWithoutProgressPublishesEveryRowWhenItsPanelCloses) {
   ASSERT_NO_FATAL_FAILURE(importFirstRow(/*with_progress=*/false));
-  onPluginThread([&] { toolbox_->push(4); });
+  onPluginThread([&] {
+    toolbox_->push(4);
+    toolbox_->writeTransforms(2);
+  });
   toolbox_->teardown();
   pumpFor(300);
   probe().terminal();
   expectABCD();
+  probe().expectTransformsPublished();
 }
 
 // The write API: rows through the toolbox's write surface, then notify_data_changed.
@@ -891,11 +994,13 @@ TEST_F(ToolboxConformanceTest, WritesThroughTheToolboxWriteSurfacePublishEveryRo
   ASSERT_NO_FATAL_FAILURE(probe().install());
   onPluginThread([&] {
     toolbox_->write(4);
+    toolbox_->writeTransforms(2);
     toolbox_->runtime().notifyDataChanged();
   });
   pumpFor(300);
   probe().terminal();
   expectABCD();
+  probe().expectTransformsPublished();
 }
 
 // ---- The headless import provider (a layout's cloud import) ----
@@ -915,13 +1020,14 @@ class HeadlessConformanceTest : public ProducerConformanceTest {
     ProducerConformanceTest::TearDown();
   }
 
-  void start(const QString& mode, const QString& name, std::string field) {
+  void start(const QString& mode, const QString& name, std::string field, bool transforms = false) {
     PJ::DescriptorImportStartRequest request;
     QJsonObject descriptor =
         QJsonDocument::fromJson(
             pj_fake_import::makeDescriptor(name, u"trusted"_s, data_dir_.filePath(name), 0, mode).toUtf8())
             .object();
     descriptor.insert(u"parser_type"_s, u"mock/scalar"_s);  // capture: rows, not an image object
+    descriptor.insert(u"transforms"_s, transforms);
     // The script rides inside "request": a source record keeps the host's attach envelope (kind/request/v only).
     const QJsonObject envelope{{u"kind"_s, u"conformance"_s}, {u"request"_s, descriptor}, {u"v"_s, 1}};
     request.descriptor_json = QJsonDocument(envelope).toJson(QJsonDocument::Compact).toStdString();
@@ -948,7 +1054,7 @@ class HeadlessConformanceTest : public ProducerConformanceTest {
 };
 
 TEST_F(HeadlessConformanceTest, AProgressiveImportPublishesEveryRowBeforeItEnds) {
-  ASSERT_NO_FATAL_FAILURE(start(u"progressive"_s, u"progressive_import"_s, "value"));
+  ASSERT_NO_FATAL_FAILURE(start(u"progressive"_s, u"progressive_import"_s, "value", /*transforms=*/true));
   ASSERT_TRUE(pumpUntil([&] { return announced_ != 0; }));
   ASSERT_TRUE(pumpUntil([&] { return probe().announcedRows() == 1; }));
   ASSERT_NO_FATAL_FAILURE(probe().install());
@@ -956,6 +1062,7 @@ TEST_F(HeadlessConformanceTest, AProgressiveImportPublishesEveryRowBeforeItEnds)
   pj_fake_import::g_instance->releaseResume();
   ASSERT_TRUE(pumpUntil([&] { return ended_; }));
   expectABCD();
+  probe().expectTransformsPublished();
 }
 
 // A capture-shaped import never reports progress: its rows land at the release, before its terminal. Its dataset
@@ -976,8 +1083,10 @@ TEST_F(HeadlessConformanceTest, ACaptureImportPublishesEveryRowBeforeItEnds) {
 TEST_F(ProducerConformanceTest, AMergePublishesTheMergedRowsToTheAnchorsFilters) {
   const QString early = file(u"early.reloadprobe"_s);
   const QString late = file(u"late.reloadprobe"_s);
-  ASSERT_TRUE(pj_app_test::loadAndWait(loader(), early, reloadHints(uR"({"first_value":-10,"rows":3})"_s)));
-  ASSERT_TRUE(pj_app_test::loadAndWait(loader(), late, reloadHints(uR"({"first_value":-20,"rows":3})"_s)));
+  ASSERT_TRUE(
+      pj_app_test::loadAndWait(loader(), early, reloadHints(uR"({"first_value":-10,"rows":3,"transforms":true})"_s)));
+  ASSERT_TRUE(
+      pj_app_test::loadAndWait(loader(), late, reloadHints(uR"({"first_value":-20,"rows":3,"transforms":true})"_s)));
   const DatasetId anchor = datasetNamed("early.reloadprobe");
   const DatasetId consumed = datasetNamed("late.reloadprobe");
   probe().watch(anchor, "reload_probe/value", "value");
@@ -989,6 +1098,7 @@ TEST_F(ProducerConformanceTest, AMergePublishesTheMergedRowsToTheAnchorsFilters)
   probe().expectEveryRowAnnouncedByTheTerminal();
   probe().expectFilterMatchesInput();
   probe().expectNoLifecycleAfterTheEnd();
+  probe().expectTransformsPublished();
 }
 
 // --test-data commits through SessionManager::commitChunks.
