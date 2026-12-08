@@ -56,6 +56,7 @@
 #include <vector>
 
 #include "FileLoader.h"
+#include "LayoutRestoreSession.h"
 #include "MainWindow.h"
 #include "PluginPlotTabsController.h"
 #include "PreferencesDialog.h"
@@ -211,7 +212,11 @@ class McpTestPeer {
   }
   /// Marks a progressive layout restore as waiting for its data, as a load whose files still load leaves it.
   static void setProgressiveLayoutInFlight(MainWindow& window, bool in_flight) {
-    window.progressive_layout_in_flight_ = in_flight;
+    window.progressive_restore_ = nullptr;
+    if (in_flight) {
+      window.progressive_restore_ = std::make_shared<MainWindow::LayoutRestoreSession>(0, nullptr);
+      static_cast<void>(window.progressive_restore_->waitForData());
+    }
   }
   /// An open toolbox as far as the layout-load question counts them (no presenter behind it): remove it before
   /// anything saves or restores toolboxes.

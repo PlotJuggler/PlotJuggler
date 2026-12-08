@@ -28,6 +28,7 @@
 
 #include "CustomWidgetController.h"
 #include "LayoutImportBatch.h"
+#include "LayoutRestoreSession.h"
 #include "LayoutXml.h"
 #include "MainWindow.h"
 #include "PendingDisplayBinder.h"
@@ -55,7 +56,7 @@ class MainWindowLayoutImportTestPeer {
                           : MainWindow::LayoutLoadInteractivity::kAutomated);
   }
   [[nodiscard]] static bool progressiveInFlight(const MainWindow& window) {
-    return window.progressive_layout_in_flight_;
+    return window.progressive_restore_ != nullptr;
   }
   [[nodiscard]] static LayoutImportBatch* batch(MainWindow& window) {
     return window.layout_import_batch_.get();
@@ -89,7 +90,7 @@ class MainWindowLayoutImportTestPeer {
     return window.custom_widgets_->activeWidgetsMarker();
   }
   [[nodiscard]] static int restoreWaiterCount(const MainWindow& window) {
-    return static_cast<int>(window.restore_waiters_.size());
+    return window.progressive_restore_ == nullptr ? 0 : static_cast<int>(window.progressive_restore_->waiterCount());
   }
   [[nodiscard]] static int totalCurveCount(MainWindow& window) {
     int count = 0;

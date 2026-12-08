@@ -29,6 +29,7 @@
 #include <string>
 #include <string_view>
 
+#include "LayoutRestoreSession.h"
 #include "LayoutXml.h"
 #include "MainWindow.h"
 #include "dataset_test_helpers.h"
@@ -57,11 +58,16 @@ class MainWindowViewportReframeTestPeer {
       window.forEachPlot([](PlotWidget* plot) { plot->applySavedViewportOrZoom(/*clear_after=*/true); });
     }
   }
-  static void stashPendingTimeline(MainWindow& window, const QList<layout_xml::DataSourceRef>& sources) {
-    window.pending_timeline_sources_ = sources;
+  // The progressive restore whose stash the drain applies.
+  static MainWindow::LayoutRestoreSession& drainingRestore() {
+    static MainWindow::LayoutRestoreSession restore(0, nullptr);
+    return restore;
+  }
+  static void stashPendingTimeline(MainWindow& /*window*/, const QList<layout_xml::DataSourceRef>& sources) {
+    drainingRestore().timeline_sources = sources;
   }
   static bool applyPending(MainWindow& window) {
-    return window.applyPendingTimelineState();
+    return window.applyPendingTimelineState(drainingRestore());
   }
   static PlotWidget* firstPlot(MainWindow& window) {
     PlotWidget* found = nullptr;

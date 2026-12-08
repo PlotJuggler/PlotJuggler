@@ -484,6 +484,26 @@ order, not the kept entry: every history state is then one a capture could have 
 unchanged (`unchangedTransformKeys` compares its bound dataset and column) instead of rebuilding it. A history-exempt
 entry is in no history state and is left out.
 
+**A layout load's lifecycle.** Every layout load that reports `layoutRestoreSettled` (`loadLayoutFromPath`,
+`loadLayoutDocument`, the startup batch's layout; not the browser's byte-level loads) is one `MainWindow::LayoutRestoreSession` (`LayoutRestoreSession.h`), from `startLayoutLoad` (the id
+`nextLayoutLoad` announced) to its `settle()`, the only emitter of `layoutRestoreSettled`; a second settle is refused,
+so a load is reported at most once whatever ends it. Its states: preparing (read, ask, start the sources; the
+synchronous leg applies and settles here), waiting for data (the progressive leg: applied, curves bind as topics
+arrive, its restore waiters pending), draining (every waiter cleared: timeline offsets, processors, the missing-curve
+question, the commit), settled. A progressive load's session is `progressive_restore_` while it is in flight, which is
+what "a restore in flight" means to undo, history and `layoutLoadInFlight`; it holds what the drain needs (policy,
+document, rollback workspace, stream tracks, stashed timeline sources, waiters). Ending it (supersede, a cancelled
+batch, an abort) resets `progressive_restore_` before any dialog and settles afterwards, so neither a dialog nor a
+settle handler sees the old restore in flight. A second load supersedes the one in flight only at its own commit
+point (`supersedeActiveRestore`: the reload branch, or the synchronous apply); cancelled earlier, it leaves the first
+draining. A progressive restore begun while another is in flight (one a nested event loop began after this load's
+commit point) ends that one the same way, with `layout-superseded`. A drain whose missing-curve question a load
+superseded stops when the question returns, whatever the answer: the pending curves, scene restores, rollback target
+and import batch are then the new load's. Closing the window drops the session unsettled, except under a drain's missing-curve question: that drain then settles it false. The import batch and the `kRetainAndDiagnose` retention
+channel (`pending_items_added_conn_`) stay `MainWindow` members: the ingest strip reaches the batch, and the channel
+outlives the load. Tests: `LayoutRestoreSessionTest` (the table), `main_window_layout_settle_test` (one settle per
+path).
+
 **Restore order.** `applyWorkspace` parses once and restores: preflight (read-only, before anything mutates) ->
 per-source display offsets -> processors -> rebind every curve to a catalog key. Offsets come before processors so a
 generator that reads the display frame sees the settled offset. A layout restore replaces the persisted toolboxes
