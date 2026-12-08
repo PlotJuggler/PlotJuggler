@@ -1421,7 +1421,7 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
     rolled it back). Three opus reviews; the second caught a regression of the first fix (a plain Cancel no longer
     settled), fixed test-first. Not done: a load begun under `restorePinnedToolboxes`' running-job question during an
     old load's commit sees the old commit replace the toolboxes, left panel and undo history until its own commit.
-  - **Stage 7 is done**: all six candidates moved. The AddressSanitizer run over the layout, history and MCP suites
+  - **Stage 7 is done**: all six candidates moved. Ratchets on `MainWindow`, before #1832 against after #1841: data members 143 to 135, `emit layoutRestoreSettled` sites in `MainWindow.cpp` 17 to 1, `MainWindow.cpp` 11525 to 11519 lines (the fix PRs of the stage added code there). The driver and the conformance suites were unchanged and green at each merge. The AddressSanitizer run over the layout, history and MCP suites
     found a heap-buffer-overflow on main in `pj_datastore`'s multi-input transform (`runMimoIncremental` reading past
     a chunk when the inputs have different lengths), fixed in its own PR.
   - In progress 2026-12-08: Stage 5's zoom limits and side-panel pages (#1843).
