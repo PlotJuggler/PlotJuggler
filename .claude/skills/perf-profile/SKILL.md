@@ -116,6 +116,8 @@ gaps in hotspot's GUI-thread band. For the switch-out **stacks** without root
 
 ## Observed not to work on this machine (re-test if the condition changes)
 
+Measured with perf 7.0.14 on an i7-13700H (hybrid, LBR depth 32), `perf_event_paranoid` 1, tracefs root-only.
+
 - `perf record -a`, tracepoints (`sched:*`, `--filter`), `perf sched`, `perf trace`, `perf probe`: refused without
   root here (`perf_event_paranoid` 1, tracefs mode 0700). Re-test after relaxing either.
 - `perf record --off-cpu`: this perf has `bpf_skeletons: OFF` (`perf version --build-options`); the flag parses,

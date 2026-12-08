@@ -90,9 +90,9 @@ confirm it.
 > Drop any finding you cannot support from the code. Stay read-only (no edits, builds, tests, commits or GitHub
 > posts) and do not spawn agents.
 
-**Adversarial architect (`model: fable`, no `effort`, or `opus` with `effort: xhigh` where `fable` is unavailable),
-only when the change adds a mechanism, new shared state, a thread, a cross-module API, or special cases on shared
-infrastructure.** When it is self-contained and straightforward, skip it and say why in one line.
+**Adversarial architect (`model: fable`, no `effort`), only when the change adds a mechanism, new shared state, a
+thread, a cross-module API, or special cases on shared infrastructure.** When it is self-contained and
+straightforward, skip it and say why in one line.
 
 > First work out the problem this change solves. Then answer: was there a simpler and/or better way to solve the same
 > problem? "No, this is the right shape" is a valid answer. If yes: the alternative mechanism, what it removes, what
