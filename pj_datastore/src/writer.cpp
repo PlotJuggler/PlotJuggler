@@ -7,8 +7,11 @@
 #include <tsl/robin_map.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -422,11 +425,31 @@ Expected<ScalarSeriesHandle> DataWriter::registerScalarSeries(
 }
 
 namespace {
-// Sets `number` as T, stored as Stored (the column's storage type), or null when T cannot hold it exactly.
+// Sets `number` as the integer T, stored as Stored (the column's storage type), or null when T cannot hold it exactly.
 template <typename T, typename Stored = T>
 void setExact(TopicChunkBuilder& builder, std::size_t col, const ExactNumber& number) {
   if (const auto value = exactAs<T>(number)) {
     builder.set<Stored>(col, static_cast<Stored>(*value));
+  } else {
+    builder.setNull(col);
+  }
+}
+
+// Sets `number` as the nearest float T, or null for a finite value beyond T's range (converting it is undefined).
+template <typename T>
+void setRounded(TopicChunkBuilder& builder, std::size_t col, const ExactNumber& number) {
+  const std::optional<T> value = std::visit(
+      [](auto x) -> std::optional<T> {
+        if constexpr (std::is_floating_point_v<decltype(x)>) {
+          if (std::isfinite(x) && std::fabs(x) > static_cast<double>(std::numeric_limits<T>::max())) {
+            return std::nullopt;
+          }
+        }
+        return static_cast<T>(x);
+      },
+      number);
+  if (value) {
+    builder.set<T>(col, *value);
   } else {
     builder.setNull(col);
   }
@@ -454,10 +477,10 @@ void DataWriter::appendScalar(const ScalarSeriesHandle& handle, Timestamp t, Num
       value);
   switch (impl_->topic_columns.at(handle.topic_id)[col].logical_type) {
     case PrimitiveType::kFloat32:
-      setExact<float>(builder, col, number);
+      setRounded<float>(builder, col, number);
       break;
     case PrimitiveType::kFloat64:
-      setExact<double>(builder, col, number);
+      setRounded<double>(builder, col, number);
       break;
     case PrimitiveType::kInt8:
       setExact<int8_t, int64_t>(builder, col, number);
