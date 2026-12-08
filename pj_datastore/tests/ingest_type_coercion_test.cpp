@@ -212,5 +212,37 @@ TEST(ScalarSeriesTypeCoercionTest, AValueTheSeriesTypeCannotHoldIsNull) {
   EXPECT_EQ(stored, (Values{std::nullopt, std::nullopt, std::nullopt, -2.0}));
 }
 
+// A float series takes the nearest value it holds: declaring float32 accepts its precision, and nulling every double
+// that is not exact in it would leave a series fed computed values almost empty. Only a finite value beyond the type's
+// range is null.
+TEST(ScalarSeriesTypeCoercionTest, AFloatSeriesRoundsAndNullsOnlyBeyondItsRange) {
+  DataEngine engine;
+  const auto dataset = *engine.createDataset(DatasetDescriptor{.source_name = "src", .time_domain_id = 0});
+  DataWriter writer(engine);
+  const auto f32 = *writer.registerScalarSeries(dataset, "f32", NumericType::kFloat32);
+  const auto f64 = *writer.registerScalarSeries(dataset, "f64", NumericType::kFloat64);
+  writer.appendScalar(f32, 0, 0.1);
+  writer.appendScalar(f32, 1, 1e300);
+  writer.appendScalar(f32, 2, std::numeric_limits<double>::infinity());
+  writer.appendScalar(f32, 3, (int64_t{1} << 24) + 1);
+  writer.appendScalar(f64, 0, (int64_t{1} << 53) + 1);
+  writer.appendScalar(f64, 1, std::numeric_limits<uint64_t>::max());
+  engine.commitChunks(writer.flushAll());
+  const auto read = [&](const ScalarSeriesHandle& series) {
+    Values stored;
+    for (const auto& chunk : engine.getTopicStorage(series.topic_id)->sealedChunks()) {
+      for (std::size_t row = 0; row < chunk.timestamps.size(); ++row) {
+        stored.push_back(chunk.isNull(0, row) ? std::nullopt : std::optional(chunk.readNumericAsDouble(0, row)));
+      }
+    }
+    return stored;
+  };
+  EXPECT_EQ(
+      read(f32), (Values{
+                     static_cast<double>(0.1F), std::nullopt, std::numeric_limits<double>::infinity(),
+                     static_cast<double>(1 << 24)}));
+  EXPECT_EQ(read(f64), (Values{static_cast<double>(int64_t{1} << 53), 0x1p64}));
+}
+
 }  // namespace
 }  // namespace PJ
