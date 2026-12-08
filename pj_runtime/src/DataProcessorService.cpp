@@ -907,12 +907,29 @@ std::string DataProcessorService::readBackInputName(
   if (binding.dataset_source.empty() || resolveInputField(bare, std::nullopt, &ambiguous).has_value() || !ambiguous) {
     return bare;
   }
-  // Echoed under the dataset's label, which a caller can send back, unless a longer label shadows that prefix.
-  const std::string label = engine_.datasetLabel(binding.dataset_id);
-  const std::string qualified = sdk::qualifiedSeriesName(label, bare);
-  const bool round_trips =
-      !label.empty() && splitDatasetQualifier(qualified, engine_.datasetLabels()).dataset_source == label;
-  return round_trips ? qualified : bare;
+  return addressableQualifiedName(engine_.datasetLabel(binding.dataset_id), bare, engine_.datasetLabels())
+      .value_or(bare);
+}
+
+std::optional<std::string> DataProcessorService::severalDatasetsInputError(const std::string& bare) const {
+  std::vector<DatasetId> resolving;
+  for (const DatasetId ds : engine_.listDatasets()) {
+    if (resolveInputField(bare, ds).has_value()) {
+      resolving.push_back(ds);
+    }
+  }
+  if (resolving.size() < 2) {
+    return std::nullopt;
+  }
+  const std::vector<std::string> labels = engine_.datasetLabels();
+  std::vector<std::string> candidates;
+  for (const DatasetId ds : resolving) {
+    std::optional<std::string> qualified = addressableQualifiedName(engine_.datasetLabel(ds), bare, labels);
+    if (qualified.has_value() && std::find(candidates.begin(), candidates.end(), *qualified) == candidates.end()) {
+      candidates.push_back(std::move(*qualified));
+    }
+  }
+  return "pj.data_processors: " + severalDatasetsInputMessage(bare, candidates);
 }
 
 std::optional<DataProcessorService::ResolvedInput> DataProcessorService::resolveInputField(
@@ -1264,6 +1281,9 @@ Expected<DataProcessorService::TransformRecipe> DataProcessorService::installTra
       }
     }
     if (!resolved.has_value()) {
+      if (std::optional<std::string> several = severalDatasetsInputError(in_name)) {
+        return PJ::unexpected(std::move(*several));
+      }
       std::string msg = "pj.data_processors: input topic/field not found: " + in_name;
       if (in_name.find(':') != std::string::npos) {
         msg += " (if the part before ':' was meant as a dataset qualifier, no loaded dataset has that label)";

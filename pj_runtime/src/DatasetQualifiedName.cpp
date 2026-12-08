@@ -24,6 +24,27 @@ const ScalarFieldPayload* markerSeriesField(const CatalogItem& item, const std::
   return scalar;
 }
 
+std::optional<std::string> addressableQualifiedName(
+    const std::string& label, const std::string& bare, const std::vector<std::string>& labels) {
+  std::string qualified = sdk::qualifiedSeriesName(label, bare);
+  if (label.empty() || splitDatasetQualifier(qualified, labels).dataset_source != label) {
+    return std::nullopt;
+  }
+  return qualified;
+}
+
+std::string severalDatasetsInputMessage(const std::string& bare, const std::vector<std::string>& candidates) {
+  std::string msg = "input '" + bare + "' exists in several datasets";
+  if (candidates.empty()) {
+    return msg + " and none of them can be addressed by dataset label";
+  }
+  msg += "; qualify it as ";
+  for (std::size_t i = 0; i < candidates.size(); ++i) {
+    msg += (i == 0 ? "'" : " or '") + candidates[i] + "'";
+  }
+  return msg;
+}
+
 Expected<DatasetId> resolveMarkerDataset(
     std::vector<std::string>& inputs, std::vector<std::string>& outputs, const std::vector<CatalogItem>& items,
     const DataEngine& engine) {
@@ -85,25 +106,13 @@ Expected<DatasetId> resolveMarkerDataset(
         if (markerSeriesField(item, key) == nullptr) {
           continue;
         }
-        const std::string label = engine.datasetLabel(item.dataset_id);
-        const std::string qualified = sdk::qualifiedSeriesName(label, key);
-        // A label shadowed by a longer loaded prefix cannot be addressed at all.
-        if (label.empty() || splitDatasetQualifier(qualified, labels).dataset_source != label ||
-            std::find(candidates.begin(), candidates.end(), qualified) != candidates.end()) {
-          continue;
-        }
-        candidates.push_back(qualified);
-      }
-      std::string msg = "input '" + key + "' exists in several datasets";
-      if (candidates.empty()) {
-        msg += " and none of them can be addressed by dataset label";
-      } else {
-        msg += "; qualify it as ";
-        for (std::size_t i = 0; i < candidates.size(); ++i) {
-          msg += (i == 0 ? "'" : " or '") + candidates[i] + "'";
+        std::optional<std::string> qualified =
+            addressableQualifiedName(engine.datasetLabel(item.dataset_id), key, labels);
+        if (qualified.has_value() && std::find(candidates.begin(), candidates.end(), *qualified) == candidates.end()) {
+          candidates.push_back(std::move(*qualified));
         }
       }
-      return unexpected(std::move(msg));
+      return unexpected(severalDatasetsInputMessage(key, candidates));
     }
     if (found.has_value()) {
       if (auto err = choose(*found, key)) {

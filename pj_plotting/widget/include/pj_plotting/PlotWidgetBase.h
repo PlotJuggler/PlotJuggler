@@ -171,6 +171,9 @@ class PlotWidgetBase : public QWidget {
 
  signals:
   void curveListChanged();
+  // A curve's title changed while the curve list did not (a display qualifier came or went): views listing titles
+  // re-read them. Not a user edit and not a data change, so no zoom, demand or undo follows.
+  void curveTitlesChanged();
   void viewResized(const QRectF& rect);
   void dragEnterSignal(QDragEnterEvent* event);
   void dragLeaveSignal(QDragLeaveEvent* event);

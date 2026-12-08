@@ -718,7 +718,8 @@ generator (no dataset) binds on restore to the one loaded dataset whose catalog 
 every input (`CatalogModel::findScalarForMarkerKey`; a rule with no inputs binds only when
 exactly one dataset is loaded; otherwise a `generator-restore-failed` diagnostic). Transforms
 use the same splitter in `DataProcessorService::installTransform`, which rejects qualifiers
-naming two datasets. Config read-back echoes a transform input bare unless the bare name is
+naming two datasets and refuses a bare input that resolves in several datasets, suggesting the qualified forms its
+own resolver can reach. Config read-back echoes a transform input bare unless the bare name is
 ambiguous across datasets, then as `label:bare`; a generator input declared qualified, or whose bare name became
 ambiguous, is echoed under the bound dataset's current label when that form resolves back to it.
 On-demand recipes keep the qualified name as the script's alias; the session's resolver strips
@@ -726,6 +727,14 @@ it for a topic, its qualifier splitter for another node's output (`RecipeGraph::
 derived_objects "The on-demand pipeline"). An unqualified input binds on any dataset not merged away. A
 qualified input saved in a layout also records what it read (`topic`, or `upstream` for another
 node's output), so a generic layout binds on another recording while the name stays the alias.
+
+Views show the same label beside a series name several datasets share: `CatalogModel::sharedNameQualifier` gives the
+label of a scalar field whose `curveDisplayName` another listed dataset also has, and `curveDisplayName(descriptor,
+label)` (`CurveDisplayName.h`) writes "topic/field [label]". The qualifier drops a label's leading "[tag] " (a stream's
+"[stream] Dummy Streamer" reads "topic/field [Dummy Streamer]") only while no other listed label reads the same
+without its own tag: the engine keeps labels unique as a whole, so "[day 1] run.ulg" and "[day 2] run.ulg" keep theirs.
+That form is display only: no resolver parses it, and
+nothing persists it, since it changes as datasets load, go or are relabelled.
 
 ### Custom Topics delete policy
 

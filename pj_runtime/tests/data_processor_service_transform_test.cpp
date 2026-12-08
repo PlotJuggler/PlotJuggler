@@ -828,6 +828,27 @@ TEST(DataProcessorTransformTest, DatasetQualifiedUpsertPicksItsDataset) {
   EXPECT_EQ(rec->input_bindings.front().dataset_source, "second");
 }
 
+// A bare input that resolves in two datasets is refused with the qualified forms that pick each one, which the
+// caller can send back as they are.
+TEST(DataProcessorTransformTest, BareInputInSeveralDatasetsNamesTheQualifiedForms) {
+  Fixture fx;
+  fx.seed("speed", {3.0});  // dataset source "s"
+  const DatasetId second = *fx.engine.createDataset(DatasetDescriptor{.source_name = "second", .time_domain_id = 0});
+  DataWriter writer = fx.engine.createWriter();
+  auto duplicate = writer.registerScalarSeries(second, "speed", NumericType::kFloat64);
+  writer.appendScalar(*duplicate, 0, 8.0);
+  fx.engine.commitChunks(writer.flushAll());
+
+  const auto rec = fx.service.upsertTransform("pluginA", "negate", {"speed"}, {"out"}, kNegate, "{}");
+  ASSERT_FALSE(rec.has_value());
+  EXPECT_EQ(
+      rec.error(),
+      "pj.data_processors: input 'speed' exists in several datasets; qualify it as 's:speed' or 'second:speed'");
+  const auto resubmitted = fx.service.upsertTransform("pluginA", "negate", {"second:speed"}, {"out"}, kNegate, "{}");
+  ASSERT_TRUE(resubmitted.has_value()) << resubmitted.error();
+  EXPECT_EQ(resubmitted->input_topic_ids, (std::vector<TopicId>{duplicate->topic_id}));
+}
+
 TEST(DataProcessorTransformTest, DatasetQualifiedUpsertWorksWithStreamStyleSourceNames) {
   Fixture fx;
   fx.seed("speed", {3.0});

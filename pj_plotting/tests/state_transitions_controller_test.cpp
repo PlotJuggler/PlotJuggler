@@ -397,6 +397,44 @@ TEST_F(StateTransitionsControllerTest, CatalogRemovalPrunesRows) {
   EXPECT_EQ(controller_->rowCount(), 0);
 }
 
+// A row's name gains the dataset label once another dataset loads the same field, and loses it when that dataset
+// goes: the strip and the side panel follow, with no row-set change (no undo step, no demand refresh).
+TEST_F(StateTransitionsControllerTest, RowNameNamesTheDatasetWhileAnotherDatasetHasTheField) {
+  ASSERT_TRUE(controller_->addSeries(string_key_));
+  const QString bare = view_->rowForTest(0).name;
+  ASSERT_EQ(controller_->seriesEntries().front().name, bare);
+  QSignalSpy list_changed(controller_.get(), &StateTransitionsController::seriesListChanged);
+
+  auto other_or = session_.dataEngine().createDataset(DatasetDescriptor{.source_name = "other.mcap"});
+  ASSERT_TRUE(other_or.has_value());
+  auto writer = session_.dataEngine().createWriter();
+  auto schema = writer.registerSchema("state_sample_other", makePrimitive("state", PrimitiveType::kString));
+  ASSERT_TRUE(schema.has_value());
+  TopicDescriptor descriptor;
+  descriptor.name = "/robot/state";
+  descriptor.schema_id = *schema;
+  auto topic_or = writer.registerTopic(*other_or, descriptor);
+  ASSERT_TRUE(topic_or.has_value());
+  ASSERT_TRUE(writer.bindTopicWriter(*topic_or).has_value());
+  ASSERT_TRUE(writer.beginRow(*topic_or, 0).has_value());
+  writer.set(*topic_or, 0, std::string_view{"IDLE"});
+  ASSERT_TRUE(writer.finishRow(*topic_or).has_value());
+  EXPECT_FALSE(session_.commitChunks(writer.flushAll()).empty());
+  catalog_->rebuildFromDatastore();
+  waitForCoalescedRefresh();
+
+  EXPECT_EQ(view_->rowForTest(0).name, bare + u" [test.mcap]"_s);
+  EXPECT_EQ(controller_->seriesEntries().front().name, bare + u" [test.mcap]"_s);
+  EXPECT_EQ(list_changed.count(), 0);
+
+  catalog_->removeDataset(*other_or, /*tombstone=*/false);
+  session_.removeDataset(*other_or);
+  waitForCoalescedRefresh();
+  EXPECT_EQ(view_->rowForTest(0).name, bare);
+  EXPECT_EQ(controller_->seriesEntries().front().name, bare);
+  EXPECT_EQ(controller_->rowCount(), 1);
+}
+
 TEST_F(StateTransitionsControllerTest, RangeGrowthExtendsTrailingSegment) {
   ASSERT_TRUE(controller_->addSeries(string_key_));
   playback_.setRange(DisplayRange{.min = DisplaySeconds{0.0}, .max = DisplaySeconds{50.0}});

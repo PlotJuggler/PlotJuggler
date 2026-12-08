@@ -27,6 +27,16 @@ using sdk::splitDatasetQualifier;
 [[nodiscard]] const ScalarFieldPayload* markerSeriesField(
     const CatalogItem& item, const std::string& key, bool strings_too = false);
 
+/// `label:bare` (sdk::qualifiedSeriesName), the spelling a caller can send back to reach the dataset labelled `label`;
+/// nullopt when no spelling reaches it: an empty label, or a longer label in `labels` that shadows the prefix.
+[[nodiscard]] std::optional<std::string> addressableQualifiedName(
+    const std::string& label, const std::string& bare, const std::vector<std::string>& labels);
+
+/// The refusal of a bare input `bare` that several datasets have, offering `candidates` (addressableQualifiedName
+/// spellings) as the way to pick one, or saying none can be addressed when it is empty.
+[[nodiscard]] std::string severalDatasetsInputMessage(
+    const std::string& bare, const std::vector<std::string>& candidates);
+
 /// Pick the dataset a marker generator binds to, from its declared input (and
 /// output) keys, and normalize dataset-qualified keys to their bare form in
 /// place — the marker engine's `series(key)` and `markerSeriesKey` never see a

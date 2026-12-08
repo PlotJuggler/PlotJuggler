@@ -32,9 +32,9 @@ derived-data design (on-demand, batch and series engines, scheduling, TF) is in
 - **Metadata is the identity of marker and derived topics; names are opaque ids.** Recognize them with `isMarkerTopic` /
   `isDerivedObjectTopic` / `isOffClockTopic`, never by parsing a topic name.
 - **Every edit of `CatalogModel`'s items goes through `Impl::dropCaches()`** (a rebuild through `dropReadCaches()`
-  and then re-validates its record): it clears the caches read from them (datasets, shown topics, scalar lookups) and
-  invalidates the per-topic record `rebuildIfChanged` reuses; a missed edit makes that rebuild leave items a full
-  rebuild would not.
+  and then re-validates its record): it clears the caches read from them (datasets, shown topics, scalar lookups,
+  shared display names) and invalidates the per-topic record `rebuildIfChanged` reuses; a missed edit makes that
+  rebuild leave items a full rebuild would not.
 - **GUI-thread APIs stay on the GUI thread**: `CatalogModel`, `TopicDemandTracker`, `TransformService` (its ingest-tap
   callback is the only worker entry), `RecordingService`, the `pj.data_processors.v1` bridges (`[main-thread]` slots).
   Callbacks that fire on plugin threads (`DataSourceRuntimeHost`'s `on_available_topics`, `RecordTap`) own their own
@@ -71,8 +71,8 @@ Session, catalog and time:
 - `TopicDemandTracker.h`: per-topic streaming subscriptions (displayed ∪ infrastructure ∪ derived inputs ∪ forced). GUI
   thread; owned by `AppSession`.
 - `CurveDescriptor.h`, `CurveDisplayName.h`, `CurveColorRegistry.h`, `SavedSeriesPath.h`: curve identity, display label
-  formatter, session color memory, and the persisted series identity (header-only, Qt-only, shared with `pj_app`'s
-  DOM-only tests).
+  formatter (" [label]" after a name several datasets share), session color memory, and the persisted series identity
+  (header-only, Qt-only, shared with `pj_app`'s DOM-only tests).
 - `Time.h`: display-axis time vocabulary (`DisplayOffset`, `DisplaySeconds`, `DisplayRange`) over the SDK's absolute
   `pj_base/time.hpp`.
 - `PlaybackEngine.h`: time cursor and transport; `currentTimeChanged(double)` stays `double` (fleet-wide moc/vtable

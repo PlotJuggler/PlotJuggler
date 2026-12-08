@@ -383,9 +383,10 @@ test('a stream preset starts its saved streams with no dialog and binds their cu
     expect(await openPreset(page, messages, server.url('live/layout.pj4.xml'))).toContain('PJ_WASM_LAYOUT_LOAD_OK');
     expect(count(messages, 'PJ_WASM_SOURCE_LAYOUT_DECISION')).toBe(0);
     await expect.poll(() => count(messages, 'Dummy streamer started'), { timeout: 15000 }).toBe(started + 2);
-    // Each curve waits for its own stream's topic, then draws it.
-    await expect.poll(() => plotTitles(page, messages), { timeout: 30000 })
-      .toEqual([['dummy/sin_cos/sin'], ['dummy/sin_cos/cos']]);
+    // Each curve waits for its own stream's topic, then draws it. Both streams publish dummy/sin_cos, so each title
+    // names its stream.
+    const titles = [['dummy/sin_cos/sin [Dummy Streamer]'], ['dummy/sin_cos/cos [Dummy Streamer (2)]']];
+    await expect.poll(() => plotTitles(page, messages), { timeout: 30000 }).toEqual(titles);
     expect(await datasetCount(page, messages)).toBe(2);
     await page.evaluate(() => window.pjWasmReportLayoutDialogProbe());
     await expect.poll(() => latest(messages, 'PJ_WASM_LAYOUT_DIALOG present=')).toContain('present=0');
@@ -416,8 +417,7 @@ test('a stream preset starts its saved streams with no dialog and binds their cu
       expect(await datasetCount(page, messages), folder).toBe(2);
       expect(count(messages, STOPPING), folder).toBe(stopped);
     }
-    await expect.poll(() => plotTitles(page, messages), { timeout: 30000 })
-      .toEqual([['dummy/sin_cos/sin'], ['dummy/sin_cos/cos']]);
+    await expect.poll(() => plotTitles(page, messages), { timeout: 30000 }).toEqual(titles);
 
     // The next preset that loads replaces this one's streams.
     expect(await openPreset(page, messages, server.url('next/layout.pj4.xml'))).toContain('PJ_WASM_LAYOUT_LOAD_OK');

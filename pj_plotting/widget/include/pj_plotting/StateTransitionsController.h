@@ -81,6 +81,9 @@ class StateTransitionsController : public QObject {
   /// A row was added or removed (a drop, chip close, catalog removal or restore). The dock widget hooks it for undo
   /// snapshots and layout dirt; the shell for topic-demand refresh.
   void seriesListChanged();
+  /// A row's name changed while the row set did not (a dataset qualifier came or went): the side panel re-reads
+  /// seriesEntries(). Not a user edit: no undo step or demand refresh follows.
+  void seriesNamesChanged();
 
  private:
   struct RowBinding {
@@ -89,6 +92,7 @@ class StateTransitionsController : public QObject {
     std::unique_ptr<StateSeriesAdapter> adapter;
     bool dirty = true;    // needs adapter rebuild on the next coalesced refresh
     bool visible = true;  // eye toggle: hidden rows keep data but are not rendered
+    QString name;         // rowName as of the last pushAllRows or rebind: what the strip and the side panel show
   };
 
   void connectRuntime();
@@ -103,6 +107,11 @@ class StateTransitionsController : public QObject {
   [[nodiscard]] StateRow displayRow(const RowBinding& binding) const;
   /// Pushes the full row set to the view (after an add, remove or restore).
   void pushAllRows();
+  /// curveDisplayName of the row's series, with the dataset label while another dataset has a series of that name
+  /// (CatalogModel::sharedNameQualifier).
+  [[nodiscard]] QString rowName(const RowBinding& binding) const;
+  /// Re-pushes the rows and emits seriesNamesChanged when a catalog change moved a row's name.
+  void refreshRowNames();
   [[nodiscard]] qint64 displayRangeMaxNs() const;
   void markTopicsDirty(const QVector<TopicId>& ids);
 

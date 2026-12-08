@@ -248,6 +248,12 @@ class CatalogModel : public QObject {
   /// object topic's name, qualified by its dataset label when another dataset has that topic too. nullopt for an
   /// unknown key. GUI thread only.
   [[nodiscard]] std::optional<std::string> pluginDropName(const QString& key) const;
+  /// The dataset label to show beside the scalar field `key` when another listed dataset has a scalar field of the
+  /// same curveDisplayName; nullopt for a name only one dataset has, an object topic, a placeholder or an unknown key.
+  /// The label is the one the tree lists, without a leading "[tag] " unless another label reads the same without
+  /// its own. A display hint, never an identity: itemsAdded, itemsRemoved, itemsChanged and cleared can change it.
+  /// GUI thread only.
+  [[nodiscard]] std::optional<QString> sharedNameQualifier(const QString& key) const;
   /// The key under which `dataset` lists the object topic `topic`, or nullopt when the catalog does not list it. A
   /// hash lookup: how a caller holding topic ids finds their rows without walking `items()`.
   [[nodiscard]] std::optional<QString> objectTopicKey(DatasetId dataset, ObjectTopicId topic) const;
@@ -425,5 +431,10 @@ class CatalogModel : public QObject {
 // its own references to it. GUI thread.
 void removeDatasetStorage(
     SessionManager& session, CatalogModel& catalog, DatasetId dataset_id, bool remove_dependent_processors = true);
+
+/// CatalogModel::sharedNameQualifier, or nullopt without a catalog.
+[[nodiscard]] inline std::optional<QString> sharedNameQualifier(const CatalogModel* catalog, const QString& key) {
+  return catalog != nullptr ? catalog->sharedNameQualifier(key) : std::nullopt;
+}
 
 }  // namespace PJ
