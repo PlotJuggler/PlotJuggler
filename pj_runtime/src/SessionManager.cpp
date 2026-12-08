@@ -1900,18 +1900,6 @@ bool SessionManager::removeDataset(DatasetId dataset_id, bool remove_dependent_p
   return removed_processors;
 }
 
-void SessionManager::removeDatasetStorage(
-    DatasetId dataset_id, CatalogModel& catalog, bool remove_dependent_processors) {
-  if (TransformService* const transforms = transformService(); transforms != nullptr) {
-    transforms->invalidateDataset(dataset_id);
-  }
-  evictDatasetObjects(dataset_id);
-  catalog.removeDataset(dataset_id, /*tombstone=*/false);
-  if (removeDataset(dataset_id, remove_dependent_processors)) {
-    catalog.rebuildIfChanged();
-  }
-}
-
 std::vector<TopicId> SessionManager::datasetTopicIds(DatasetId dataset_id) const {
   const auto lock = data_engine_.lockEngine();
   const DatasetInfo* info = data_engine_.getDataset(dataset_id);

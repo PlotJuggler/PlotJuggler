@@ -397,7 +397,7 @@ std::unique_ptr<StreamingSourceManager::StreamingSession> StreamingSourceManager
   // DataSourceRuntimeHost mirrors the topics under it (cbEnsureParserBinding).
   if (auto mirrored = pause_buffer_.mirrorDataset(dataset_id); !mirrored.has_value()) {
     error = QString::fromStdString(mirrored.error());
-    session_manager_.removeDatasetStorage(dataset_id, catalog_);
+    removeDatasetStorage(session_manager_, catalog_, dataset_id);
     return nullptr;
   }
 
@@ -444,7 +444,7 @@ std::unique_ptr<StreamingSourceManager::StreamingSession> StreamingSourceManager
   if (auto status = session->runtime_host->bind(session->handle, QSettingsBackend::forPlugin(source.id)); !status) {
     error = tr("Plugin '%1': %2").arg(source_name, QString::fromStdString(status.error()));
     session.reset();
-    session_manager_.removeDatasetStorage(dataset_id, catalog_);
+    removeDatasetStorage(session_manager_, catalog_, dataset_id);
     return nullptr;
   }
   return session;
@@ -570,7 +570,7 @@ void StreamingSourceManager::configureAndLaunch(
     }
     if (!launched) {
       pending->session.reset();
-      session_manager_.removeDatasetStorage(dataset_id, catalog_);
+      removeDatasetStorage(session_manager_, catalog_, dataset_id);
       if (!error.isEmpty()) {
         emit streamError(dataset_id, error);
       }
@@ -629,11 +629,11 @@ DatasetId StreamingSourceManager::startFromLayout(
     error = tr("Plugin '%1' refused the saved configuration: %2")
                 .arg(QString::fromStdString(plugin->name), QString::fromStdString(status.error()));
     session.reset();
-    session_manager_.removeDatasetStorage(dataset_id, catalog_);
+    removeDatasetStorage(session_manager_, catalog_, dataset_id);
     return 0;
   }
   if (!launchSession(std::move(session), error)) {
-    session_manager_.removeDatasetStorage(dataset_id, catalog_);
+    removeDatasetStorage(session_manager_, catalog_, dataset_id);
     return 0;
   }
   return dataset_id;

@@ -217,7 +217,7 @@ prompt while `FileLoader` is busy; otherwise it routes by the strip's displayed 
 
 `MainWindow::removeDatasetData` erases one dataset, for the "Remove" prompt and MCP `unload_file` (through
 `removeDatasets`) and for a preset or layout-import rollback. It discards the dataset's Log panel topics and scene
-restores and stops a stream still writing into it, then erases the storage with `SessionManager::removeDatasetStorage`,
+restores and stops a stream still writing into it, then erases the storage with `removeDatasetStorage` (`pj_runtime`'s `CatalogModel.h`),
 the one single-dataset erase `FileLoader` (a load's cleanup) and `StreamingSourceManager` (a start that never launched)
 call too; its paused rows go with the erase (see "Streaming sources"). A removal
 keeps each plot's curve drops and the derived entries a layout kept, even when it removes the last dataset: they wait

@@ -133,7 +133,7 @@ does not link it.
   surviving dataset (a transform's output lives in its first input's dataset), so
   `removeDataset` returns whether it removed any. Calling `dataEngine().removeDataset`
   directly leaves the memoized earliest-sample origin stale.
-- **Removing one dataset.** `removeDatasetStorage(DatasetId, CatalogModel&)` is the one
+- **Removing one dataset.** `removeDatasetStorage(SessionManager&, CatalogModel&, DatasetId)` (`CatalogModel.h`) is the one
   erase of a single dataset's storage, whoever removes it (the shell's "Remove", a load's
   cleanup, a stream start that never launched): TF buffer, object topics, catalog items (no
   tombstone), then `removeDataset`, rebuilding the catalog when a removed processor's output
@@ -862,8 +862,8 @@ depends on `pj_scene3D`). Each transform keeps its own stamp (plus
 clocks"). `AppSession` owns it once the shell calls `enableTransforms()` (a build with 3D views
 does, at startup), hands it to the `SessionManager`, and rebuilds the anchor's tree after a
 merge. `SessionManager::publishDatasetRows` calls `publishTransforms` after announcing a dataset's rows, so every
-producer that publishes rows publishes its TF ("Producer contract"). `SessionManager::removeDatasetStorage` calls
-`invalidateDataset` for a removed dataset; `pj_app` calls the other life-cycle hooks (`invalidateAll`, `beginReplacingLoad` / `commitReplacingLoad` / `abortReplacingLoad`,
+producer that publishes rows publishes its TF ("Producer contract"). `removeDatasetStorage` calls
+`invalidateDataset` for a removed dataset and `AppSession::mergeDatasets` for each consumed one; `pj_app` calls the other life-cycle hooks (`invalidateAll`, `beginReplacingLoad` / `commitReplacingLoad` / `abortReplacingLoad`,
 `setLiveCacheWindow`) and `publishTransforms` for a toolbox's write-surface TF; `datasetTransformsReady` tells docks
 to refresh.
 A dataset's buffer object never changes, only its state (cleared on invalidation, removal

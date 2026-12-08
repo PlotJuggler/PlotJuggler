@@ -1041,7 +1041,7 @@ TEST_F(FileLoaderTest, SourcePathForDatasetTracksLoadedFileUntilItsRemoval) {
   EXPECT_EQ(loader_->sourcePathForDataset(id), mock_path_);
   EXPECT_TRUE(loader_->sourcePathForDataset(id + 1000).isEmpty());
 
-  session().removeDatasetStorage(id, catalog());
+  removeDatasetStorage(session(), catalog(), id);
   EXPECT_TRUE(loader_->sourcePathForDataset(id).isEmpty()) << "the removal must drop the association";
 }
 
@@ -1054,7 +1054,7 @@ TEST_F(FileLoaderTest, SourcePathRegistryLivesInSessionManager) {
   EXPECT_EQ(session().datasetSourcePath(id), mock_path_);
   EXPECT_EQ(loader_->sourcePathForDataset(id), session().datasetSourcePath(id));
 
-  session().removeDatasetStorage(id, catalog());
+  removeDatasetStorage(session(), catalog(), id);
   EXPECT_TRUE(session().datasetSourcePath(id).isEmpty());
 }
 
@@ -1085,7 +1085,7 @@ TEST_F(FileLoaderTest, RemovedDatasetDropsFromLiveSourcePaths) {
   EXPECT_TRUE(live_paths().contains(path_a));
   EXPECT_TRUE(live_paths().contains(path_b));
 
-  session().removeDatasetStorage(id_a, catalog());
+  removeDatasetStorage(session(), catalog(), id_a);
 
   const QSet<QString> live = live_paths();
   EXPECT_FALSE(live.contains(path_a)) << "removed dataset's file must not be a live source (no resurrection)";
@@ -1102,7 +1102,7 @@ TEST_F(FileLoaderTest, RealDeleteThenPreferReuseReloadReIngestsFreshDataset) {
   ASSERT_EQ(singleTopicRowCount(id), 3);
   ASSERT_EQ(catalog().items().size(), 1u);
 
-  session().removeDatasetStorage(id, catalog());
+  removeDatasetStorage(session(), catalog(), id);
 
   EXPECT_TRUE(session().createReader().listDatasets().empty()) << "dataset truly erased from the engine";
   EXPECT_TRUE(catalog().items().empty()) << "no catalog items survive a real delete";

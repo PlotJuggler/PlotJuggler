@@ -112,9 +112,9 @@ class StreamingSourceManager : public QObject {
   bool stopDatasetAndWait(DatasetId dataset_id, const QString& reason);
 
   // Drops what `dataset_id` holds in the pause buffer (PauseBuffer::removeDataset). A stopped stream's
-  // teardown does it, a stop requested without waiting included. An eraser need not: the manager drops the paused
-  // twins of what the primary loses (SessionManager::datasetRemoved, objectTopicsEvicted) and the buffer reconciles
-  // before each resume and stream start.
+  // teardown does it, a stop requested without waiting included, and so does the merge handler for a consumed dataset.
+  // An eraser need not: the manager drops the paused twins of what the primary loses (SessionManager::datasetRemoved,
+  // objectTopicsEvicted) and the buffer reconciles before each resume and stream start.
   void removeSecondaryDataset(DatasetId dataset_id);
 
   // Asks the session streaming into `dataset_id` to stop, without waiting: streamStopped follows from the event loop

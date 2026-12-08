@@ -3424,7 +3424,7 @@ void MainWindow::removeDatasetData(DatasetId dataset_id) {
   }
   // loadedSources() stays whole for quick reload; appendDataSourceElement's liveness filter keeps the removed
   // source out of a saved layout.
-  session_->sessionManager().removeDatasetStorage(dataset_id, session_->catalogModel());
+  removeDatasetStorage(session_->sessionManager(), session_->catalogModel(), dataset_id);
 #ifdef PJ_TARGET_WASM
   updateBrowserLayoutActions();
 #endif

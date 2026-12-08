@@ -1175,7 +1175,7 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
     if (created_live_dataset_id == 0) {
       return;
     }
-    session_.removeDatasetStorage(created_live_dataset_id, catalog_);
+    removeDatasetStorage(session_, catalog_, created_live_dataset_id);
     created_live_dataset_id = 0;
   };
   bool rollback_armed = true;
@@ -1580,7 +1580,7 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
       return;
     }
     for (const DatasetId created_id : fanout_created_ids) {
-      session_.removeDatasetStorage(created_id, catalog_);
+      removeDatasetStorage(session_, catalog_, created_id);
     }
   });
 
@@ -1934,11 +1934,11 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
       if (std::find(fanout_loaded_ids.begin(), fanout_loaded_ids.end(), created_id) != fanout_loaded_ids.end()) {
         continue;
       }
-      session_.removeDatasetStorage(created_id, catalog_);
+      removeDatasetStorage(session_, catalog_, created_id);
     }
     if (!replacing && created_live_dataset_id != 0) {
       // The prologue's dataset, bound before the dialog revealed the fan-out; it never took rows.
-      session_.removeDatasetStorage(created_live_dataset_id, catalog_);
+      removeDatasetStorage(session_, catalog_, created_live_dataset_id);
       created_live_dataset_id = 0;
     }
   }
@@ -1950,7 +1950,7 @@ FileLoader::BeginLoadTask FileLoader::beginLoad(LoadRequest request) {
     // Past the last rollback point: erase the tombstoned dataset, or a prefer_reuse replay could reattach to it. Its
     // processors stay: the shell's workspace restore rebinds them onto the children.
     for (const DatasetId tombstoned_id : tombstoned_for_replace) {
-      session_.removeDatasetStorage(tombstoned_id, catalog_, /*remove_dependent_processors=*/false);
+      removeDatasetStorage(session_, catalog_, tombstoned_id, /*remove_dependent_processors=*/false);
     }
     tombstoned_for_replace.clear();
     rollback_armed = false;
@@ -2176,7 +2176,7 @@ void FileLoader::onWorkerFinished(std::uint64_t generation) {
     if (!replacing) {
       qCWarning(lcFileLoader) << "[FileLoader] import discarded by user; the new dataset is removed";
       // Erased, not tombstoned: a prefer_reuse replay must not reattach to an empty dataset.
-      session_.removeDatasetStorage(dataset_id, catalog_);
+      removeDatasetStorage(session_, catalog_, dataset_id);
       ctx_.reset();
       emit fileLoadFailed(path, tr("Import discarded"));
     } else {
@@ -2190,7 +2190,7 @@ void FileLoader::onWorkerFinished(std::uint64_t generation) {
     emitLoadFinished(ticket, LoadOutcome::kFailed, path, 0, {}, reason);
     logLoadFailure(path, reason);
     if (!replacing) {
-      session_.removeDatasetStorage(dataset_id, catalog_);
+      removeDatasetStorage(session_, catalog_, dataset_id);
       ctx_.reset();
       emit fileLoadFailed(path, reason);
     } else {
@@ -2566,7 +2566,7 @@ void FileLoader::joinForShutdown() {
   const bool was_replacing = (ctx_ != nullptr && ctx_->replacing);
   const DatasetId reload_id = (ctx_ != nullptr) ? ctx_->dataset_id : 0;
   if (ctx_ != nullptr && !was_replacing) {
-    session_.removeDatasetStorage(reload_id, catalog_);
+    removeDatasetStorage(session_, catalog_, reload_id);
   }
   ctx_.reset();
   if (was_replacing) {

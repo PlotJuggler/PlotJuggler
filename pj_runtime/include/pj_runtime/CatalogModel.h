@@ -413,4 +413,17 @@ class CatalogModel : public QObject {
   std::unique_ptr<Impl> impl_;
 };
 
+// Erases one dataset's storage, with no tombstone: a later load of the same source mints a new DatasetId. Removing a
+// single dataset goes through here, whoever removes it. Steps 2 to 4 are a memory-safety contract:
+//   1. its TF buffer (TransformService::invalidateDataset), first so it walks only this dataset's object topics;
+//   2. its object topics, so the catalog's itemsRemoved finds them gone and the scene layers drop them;
+//   3. its catalog items, so every curve adapter is torn down before its storage goes;
+//   4. SessionManager::removeDataset: the engine erase requires every reader invalidated first. Its datasetRemoved
+//      drops the dataset's paused rows from the streaming pause buffer.
+// The catalog is rebuilt when a removed processor's output lived in another dataset. `remove_dependent_processors` as
+// for SessionManager::removeDataset. The caller first stops every writer into the dataset (a stream, a load) and drops
+// its own references to it. GUI thread.
+void removeDatasetStorage(
+    SessionManager& session, CatalogModel& catalog, DatasetId dataset_id, bool remove_dependent_processors = true);
+
 }  // namespace PJ

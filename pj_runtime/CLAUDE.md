@@ -24,7 +24,7 @@ derived-data design (on-demand, batch and series engines, scheduling, TF) is in
   `DataProcessorsKindRouter` is the last member (destroyed first, releasing its evaluation handles while the bridges
   live); destroy a `DerivedRuntimeHosts` after the plugin handle and the builder's service views. `MarkersRuntimeHost`
   and `DerivedRuntimeHosts` are not movable (the vtables store `this`).
-- **Delete one dataset with `SessionManager::removeDatasetStorage`, never `DataEngine::removeDataset`**: it erases TF,
+- **Delete one dataset with `removeDatasetStorage` (`CatalogModel.h`), never `DataEngine::removeDataset`**: it erases TF,
   objects, catalog items and the engine in the order readers need (a reader left over reads freed storage), and its
   `removeDataset` re-bases the time origin, drops the registries and reconciles the derived engines.
 - **`BatchEngine` writes only to the `ObjectStore`, never the `DataEngine`**; time-series outputs come from transforms
@@ -62,11 +62,11 @@ One line each; the header holds the contract, [docs/ARCHITECTURE.md](./docs/ARCH
 Session, catalog and time:
 - `AppSession.h`: the central runtime object `pj_app` creates once; owns the services (the `TransformService` once
   enabled), the playback range, dataset merge, and the on-demand demand/playhead wiring.
-- `SessionManager.h`: session and dataset lifecycle (`removeDatasetStorage` is the one erase of a single dataset),
-  display-offset model, dataset identity registry, token-addressed progressive ingest, loader metadata; owns the pool,
+- `SessionManager.h`: session and dataset lifecycle, display-offset model, dataset identity registry, token-addressed progressive ingest, loader metadata; owns the pool,
   the budget and the derived engines. Its two `displayOffsetChanged` overloads need `qOverload<>` /
   `qOverload<PJ::DatasetId>`.
-- `CatalogModel.h`: curves, objects and sources for the UI; demand placeholders, identity facade, the shared curve
+- `CatalogModel.h`: curves, objects and sources for the UI, and `removeDatasetStorage`, the one erase of a single
+  dataset's storage (stores, TF, catalog, in its order); demand placeholders, identity facade, the shared curve
   resolver `resolveCurveKey`. GUI thread.
 - `TopicDemandTracker.h`: per-topic streaming subscriptions (displayed ∪ infrastructure ∪ derived inputs ∪ forced). GUI
   thread; owned by `AppSession`.
