@@ -27,8 +27,10 @@ struct PauseFlushResult {
 
 // The streaming pause buffer: a DataEngine and an ObjectStore that receive every stream's writes while the pause holds
 // the primary stores (SessionManager's, what the views read) still, and the TF hand-off around them. Its datasets and
-// time domains carry the primary's ids (mirrorDataset forces them), and DataSourceRuntimeHost registers each topic on
-// both sides, primary first, so the flush matches topics by dataset and name with no translation.
+// time domains carry the primary's ids (mirrorDataset forces them), and DataSourceRuntimeHost registers each scalar
+// topic and parser-bound object topic on both sides, primary first, so the flush matches topics by dataset and name
+// with no translation. A topic a source registers through pj.source_object_write.v1 while paused exists only here:
+// the reconcile drops it, and its entries are lost.
 //
 // It keeps its own invariant: it holds nothing the primary lacks. dropOrphans drops the datasets the primary no longer
 // lists (or a merge consumed) and the paused topics with no topic of the same dataset, name and storage kind in the

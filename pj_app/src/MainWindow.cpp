@@ -1175,8 +1175,8 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
       });
     }
     // A consumed dataset is erased as removeDatasetData erases one: its stream stops, and the rows it paused, which
-    // the resume's merge can no longer place, go now: a merge erases no dataset (no datasetRemoved), and the pause
-    // buffer drops a consumed dataset's paused rows by itself only at the next resume or stream start.
+    // the resume's merge can no longer place, go now: a merge erases no dataset (no datasetRemoved), so the pause
+    // buffer would otherwise drop them only at its next reconcile.
     if (streaming_manager_ != nullptr) {
       for (const DatasetId id : consumed) {
         static_cast<void>(streaming_manager_->stopDatasetAndWait(id, tr("dataset merged")));
