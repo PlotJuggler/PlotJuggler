@@ -202,6 +202,8 @@ Conan or `.qt/`): [packaging/nix/README.md](./packaging/nix/README.md).
   plugin supplies the meaning. A general capability motivated by one plugin is fine (e.g. a standard codec).
 - Fixing a bug: load the `fix-red-first` skill before writing fix code (test first, its neighbours named, then
   `ship-check`).
+- Opening or updating a PR, or reviewing one: load the `plotjuggler-pr` skill (cleanup, an independent review, a
+  decision on every finding). The PR description says, in a short Review section, that it ran.
 - "Do QA", "test with the QA agent", exploratory QA through the UI (a charter, or a UI bug to reproduce): load the
   `qa-session` skill and follow it. Its `qa-engineer` agents drive an isolated offscreen desktop app and the browser
   build with `scripts/qa/pjqa.py`, never on the user's display. A request without a narrower charter means the
