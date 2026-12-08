@@ -293,9 +293,6 @@ PlotWidget::PlotWidget(SessionManager* session, CatalogModel* catalog, QWidget* 
     if (curveList().empty()) {
       pending_fit_ = PendingFit::kNone;
     }
-    if (!restoring_curves_) {
-      updateMaximumZoomArea();
-    }
     autoZoomPlotVertically();
     pruneHiddenMarkerScopes();
     (void)refreshMarkerScopeRowSet();  // curveListChanged itself is the rebuild trigger
@@ -393,9 +390,8 @@ PlotWidget::CurveInfo* PlotWidget::addCurveFromPending(const QString& name, bool
 }
 
 bool PlotWidget::restoreCurveOrder(const QStringList& source_names) {
-  // A restore is not a user edit (no undo step), and the same curves keep the same bounds (no recompute).
+  // A restore is not a user edit (no undo step).
   const QScopedValueRollback loading(loading_state_, true);
-  const QScopedValueRollback restoring(restoring_curves_, true);
   if (!reorderCurves(source_names)) {
     return false;
   }
@@ -1224,17 +1220,12 @@ bool PlotWidget::xmlLoadState(const QDomElement& plot_element, bool autozoom) {
       !std::equal(kept_keys.begin(), kept_keys.end(), desired_order.begin())) {
     remove_names += kept_names;
   }
-  {
-    // Each recompute reads every sample of every curve: once per plot, not once per curve change.
-    const QScopedValueRollback defer(restoring_curves_, true);
-    for (const QString& name : remove_names) {
-      removeCurve(name);
-    }
-    for (const ParsedCurve& curve : parsed.curves) {
-      applyParsedCurve(curve, /*preserve_viewport=*/false);
-    }
+  for (const QString& name : remove_names) {
+    removeCurve(name);
   }
-  updateMaximumZoomArea();
+  for (const ParsedCurve& curve : parsed.curves) {
+    applyParsedCurve(curve, /*preserve_viewport=*/false);
+  }
 
   loadHiddenMarkerScopes(plot_element);
 
@@ -1367,7 +1358,6 @@ void PlotWidget::zoomOut(bool emit_signal) {
 
   pending_fit_ = hasUsableCurveData() ? PendingFit::kNone : PendingFit::kFull;
   pending_fit_unlinked_ = false;
-  updateMaximumZoomArea();
   setZoomRectangle(maxZoomRect(), emit_signal);
   replot();
 }
@@ -1378,7 +1368,6 @@ void PlotWidget::zoomOutUnlinked() {
 }
 
 void PlotWidget::onZoomOutHorizontalTriggered(bool emit_signal) {
-  updateMaximumZoomArea();
   QRectF rect = currentBoundingRect();
   const Range<double> range_x = getVisualizationRangeX();
   rect.setLeft(range_x.min);
@@ -1388,7 +1377,6 @@ void PlotWidget::onZoomOutHorizontalTriggered(bool emit_signal) {
 }
 
 void PlotWidget::onZoomOutVerticalTriggered(bool emit_signal) {
-  updateMaximumZoomArea();
   QRectF rect = currentBoundingRect();
   const Range<double> range_y = getVisualizationRangeY(Range<double>{.min = rect.left(), .max = rect.right()});
   rect.setBottom(range_y.min);
@@ -1773,7 +1761,6 @@ bool PlotWidget::revalidate() {
       tracker_->redraw();
     }
   }
-  updateMaximumZoomArea();
   replot();
   return true;
 }
@@ -2432,15 +2419,13 @@ void PlotWidget::reconnectDataSignals() {
           return;
         }
         if (live) {
-          // Follow-live: re-fit the axes so streaming samples beyond the drop-time range become visible; resetZoom
-          // subsumes updateMaximumZoomArea and the replot.
+          // Follow-live: re-fit the axes so streaming samples beyond the drop-time range become visible.
           pending_fit_ = PendingFit::kNone;
           resetZoom();
         } else if (pending_fit_ != PendingFit::kNone && hasUsableCurveData()) {
           // Rows of a plot fitted before it had any; the fit stays armed so the
           // next chunk widens the frame too.
           if (pending_fit_ == PendingFit::kFull) {
-            updateMaximumZoomArea();
             // Linked peers took this plot's empty or partial window; an XY plot's axes are its own.
             setZoomRectangle(maxZoomRect(), /*emit_signal=*/!pending_fit_unlinked_ && !isXYPlot());
             replot();
@@ -2449,7 +2434,6 @@ void PlotWidget::reconnectDataSignals() {
           }
         } else {
           // One-shot writers (file load) stay zoomed where the user left them.
-          updateMaximumZoomArea();
           replot();
         }
       });
@@ -2488,7 +2472,6 @@ void PlotWidget::reconnectDataSignals() {
     if (invalidateAdapterOffsets()) {
       QRectF viewport = currentBoundingRect();
       viewport.translate(delta_seconds, 0.0);
-      updateMaximumZoomArea();
       setZoomRectangle(viewport, /*emit_signal=*/false);
     }
     // The curves just moved to the new frame, so each tracker's cached intersection markers (the circles) were sampled
@@ -2505,9 +2488,6 @@ void PlotWidget::reconnectDataSignals() {
   display_offset_dataset_connection_ = connect(
       session_, qOverload<PJ::DatasetId>(&SessionManager::displayOffsetChanged), this, [this](DatasetId dataset_id) {
         if (invalidateAdapterOffsets(dataset_id)) {
-          // The max zoom-out rect (and the magnifier's wheel-out clamp) is view-independent data state: refresh it here
-          // or it stays frozen at the pre-drag union of curve ranges.
-          updateMaximumZoomArea();
           replot();  // current zoom; the source's curve slides into its new position
         }
       });

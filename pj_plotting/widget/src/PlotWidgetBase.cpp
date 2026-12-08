@@ -30,7 +30,9 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <utility>
@@ -158,6 +160,7 @@ class PlotWidgetBase::QwtPlotPimpl : public QwtPlot {
   // nothing to change (DatastoreCurveAdapter::setRectOfInterest returns early on the same window).
   void replot() override {
     updateAxes();
+    parent->reconcileZoomLimits();
     parent->beforeCanvasReplot();
     QwtPlot::replot();
   }
@@ -530,7 +533,6 @@ void PlotWidgetBase::syncMarkerColor(const CurveInfo& info) {
 }
 
 void PlotWidgetBase::resetZoom() {
-  updateMaximumZoomArea();
   applyRectToAxes(maxZoomRect());
   replot();
 }
@@ -742,8 +744,42 @@ QRectF PlotWidgetBase::requestedView() const {
   return view;
 }
 
-QRectF PlotWidgetBase::maxZoomRect() const noexcept {
+QRectF PlotWidgetBase::maxZoomRect() {
+  reconcileZoomLimits();
   return max_zoom_rect_;
+}
+
+void PlotWidgetBase::reconcileZoomLimits() {
+  std::vector<std::uint64_t> inputs = zoomLimitInputs();
+  if (inputs != zoom_limit_inputs_) {
+    zoom_limit_inputs_ = std::move(inputs);
+    updateMaximumZoomArea();
+  }
+}
+
+std::vector<std::uint64_t> PlotWidgetBase::zoomLimitInputs() const {
+  std::vector<std::uint64_t> inputs;
+  inputs.reserve(2 + (7 * curveList().size()));
+  const bool fit_canvas = isXYPlot() && keep_aspect_ratio_;
+  inputs.push_back((isXYPlot() ? 1U : 0U) | (fit_canvas ? 2U : 0U));
+  if (fit_canvas) {
+    const QSize canvas = plot_->canvas()->contentsRect().size();
+    inputs.push_back(
+        (std::uint64_t{static_cast<std::uint32_t>(canvas.width())} << 32U) |
+        static_cast<std::uint32_t>(canvas.height()));
+  }
+  for (const auto& info : curveList()) {
+    const bool visible = info.curve != nullptr && info.curve->isVisible() && info.curve->data() != nullptr;
+    inputs.push_back(reinterpret_cast<std::uintptr_t>(info.curve));
+    inputs.push_back(visible ? 1U : 0U);
+    if (visible) {
+      const QRectF rect = info.curve->data()->boundingRect();
+      for (const double value : {rect.left(), rect.top(), rect.width(), rect.height()}) {
+        inputs.push_back(std::bit_cast<std::uint64_t>(value));
+      }
+    }
+  }
+  return inputs;
 }
 
 bool PlotWidgetBase::keepRatioXY() const noexcept {
@@ -765,8 +801,6 @@ void PlotWidgetBase::setKeepRatioXY(bool active) {
     applyRectKeepingRatio(currentBoundingRect());
     replot();
   } else {
-    // resetZoom() refreshes the max bounds first: data may have changed since the last reset, so the cached
-    // max_zoom_rect_ could be stale.
     resetZoom();
   }
 }
@@ -1043,8 +1077,15 @@ void PlotWidgetBase::updateMaximumZoomArea() {
     }
   }
 
-  magnifier()->setAxisLimits(QwtPlot::xBottom, max_rect.left(), max_rect.right());
-  magnifier()->setAxisLimits(QwtPlot::yLeft, max_rect.bottom(), max_rect.top());
+  // Without data the rect is a placeholder frame, not a bound: the wheel stays free.
+  if (hasUsableCurveData()) {
+    magnifier()->setAxisLimits(QwtPlot::xBottom, max_rect.left(), max_rect.right());
+    magnifier()->setAxisLimits(QwtPlot::yLeft, max_rect.bottom(), max_rect.top());
+  } else {
+    for (const int axis : {QwtPlot::xBottom, QwtPlot::yLeft}) {
+      magnifier()->setAxisLimits(axis, std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max());
+    }
+  }
   zoomer()->keepAspectRatio(isXYPlot() && keep_aspect_ratio_);
   max_zoom_rect_ = max_rect;
 }
