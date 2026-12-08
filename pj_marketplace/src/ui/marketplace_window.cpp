@@ -332,9 +332,9 @@ void MarketplaceWindow::setupUi() {
     // Clear a sticky error first: setStatus() suppresses non-error text while one is latched, which would hide this
     // confirmation.
     clearStickyStatus();
-    setStatus(
-        (checked ? tr("Extension %1 will be enabled after restart") : tr("Extension %1 will be disabled after restart"))
-            .arg(footer_ext_id_));
+    setStatus((checked ? tr("Extension %1 will be enabled when the Marketplace closes")
+                       : tr("Extension %1 will be disabled when the Marketplace closes"))
+                  .arg(footer_ext_id_));
     rebuildTable();
   });
 

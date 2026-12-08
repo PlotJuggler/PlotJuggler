@@ -131,7 +131,8 @@ embedded manifest passes the compatibility gate.
 ### Enabling/Disabling Extensions
 
 Select an installed extension and use the enable toggle in the **Details** footer. The choice is saved at once and
-takes effect at the next start: a disabled extension stays installed and is not loaded.
+takes effect when the Marketplace closes (the plugin catalog reloads): a disabled extension stays installed and is
+not offered.
 
 ### Core (Bundled) Extensions
 
