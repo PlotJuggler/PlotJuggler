@@ -84,13 +84,14 @@ The right panel, above the layer list:
 
 - **UI:** "Transforms and RobotModel" → "Model/URDF": "Topic" (a robot description topic of the dataset; if only one
   exists, clicking `+` adds it directly without a picker), "File" (a `.urdf` / `.xml` file) or "URL" ("Load URDF from
-  URL"), then "Add a robot model from the selected source". You can also drag and drop a `.urdf` file onto a 3D view
-  (or onto the window when exactly one 3D view exists).
+  URL"), then "Add a robot model from the selected source". On desktop, you can also drag and drop a `.urdf` file onto a
+  3D view (or onto the window when exactly one 3D view exists).
 - **Layer settings:** "Source", "Status", "Frame prefix", "Display mode" (Auto, Visual, Collision), "Color", "Ignore
-  COLLADA up_axis". Missing `package://` meshes can be resolved via "Locate..." / "Retry" in the collapsible "Mesh
-  resolution" roots section, or globally in File → Preferences... → Scene 3D → "Folders searched for robot packages
-  (package://):" (desktop). Note: 3D views interpolate TF transforms between samples by default (Preferences → Scene 3D
-  → "Interpolate transforms between samples:"), unlike script `pj.tf.lookup` which holds without interpolation.
+  COLLADA up_axis". Missing `package://` meshes can be resolved via "Locate..." (desktop, shown on the "Status" row when
+  packages are missing) and "Retry" (on the "Status" row), or globally in File → Preferences... → Scene 3D → "Folders
+  searched for robot packages (package://):" (desktop); the collapsible "Mesh resolution" section (desktop) lists the
+  searched roots. Note: 3D views interpolate TF transforms between samples by default (desktop: Preferences → Scene 3D →
+  "Interpolate transforms between samples:"), unlike script `pj.tf.lookup` which holds without interpolation.
 - **MCP:** adding a new URDF from scratch is UI only (or `load_layout`); reading and editing an existing
   `<robot_model>` layer's settings works through `widget_state` / `set_widget_state`.
 - **Gotchas:** "No robot description topic in this dataset." when "Topic" finds none.

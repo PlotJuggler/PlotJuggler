@@ -44,7 +44,7 @@ one per value held.
   plot"; "Curves options" → "Clear all curves" removes all.
 - **MCP:** creating a new State Transitions panel from scratch is UI only (or `load_layout`); reading and editing an
   existing panel's series and visibility works through `widget_state` / `set_widget_state` (`<state_transitions>`).
-  `read_series` reads numeric/integer/boolean series only (it refuses text/string series).
+  `read_series` reads numeric (float and integer) series only (it refuses text/string and boolean series).
 - **Gotchas:** the playhead line is display-only: click a plot or the time slider to seek.
 
 ## Custom Widget

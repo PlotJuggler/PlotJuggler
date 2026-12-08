@@ -32,7 +32,7 @@ it only through the C ABI. Timestamps are absolute int64 nanoseconds. How it wor
 - Curves are keyed by (topic id, column index): reload and merge keep both, or saved layouts lose their curves.
 - Columns can appear mid-stream, so earlier chunks have fewer: bounds-check `col_index < chunk->columns.size()`.
 - `readNumericAsDouble()` returns 0.0 at a null: check `isNull()` or use `readColumnAsDoubles()` (NaN at nulls,
-  bools and strings). `readString()` views chunk memory under the engine lock only.
+  strings and `PackedBools`; returns 0.0 for `ConstantEncoded` bool columns — use `readBool()` for bools). `readString()` views chunk memory under the engine lock only.
 - Numeric coercion differs between internal `DataWriter::appendScalar()` (rounds into float columns, exact-or-null for
   integer columns) and the plugin C-ABI write hosts (`coerceExact` even for float columns — e.g. `int64_t` > 2^53
   becomes null + warning over the C ABI).

@@ -1041,10 +1041,11 @@ Suites with their own executable and ctest entry (ctest name first, binary in pa
   (`RHI_BACKENDS DPR2` in `cmake/PjTests.cmake`). Their setup mirrors `main()`'s `AA_DontCreateNativeWidgetSiblings`;
   see `../../pj_scene3D/docs/TECHNICAL_NOTES.md` "ADS and window-system quirks". The mixed suite's widgets come from
   `tests/mixed_layout_fixture.h`, which `benchmarks/mixed_layout_benchmark.cpp` (`PJ_BUILD_DEMOS`) also uses.
-- `scene3d_rhi_app_smoke`: boots the built app into a 3D scene across RHI backends.
-- `AppAcceptsGeometryOffXcb`: verifies `--geometry` acceptance off XCB.
+- `scene3d_rhi_app_smoke` (Linux, `qrhi-opengl`): runs `packaging/smoke/render_check.sh` against the built app on
+  OpenGL (plots, Scene3D view and media viewer).
+- `AppAcceptsGeometryOffXcb`: verifies `-geometry` acceptance off XCB.
 - `pj_app_gui_tests.dpr2.*`: DPR-2 (`QT_SCALE_FACTOR=2`) rerun of `McpServerTest.UiTools*`.
-- `CustomWidgetE2E.*`: end-to-end Custom Widget plugin suite (Linux XDG sandbox, `pj_custom_widgets/E2E.cmake`).
+- `CustomWidgetE2E.*`: end-to-end Custom Widget plugin suite (Linux XDG sandbox, `pj_custom_widgets/tests/E2E.cmake`).
 - `MainWindowLayoutExitTest` (`main_window_layout_exit_test`): its last case leaves an import parked for
   destructor-time shutdown, so suite order and teardown are part of the test.
 - `MainWindowLayoutImport{Alive,Cancel,Lifecycle,Binder,E2E}Test` (`main_window_layout_import_*_test`): import

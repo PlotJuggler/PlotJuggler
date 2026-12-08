@@ -26,8 +26,10 @@ families. Links `pj_runtime` and `pj_datastore`. How it works: [docs/ARCHITECTUR
   writes view state synchronously calls `ensureSceneViewCreated()` first, or the write finds no view.
 - `xmlLoadState` validates structural tags before clearing, so a rejected state leaves the previous dock intact.
 - `revalidateObjects()` is `final` and delegates to `pruneEvictedObjects()`; `detachTopic()` vs `removeTopic()` and
-  `ever_had_content_` decide whether an emptied dock resets or survives; families with non-layer config topics override
-  `acceptsStateChildTag()`, `configTopics()`, and `removeSceneConfigTopic()`.
+  `ever_had_content_` decide whether an emptied dock resets or survives. Families delegating to
+  `SceneDockWidget::xmlLoadState()` that add non-`<layer>` child tags (e.g. 2D's `<view>`) override
+  `acceptsStateChildTag()`; families with non-layer config topics (e.g. 3D's `<config_topic>`) override
+  `configTopics()`, `removeSceneConfigTopic()`, and `restoreOnePending()`.
 - `workspaceChanged` goes through `notifyWorkspaceChanged()`, which is silent while a restore replays.
 - Every restore and every `xmlValidateState` reads a saved `<layer>` / `<config_topic>` header through
   `parseSavedLayerHeader` / `parseSavedTopicHeader`, and checks a payload with its type's `LayerFactory` validator:

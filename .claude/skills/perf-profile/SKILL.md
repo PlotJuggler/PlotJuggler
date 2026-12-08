@@ -23,8 +23,9 @@ E-cores), pin the process to one PMU (P-cores) with `taskset` so events do not s
 
 A suspected regression ("load got several times slower since commit X") is settled by
 a number, not a profile. For rendering/frame-time regressions, run the Gate A benchmarks
-under `scripts/perf/` (`gate_a.sh`, `gate_par.sh`, `build_slot.sh`, exercising
-`scene3d_frame_benchmark`, `plot_canvas_benchmark`, and `mixed_layout_benchmark`) first.
+under `scripts/perf/` (`gate_a.sh`, `gate_a_report.py`, `build_slot.sh`, exercising
+`scene3d_frame_benchmark`, `plot_canvas_benchmark`, and `mixed_layout_benchmark`; `gate_par.sh`
+is the parallel correctness/pixel-dump gate) first.
 For load/startup regressions, run the same headless load through `./run.sh` on both builds
 (never the bare binary: `run.sh` clears `QT_IM_MODULE` and sets `QT_PLUGIN_PATH`); profile
 only if the delta is real:
@@ -103,10 +104,11 @@ gaps in hotspot's GUI-thread band. For the switch-out **stacks** without root
 2. **GUI thread ≥ ~90% busy**, leaves in `PlotRhiGeometry` / `PlotRhiCanvas` / `SceneViewWidget` /
    Qwt / `QPainter` → event-loop saturation or per-frame rebuild churn. GPU plots render
    through `PlotRhiCanvas` (`QRhiWidget` + `PlotRhiGeometry`), falling back to raster
-   `QwtPlotCanvas` only under `--disable-opengl` or headless/offscreen QPA: check whether
-   curve/overlay layers or text atlases are rebuilding every frame (missed `RevisionedSeries`
-   caching or unnecessary full `replot()` instead of `replotOverlays()`), or whether raster
-   fallback is active.
+   `QwtPlotCanvas` under `--disable-opengl`, headless/offscreen QPA, when Preferences →
+   Appearance → "GPU canvas:" (`Preferences::use_opengl`) is off, or after runtime QRhi
+   fallback (`fallBackToRasterCanvas()`): check whether curve/overlay layers or text atlases
+   are rebuilding every frame (missed `RevisionedSeries` caching or unnecessary full
+   `replot()` instead of `replotOverlays()`), or whether raster fallback is active.
 3. **GUI thread idle but janky** → off-CPU (Step 4): swapBuffers/vsync, QMutex, I/O.
 4. **Heavy `gdrv0`/libgallium** → driver-side; cross-check `./run.sh --apitrace`.
 5. **Workers hot, GUI starved** → record with `--latency`, report `--latency`

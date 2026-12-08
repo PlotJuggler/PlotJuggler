@@ -108,7 +108,8 @@ removes it. Removing an agent's series that an undo step plots clears the user's
 Data loaders, streaming sources, message parsers, toolboxes and Custom Widgets are plugins (extensions), installed
 from the Extensions Marketplace. A file format or a stream needs its loader or streamer **and** a parser for its
 message encoding when the payloads are encoded messages (ROS CDR, Protobuf, JSON...). Which plugin a format needs:
-[formats.md](./formats.md). Enabling, disabling or adding a plugin folder takes effect after a restart.
+[formats.md](./formats.md). Adding a plugin folder (or updating, uninstalling or downgrading a plugin) takes effect
+after a restart; fresh Marketplace installs and enable/disable toggles reload when the Marketplace panel closes.
 
 ## Desktop and browser
 

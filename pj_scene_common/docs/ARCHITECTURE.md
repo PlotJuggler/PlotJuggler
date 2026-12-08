@@ -124,8 +124,9 @@ mutations and is suppressed while a restore replays (`beginWorkspaceRestore`). `
 separates saved state that blocks an exact restore from advertised-topic intents (`deferTopicIntent`, marked
 `pending_intent`), which are durable workspace state. The topic-demand binder may hold demand for pending entries
 (`pendingRestoreDemands`) but never materializes them. `discardPendingRestoresFor*` match the `dataset_id` and
-`source_dataset_id` attributes anywhere in a payload. A family that defers its own element kinds (3D's
-`<config_topic>`) shares the queue and overrides `restoreOnePending`, `acceptsStateChildTag`, `configTopics`, and
+`source_dataset_id` attributes anywhere in a payload. Families delegating to `SceneDockWidget::xmlLoadState()` that add
+non-`<layer>` child tags (e.g. 2D's `<view>`) override `acceptsStateChildTag()`; a family that defers non-layer config
+topics (3D's `<config_topic>`) shares the queue and overrides `restoreOnePending`, `configTopics`, and
 `removeSceneConfigTopic`. `revalidateObjects()` is `final` and delegates to `pruneEvictedObjects()`; `detachTopic()` vs
 `removeTopic()` together with `ever_had_content_` govern whether an emptied dock resets or survives.
 

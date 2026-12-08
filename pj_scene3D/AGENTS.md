@@ -53,7 +53,7 @@ resource; the dock (`Scene3DDockWidget`, an `IDataWidget` on `pj_scene_common`'s
   header, or the family's private `widgets/src/layers/layer_xml_validation.h` and public `scene_state_xml.h` built on
   them), the same readers the loaders use, or the MCP `widget_state` tool lists stale or missing options. A layer
   type's payload check is the validator registered with its creator on `layerFactory()`;
-  `tests/scene3d_dock_xml_options_test.cpp` (in `pj_scene3d_widget_plain_tests`) fails on an unreported attribute.
+  `widgets/tests/scene3d_dock_xml_options_test.cpp` (in `pj_scene3d_widget_plain_tests`) fails on an unreported attribute.
 - **The fixed-frame memory is a view preference** (`FixedFrameMemory`, owned by `pj_app`), not TF data: keep it out
   of `pj_runtime`.
 - **Context menu:** a right-click off a TF frame is left to the host `DockWidget`'s menu; on a frame the dock opens

@@ -735,8 +735,8 @@ dock with no state).
   `restoreSecrets`, `undeclaredArgument`, and tool title/hint/parameter metadata.
 - `pj_app/tests/mcp_skills_test.cpp` (runner `pj_app_unit_tests`): skill listing, digests and sizes, refused URIs,
   `resources/list`, relative-link resolution across `docs/agents/*.md`, and public-token gating.
-- `pj_app/tests/mcp_bridge_test.cpp` (ctest `mcp_bridge_test`): stdio bridge against the built app and a fake instance
-  (including in-flight cancellation).
+- `pj_app/tests/mcp_bridge_test.cpp` (runner `mcp_bridge_test`, Linux): stdio bridge against the built app and a fake
+  instance (including in-flight cancellation).
 - `tests/wasm/mcp_relay.spec.js`: browser page driven through an in-test relay (`tests/wasm/support/mcp_relay.js`).
 - `plotjuggler-agent/tests/test_relay.py`: the relay against a fake page (routing, `open_file` serving, origins).
 - `pj_runtime/tests/agent_tools_*` (runner `pj_agent_tools_tests`): agent tools against `PJ::testing` fakes.

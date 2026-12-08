@@ -385,8 +385,9 @@ Missing data (cursor before the first entry) is not an error and logs nothing.
 - **New overlay primitive:** decode it in `scene_decoder.h`'s decoders, tessellate it in `overlay_geometry.h` (with
   a test), and draw it from the fills or outlines pipeline.
 - **New layer kind:** a `Scene2DLayer` subclass overriding `createMediaSource()` and the options/XML hooks, plus
-  an entry (including its payload validator) in `kLayerRegistrations` (`scene2d_pipelines.cpp`; `handlesObjectType()`
-  and `layerFactory()` derive from it).
+  an entry (including its payload validator) in `kLayerRegistrations` in `Scene2DDockWidget.cpp` (`handlesObjectType()`
+  and `layerFactory()` derive from it), and a `makeScene2DPipelineFor` branch in `scene2d_pipelines.cpp` if adding a
+  new built-in decode pipeline.
 
 ## Known gaps
 

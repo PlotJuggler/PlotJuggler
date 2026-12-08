@@ -76,7 +76,8 @@ removing one they use.
   `output_type: "string"` makes a text series (each sample returns a label such as "walking", nil skips it): shown
   as coloured states in a State Transitions panel, not plotted, and refused by `read_series`/`export_series`. A text
   series *can* be an input to a formula or script: it arrives as a Luau string or Python `str` (compare it with labels
-  like `value == "walking"`; arithmetic on non-numeric strings fails the node).
+  like `value == "walking"`; in Luau, arithmetic on non-numeric text fails the node; in Python it keeps standard `str`
+  semantics).
 - `add_script_series`: the same in Luau **or Python**; a class with `output = "string"` returns text.
 - `add_filter`: one of the built-in filters (derivative, integral, moving average, ...).
 - `create_markers`: threshold or rule markers on the timeline.

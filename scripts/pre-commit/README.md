@@ -11,8 +11,8 @@ Checks for constructs that break a shipped platform:
 - Identifiers named `near` / `far`: empty macros in `windows.h`.
 - `path::string()`: narrows through the ANSI code page on Windows; use `PJ::pathToUtf8`.
 - `std::filesystem::path(qstring.toStdString())`: decodes UTF-8 through the ANSI code page; use `toStdU16String()`.
-- `QMenu::exec()` (`*menu*.exec(` outside `OwnedMenu.cpp`): aborts the Asyncify-free WebAssembly build; use
-  `PJ::showOwnedMenu`.
+- `QMenu::exec()` (`*menu*.exec(`, `*menu*->exec(`, or `QMenu::exec(` outside `OwnedMenu.cpp` and `3rdparty/`): aborts
+  the Asyncify-free WebAssembly build; use `PJ::showOwnedMenu`.
 - A raw string literal holding `\"` inside the arguments of an ALL_CAPS (macro) call or of `assert`, such as
   `ASSERT_TRUE(f(R"(..\"..)"))`: MSVC 14.4x fails with C2017. Bind the string to a local before the macro. This check
   reads the whole file, since such a call spans lines, and finds the enclosing call by a backward scan over balanced
@@ -21,7 +21,7 @@ Checks for constructs that break a shipped platform:
 To add a check, append a 6-tuple to `FORBIDDEN_PATTERNS` in the script: `(pattern, message, extensions, code_only,
 skip_tests, exempt_paths)` — the regex, the message, the file extensions it applies to, `code_only` (ignore comments
 and string literals, for words that also occur in prose), `skip_tests` (do not apply under a `tests/` directory), and
-`exempt_paths` (tuple of repo-relative path suffixes exempt from the rule).
+`exempt_paths` (tuple of POSIX path substrings/fragments matched with `in`, e.g. `'3rdparty/'`, exempt from the rule).
 
 ## `check-canonical-chrome.py`
 

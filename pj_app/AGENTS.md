@@ -95,8 +95,10 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
 - A Preferences nav row's position is its stack page index: adding or hiding a row without its page shows the wrong
   page. On WebAssembly, hiding `pagePlugins` keeps indices aligned only because `pageRecording` (the sole page after
   it) is also hidden: adding any new page after `pagePlugins` breaks WASM Preferences selection. Chrome defaults
-  (`kDefaultIconSize`, `kDefaultIconPadding`, `kDefaultLayoutPadding`, `kDefaultLayoutSpacing`) are duplicated between
-  `PreferencesDialog.cpp` and `MainWindow.cpp`: update both or Preferences Reset diverges.
+  (`kDefaultIconSize`, `kDefaultIconPadding`, `kDefaultLayoutPadding`, `kDefaultLayoutSpacing` in
+  `PreferencesDialog.cpp`, mirrored as `kIconSizeDefault`, `kIconPaddingDefault`, `kLayoutPaddingDefault`,
+  `kLayoutSpacingDefault` in `MainWindow.cpp`) are duplicated across both files: update both or Preferences Reset
+  diverges.
 - A user-visible feature added, removed or moved updates `resources/feature_catalog.json` in the same change.
   `FeatureCatalogResourceTest` fails when an entry point stops naming the live labels or an `evidence` citation
   (`path#token`) stops appearing in its file, so editing a cited comment or string breaks it.
@@ -123,8 +125,8 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
 - `PreferencesDialog.{h,cpp,ui}` (+ `PreferencesNavRow`), `TitleBar.{h,cpp,ui}`, `BundledFont.{h,cpp}`: window chrome,
   Preferences dialog, bundled font registration.
 - `ui/`: embedded sub-widgets and app dialogs (`LeftPanel`, `CurveListPanel`, `TimelineWidget`, `DiagnosticsDialog`,
-  `AboutDialog` + `NoticesDialog.ui`, `DatasetInfoDialog`, `LayoutDatasetDialog`, `ToolboxBanner.ui`, the
-  Scene2D/Scene3D config panels, the Custom Widget picker menu and config page, `McpJobsDialog`).
+  `AboutDialog` + `NoticesDialog.ui`, `DatasetInfoDialog`, `LayoutDatasetDialog`, the Scene2D/Scene3D config panels,
+  the Custom Widget picker menu and config page, `McpJobsDialog`).
 - `FileLoader`, `FileLoadFlushInterval.h`, `LoadInput.h`, `FanoutConfig`, `DialogPresenter`, `DialogWatch.h`,
   `ui/BatchLoadDialog`, `ui/LoaderChoiceDialog`: file loading, plugin dialogs, the question asked once for a batch of
   files and the choice between several loaders of one file type.
@@ -133,7 +135,7 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
 - `LayoutXml`, `LayoutReplayHints.h`, `SecretKeys.h`: layout files and secret-key redaction. `LayoutRestoreSession`:
   one layout load's state and its single settle. `LayoutImportBatch`, `HeadlessDescriptorProviderSession`,
   `SourcePromotionHost`, `LayoutExitWatch`: the cloud layout import.
-- `ToolboxPresenter`, `ToolboxChrome`, `ToolboxHostWiring.h`, `PluginPlotTabsController`,
+- `ToolboxPresenter`, `ToolboxChrome` (+ `ToolboxBanner.ui`), `ToolboxHostWiring.h`, `PluginPlotTabsController`,
   `PluginSceneViewsController`: toolbox presentation and plugin-owned views.
 - `CustomWidgetController`: the Custom Widget picker menu, its config page and the startup crash review.
 - `SourceTimelineController`, `DatasetMergeActions`: Source Timeline binding and dataset merge.

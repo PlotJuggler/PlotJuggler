@@ -304,8 +304,9 @@ Builders chain and end with `:finish()`, which returns the object. Colours are `
   snapshot. Each evaluation replaces the whole set, so an empty builder clears it.
 - `pj.annotations.new{image_topic}` with `:points{points, type, thickness, outline_color, fill_color}` (`type`:
   `points`, `line_list`, `line_strip`, `line_loop`), `:circle{center, diameter, thickness, outline_color,
-  fill_color}`, `:text{position, text, font_size, text_color}`, `:count()`: pixel-space overlays for the image on
-  `image_topic` (required). Naming an image input pairs them with that image and its stamp.
+  fill_color}`, `:text{position, text, font_size, text_color}`: pixel-space overlays for the image on `image_topic`
+  (required). Naming an image input pairs them with that image and its stamp. An `ImageAnnotations` object (from
+  `:finish()` or `threshold()`) exposes `:count()` (total points across its points annotations).
 - `pj.cloud.new{preset, frame_id}` (`preset` `"xyz"`, `"xyzi"`, `"xyzrgb"`) with `:add(x, y, z[, intensity | r, g,
   b])` and `:add_points{{...}, ...}`.
 - `pj.voxels.new{frame_id, origin, cell_size, dims}` with `:set(i, j, k, value)` (1-based): a dense `VoxelGrid` of one
@@ -317,9 +318,9 @@ Same operations, Python style: fields are attributes, indices 0-based, vectors t
 options as keyword arguments (`pj.scene.new(frame_id=..., id=...).sphere(center=(x, y, z), diameter=0.2)`), and a
 fallible call returns `(value, None)` or `(None, reason)` where Luau returns `value` or `nil, reason`
 (`pj.tf.lookup`, `decode()`, `frame_at`). `pj.tf.now` is an int. Imports: `math`, `cmath`, `statistics`, `json`, each
-read-only; the AST validator blocks `open`, `exec`, `eval`, `compile`, `getattr`, `setattr`, `delattr`, `type`,
-`globals`, `locals`, `vars`, `input`, `help`, `breakpoint`, dunder attribute access, and `str.format()` /
-`str.format_map()` (use f-strings instead).
+read-only. Removed builtins: `open`, `exec`, `eval`, `compile`, `getattr`, `setattr`, `delattr`, `type`, `input`,
+`help`, `breakpoint`. The AST check also blocks `globals`, `locals`, `vars`, `__builtins__`/`__loader__`/`__spec__`,
+dunder and frame/code/traceback attributes, and `.format()` / `.format_map()` on any object (use f-strings instead).
 
 ## Marker rules
 

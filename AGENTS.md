@@ -97,8 +97,9 @@ boundaries, ask before proceeding and suggest the closest fit.
   `scripts/package_wasm.mjs --presets` deploys and app.plotjuggler.io serves from an upload
   ([packaging/web](./packaging/web/README.md#sample-index)); their layouts, thumbnails and data live on the asset
   host ([docs/WASM_PRESETS.md](./docs/WASM_PRESETS.md)).
-- `cmake/`: shared CMake modules (`PjTests`, `PjNotices`, `PjWasmNotices`, `PjWasmDependencies`, `PjSanitizers`,
-  `PjQsb`, `PjDebugInfo`) and test mains (`cmake/test_mains/`).
+- `cmake/`: shared CMake modules (`PjVersions`, `PjTests`, `PjNotices`, `PjWasmNotices`, `PjWasmDependencies`,
+  `PjWasmArrowDependencies`, `PjWasmFfmpeg`, `PjWasmOfficialPlugins`, `PjWasmPython`, `PjSanitizers`, `PjQsb`,
+  `PjDebugInfo`) and test mains (`cmake/test_mains/`).
 - `recipes/`: local conda/pixi/Nix recipes for deps absent or misconfigured upstream (`ffmpeg` for pixi/Nix only,
   `libmcap`, `luau`).
 - `tests/`: Playwright browser integration suite (`tests/wasm/`).

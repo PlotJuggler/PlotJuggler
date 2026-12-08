@@ -269,7 +269,7 @@ if (sample && *sample) {
 | Method | Returns | Null behavior |
 |--------|---------|---------------|
 | `readNumericAsDouble(col, row)` | `double` | Returns 0.0 for nulls — **caller must check isNull()** |
-| `readColumnAsDoubles(col, span, row_start)` | batch into span | **Returns NaN for nulls, bools, and strings** (safe) |
+| `readColumnAsDoubles(col, span, row_start)` | batch into span | **Returns NaN for nulls, strings, and `PackedBools`** (`0.0` for `ConstantEncoded` bools — use `readBool()` for bools) |
 | `readNumericAsInt64(col, row)` | `int64_t` | Returns 0 for nulls |
 | `readNumericAsUint64(col, row)` | `uint64_t` | Returns 0 for nulls |
 | `readString(col, row)` | `string_view` | Points into chunk memory — valid **only while holding the engine lock** |

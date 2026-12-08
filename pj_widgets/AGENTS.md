@@ -79,7 +79,7 @@ Views and tables:
 | `StateTransitionsView.h` | State Transitions strip: `StateTransitionsScene` (display-free math) + view; runtime-agnostic like `Timeline`. |
 | `TailFollowOverlay.h` | "Jump to the latest" HUD button for a tail-following scroll area. |
 | `VisualizationPlaceholderWidget.h`, `VisualizationKind.h` | Empty-dock placeholder with six clickable family icons (Plot, 2D, 3D, Log, State Transitions, Custom Widget) in a grid three columns wide; `VisualizationKind` is the neutral vocabulary the app shell maps to concrete widget kinds. |
-| `RasterStreamView.h`, `RasterFrame.h` | External renderer hosted over shared memory (`raster/ipc/`), and its frame decoder (`kWidth = 640`, `kHeight = 400` must match `DOOMGENERIC_RESX`/`DOOMGENERIC_RESY` in `raster/helper/raster_helper_main.cpp`). `RasterStreamView` is not built for WebAssembly. |
+| `RasterStreamView.h`, `RasterFrame.h` | External renderer hosted over shared memory (`raster/ipc/`; `RasterStreamView::kWidth = 640`, `kHeight = 400` must match `DOOMGENERIC_RESX`/`DOOMGENERIC_RESY` in `raster/helper/raster_helper_main.cpp`), and its frame decoder. `RasterStreamView` is not built for WebAssembly. |
 
 Helpers:
 

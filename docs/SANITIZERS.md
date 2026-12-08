@@ -372,22 +372,16 @@ then passes vacuously.
 
 ## Runtime environment and suppressions
 
-For either `asan` or `tsan`, `test.sh` supplies these defaults **only when the
-variable is unset**. Caller values, including an explicitly empty value, are
-preserved. These defaults are defined in `test.sh`; CI invokes the script
-instead of duplicating them. The `none` lane adds no sanitizer defaults and
-does not clear an inherited environment.
+For either `asan` or `tsan`, `test.sh` supplies sanitizer environment defaults **only when the
+variable is unset**. Caller values, including an explicitly empty value, are preserved. These
+defaults are defined in `test.sh`; CI invokes the script instead of duplicating them. The `none`
+lane adds no sanitizer defaults and does not clear an inherited environment.
 
-| Variable | Default | Reason |
-| --- | --- | --- |
-| `ASAN_OPTIONS` | `abort_on_error=1:print_stacktrace=1:detect_leaks=1` | Fail on memory errors, request traces and enable leak checking. No `suppressions=` here: ASan parses that file with its own grammar and aborts on `leak:` entries. |
-| `LSAN_OPTIONS` | `suppressions=<absolute path to cmake/sanitizers/lsan.supp>` | Point LeakSanitizer, the only runtime that reads `leak:` entries, at the reviewed file. |
-| `UBSAN_OPTIONS` | `print_stacktrace=1` | Show where the unrecoverable undefined behavior occurred. |
-| `PYTHONMALLOC` | `malloc` | Bypass CPython's obmalloc pools so ASan can observe individual allocations instead of a whole pool as one block. |
-
-The ASan/LSan/UBSan variables are also exported for `--sanitize tsan`, but
-they do not enable those sanitizers in a TSan binary. TSan uses its own
-`TSAN_OPTIONS` as described above.
+The authoritative runtime-environment table (`ASAN_OPTIONS`, `LSAN_OPTIONS`, `UBSAN_OPTIONS`,
+`TSAN_OPTIONS`, `PYTHONMALLOC`), suppression policy, and reviewed entry list for
+[`lsan.supp`](../cmake/sanitizers/lsan.supp) live in
+[`cmake/sanitizers/README.md`](../cmake/sanitizers/README.md) (kept in one place so the list
+cannot drift).
 
 For all selectors, `test.sh` sets `QT_QPA_PLATFORM=offscreen` to avoid visible
 test windows, clears `QT_IM_MODULE` and `QT_IM_MODULES` to avoid an incompatible system input
@@ -395,10 +389,7 @@ plugin, and points `QT_PLUGIN_PATH` at the checkout's pinned Qt plugins.
 An explicit `--test-dir DIR` overrides the selected directory, with a warning
 if the paths differ; the runtime defaults still follow `--sanitize`.
 
-The authoritative runtime-environment table, suppression policy and reviewed entry list for
-[`lsan.supp`](../cmake/sanitizers/lsan.supp) live in
-[`cmake/sanitizers/README.md`](../cmake/sanitizers/README.md) (kept in one place so the list
-cannot drift). Summary:
+Suppression policy summary:
 
 - Add a leak suppression only after an observed, symbolized report supports a narrow match,
   commented immediately above with its reason and category (`ours-by-design` or `third-party`).

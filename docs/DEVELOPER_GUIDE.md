@@ -18,8 +18,8 @@ Code is formatted and checked by `pre-commit` (clang-format, forbidden patterns,
 ## Continuous integration
 
 A pull request merges only when every check that ran on it is green. The core CI workflows (`linux-ci`, `windows-ci`,
-`wasm-ci`, `macos-ci`, `pixi-ci`, `nix`) skip draft PRs until they are marked ready (`conda-release.yml` and
-`macos-release.yml` still run when a draft PR touches their packaging paths).
+`wasm-ci`, `macos-ci`, `pixi-ci`, `nix`, `pre-commit`) skip draft PRs until they are marked ready (`conda-release.yml`
+and `macos-release.yml` still run when a draft PR touches their packaging paths).
 
 **On every pull request:**
 
@@ -28,13 +28,15 @@ A pull request merges only when every check that ran on it is green. The core CI
 | Linux CI | Build, every test, QRhi display tests (OpenGL 3.3 floor, Vulkan), floating docks across pixel ratios, QA regression scripts (`scripts/qa/pjqa.py regress`); on a PR titled `fix…`, that its new tests fail on the base (`scripts/ci/fail_on_base.sh`) | docs, Markdown, packaging (except `packaging/smoke/**`) |
 | Windows CI | Build, every test, QRhi display tests on D3D11 (WARP) | docs, Markdown, packaging |
 | WASM CI | Browser build and its smoke specs in Chromium; the full Chromium suite when the PR touches the browser build (`pj_scripting/`, WASM files) or core lifecycle paths (`MainWindow`, `SessionManager`, `AppSession`, `pj_datastore/`, loaders, streams, layouts) | docs, Markdown, `.claude/` |
-| pre-commit | Formatting, forbidden patterns, feature-catalog citations, file hygiene | never skipped |
+| pre-commit | Formatting, forbidden patterns, canonical dialog chrome, feature-catalog citations, file hygiene | never skipped by path (skips drafts) |
 
 **Only on pull requests that touch their area:**
 
 - **macOS CI** (Metal QRhi tests and the unit tests): toolchain pins, the build system, vendored code, widget and
-  render code the QRhi tests cover, or any PR targeting a `release-*` branch (unless `PJ_CI_RELEASE_PR_LITE=true`).
-  Start it by hand for any other Metal-sensitive change: `gh workflow run "macOS CI" --ref <branch>`.
+  render code the QRhi tests cover, or any PR targeting a `release-*` branch. Start it by hand for any other
+  Metal-sensitive change: `gh workflow run "macOS CI" --ref <branch>`. (When repository variable
+  `PJ_CI_RELEASE_PR_LITE=true`, `macOS CI`, `Pixi CI`, and `wasm-chromium` skip on all `release-*` PRs regardless of
+  changed paths.)
 - **Pixi CI** (conda-forge build and tests: 7-module core suite on Linux, full suite on Windows): `pixi.toml` and
   `recipes/`.
 - **Nix**, **conda** and **macOS dmg** packaging: their files under `packaging/`, plus `flake.nix`/`flake.lock`/

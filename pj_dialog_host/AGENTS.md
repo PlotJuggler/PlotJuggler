@@ -66,8 +66,8 @@ The namespace mirrors `pj_plugins`: this is its Qt-side companion. Each header's
 - `panel_engine.hpp`: `PanelEngine`, a long-lived interactive panel (toolboxes) returned as a bare `QWidget*`, closed
   through the plugin's `requestClose("<reason>")` and the `onCloseRequested` callback. A hidden root ticks at 1/10
   rate with a catch-up tick on Show. `requestSubDialog` is modal on desktop and non-blocking in the browser;
-  `requestSubPanel` opens an inline sub-panel that stays interactive on the tick loop and supports embedded scene
-  views.
+  `requestSubPanel` opens a non-blocking, application-modal sub-panel dialog (`PJ::Dialog`) that stays interactive on
+  the tick loop and supports embedded scene views.
 - `widget_binding.hpp`: `applyWidgetData`, `connectWidgetSignals`, the declarative `pj_enable_when` /
   `pj_visible_when` rules. `applyWidgetData` returns the `scene_view` requests it refused, for the engine to deliver
   after the apply.

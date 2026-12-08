@@ -23,8 +23,10 @@ that stopped existing scripts from loading. That is why the reviewer below gets 
   `gh api user --jq .login`.
 - **Your change:** work where its branch is checked out (`./scripts/worktree-new.sh` if it needs a new checkout).
 - **Someone else's PR:** `git fetch origin pull/<N>/head`, then create a review checkout via
-  `./scripts/worktree-new.sh review-pr-<N> --base FETCH_HEAD` (so `.qt` is symlinked and submodules are initialized
-  for `./build.sh` / `./test.sh` in step 6; a bare `git worktree add --detach` works for read-only inspection only).
+  `./scripts/worktree-new.sh review-pr-<N> --base "$(git rev-parse FETCH_HEAD)"` (pass the resolved SHA, because
+  `worktree-new.sh` runs `git fetch origin` before creating the worktree and would overwrite `FETCH_HEAD`; this
+  symlinks `.qt` and initializes submodules for `./build.sh` / `./test.sh` in step 6, whereas a bare
+  `git worktree add --detach` works for read-only inspection only).
   A maintainer (push rights to `PlotJuggler/PlotJuggler`) treats it as their own change from step 5 on and applies the
   fixes: on the contributor's branch when `gh pr view <N> --json maintainerCanModify` is true, otherwise on a branch
   of their own on top of it. Anyone else reports only: their branch stays untouched. Nothing is posted to GitHub

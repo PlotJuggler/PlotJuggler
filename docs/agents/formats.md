@@ -86,8 +86,9 @@ both its scalar and its object topics; desktop only. See [ui_tasks/mosaico.md](.
 The installers seed a curated set of plugins into the user's extensions folder; the rest come from File →
 Extensions Marketplace…. Not bundled, Marketplace only: LeRobot Loader, MQTT Subscriber, ZMQ Subscriber, UDP Server,
 Lab Streaming Layer, Basic Widgets. The ROS 2 Topic Subscriber and the Assistant Agent ship only in the Linux AppImage
-and `.deb` packages. A fresh Marketplace install loads as soon as the Marketplace panel closes; updates, uninstalls,
-downgrades, and enable/disable toggles take effect after a restart.
+and `.deb` packages. A fresh Marketplace install or an enable/disable toggle reloads extensions as soon as the
+Marketplace panel closes (disabling withdraws plugins for new uses, while already-open Custom Widget panels keep loaded
+plugin code until restart); updates, uninstalls, and downgrades take effect after a restart.
 
 ## Browser (app.plotjuggler.io)
 

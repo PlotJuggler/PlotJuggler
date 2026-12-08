@@ -47,7 +47,7 @@ the same convention the Linux AppImage uses (`bin` beside `lib`):
 ├── bin/
 │   ├── PlotJuggler4.exe             # + pj-plugin-check.exe, Qt DLLs, Qt plugins, MSVC runtime, FFmpeg, CPython (+ Lib/, DLLs/, ._pth)
 │   └── platforms/ …
-├── licenses/                        # LICENSE, THIRD_PARTY_NOTICES.txt
+├── licenses/                        # license_mpl.txt, license_lgpl.txt, THIRD_PARTY_NOTICES.txt
 └── lib/plotjuggler/plugins/         # verified published plugins; app resolves bin/../lib/plotjuggler/plugins
     └── <registry-id>/
         ├── manifest.json

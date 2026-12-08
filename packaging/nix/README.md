@@ -63,8 +63,10 @@ ordinary CMake builds in the development shell see the working tree directly.
   Luau's embedding libraries, MCAP C++ headers, and
   decode-only LGPL FFmpeg reuse the pins in `recipes/`. Their existing CMake
   adapters and FFmpeg build/license/consumer checks are reused rather than copied.
-  Cloudini and `pocketfft` have no recipe (conda takes them from conda-forge): `dependencies.nix`
-  pins both, and Cloudini installs its own CMake package, `cloudini_lib`.
+  Cloudini (taken from conda-forge on the conda path) and `pocketfft` (no conda-forge
+  package; conda/pixi fall back to `pj_scripting/cmake/PjPocketfft.cmake` FetchContent)
+  have no local recipe: `dependencies.nix` pins both, and Cloudini installs its own CMake
+  package, `cloudini_lib`.
 - `inputs.self.submodules` includes the Git-pinned vendored sources. Configure and
   compilation run without network access; only Nix's fixed-output fetches download
   dependency sources. The optional raster helper is not compiled or installed.

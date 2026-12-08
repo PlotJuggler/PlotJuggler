@@ -294,7 +294,7 @@ It takes a `git archive` of PlotJuggler 4 at `HEAD` (its vendored `3rdparty/`
 libraries included) and of the pinned Qt Advanced Docking System commit,
 downloads `qtbase`, `qtsvg` and `qttools` at `PJ_QT_VERSION` from download.qt.io,
 and archives every other library the build fetches: each `FetchContent_Declare`
-pin of `cmake/PjWasm*.cmake`, `cmake/PjPocketfft.cmake`, `pj_datastore/cmake/PjNanoarrow.cmake`,
+pin of `cmake/PjWasm*.cmake`, `pj_scripting/cmake/PjPocketfft.cmake`, `pj_datastore/cmake/PjNanoarrow.cmake`,
 the root `CMakeLists.txt` (the SDK) and `3rdparty/qwt`, the CPython tarball of `PjWasmPython.cmake`, and the Abseil that
 protobuf fetches in its own build (at the `abseil-cpp-version` of the protobuf
 commit's `cmake/dependencies.cmake`, read from GitHub). It writes `SOURCE-OFFER.txt` (each

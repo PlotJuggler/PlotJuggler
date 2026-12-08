@@ -8,9 +8,11 @@
 > Known divergences from today's code: `TransformService` decodes via `pj_runtime/src/ObjectDecode.h`
 > (never `pj_scene3D`'s `resolveObject()`); `DepthCloudLayer` requires a parser binding (no canonical
 > `kImage` fallback); `PointCloudLayer` packs `PointVertex` buffers for `PointRhiPass` via
-> `convertCanonical()` → `ConvertedPointCloud` and `LatestWinsWorker` (no zero-copy GL VBO fast path);
-> `resolve_object.cpp` also covers `kGridMap`/`kMeshMap`/`kMeshMapUpdate` via `deserializePointCloudView`;
-> and the pose pass is `PoseRhiPass`.
+> `planPointVertices()` + `packPointVertices()` → `PackedPointVertices` and `LatestWinsWorker`
+> (no zero-copy GL VBO fast path); `resolve_object.cpp` decodes `kPointCloud` via
+> `deserializePointCloudView` and also covers `kGridMap`/`kMeshMap`/`kMeshMapUpdate` via
+> `deserializeGridMap`/`deserializeMeshMap`/`deserializeMeshMapUpdate`; and the pose pass is
+> `PoseRhiPass`.
 
 This note explains how the Mosaico cloud download path can present rich objects
 without using `parser_ingest`, and how those downloaded objects are decoded,

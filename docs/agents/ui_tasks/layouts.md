@@ -119,7 +119,7 @@ Settings apply on OK.
 | Plotting | "Curves color sequence:" global / per plot | `curveColorMode` |
 | Plotting | "Derived markers:" Automatic / Manual, and "Reload rate:" | `derivedBatchMode`, `scrubberDerivedReloadHz` |
 | Plotting | "Clock time zone:" local / UTC | `clockTimeZone` |
-| Scene 3D | "Interpolate transforms between samples:" (default on) | `interpolateTransformsToggle` |
+| Scene 3D | "Interpolate transforms between samples:" (desktop, default on) | `interpolateTransformsToggle` |
 | Scene 3D | "Folders searched for robot packages (package://):" (desktop) | `listAssetFolders`, `buttonAddAssetsFolder`, `buttonRemoveAssetFolder` |
 | Plugins | "Local folders with custom plugins:", "Marketplace registry URL:" | `listCustomPluginFolders`, `registryUrlMode` |
 | Recording | "Recordings folder:", "Write queue per source (MiB):" | `lineEditRecordingDir`, `scrubberRecordingQueueMiB` |
