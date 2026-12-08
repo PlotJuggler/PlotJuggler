@@ -22,6 +22,22 @@ CI lanes a PR does not trigger by path still apply: the macOS lane runs on PRs o
 change to ingest, marker rules, streams or other timing, start it by hand before the merge
 (`gh workflow run "macOS CI" --ref <branch>`). Its slower runner found a duplicate rule run the Linux lanes passed.
 
+**Sanitizers, before the PR.** A change to ingest, lifecycle (ownership, destruction order), threading or the
+datastore runs both local lanes, one at a time (compiler and version floors:
+[the GCC fallback](../../../docs/SANITIZERS.md#local-lanes-without-clang-the-gcc-fallback)). `--sanitize tsan` runs the
+whole suite after building; `PJ_BUILD_TARGET` narrows it to one test target's cases, so run it once per affected
+target:
+
+```bash
+TMPDIR=$HOME/.cache/pj-build-tmp PJ_BUILD_JOBS=8 host-job san-asan taskset -c 0-9 bash -c \
+  "./build.sh --sanitize asan && ./test.sh --sanitize asan -j4 -R '<affected suites>'"
+TMPDIR=$HOME/.cache/pj-build-tmp PJ_BUILD_JOBS=8 host-job san-tsan taskset -c 0-9 bash -c \
+  "PJ_BUILD_TARGET=<affected test target> ./build.sh --sanitize tsan"
+```
+
+Its result goes in the PR's Verification section. UI-only and docs-only changes skip it. Sanitizers stay local: never
+add them to PR CI triggers.
+
 ## Gate 2 — Red-test triage (decision procedure, not judgment)
 
 1. **Pre-existing?** Reproduce on clean `origin/main` (primary checkout or fresh worktree). Red there too → pre-existing: **report it, don't fix it** unless asked, don't let it block.

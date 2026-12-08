@@ -187,6 +187,12 @@ quietly green there. The QRhi display runners register one pass per backend
 (`<runner>.opengl.*`, `.vulkan.*`, labels `qrhi-<backend>`); the Vulkan passes
 need `VK_ICD_FILENAMES` pointing at a Vulkan driver such as lavapipe.
 
+Sanitizer lanes build into `build/asan` and `build/tsan` (`./build.sh --sanitize
+asan|tsan`) and run with `./test.sh --sanitize asan|tsan`; they compile with Clang,
+or with the host GCC when no recent enough Clang is on `PATH` (the version floors:
+[the GCC fallback](./SANITIZERS.md#local-lanes-without-clang-the-gcc-fallback)).
+Commands, limits and suppressions: [SANITIZERS.md](./SANITIZERS.md).
+
 Before a push, `scripts/perf/gate_par.sh <out> [--wasm] [--baseline
 <previous out>/dump]` runs the whole local gate in parallel: one compile under
 the build slot (`scripts/perf/build_slot.sh`, an `flock` shared by every build

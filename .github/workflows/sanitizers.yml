@@ -186,6 +186,9 @@ jobs:
       - name: Build
         # tsan and msan run their tests from build.sh; asan tests via test.sh below.
         run: ./build.sh --sanitize ${{ matrix.lane }}
+        env:
+          # Serial: a Python sandbox test times out only when TSan cases run in parallel.
+          CTEST_PARALLEL_LEVEL: 1
 
       - name: Test
         if: matrix.lane == 'asan'

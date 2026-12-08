@@ -49,6 +49,8 @@ elif [[ "$(realpath -m -- "$TEST_DIR")" != "$(realpath -m -- "$BUILD_DIR")" ]]; 
   printf 'Warning: sanitizer lane "%s" selects "%s", but --test-dir "%s" wins; runtime options follow lane "%s".\n' \
     "$PJ_SANITIZE" "$BUILD_DIR" "$TEST_DIR" "$PJ_SANITIZE" >&2
 fi
+# Absolute, because paths derived from it go into TSAN_OPTIONS, read from each test's own directory.
+TEST_DIR="$(realpath -m -- "$TEST_DIR")"
 
 if [[ "$PJ_SANITIZE" != none ]]; then
   SUPPRESSION_FILE="${SCRIPT_DIR}/cmake/sanitizers/lsan.supp"
@@ -62,7 +64,17 @@ if [[ "$PJ_SANITIZE" != none ]]; then
   # Prebuilt Qt/GLib/FFmpeg are uninstrumented, so TSan cannot see their
   # lock-free ordering and reports races they do not have; without these the
   # PJ4 suite emits hundreds of reports, almost none in code we compile.
-  export TSAN_OPTIONS="${TSAN_OPTIONS-halt_on_error=1 history_size=4 suppressions=${SCRIPT_DIR}/cmake/sanitizers/tsan.supp}"
+  # A GCC-built tree also needs tsan-gcc.supp (GCC's runtime names inlined frames
+  # differently). TSan reads one suppressions file, so the two are joined in the tree.
+  # Written under a private name and renamed, so a concurrent run never reads half a file.
+  TSAN_SUPPRESSIONS="${SCRIPT_DIR}/cmake/sanitizers/tsan.supp"
+  if [[ "$PJ_SANITIZE" == tsan ]] && grep -qx 'PJ_TSAN_COMPILER_ID:INTERNAL=GNU' "$TEST_DIR/CMakeCache.txt" 2>/dev/null; then
+    combined="$TEST_DIR/tsan-gcc-combined.supp"
+    cat "$TSAN_SUPPRESSIONS" "${SCRIPT_DIR}/cmake/sanitizers/tsan-gcc.supp" > "$combined.$$"
+    mv -f "$combined.$$" "$combined"
+    TSAN_SUPPRESSIONS="$combined"
+  fi
+  export TSAN_OPTIONS="${TSAN_OPTIONS-halt_on_error=1 history_size=4 suppressions=${TSAN_SUPPRESSIONS}}"
   # CPython's obmalloc pools hide individual allocations from ASan.
   export PYTHONMALLOC="${PYTHONMALLOC-malloc}"
 fi

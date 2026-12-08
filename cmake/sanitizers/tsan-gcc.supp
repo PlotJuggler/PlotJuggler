@@ -1,0 +1,27 @@
+# GCC twins of tsan.supp's per-site entries, matching GCC 15's frame names; test.sh
+# appends this file to tsan.supp for a tree whose cache records
+# PJ_TSAN_COMPILER_ID=GNU. Why the names differ: docs/SANITIZERS.md, "Local lanes
+# without Clang: the GCC fallback".
+#
+# race: also matches the creation stacks of the threads in a report, so no entry
+# names a frame on the way into QtConcurrent::run, where the pool creates its
+# threads. A per-site entry in tsan.supp that has no twin here is matched by
+# nothing under GCC; its twin names the site as GCC prints it, for a queued or
+# connected lambda "race:QtPrivate::FunctorCall<*PJ::<site>".
+
+# A QtConcurrent task object (and its captures) freed on the pool thread after the
+# caller built it, ordered by the pool's queue inside libQt6Core (MeshLoader::load
+# and loadFromMemory). The report's top frame is the runtime's operator delete,
+# hence race: rather than race_top:. It hides a race in the destruction of every
+# QtConcurrent task under GCC, including sites added later.
+race:~StoredFunctionCall
+# MeshLoader's task body and its result hand-off, which tsan.supp matches on the
+# task's runFunctor frame: the pool thread runs RunFunctionTaskBase<MeshData>::run
+# (thread creation goes through ::start). MeshLoader is the only producer of
+# QFuture<MeshData>.
+race:QtConcurrent::RunFunctionTaskBase<pj::scene3d::MeshData>::run
+# Queued lambdas posted from provider, ingest or plugin worker threads. Like their
+# QCallableObject twins, these also match a thread started from inside the lambda.
+race:QtPrivate::FunctorCall<*PJ::HeadlessDescriptorProviderSession::startImport
+race:QtPrivate::FunctorCall<*PJ::*makePluginMessageBoxHandler
+race:QtPrivate::FunctorCall<*PJ::Scene2DLayer::makeQueuedRepaintCallback
