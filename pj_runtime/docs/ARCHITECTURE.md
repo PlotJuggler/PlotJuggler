@@ -185,7 +185,8 @@ does not link it.
   publishes nothing: `notifyIngest` drops a dataset that no longer exists, so a stream tick or an ingest end queued
   before the removal neither wakes a consumer nor marks it live again. A stale token emits no lifecycle signal
   (`liveEntry`), while `updateIngest` still publishes its rows for an existing dataset. A producer adds no TF call of its
-  own, except where TF arrives without rows: a toolbox's write-surface TF at a notify (`on_transforms_written`) and a
+  own, except where TF arrives without rows: a toolbox's write-surface TF at a notify and at its host's teardown
+  (`on_transforms_written`) and a
   reload's end (`commitReplacingLoad` adopts the staged transforms, then the load end's publication drains the new
   generation's canonical entries; a rollback drops the staging buffer and the active one was never drained into). Streams
   feed TF through the ingest tap and the 3D docks' live drain. `pj_app`'s `tests/producer_conformance_test.cpp` enters
@@ -398,8 +399,10 @@ after every worker is joined and every host gone.
   with no parser, so no ingest tap sees it. `DatastoreToolboxHost` records the topics that
   gained an entry; each notify resolves them through `ObjectStore::descriptor` and reports
   the datasets of the `kFrameTransforms` ones through `on_transforms_written`, right after
-  `on_data_changed`. Both toolbox owners in `pj_app` drain those datasets from the store
-  (`TransformService::publishTransforms`); a write-surface TF entry of a dataset whose rows publish
+  `on_data_changed`, and so does the host's destructor, so a toolbox that writes only TF and closes
+  without a notify still has its frames drained. Both toolbox owners in `pj_app` drain those datasets from the store
+  (`SessionManager::publishDatasetTransforms`, the same step and guards as a row publication's: nothing while a
+  refill is open or for a removed dataset); a write-surface TF entry of a dataset whose rows publish
   (`on_rows_flushed`, a progress tick, the ingest end) is drained by that publication too. They stay out of
   `on_data_changed`'s list, which drives playback focus.
 - **Source capture.** With `ParserIngestDeps::capture_service` and `capture_provider_id`,

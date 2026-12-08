@@ -32,8 +32,8 @@ Right-click a dataset's top row in the Datasets panel:
 
 The Datasets options button (`buttonDatasetsMenu`) holds "Show Values" (a Value column with the value at the cursor),
 "Preserve Topic Name" and "Remove all Datasets", which asks "Are you sure you want to remove all datasets and their
-data?" and then clears everything, streams included. Plots and panels stay, empty, and don't fill again when the same
-data returns. UI only: `unload_file` removes one dataset as "Remove" does, the last one included.
+data?" and then clears everything, running streams and loads included. Plots and panels stay, empty, and don't fill
+again when the same data returns. UI only: `unload_file` removes one dataset as "Remove" does, the last one included.
 
 ## Save a layout
 

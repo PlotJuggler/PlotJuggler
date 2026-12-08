@@ -3468,8 +3468,8 @@ void MainWindow::onRemoveDatasetsRequested(const QList<DatasetId>& dataset_ids) 
 void MainWindow::onRemoveAllDatasetsRequested() {
   MessageBox::questionAsync(
       this, tr("Remove all datasets"),
-      tr("Are you sure you want to remove all datasets and their data? Running streams stop. Plots and panels stay, "
-         "empty, and won't fill again when the same data returns. This cannot be undone."),
+      tr("Are you sure you want to remove all datasets and their data? Running streams and loads stop. "
+         "Plots and panels stay, empty, and won't fill again when the same data returns. This cannot be undone."),
       {{tr("Remove all"), MessageBox::kDestructiveRole}, {tr("Cancel"), MessageBox::kCancelRole}},
       [this](int choice, bool) {
         if (choice != 0) {
@@ -3488,6 +3488,20 @@ void MainWindow::removeDatasets(const QList<DatasetId>& dataset_ids) {
 }
 
 void MainWindow::removeAllDatasets() {
+  // A restart: nothing goes on loading. Before the wipe, so a reload's rollback and the dataset of a load stopped
+  // here are wiped with the rest, and no queued load runs after it. As at close: the layout restore and its batch,
+  // then the file loads, then the toolbox imports.
+  supersedeActiveRestore(
+      "layout-removed-all", tr("A layout still waiting for its data was not loaded: all datasets were removed."));
+#ifdef PJ_TARGET_WASM
+  // Before discardAll: a cancelled replay takes the terminals discardAll delivers as its own cancel and ends
+  // quietly; otherwise it reads them as failed imports and warns, and a replay still downloading or staging would
+  // queue its imports after the wipe.
+  cancelLayoutFromUrl();
+  cancelBrowserReplay();
+#endif
+  file_loader_->discardAll();
+  stopAllToolboxImports();
   if (streaming_manager_ != nullptr &&
       (streaming_manager_->hasActiveSession() || streaming_manager_->hasPendingStart())) {
     streaming_manager_->stopAllAndWait(tr("dataset removed"));
@@ -6915,11 +6929,18 @@ void MainWindow::cancelLayoutFromUrl() {
     finishBrowserLayoutLoad(runtime.loading_url.toString(), false, u"cancelled"_s);
     return;
   }
-  if (!runtime.replay.has_value() || runtime.replay->source_urls.isEmpty() || runtime.replay->cancelled) {
+  if (runtime.replay.has_value() && !runtime.replay->source_urls.isEmpty()) {
+    cancelBrowserReplay();
+  }
+}
+
+void MainWindow::cancelBrowserReplay() {
+  BrowserLayoutRuntime& runtime = *browser_layout_runtime_;
+  if (!runtime.replay.has_value() || runtime.replay->cancelled) {
     return;
   }
   if (runtime.replay->pending_tickets.isEmpty()) {
-    // Still downloading or staging: nothing was imported yet.
+    // Still downloading, picking or staging: nothing was imported yet.
     const QString name = runtime.replay->layout_name;  // finishing ends the replay
     finishBrowserLayoutLoad(name, false, u"cancelled"_s);
     return;
@@ -7810,6 +7831,11 @@ void MainWindow::resetLayoutImportBatch() {
 }
 
 void MainWindow::supersedeActiveRestore() {
+  supersedeActiveRestore(
+      "layout-superseded", tr("A layout still waiting for its data was not loaded: another layout load replaced it."));
+}
+
+void MainWindow::supersedeActiveRestore(const char* diagnostic_id, const QString& message) {
   // A superseding load on the sync path never reaches beginProgressiveLayoutRestore, and a stale waiter settled by
   // the old load's late queueDrained would commit the old document over the new workspace.
   const bool superseded = progressive_layout_in_flight_;
@@ -7819,9 +7845,7 @@ void MainWindow::supersedeActiveRestore() {
   resetLayoutImportBatch();
   if (superseded) {
     // Whoever waits on the old load (an agent's load_layout) hears that it ended, and why.
-    emitDiagnostic(
-        DiagnosticLevel::kInfo, "Layout", "layout-superseded",
-        tr("A layout still waiting for its data was not loaded: another layout load replaced it."));
+    emitDiagnostic(DiagnosticLevel::kInfo, "Layout", diagnostic_id, message);
     emit layoutRestoreSettled(false, progressive_load_);
   }
 }

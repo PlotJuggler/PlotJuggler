@@ -352,11 +352,17 @@ class SessionManager : public QObject {
   /// Publishes rows a producer wrote straight into `dataset_id`'s topics (a write host's flush during a file load or a
   /// toolbox import): the eager filters advance one time slice (`DataProcessorService::advanceSliced`; the rest
   /// follows on later event-loop turns, until derivedSettled), the marker rules on the topics go stale, then
-  /// notifyIngest announces the topics and the filter outputs the slice advanced, then the dataset's TF is published
-  /// (TransformService::publishTransforms: the store entries no ingest tap feeds, and datasetTransformsReady). While a
-  /// refill is open the rows are only announced; the TF step still runs. A removed dataset publishes nothing. Live
-  /// streams use their own tick.
+  /// notifyIngest announces the topics and the filter outputs the slice advanced, then publishDatasetTransforms. While
+  /// a refill is open the rows are only announced. A removed dataset publishes nothing. Live streams use their own
+  /// tick.
   void publishDatasetRows(DatasetId dataset_id);
+
+  /// Publishes `dataset_id`'s TF (TransformService::publishTransforms: the store entries no ingest tap feeds, and
+  /// datasetTransformsReady). Nothing while a refill is open (the drain writes the active buffer, which a rollback
+  /// keeps, so an aborted reload's transforms would stay; the publication after commitReplacingLoad drains the new
+  /// generation whole), for a removed dataset, or without a TransformService. Every TF publication of rows a producer
+  /// wrote goes through here.
+  void publishDatasetTransforms(DatasetId dataset_id);
 
   /// No filter or transform has work left (`DataProcessorService::materializationPending`): every derived output is
   /// current with its input. A load's terminal comes before it when the load leaves a backlog.

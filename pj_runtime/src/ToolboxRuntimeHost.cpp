@@ -171,6 +171,15 @@ ToolboxRuntimeHost::~ToolboxRuntimeHost() {
     }
   }
   publishFlushedRows();
+  // Write-surface TF pushed since the last notify: a dataset with no rows to publish gets no other drain.
+  publishWrittenTransforms();
+}
+
+void ToolboxRuntimeHost::publishWrittenTransforms() {
+  std::vector<DatasetId> datasets = datasetsWithTransforms(object_store_, write_host_.takeObjectWrittenTopics());
+  if (callbacks_.on_transforms_written && !datasets.empty()) {
+    callbacks_.on_transforms_written(std::move(datasets));
+  }
 }
 
 void ToolboxRuntimeHost::publishFlushedRows() {
@@ -335,16 +344,11 @@ void ToolboxRuntimeHost::onNotifyDataChanged(void* ctx) noexcept {
                 }
               }
             }
-            // Drained after the flush, so every reported entry is already in the store.
-            std::vector<DatasetId> transforms_written =
-                datasetsWithTransforms(self->object_store_, self->write_host_.takeObjectWrittenTopics());
             self->publishFlushedRows();
             if (self->callbacks_.on_data_changed) {
               self->callbacks_.on_data_changed(std::move(ingested));
             }
-            if (self->callbacks_.on_transforms_written && !transforms_written.empty()) {
-              self->callbacks_.on_transforms_written(std::move(transforms_written));
-            }
+            self->publishWrittenTransforms();
           } catch (...) {}
         },
         Qt::AutoConnection);

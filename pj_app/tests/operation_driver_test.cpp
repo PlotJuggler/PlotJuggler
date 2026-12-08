@@ -894,8 +894,8 @@ class OperationDriverTest : public ::testing::TestWithParam<uint32_t> {
 
   bool removeAll() {
     auto* panel = window_->findChild<PJ::CurveListPanel*>(u"curveListPanel"_s);
-    // A load in flight runs on after "Remove all" (ARCHITECTURE "Known gaps"): what it adds lands in the emptied
-    // session, which is then no restart.
+    // Not while a load runs: the growing probe waits for the driver's next release, not for a stop, so the wipe's
+    // join would wait out its timeout.
     if (panel == nullptr || loader().isBusy()) {
       return false;
     }

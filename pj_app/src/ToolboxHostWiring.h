@@ -59,15 +59,11 @@ namespace PJ {
 }
 
 // Drains the TF a toolbox pushed through its write surface into the session's TransformService, which no ingest tap
-// feeds. A no-op while the session has no service (a build without the 3D view). `session` must outlive the host.
+// feeds, with publishDatasetRows' guards (SessionManager::publishDatasetTransforms). `session` must outlive the host.
 inline void wireToolboxTransformsWritten(ToolboxRuntimeHost::Callbacks& callbacks, SessionManager& session) {
   callbacks.on_transforms_written = [&session](std::vector<DatasetId> datasets) {
-    TransformService* service = session.transformService();
-    if (service == nullptr) {
-      return;
-    }
     for (const DatasetId id : datasets) {
-      service->publishTransforms(id);
+      session.publishDatasetTransforms(id);
     }
   };
 }

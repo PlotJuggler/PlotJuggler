@@ -2590,6 +2590,15 @@ void FileLoader::joinForShutdown() {
   flushPendingTerminals();
 }
 
+void FileLoader::discardAll() {
+  const bool was_busy = isBusy();
+  joinForShutdown();
+  // A slot answering a delivered terminal may have started a new load, which drains on its own.
+  if (was_busy && !isBusy()) {
+    emit queueDrained();
+  }
+}
+
 QString FileLoader::sourcePathForDataset(DatasetId dataset_id) const {
   return session_.datasetSourcePath(dataset_id);
 }

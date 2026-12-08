@@ -920,6 +920,9 @@ class MainWindow : public QMainWindow {
   void failReplayDownload(const QString& error);
   void failReplayOverCap();
   void addDownloadedReplaySource(quint64 generation, std::optional<LoadInput> input, const QString& error);
+  // Ends the browser layout replay in flight, if any, as "cancelled": at once before its imports start, else its
+  // imports are cancelled and the last terminal rolls back. A preset URL's and a picked-file replay alike.
+  void cancelBrowserReplay();
   // Cancels (discarding) every import of the replay still awaiting its terminal.
   void cancelBrowserReplayImports();
   void startBrowserReplayImports();
@@ -1047,6 +1050,8 @@ class MainWindow : public QMainWindow {
   // load goes through it: a load that stays synchronous never reaches beginProgressiveLayoutRestore to clean up the
   // old one.
   void supersedeActiveRestore();
+  // Same, reporting `message` under `diagnostic_id` to whoever waits on the restore.
+  void supersedeActiveRestore(const char* diagnostic_id, const QString& message);
   // Applies the timeline state a progressive restore stashed, once the reloaded datasets' paths are registered.
   // Runs before the processor replay (an all_datasets marker generator must see the settled offset) and before
   // the viewport re-frame (the saved window converts with it). Returns whether any offset moved.

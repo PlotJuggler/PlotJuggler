@@ -34,9 +34,12 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   destroyed first is a use-after-free. Both toolbox owners take their store from `makeToolboxSettings`
   (`ToolboxHostWiring.h`). Who gets which store: `pj_runtime` ARCHITECTURE "Plugin settings".
 - `MainWindow::removeAllDatasets` is the one wipe of every dataset and a restart. "Remove all Datasets" and trash
-  covering every curve run it once the user confirms `onRemoveAllDatasetsRequested`'s question. A waiting intent it
-  leaves behind (a curve drop, a plot's hidden marker scope, a scene restore, a Log panel topic, a Custom Widget wire, a
-  State Transitions series, paused rows) binds or merges when the same file or stream returns. A panel drops its own
+  covering every curve run it once the user confirms `onRemoveAllDatasetsRequested`'s question. Before it erases
+  anything it ends the loads in flight (the layout restore and its batch, the browser layout replay, then
+  `FileLoader::discardAll`) and tells the toolbox imports to stop (cooperative): a reload rolled back or a queued load
+  run after the erase would put data back into the emptied session. A waiting
+  intent it leaves behind (a curve drop, a plot's hidden marker scope, a scene restore, a Log panel topic, a Custom
+  Widget wire, a State Transitions series, paused rows) binds or merges when the same file or stream returns. A panel drops its own
   in `IDataWidget::discardAllDataReferences`, which the wipe calls on every dock: a new kind of waiting intent is
   dropped there too, and checked in `tests/support/restart_check.h`. Removing datasets one at a time stays
   `removeDatasets`, the last one included ("Remove" on rows, `unload_file`): sent to the wipe, it would drop a layout's
