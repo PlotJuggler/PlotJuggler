@@ -8,6 +8,7 @@
 #include <QLayout>
 #include <QListWidgetItem>
 #include <QPointer>
+#include <algorithm>
 
 #include "ui_LoaderChoiceDialog.h"
 
@@ -22,15 +23,8 @@ LoaderChoiceDialog::LoaderChoiceDialog(const QString& file_name, const Extension
 
   ui_->labelPrompt->setText(tr("Several plugins can open %1. Which one should load it?").arg(file_name));
   ui_->checkThisSession->setText(tr("Don't ask again for %1 files in this session").arg(loaders.extension));
-  QStringList names;
   for (const LoaderChoice& choice : loaders.choices) {
-    names.push_back(choice.name);
-  }
-  for (const LoaderChoice& choice : loaders.choices) {
-    // Two loaders with one display name (a fork beside the official plugin) are told apart by their manifest id.
-    const QString label =
-        names.count(choice.name) > 1 ? QStringLiteral("%1 (%2)").arg(choice.name, choice.manifest_id) : choice.name;
-    auto* item = new QListWidgetItem(label, ui_->listLoaders);
+    auto* item = new QListWidgetItem(choiceLabel(loaders, choice), ui_->listLoaders);
     item->setData(Qt::UserRole, choice.manifest_id);
     if (choice.manifest_id == loaders.preselected) {
       ui_->listLoaders->setCurrentItem(item);
@@ -65,6 +59,13 @@ std::optional<LoaderAnswer> LoaderChoiceDialog::answer() const {
       .manifest_id = item->data(Qt::UserRole).toString(),
       .this_session = ui_->checkThisSession->isChecked(),
   };
+}
+
+QString LoaderChoiceDialog::choiceLabel(const ExtensionLoaders& loaders, const LoaderChoice& choice) {
+  const bool shared_name = std::ranges::count_if(loaders.choices, [&choice](const LoaderChoice& other) {
+                             return other.name == choice.name;
+                           }) > 1;
+  return shared_name ? QStringLiteral("%1 (%2)").arg(choice.name, choice.manifest_id) : choice.name;
 }
 
 std::function<void()> LoaderChoiceDialog::ask(

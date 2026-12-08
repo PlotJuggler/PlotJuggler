@@ -131,8 +131,9 @@ one `DatasetId` per entry). `FileLoader` does not depend on `MainWindow` (`setFi
 suites compile it standalone.
 
 **Several files at once.** Files picked together, dropped together or listed on the command line (two or more, with
-someone at the display) ask one question before any loads (`BatchLoadDialog`) when a loader with a configuration
-dialog would get two or more of them (`FileLoader::batchRepeatsADialog`, by each file's first-match loader): how the
+someone at the display) ask one question before any loads (`BatchLoadDialog`) when a file type has several loaders
+(see "Several loaders for one file type") or a loader with a configuration dialog would get two or more of them
+(`FileLoader::batchRepeatsADialog`, by each type's chosen or preselected loader): how the
 loaders' configuration dialogs behave for the batch, remembered across sessions (`BatchDialogMode`). *Show all* shows every file's dialog; *show
 first* shows it for the first file of each loader, and the others load with the settings accepted there; *skip* loads
 every file with its loader's last-used settings. Both reuse modes read the config the loader saves after an accepted

@@ -30,6 +30,10 @@ class LoaderChoiceDialog : public Dialog {
       QWidget* parent, const QString& file_name, const ExtensionLoaders& loaders,
       std::function<void(std::optional<LoaderAnswer>)> on_done);
 
+  // A choice's list label; two loaders with one display name (a fork beside the official plugin) are told apart by
+  // their manifest id. Also used by BatchLoadDialog.
+  static QString choiceLabel(const ExtensionLoaders& loaders, const LoaderChoice& choice);
+
  private:
   [[nodiscard]] std::optional<LoaderAnswer> answer() const;
 

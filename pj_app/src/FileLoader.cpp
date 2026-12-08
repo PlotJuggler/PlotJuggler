@@ -279,9 +279,9 @@ class GuiResumingWorkerAwaiter {
 
 #ifndef PJ_TARGET_WASM
 constexpr const char* kLastDirKey = "FileLoader/lastDir";
+#endif
 // Persisted name prefix: + the extension (".csv") -> manifest id of the loader last picked for it.
 constexpr auto kLastLoaderKeyPrefix = "FileLoader/lastLoader/";
-#endif
 constexpr const char* kPluginConfigKeyPrefix = "PluginConfig/";
 
 struct LoadKeepalive {
@@ -1114,6 +1114,8 @@ void FileLoader::rememberLoader(const QString& extension, const LoaderAnswer& an
   QSettings().setValue(QLatin1StringView(kLastLoaderKeyPrefix) + extension, answer.manifest_id);
   if (answer.this_session) {
     session_loaders_.insert(extension, answer.manifest_id);
+  } else {
+    session_loaders_.remove(extension);
   }
 }
 
@@ -2692,7 +2694,7 @@ void FileLoader::joinForShutdown() {
     session_.endIngest(token, IngestOutcome::kCancelled);
   }
   // Only after the join: a fan-out worker captures frame locals. A prologue suspended at its dialog closes it and
-  // rejects the plugin while the context is alive (~DataSourceDialogAwaiter).
+  // rejects the plugin while the context is alive (~CallbackAwaiter).
   begin_load_task_.reset();
   // onWorkerFinished will no-op: discard here, as it would. A first load's dataset is erased; a replacing reload
   // rolls back through the guard when ctx_ is reset.

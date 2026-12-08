@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 
 #include "pj_widgets/DualOptionsWidget.h"
+#include "ui/LoaderChoiceDialog.h"
 #include "ui_BatchLoadDialog.h"
 
 using namespace Qt::StringLiterals;
@@ -46,7 +47,7 @@ BatchLoadDialog::BatchLoadDialog(
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list->setTextElideMode(Qt::ElideRight);
     for (const LoaderChoice& choice : loaders.choices) {
-      auto* item = new QListWidgetItem(choice.name, list);
+      auto* item = new QListWidgetItem(LoaderChoiceDialog::choiceLabel(loaders, choice), list);
       item->setData(Qt::UserRole, choice.manifest_id);
       if (choice.manifest_id == loaders.preselected) {
         list->setCurrentItem(item);

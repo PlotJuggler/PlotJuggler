@@ -3295,7 +3295,7 @@ TEST_F(FileLoaderTest, DialogPolicyNeverRejectedPresetFailsInsteadOfFallback) {
 // Fixture for the shutdown-while-suspended-at-the-plugin-config-dialog path: stages the test-only dialog_probe_source
 // plugin (kCapabilityHasDialog, embedded dialog that records onRejected/destroy order to PJ_DIALOG_PROBE_FILE) and
 // drives a real FileLoader against it with the INTERACTIVE dialog policy, so the prologue coroutine suspends on
-// DataSourceDialogAwaiter with the dialog open.
+// CallbackAwaiter with the dialog open.
 class DialogShutdownTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -3393,7 +3393,7 @@ TEST_F(DialogShutdownTest, ShutdownWhileSuspendedAtDialogRejectsBeforeDestroy) {
   // Nothing recorded yet: the load's dialog is open, not rejected, not destroyed.
   ASSERT_TRUE(readProbeLines(probe_path_).empty());
 
-  // Destroys the suspended prologue frame: the DataSourceDialogAwaiter dtor cancels the dialog (reject -> onRejected),
+  // Destroys the suspended prologue frame: the CallbackAwaiter dtor cancels the dialog (reject -> onRejected),
   // THEN the frame's DataSourceHandle destroys the embedded dialog.
   loader_->joinForShutdown();
   EXPECT_FALSE(loader_->isBusy());

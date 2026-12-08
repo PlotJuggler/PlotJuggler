@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //
 // Several files loaded together ask once, before loading, how the loaders' configuration dialogs behave for the
-// batch (BatchLoadDialog): show all, show the first of each format, or skip with the last-used settings. Only when a
-// loader with a dialog gets two or more of the files.
+// batch (BatchLoadDialog): show all, show the first of each format, or skip with the last-used settings; and which
+// loader reads a file type several loaders open. Only when a loader with a dialog gets two or more of the files, or a
+// file type has several loaders.
 
 #include <gtest/gtest.h>
 

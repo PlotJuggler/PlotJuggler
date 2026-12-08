@@ -3,7 +3,7 @@
 
 // Test-only DataSource plugin that advertises kCapabilityHasDialog and embeds a dialog, to exercise FileLoader's
 // shutdown while suspended at the plugin-config dialog. With the interactive dialog policy the prologue coroutine
-// suspends on DataSourceDialogAwaiter with the dialog open; tearing the loader down must reject the plugin (exactly
+// suspends on CallbackAwaiter with the dialog open; tearing the loader down must reject the plugin (exactly
 // one onRejected) BEFORE the embedded dialog is destroyed, or a late reject reads a freed plugin ctx.
 // The ordering happens across the DSO boundary, so it is appended to the file named by PJ_DIALOG_PROBE_FILE:
 // onRejected() writes "rejected", the dialog destructor "destroyed". The test asserts exactly one "rejected"
