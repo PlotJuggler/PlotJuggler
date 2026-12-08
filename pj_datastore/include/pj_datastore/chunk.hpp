@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <limits>
 #include <string_view>
-#include <variant>
 #include <vector>
 
 #include "pj_base/span.hpp"
@@ -140,15 +139,13 @@ class TopicChunkBuilder {
 
   void beginRow(Timestamp timestamp);
 
-  /// T: float, double, int32_t, int64_t, uint64_t, bool, std::string_view. A number into a column of another storage
-  /// kind, or into a narrow integer column (int8/16, uint8/16/32), is stored as setNumber() stores it (a bool as 0 or
-  /// 1); a string in a numeric or bool column is null. A column index the builder does not have drops the value.
+  /// T: float, double, int32_t, int64_t, uint64_t, bool, std::string_view. A number (a bool as 0 or 1) is stored as
+  /// the column's logical type: a float column takes the nearest value (null for a finite value beyond its range), an
+  /// integer or bool column the exact value or null (a narrow integer column, int8/16 or uint8/16/32, checks its own
+  /// range), a string column null. A string in a numeric or bool column is null. A column index the builder does not
+  /// have drops the value.
   template <typename T>
   void set(std::size_t col_index, T value);
-
-  /// `number` as the column's logical type: a float column takes the nearest value (null for a finite value beyond its
-  /// range), an integer or bool column the exact value or null, a string column null.
-  void setNumber(std::size_t col_index, std::variant<int64_t, uint64_t, double> number);
 
   /// An unknown column index is ignored.
   void setNull(std::size_t col_index);
@@ -278,6 +275,9 @@ class TopicChunkBuilder {
   // Appends `value`, already of the column's kind and range, and folds it into the stats.
   template <typename T>
   void store(std::size_t col_index, T value);
+  // set() for a number of another storage kind than the column's.
+  template <typename S>
+  void convertAndStore(std::size_t col_index, S value);
   // Float columns only: keeps ColumnStats::all_integral.
   void noteFloat(std::size_t col_index, double value);
 

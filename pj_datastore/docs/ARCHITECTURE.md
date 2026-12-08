@@ -61,10 +61,10 @@ rows in one chunk builder per topic and commits them with `DataWriter::commitRow
 - **A column keeps its first type.** The write host stores a value of another type when the conversion is exact;
   otherwise that field is null for the row, the rest of the row is written, and the field is reported once through the
   ingest-warning handler. Registering an existing field with another type is an error. Under every writer, a chunk
-  builder stores a row value of another storage kind than its column's, or any value for a narrow integer column
-  (int8/16, uint8/16/32, stored widened), converted (`TopicChunkBuilder::setNumber`: a float column rounds, an
-  integer or bool column takes the exact value or null; a string in a numeric column and a number in a string column
-  are null), since a value at another width would leave the column short of its rows. A value for a column index the
+  builder (`TopicChunkBuilder::set`) stores a row value as its column's type: a value of another storage kind is
+  converted (a float column rounds, an integer or bool column takes the exact value or null; a string in a numeric
+  column and a number in a string column are null), since a value at another width would leave the column short of its
+  rows, and a narrow integer column (int8/16, uint8/16/32, stored widened) nulls a value beyond its own range. A value for a column index the
   builder does not have is dropped. `DataWriter::appendColumns` refuses, writing nothing, a batch whose span is not its
   column's kind (or names an unknown column, one twice, string offsets outside the bytes, or comes while a row is in
   progress).

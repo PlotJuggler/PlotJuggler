@@ -16,19 +16,9 @@ namespace PJ {
 // ---------------------------------------------------------------------------
 
 TypedColumnBuffer::TypedColumnBuffer(ColumnDescriptor descriptor)
-    : descriptor_(std::move(descriptor)), kind_(storageKindOf(descriptor_.logical_type)), direct_kind_(kind_) {
-  switch (descriptor_.logical_type) {
-    case PrimitiveType::kInt8:
-    case PrimitiveType::kInt16:
-    case PrimitiveType::kUint8:
-    case PrimitiveType::kUint16:
-    case PrimitiveType::kUint32:
-      direct_kind_ = static_cast<StorageKind>(0xFF);
-      break;
-    default:
-      break;
-  }
-}
+    : descriptor_(std::move(descriptor)),
+      kind_(storageKindOf(descriptor_.logical_type)),
+      bounds_(integerBoundsOf(descriptor_.logical_type)) {}
 
 // ---------------------------------------------------------------------------
 // Accessors
@@ -363,7 +353,7 @@ bool TypedColumnBuffer::isNull(std::size_t row) const {
 }
 
 double TypedColumnBuffer::readAsDouble(std::size_t row) const {
-  switch (storageKindOf(descriptor_.logical_type)) {
+  switch (kind_) {
     case StorageKind::kFloat32:
       return static_cast<double>(readFloat32(row));
     case StorageKind::kFloat64:
