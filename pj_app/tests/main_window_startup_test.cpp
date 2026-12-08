@@ -12,8 +12,8 @@
 #include <vector>
 
 #include "MainWindow.h"
-#include "pj_marketplace/qt_diagnostic_bridge.hpp"
 #include "pj_runtime/CatalogModel.h"
+#include "pj_runtime/QtDiagnosticBridge.h"
 #include "support/loader_test_support.h"
 #include "support/preset_test_support.h"
 

@@ -29,7 +29,6 @@ The embedded and standalone entry points consume the same libraries.
 | `PluginCheckRunner` + `pj-plugin-check` | Out-of-process admission of freshly arrived bytes. |
 | `StoreSession`, `StoreWriteLease`, `ArtifactStore`, `loaded_profile`, `content_manifest` | Single-writer lease and the content-addressed object store. |
 | `PlatformUtils` | Platform id, standard directories, `canonicalStoreRoot()`. |
-| `QtDiagnosticBridge` | Adapts a `PJ::DiagnosticSink` to a queued Qt signal `diagnosticReported(level, source, id, message)`; the returned sink is thread-safe and may outlive the bridge (queued delivery is guarded by `QPointer`). |
 | `MarketplaceWindow` | The UI (see "UI and host integration"). |
 
 Helpers worth reusing before writing another: `sha256.hpp` (incremental SHA-256, file streaming; Qt-free because the

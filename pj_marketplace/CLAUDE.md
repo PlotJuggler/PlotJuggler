@@ -45,7 +45,7 @@ consumes it through `pj_runtime`'s `ExtensionCatalogService`, which also seeds t
   content-addressed store.
 - `sha256.hpp`, `fs_walk.hpp`, `utf8_path.hpp`, `platform_utils.hpp`: reusable helpers.
 - `extension.hpp`, `installed_extension.hpp`: a registry release and an installed one.
-- `marketplace_window.hpp`, `qt_diagnostic_bridge.hpp`, `marketplace.hpp` (aggregate include): UI and diagnostics glue.
+- `marketplace_window.hpp`, `marketplace.hpp` (aggregate include): the UI.
 
 ## Tests
 

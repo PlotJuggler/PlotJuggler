@@ -155,13 +155,13 @@
 #include "pj_runtime/FeatureCatalogHost.h"
 #include "pj_runtime/ServiceRegistration.h"
 #endif
-#include "pj_marketplace/qt_diagnostic_bridge.hpp"
 #include "pj_marketplace/registry_manager.hpp"
 #include "pj_plotting/CurveEditor.h"
 #include "pj_plotting/CurveTracker.h"
 #include "pj_plotting/DockWidget.h"
 #include "pj_plotting/FilterEditorPanel.h"
 #include "pj_plotting/PlotDocker.h"
+#include "pj_runtime/QtDiagnosticBridge.h"
 #ifdef PJ_TARGET_WASM
 #include "pj_plotting/PlotRhiCanvas.h"
 #endif

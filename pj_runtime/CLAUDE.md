@@ -83,6 +83,8 @@ Session, catalog and time:
   plugin-created objects destroys them synchronously.
 - `DiagnosticHistory.h`, `DiagnosticEmit.h`: diagnostics ring buffer and the fill-and-forward helper (no-op without a
   sink).
+- `QtDiagnosticBridge.h`: a `PJ::DiagnosticSink` that any thread may call, turned into the queued Qt signal
+  `diagnosticReported`; the sink may outlive the bridge.
 - `HttpGet.h`, `HttpUrl.h`, `UpdateChecker.h`, `UpdateVersion.h`, `TelemetryPing.h`: one-shot HTTP
   (`fetchBytesWithLimit()` is the size-capped GET for untrusted bodies, desktop and browser), the http(s) URL gate, the
   per-channel update check, version math, the anonymous launch ping.

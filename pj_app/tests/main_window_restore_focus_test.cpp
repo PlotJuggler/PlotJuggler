@@ -21,12 +21,12 @@
 #include <memory>
 #include <string>
 
-#include "pj_marketplace/qt_diagnostic_bridge.hpp"
 #include "pj_plotting/DockWidget.h"
 #include "pj_plotting/PlotDocker.h"
 #include "pj_plotting/TabbedPlotWidget.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/PlaybackEngine.h"
+#include "pj_runtime/QtDiagnosticBridge.h"
 #include "pj_widgets/Search.h"
 #include "support/layout_import_gui_support.h"
 #include "support/loader_test_support.h"
