@@ -7619,7 +7619,8 @@ void MainWindow::reportLayoutRestoreIssue(MissingCurvePolicy policy, const char*
   }
 }
 
-bool MainWindow::finalizeUnresolvedRestoreState(MissingCurvePolicy policy, const QStringList& skipped_derived) {
+bool MainWindow::finalizeUnresolvedRestoreState(
+    const LayoutRestoreSession& restore, MissingCurvePolicy policy, const QStringList& skipped_derived) {
   QStringList shown;
   if (pending_binder_ != nullptr) {
     QSet<QString> seen;
@@ -7647,7 +7648,11 @@ bool MainWindow::finalizeUnresolvedRestoreState(MissingCurvePolicy policy, const
         tr("%n layout reference(s) could not be bound after the import: %1", nullptr, static_cast<int>(shown.size()))
             .arg(shown.join(u", "_s)));
   } else if (policy != MissingCurvePolicy::kRetainAndDiagnose && (!shown.isEmpty() || !skipped_derived.isEmpty())) {
-    switch (promptMissingCurves(shown, layoutImportFailureLines(), skipped_derived)) {
+    const MissingCurveChoice choice = promptMissingCurves(shown, layoutImportFailureLines(), skipped_derived);
+    if (progressive_restore_.get() != &restore) {
+      return false;
+    }
+    switch (choice) {
       case MissingCurveChoice::kRemove:
         // Unbound curves are in no widget; blocking scene pends would poison later exact snapshots.
         forEachSceneDock([](SceneDockWidget* scene_dock) { scene_dock->clearBlockingPendingRestores(); });
@@ -7720,14 +7725,15 @@ void MainWindow::onProgressiveLayoutDrained() {
     forEachPlot([](PlotWidget* plot) { plot->applySavedViewportOrZoom(/*clear_after=*/true); });
   }
 
-  if (!finalizeUnresolvedRestoreState(policy, skipped_derived)) {
-    load->settle(false);
-    return;  // the user cancelled at the missing-curve prompt
-  }
-  // A load started under the missing-curve question superseded this one, which settled false: its document must not
-  // commit over the new workspace.
+  const bool kept = finalizeUnresolvedRestoreState(*load, policy, skipped_derived);
+  // A load begun under the missing-curve question superseded this one, which settled then: nothing of this one may
+  // commit over the new restore, and it settles no second time.
   if (progressive_restore_ != load) {
     return;
+  }
+  if (!kept) {
+    load->settle(false);
+    return;  // the user cancelled at the missing-curve prompt
   }
 
   progressive_restore_.reset();
@@ -7892,6 +7898,9 @@ void MainWindow::maybeSettleProgressiveRestore() {
   }
   load->clearWaiters();
   onProgressiveLayoutDrained();
+  if (progressive_restore_ != nullptr) {
+    return;  // a load begun during the drain superseded it, and the batch is that load's
+  }
   // Observers go before the batch. Not resetLayoutImportBatch(): a kRetainAndDiagnose drain's retention channel
   // (pending_items_added_conn_) must survive.
   teardownLayoutBatchObservation();

@@ -1027,8 +1027,10 @@ class MainWindow : public QMainWindow {
   void onProgressiveLayoutDrained();
   // The end-of-drain owner of every unresolved-state decision (binder intents, blocking scene pends), on the same
   // policy applyWorkspace honours: kRetainAndDiagnose keeps the intents and diagnoses, kPrompt prompts. False
-  // when the user cancelled (the restore was aborted; the caller settles its session).
-  [[nodiscard]] bool finalizeUnresolvedRestoreState(MissingCurvePolicy policy, const QStringList& skipped_derived);
+  // when the user cancelled (the restore was aborted; the caller settles its session), and when a load begun under
+  // the question superseded `restore`: then it changes nothing, since the binder and scene pends are the new load's.
+  [[nodiscard]] bool finalizeUnresolvedRestoreState(
+      const LayoutRestoreSession& restore, MissingCurvePolicy policy, const QStringList& skipped_derived);
   // A drain-time restore failure: diagnostic under kRetainAndDiagnose, warning dialog otherwise.
   void reportLayoutRestoreIssue(MissingCurvePolicy policy, const char* id, const QString& message);
   // For a restore with materialize-bearing sources; the shell effects (workspace checkpoint, removeDatasetData,

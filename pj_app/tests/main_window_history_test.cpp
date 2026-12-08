@@ -39,6 +39,7 @@
 #include "LayoutRestoreSession.h"
 #include "LayoutXml.h"
 #include "MainWindow.h"
+#include "PendingDisplayBinder.h"
 #include "SourceTimelineController.h"
 #include "dataset_test_helpers.h"
 #include "pj_base/builtin/point_cloud.hpp"
@@ -122,6 +123,15 @@ class MainWindowHistoryTestPeer {
 
   static void drainProgressiveRestore(MainWindow& window) {
     window.onProgressiveLayoutDrained();
+  }
+
+  // The drain gate the restore waiters' signals run: with no waiter pending it drains, then retires the batch.
+  static void settleGate(MainWindow& window) {
+    window.maybeSettleProgressiveRestore();
+  }
+
+  [[nodiscard]] static bool binderEmpty(const MainWindow& window) {
+    return window.pending_binder_ == nullptr || window.pending_binder_->empty();
   }
 
   [[nodiscard]] static bool progressiveRestoreInFlight(const MainWindow& window) {
@@ -873,6 +883,85 @@ TEST_F(MainWindowHistoryFixture, AProgressiveRestoreReplacingAnotherSettlesItFal
   PJ::MainWindowHistoryTestPeer::drainProgressiveRestore(window);
   ASSERT_EQ(settles.size(), 2U);
   EXPECT_EQ(settles.back(), std::make_pair(true, second));
+}
+
+// A load that begins its own progressive restore under the missing-curve question of a draining one (a nested event
+// loop) supersedes it: whichever way the question is answered, the old drain leaves the new restore alone (its
+// pending curves, its rollback, its batch), and each load settles exactly once.
+namespace {
+void supersedeUnderTheMissingDataQuestion(PJ::MainWindow& window, const QString& old_answer) {
+  PJ::DataProcessorService& processors =
+      PJ::MainWindowHistoryTestPeer::appSession(window).sessionManager().dataProcessorService();
+  processors.clearAllFilters();
+  PJ::PlotWidget* plot = ensureCurrentPlot(window);
+  ASSERT_NE(plot, nullptr);
+  plot->setStateId(u"supersede-under-question"_s);
+  const QByteArray live = PJ::MainWindowHistoryTestPeer::liveState(window);
+
+  // The old load's skipped derived object asks the question at its drain; the new load's curve waits for its topic.
+  QDomDocument old_doc;
+  ASSERT_TRUE(static_cast<bool>(old_doc.setContent(live)));
+  addSavedAbsoluteProcessor(
+      old_doc, std::numeric_limits<PJ::DatasetId>::max(), u"never-arrives"_s, u"/never_arrives"_s);
+  QDomDocument new_doc;
+  ASSERT_TRUE(static_cast<bool>(new_doc.setContent(live)));
+  QDomElement new_plot = new_doc.elementsByTagName(u"plot"_s).at(0).toElement();
+  ASSERT_FALSE(new_plot.isNull());
+  QDomElement waiting = new_doc.createElement(u"curve"_s);
+  waiting.setAttribute(u"topic"_s, u"/new_load_topic"_s);
+  waiting.setAttribute(u"field"_s, u"value"_s);
+  waiting.setAttribute(u"color"_s, u"#1f77b4"_s);
+  new_plot.appendChild(waiting);
+
+  std::vector<std::pair<bool, quint64>> settles;
+  QObject scope;
+  QObject::connect(&window, &PJ::MainWindow::layoutRestoreSettled, &scope, [&settles](bool success, quint64 load) {
+    settles.emplace_back(success, load);
+  });
+  const quint64 old_load = window.nextLayoutLoad();
+  PJ::MainWindowHistoryTestPeer::beginProgressiveRestore(window, old_doc);
+  ASSERT_TRUE(PJ::MainWindowHistoryTestPeer::progressiveRestoreInFlight(window));
+
+  const QStringList go_on{u"Continue without them"_s, u"Remove from plots"_s};
+  quint64 new_load = 0;
+  bool new_binder_filled = false;
+  pj_app_test::ModalAnswerer answer(10);
+  answer
+      .next(
+          pj_app_test::messageBoxWithButton(go_on),
+          [&](QWidget* box) {
+            new_load = window.nextLayoutLoad();
+            PJ::MainWindowHistoryTestPeer::beginProgressiveRestore(window, new_doc);
+            new_binder_filled = !PJ::MainWindowHistoryTestPeer::binderEmpty(window);
+            pj_app_test::clickMessageBoxButton(box, {old_answer});
+          })
+      .next(pj_app_test::messageBoxWithButton(go_on), [&](QWidget* box) {
+        pj_app_test::clickMessageBoxButton(box, go_on);
+      });
+
+  PJ::MainWindowHistoryTestPeer::settleGate(window);
+  ASSERT_NE(new_load, 0U) << "the old load's drain never asked";
+  ASSERT_TRUE(new_binder_filled) << "the new load's curve is not waiting for its topic";
+  ASSERT_EQ(settles.size(), 1U);
+  EXPECT_EQ(settles.front(), std::make_pair(false, old_load)) << "the superseded load settles false";
+  EXPECT_TRUE(PJ::MainWindowHistoryTestPeer::progressiveRestoreInFlight(window))
+      << "the old drain ended the new restore";
+  EXPECT_FALSE(PJ::MainWindowHistoryTestPeer::binderEmpty(window)) << "the old drain dropped the new load's curve";
+
+  PJ::MainWindowHistoryTestPeer::settleGate(window);
+  QCoreApplication::processEvents();
+  EXPECT_FALSE(PJ::MainWindowHistoryTestPeer::progressiveRestoreInFlight(window));
+  ASSERT_EQ(settles.size(), 2U) << "the new load never settled";
+  EXPECT_EQ(settles.back(), std::make_pair(true, new_load));
+}
+}  // namespace
+
+TEST_F(MainWindowHistoryFixture, ALoadSupersedingUnderTheQuestionSurvivesItsRemove) {
+  supersedeUnderTheMissingDataQuestion(mainWindow(), u"Continue without them"_s);
+}
+
+TEST_F(MainWindowHistoryFixture, ALoadSupersedingUnderTheQuestionSurvivesItsCancel) {
+  supersedeUnderTheMissingDataQuestion(mainWindow(), u"Cancel"_s);
 }
 
 TEST_F(MainWindowHistoryFixture, ProgressiveProcessorWaitsUntilDrainForLateInput) {
