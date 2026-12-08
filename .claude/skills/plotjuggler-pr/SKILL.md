@@ -89,6 +89,11 @@ straightforward, skip it and say why in one line.
 > problem? "No, this is the right shape" is a valid answer. If yes: the alternative mechanism, what it removes, what
 > it costs, and the effort to switch. Bugs are out of scope. Stay read-only and do not spawn agents.
 
+**QA pass (suggest, do not start).** When the change reaches what unit tests cannot (UI wiring between widgets,
+dialogs, focus, undo, layout save and restore, the browser build), suggest in one line a QA pass with the
+`qa-session` skill, one charter scoped to the change, and run it if the user agrees. A change fully covered by tests
+below the UI needs none: say so in one line. QA findings join the table in step 5.
+
 ## 5. Weigh the findings
 
 Check each finding against the code first; the reviewer can be wrong. Then build one table, with a row for every
@@ -124,21 +129,67 @@ when a fix touched concurrency: one fresh reviewer, scoped to that fix.
 **The PR merges only after every finding is decided**: fixed, or recorded in the PR description as not applied with
 the reason. A finding that arrives after the merge is a regression's follow-up PR.
 
-## 7. Report
+## 7. Report and PR description
 
 End with: the tier, which agents ran and on which model, what cleanup changed, the decision table, build and test
 results, and anything not verified. Leave the changes uncommitted unless the user asks otherwise.
 
-The PR description carries a short **Review** section, so readers know the review ran:
+For your change, draft the PR description with these sections, in this order and each short:
 
 ```markdown
+## Problem
+
+<the bug being fixed (what the user sees, when, on which platform) or the feature being added and who needs it>
+
+## Solution
+
+<the approach in a few sentences: where the change sits and why there; what it deliberately does not do>
+
+## Size
+
+| | Added | Removed |
+|---|---|---|
+| production | +N | -N |
+| tests | +N | -N |
+| other | +N | -N |
+
+## Screenshots
+
+| Before | After |
+|---|---|
+| ![before](...) | ![after](...) |
+
 ## Review
 
-Reviewed with the `plotjuggler-pr` skill: <tier> tier, reviewer on <model>, architect <ran | skipped: reason>.
-Cleanup: <one line>. <N> findings: <n> fixed, <n> not applied (table below).
+Reviewed with the `plotjuggler-pr` skill: <tier> tier, reviewer on <model>, architect <ran | skipped: reason>,
+QA <ran: charter | not needed: reason>. Cleanup: <one line>. <N> findings: <n> fixed, <n> not applied:
 
-<decision table: the rows not fixed, each with its reason>
+<the rows not fixed, each with its reason>
 ```
+
+- **Problem** is written for a reader who has not seen the issue: the symptom or the need, not the code.
+- **Size** comes from this command (tests: any `tests/`, `testing/`, `testdata/`, `test_mains/` folder and QA
+  regression scripts; other: Markdown, `docs/`, `.github/`, `.claude/`, `scripts/`, `packaging/`; production: the
+  rest, `.ui`, `.qrc` and `CMakeLists.txt` included):
+
+  ```bash
+  git diff --numstat --no-renames $(git merge-base origin/main HEAD) | awk -F'\t' '
+    $1 == "-" { next }
+    { f = $3
+      c = (f ~ /(^|\/)(tests?|testing|testdata|test_mains)\// || f ~ /^scripts\/qa\/regressions\//) ? "tests" \
+        : (f ~ /\.md$/ || f ~ /^(docs|\.github|\.claude|scripts|packaging)\//) ? "other" : "production"
+      a[c] += $1; d[c] += $2 }
+    END { split("production tests other", o, " ")
+          for (i = 1; i <= 3; i++) printf "| %s | +%d | -%d |\n", o[i], a[o[i]], d[o[i]] }'
+  ```
+
+- **Screenshots** only when the change is visible in the UI; otherwise drop the section. "Before" comes from the base
+  build (a `./scripts/worktree-new.sh` checkout of `origin/main`, or the QA agent's shot of the bug), "after" from
+  your branch, the same steps and window size in both. Crop around the change with context, and mark it with
+  `scripts/qa/shots.py annotate` (a rectangle or an arrow and a label). Maintainers publish with
+  `scripts/qa/shots.py publish <branch> "Before: ...=before.png" "After: ...=after.png"`, which prints the Markdown;
+  a contributor without push rights to `PlotJuggler/PlotJuggler` drags the PNGs into the PR description on GitHub.
+- **Review** is the record that this skill ran; the full decision table stays in the step 7 report.
 
 ## Common mistakes
 
@@ -149,3 +200,4 @@ Cleanup: <one line>. <N> findings: <n> fixed, <n> not applied (table below).
 | Fixing every finding the reviewer returns | Each one goes through the table; skipping is a valid outcome |
 | Writing fixes while an architect's alternative is open | Settle the alternative first |
 | Opening the PR without the Review section | Every PR description says the skill ran, or why it was skipped |
+| A UI change without before/after shots | Take both from the same steps; drop the section only when nothing is visible |
