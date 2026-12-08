@@ -65,7 +65,7 @@ Inputs and small controls:
 | `DateRangePicker.h` | Date/time range picker bundle for plugin `.ui` files. |
 | `CredentialsEditor.h` | Domain-neutral credentials editor for plugin `.ui` files. |
 | `ConfigPanelHost.h` | Single-slot panel host; owns and `deleteLater()`s the previous panel. |
-| `LayerListView.h` | Reorderable scene-layer list. |
+| `LayerListView.h` | Reorderable scene-layer list; `syncRows` applies a new row set without rebuilding kept rows. |
 | `ElidingLabel.h`, `FlowLayout.h` | Eliding (optionally n-line) label; wrapping flow layout. |
 
 Views and tables:

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "ui/Scene2DConfigPanel.h"
 
+#include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <array>
@@ -126,10 +127,8 @@ void Scene2DConfigPanel::bindDock(SceneDockWidget* dock) {
     return;
   }
   disconnectDock();
+  forgetDock();
   dock_ = dock;
-
-  list_->clearRows();
-  config_host_->clear();
 
   auto* dock_2d = qobject_cast<Scene2DDockWidget*>(dock);
   rotation_section_->setVisible(dock_2d != nullptr);
@@ -137,46 +136,20 @@ void Scene2DConfigPanel::bindDock(SceneDockWidget* dock) {
     return;
   }
 
-  rebuildList();
+  reconcile();
   if (dock_2d != nullptr) {
     syncRotation(dock_2d->viewRotation());
     connect(dock_2d, &Scene2DDockWidget::viewRotationChanged, this, &Scene2DConfigPanel::syncRotation);
   }
-
-  connect(dock, &SceneDockWidget::layerAdded, this, [this](ObjectTopicId topic_id) {
-    if (dock_ == nullptr) {
-      return;
-    }
-    if (const ISceneLayer* layer = dock_->layerFor(topic_id)) {
-      list_->addRow(rowOf(*dock_, *layer));
-    }
-    updateConfigPane();
-  });
-  connect(dock, &SceneDockWidget::layerRemoved, this, [this](ObjectTopicId topic_id) {
-    list_->removeRow(topic_id.id);
-    updateConfigPane();
-  });
-  // Programmatic reorders (e.g. a dropped background moving beneath overlays)
-  // would otherwise leave the rows, and the next row drag, in a stale order.
-  connect(dock, &SceneDockWidget::layersReordered, this, [this]() {
-    if (dock_ == nullptr) {
-      return;
-    }
-    std::vector<qint64> ids;
-    for (const auto& info : dock_->layers()) {
-      ids.push_back(info.topic_id.id);
-    }
-    list_->setOrder(ids);
-  });
-  connect(dock, &SceneDockWidget::layerVisibilityChanged, this, [this](ObjectTopicId topic_id, bool visible) {
-    list_->setRowVisible(topic_id.id, visible);
-  });
-  connect(dock, &SceneDockWidget::layerWarningChanged, this, [this](ObjectTopicId topic_id, bool warn, QString reason) {
-    list_->setRowWarning(topic_id.id, warn, reason);
-  });
-  connect(dock, &SceneDockWidget::layerStatusChanged, this, [this](ObjectTopicId topic_id, const QString& status) {
-    list_->setRowStatus(topic_id.id, status);
-  });
+  connect(dock, &SceneDockWidget::layerAdded, this, &Scene2DConfigPanel::scheduleReconcile);
+  connect(dock, &SceneDockWidget::layerRemoved, this, &Scene2DConfigPanel::releaseSettingsOf);
+  connect(dock, &SceneDockWidget::layerRemoved, this, &Scene2DConfigPanel::scheduleReconcile);
+  connect(dock, &SceneDockWidget::layersReordered, this, &Scene2DConfigPanel::scheduleReconcile);
+  connect(dock, &SceneDockWidget::layerVisibilityChanged, this, &Scene2DConfigPanel::scheduleReconcile);
+  connect(dock, &SceneDockWidget::layerWarningChanged, this, &Scene2DConfigPanel::scheduleReconcile);
+  connect(dock, &SceneDockWidget::layerStatusChanged, this, &Scene2DConfigPanel::scheduleReconcile);
+  // Its layers die in its destructor without a layerRemoved each.
+  connect(dock, &QObject::destroyed, this, &Scene2DConfigPanel::forgetDock);
 }
 
 void Scene2DConfigPanel::disconnectDock() {
@@ -186,7 +159,14 @@ void Scene2DConfigPanel::disconnectDock() {
   dock_ = nullptr;
 }
 
-void Scene2DConfigPanel::rebuildList() {
+void Scene2DConfigPanel::forgetDock() {
+  config_host_->clear();
+  settings_for_.reset();
+  list_->clearRows();
+  shown_rows_.clear();
+}
+
+std::vector<LayerRow> Scene2DConfigPanel::dockRows() const {
   std::vector<LayerRow> rows;
   if (dock_ != nullptr) {
     for (const auto& info : dock_->layers()) {
@@ -195,25 +175,56 @@ void Scene2DConfigPanel::rebuildList() {
       }
     }
   }
-  list_->setRows(rows);
+  return rows;
+}
+
+void Scene2DConfigPanel::scheduleReconcile() {
+  if (reconcile_scheduled_) {
+    return;
+  }
+  reconcile_scheduled_ = true;
+  QTimer::singleShot(0, this, &Scene2DConfigPanel::reconcile);
+}
+
+void Scene2DConfigPanel::reconcile() {
+  reconcile_scheduled_ = false;
+  std::vector<LayerRow> rows = dockRows();
+  if (rows != shown_rows_) {
+    list_->syncRows(rows);
+    shown_rows_ = std::move(rows);
+  }
   updateConfigPane();
 }
 
+void Scene2DConfigPanel::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  reconcile();
+}
+
 void Scene2DConfigPanel::updateConfigPane() {
-  config_host_->clear();
-  if (dock_ == nullptr) {
+  const std::optional<qint64> selected = dock_ != nullptr ? list_->currentId() : std::nullopt;
+  if (selected == settings_for_) {
     return;
   }
-  const auto selected = list_->currentId();
+  config_host_->clear();
+  settings_for_ = selected;
   if (!selected.has_value()) {
     return;
   }
   ISceneLayer* layer = dock_->layerFor(toTopicId(*selected));
   if (layer == nullptr) {
+    settings_for_.reset();
     return;
   }
   if (QWidget* config = layer->createConfigWidget(config_host_)) {
     config_host_->setConfigWidget(config);
+  }
+}
+
+void Scene2DConfigPanel::releaseSettingsOf(ObjectTopicId topic_id) {
+  if (settings_for_ == static_cast<qint64>(topic_id.id)) {
+    config_host_->clear();
+    settings_for_.reset();
   }
 }
 

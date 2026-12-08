@@ -15,6 +15,7 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QTreeWidgetItem>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <utility>
@@ -110,8 +111,19 @@ CustomWidgetConfigPanel::CustomWidgetConfigPanel(QWidget* parent)
 CustomWidgetConfigPanel::~CustomWidgetConfigPanel() = default;
 
 void CustomWidgetConfigPanel::setServices(CatalogModel* catalog, ExtensionCatalogService* extensions) {
+  if (catalog_ != nullptr) {
+    disconnect(catalog_.data(), nullptr, this, nullptr);
+  }
   catalog_ = catalog;
   extensions_ = extensions;
+  if (catalog == nullptr) {
+    return;
+  }
+  connect(catalog, &CatalogModel::itemsAdded, this, &CustomWidgetConfigPanel::scheduleChooserRefresh);
+  connect(catalog, &CatalogModel::itemAdded, this, &CustomWidgetConfigPanel::scheduleChooserRefresh);
+  connect(catalog, &CatalogModel::itemsRemoved, this, &CustomWidgetConfigPanel::scheduleChooserRefresh);
+  connect(catalog, &CatalogModel::itemsChanged, this, &CustomWidgetConfigPanel::scheduleChooserRefresh);
+  connect(catalog, &CatalogModel::cleared, this, &CustomWidgetConfigPanel::scheduleChooserRefresh);
 }
 
 void CustomWidgetConfigPanel::bindDock(CustomWidgetDockWidget* dock) {
@@ -481,15 +493,44 @@ void CustomWidgetConfigPanel::openChooser(const QString& input, std::uint32_t sl
       declared != inputs.end() && !declared->label.empty() ? QString::fromStdString(declared->label) : input;
   ui_->chooserBand->setText(tr("Series for %1").arg(label));
 
-  CurveTreeView* tree = ui_->chooserTree;
-  tree->clearCurves();
+  if (Search* search = ui_->chooserBand->filterSearch(); search != nullptr) {
+    search->clear();
+  }
+  ui_->chooserTree->clearCurves();
+  chooser_keys_.reset();
+  refreshChooser();
+  ui_->bodyStack->setCurrentWidget(ui_->chooserPage);
+}
+
+void CustomWidgetConfigPanel::closeChooser() {
+  chooser_input_.clear();
+  chooser_keys_.reset();
+  ui_->chooserTree->clearCurves();
+  ui_->bodyStack->setCurrentWidget(ui_->formPage);
+}
+
+void CustomWidgetConfigPanel::scheduleChooserRefresh() {
+  if (chooser_input_.isEmpty() || chooser_refresh_scheduled_) {
+    return;
+  }
+  chooser_refresh_scheduled_ = true;
+  QTimer::singleShot(0, this, &CustomWidgetConfigPanel::refreshChooser);
+}
+
+void CustomWidgetConfigPanel::refreshChooser() {
+  chooser_refresh_scheduled_ = false;
+  if (chooser_input_.isEmpty() || dock_ == nullptr) {
+    return;
+  }
   std::vector<CurveTreeView::CurvePath> paths;
+  QStringList keys;
   if (catalog_ != nullptr) {
     for (const CatalogItem& item : catalog_->items()) {
-      if (!dock_->canBind(input, item.key)) {
+      if (!dock_->canBind(chooser_input_, item.key)) {
         continue;
       }
       const ScalarFieldPayload* scalar = asScalarField(item);
+      keys.push_back(item.key);
       paths.push_back(
           CurveTreeView::CurvePath{
               .key = item.key,
@@ -500,20 +541,30 @@ void CustomWidgetConfigPanel::openChooser(const QString& input, std::uint32_t sl
           });
     }
   }
+  if (keys == chooser_keys_) {
+    return;
+  }
+  chooser_keys_ = std::move(keys);
+  CurveTreeView* tree = ui_->chooserTree;
+  const QString highlighted = CurveTreeView::catalogKeyOf(tree->currentItem());
+  tree->clearCurves();
   tree->addCatalogItems(paths);
   tree->expandAll();
+  if (!highlighted.isEmpty()) {
+    for (QTreeWidgetItemIterator it(tree); *it != nullptr; ++it) {
+      if (CurveTreeView::catalogKeyOf(*it) == highlighted) {
+        tree->setCurrentItem(*it);
+        break;
+      }
+    }
+  }
   ui_->labelChooserHint->setText(
       paths.empty() ? tr("No loaded series fits this input.") : tr("Double-click a series to wire it."));
-  if (Search* search = ui_->chooserBand->filterSearch(); search != nullptr) {
-    search->clear();
-  }
-  ui_->bodyStack->setCurrentWidget(ui_->chooserPage);
 }
 
-void CustomWidgetConfigPanel::closeChooser() {
-  chooser_input_.clear();
-  ui_->chooserTree->clearCurves();
-  ui_->bodyStack->setCurrentWidget(ui_->formPage);
+void CustomWidgetConfigPanel::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  refreshChooser();
 }
 
 void CustomWidgetConfigPanel::onChooserActivated(QTreeWidgetItem* item) {
