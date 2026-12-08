@@ -161,6 +161,9 @@ void Scene2DConfigPanel::disconnectDock() {
 }
 
 void Scene2DConfigPanel::forgetDock() {
+  // From the dock's destroyed(), the QPointer still holds the half-destroyed dock: clearRows() below emits
+  // selectionChanged, whose handler would call into it.
+  dock_ = nullptr;
   config_host_->clear();
   settings_for_.reset();
   list_->clearRows();

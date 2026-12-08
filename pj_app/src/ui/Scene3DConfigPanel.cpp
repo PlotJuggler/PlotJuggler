@@ -1009,6 +1009,9 @@ void Scene3DConfigPanel::disconnectFromDock() {
 }
 
 void Scene3DConfigPanel::forgetDock() {
+  // From the dock's destroyed(), the QPointer still holds the half-destroyed dock: clearRows() below emits
+  // selectionChanged, whose handler would call into it.
+  bound_dock_ = nullptr;
   config_host_->clear();
   settings_for_.reset();
   layer_list_->clearRows();
