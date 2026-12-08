@@ -27,8 +27,8 @@ datastore runs both local lanes, one at a time under `host-job` (Clang if presen
 [docs/SANITIZERS.md](../../../docs/SANITIZERS.md)):
 
 ```bash
-./build.sh --sanitize asan && ./test.sh --sanitize asan -R '<affected suites>'
-./build.sh --sanitize tsan && ./test.sh --sanitize tsan -R '<affected suites>'   # build.sh runs the whole suite first
+./build.sh --sanitize asan && ./test.sh --sanitize asan -j4 -R '<affected suites>'
+./build.sh --sanitize tsan && ./test.sh --sanitize tsan -j4 -R '<affected suites>'   # build.sh runs the whole suite first
 ```
 
 Its result goes in the PR's Verification section. UI-only and docs-only changes skip it. Sanitizers stay local: never

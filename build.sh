@@ -35,7 +35,8 @@ usage() {
     "" \
     "The same settings are accepted as PJ_BUILD_TESTS, PJ_BUILD_DEMOS," \
     "PJ_BUILD_WIDGET_DEMOS, PJ_BUILD_MARKETPLACE_APP, PJ_BUILD_TARGET, PJ_DEBUG_INFO," \
-    "PJ_COMPRESS_DEBUG, PJ_SANITIZE and PJ_BUILD_JOBS environment variables (how CI and the" \
+    "PJ_COMPRESS_DEBUG, PJ_SANITIZE, PJ_BUILD_JOBS and PJ_TEST_JOBS (the tsan lane's parallel" \
+    "test processes, default 4) environment variables (how CI and the" \
     "container wrapper drive this script); an option always wins over the variable." \
     "PJ_DRY_RUN=1 prints the lane, build directory and CMake arguments without building."
 }
@@ -525,7 +526,9 @@ if [[ "$TSAN" == "1" ]]; then
   fi
   # test.sh owns the test environment: headless Qt, no input-method plugin, the
   # TSan options and the suppression file that matches the tree's compiler.
-  "${SCRIPT_DIR}/test.sh" --sanitize tsan --timeout 120 \
+  # PJ_TEST_JOBS: parallel test processes (ctest -j; RUN_SERIAL and RESOURCE_LOCK
+  # still apply). See docs/SANITIZERS.md for the memory behind the default.
+  "${SCRIPT_DIR}/test.sh" --sanitize tsan --timeout 120 -j "${PJ_TEST_JOBS:-4}" \
     ${tsan_filter[@]+"${tsan_filter[@]}"}
   exit 0
 fi

@@ -122,8 +122,8 @@ from scratch.
 ```bash
 ./build.sh --sanitize asan
 ./test.sh --sanitize asan -R '^pj_datastore_tests\.'
-./build.sh --sanitize tsan              # builds, then runs the whole suite
-./test.sh --sanitize tsan -R 'engine_concurrency|engine_thread_safety'
+./build.sh --sanitize tsan              # builds, then runs the whole suite at -j4
+./test.sh --sanitize tsan -j4 -R 'engine_concurrency|engine_thread_safety'
 ```
 
 GCC 15's TSan runtime intercepts `pthread_cond_clockwait`, so the GCC 11 false
@@ -227,6 +227,19 @@ This builds **and runs** the app plus the whole configured test suite,
 instrumented with `-fsanitize=thread`, in a separate `build/tsan` tree. `--tsan`
 is a deprecated alias. The lane covers everything rather than a list of threaded
 targets: a hand-maintained list stops covering new threaded code silently.
+
+The suite runs through `./test.sh --sanitize tsan -j4`: `PJ_TEST_JOBS` sets the
+number of parallel test processes (default 4), and ctest still honours
+`RUN_SERIAL` and `RESOURCE_LOCK`. Measured on the GCC 15 lane (7415 cases, cores
+0-9, other jobs sharing the host): serial 1537 s; `-j4` 444 s and 440 s at a
+peak of 2.5 GB for the whole run; `-j8` 398 s and 392 s at 3.5 GB. Eight jobs fit
+in memory but gain about a tenth on ten cores, and one of the two `-j8` runs had
+two extra timing failures, hence 4. Parallel runs add a timing failure a serial
+run does not have: `PythonSandbox.SmallObjectsAreStoppedAtTwiceTheCap` times out
+in its scope in every parallel run. One `-j8` run also failed
+`extension_manager_test` (its 30 s waits) and `sanitizer_race_selftest` (its
+race, missed about one run in thirty). Rerun a failure alone before reading it as
+a race. Re-measure when the suite or the core count changes.
 
 The lane also runs through the container, where it exercises the plugins and the
 SDK as well:
