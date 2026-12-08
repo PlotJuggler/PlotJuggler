@@ -834,6 +834,7 @@ void ExtensionManager::pumpQueue() {
   }
   pumping_ = true;
   while (const std::optional<InstallRequest> request = install_queue_.dispatchNext()) {
+    emit installDispatched();
     runRequest(*request);
     // No transfer started: the request reached its outcome inside its run.
     if (install_queue_.state() == InstallQueueState::kRunning && pending_op_id_ == -1) {
@@ -1184,18 +1185,21 @@ void ExtensionManager::runLocalZip(const QString& zip_path) {
     emit installFinished(ext_id, true);
   });
 
-  dl_failed_conn_ = connect(
-      downloader_, &DownloadManager::failed, this, [this, transaction_root, file_label](int id, const QString& error) {
-        if (id != pending_op_id_) {
-          return;
-        }
-        disconnectDlConns();
-        pending_op_id_ = -1;
-        const auto settle = qScopeGuard([this]() { settleRunningRequest(); });
-        pending_extract_dir_.clear();
-        removeTransactionRoot(transaction_root);
-        emitInstallFailure(file_label, error);
-      });
+  const auto abandon = [this, transaction_root, file_label](int id, const QString& error) {
+    if (id != pending_op_id_) {
+      return;
+    }
+    disconnectDlConns();
+    pending_op_id_ = -1;
+    const auto settle = qScopeGuard([this]() { settleRunningRequest(); });
+    pending_extract_dir_.clear();
+    removeTransactionRoot(transaction_root);
+    emitInstallFailure(file_label, error);
+  };
+  dl_failed_conn_ = connect(downloader_, &DownloadManager::failed, this, abandon);
+  dl_cancelled_conn_ = connect(downloader_, &DownloadManager::cancelled, this, [abandon](int id) {
+    abandon(id, u"Installation was cancelled"_s);
+  });
 
   // A local file goes through the fetch path; an empty expected checksum skips verification (a local archive has no
   // provenance, the manifest scan is the gate).

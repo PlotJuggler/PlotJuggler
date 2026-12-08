@@ -70,8 +70,8 @@ the lease file) beside the root, and beside a temp dir's own path they leak into
 ## Docs
 
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): components, registry and compatibility, install and update, operation
-  queue, removal journal, single-writer lease, content-addressed store, admission, bundled extensions, disk layout, behaviour
-  contracts, UI integration, known gaps.
+  queue, removal journal, single-writer lease, content-addressed store, admission, bundled extensions, disk layout,
+  behaviour contracts, UI integration, known gaps.
 - [docs/TECHNICAL_NOTES.md](./docs/TECHNICAL_NOTES.md): observations behind the code (dlopen pinning, journal placement,
   Qt libraries for the helper, libarchive, TSan).
 - [docs/USER_MANUAL.md](./docs/USER_MANUAL.md): the end-user flow.

@@ -25,7 +25,7 @@ The embedded and standalone entry points consume the same libraries.
 | `RegistryManager` | Fetch the registry JSON (never cached), parse every record, then run the resolver. |
 | `resolveRegistryCandidates()` | Pure function: validate versions and SDK floors, pick one release per id. No network, filesystem or UI. |
 | `ExtensionManager` | Install, sideload, update, uninstall, downgrade-to-bundled, enable/disable, staged promotion, the removal journal, the writer lease, diagnostics. |
-| `InstallQueue` | The operation queue `ExtensionManager` owns: waiting requests, the running one, its state and the batch counts (see "Operation queue"). |
+| `InstallQueue` | The queue `ExtensionManager` owns: waiting requests, the running one, its state, the batch counts. |
 | `DownloadManager` | HTTP GET with progress, SHA-256 verification and ZIP extraction on a worker thread, under the archive budgets. |
 | `PluginCheckRunner` + `pj-plugin-check` | Out-of-process admission of freshly arrived bytes. |
 | `StoreSession`, `StoreWriteLease`, `ArtifactStore`, `loaded_profile`, `content_manifest` | Single-writer lease and the content-addressed object store. |
@@ -134,11 +134,11 @@ pins the first image".
 **Backups.** Every promotion moves the previous version into `.backup/`; restoring from it after a plugin that fails to
 load later is manual.
 
-**Guards.** One operation runs at a time per manager (see "Operation queue"). `install()` refuses an installed id and `update()` refuses
-a downgrade; both refuse an id with a staged removal (`update()` also one with a staged install), and an incompatible
-release (platform, ABI, SDK floor). A download is cancelled when free space is below a multiple of its size. `ExtensionManager`'s signals report
-progress, phases, success, failure, and the staged outcomes (`installPendingRestart`, `uninstallPendingRestart`,
-`downgradePendingRestart`, `installUnchanged`).
+**Guards.** One operation runs at a time per manager (see "Operation queue"). `install()` refuses an installed id and
+`update()` refuses a downgrade; both refuse an id with a staged removal (`update()` also one with a staged install), and
+an incompatible release (platform, ABI, SDK floor). A download is cancelled when free space is below a multiple of its
+size. `ExtensionManager`'s signals report progress, phases, success, failure, and the staged outcomes
+(`installPendingRestart`, `uninstallPendingRestart`, `downgradePendingRestart`, `installUnchanged`).
 
 **Download and extraction.** The whole archive is buffered in memory, verified (an absent checksum skips verification;
 `sha256:` with no digest fails as a malformed registry field; digest case is ignored) and extracted on a worker thread.
@@ -162,11 +162,12 @@ manager, a click during a sideload's replace question and an Update All batch al
 - **Order.** Three lanes, FIFO within each: user actions (install, update, uninstall, downgrade), then local ZIPs, then
   the Update All batch, so a click is not stuck behind a batch. A request for an id, or an archive path (canonicalized),
   already running or waiting is dropped.
-- **Dispatch.** `pumpQueue()` dispatches while the state is `kIdle`; a request that starts no transfer (uninstall,
-  downgrade, a refusal) settles inside its run, so a chain of synchronous outcomes drains in one loop. A transfer's
-  completion handlers (finished, failed, cancelled) settle on exit through a scope guard, after their outcome signals,
-  then dispatch the next request. Re-entrant calls from a signal handler are no-ops; the outer loop picks up what they
-  queued.
+- **Dispatch.** `pumpQueue()` dispatches while the state is `kIdle`, emitting `installDispatched` before the request
+  runs (a sideload has no id, hence no `installStarted`, until its manifest is read). A request that starts no transfer
+  (uninstall, downgrade, a refusal) settles inside its run, so a chain of synchronous outcomes drains in one loop. A
+  transfer's completion handlers (finished, failed, cancelled) settle on exit through a scope guard, after their outcome
+  signals, then dispatch the next request. Re-entrant calls from a signal handler are no-ops; the outer loop picks up
+  what they queued.
 - **Batches.** A batch runs from the first dispatch out of an empty queue until it drains; staged outcomes
   (`installPendingRestart`, `uninstallPendingRestart`, `downgradePendingRestart`) and install failures are counted, and
   `installQueueSettled(staged, failed)` closes it after the last operation's own outcome signal. Outcomes reported with
@@ -405,8 +406,9 @@ sandboxing.
 Install local..., Update All, a gear button), the table, a details footer and a status line with a progress bar and a
 diagnostics button. There is no per-row button and no separate detail dialog: every action lives in the footer. While
 an operation runs, further actions wait in the manager's queue ("Operation queue"); the window holds no queue of its own
-and renders the manager's state: the running request and queue depth on the status line, a badge on every running or
-waiting row, a restart-required dialog and a failure summary on `installQueueSettled`.
+and renders the manager's state: the running request and queue depth on the status line and a badge on every running or
+waiting row (both refreshed on `installDispatched`), a restart-required dialog and a failure summary on
+`installQueueSettled`.
 
 `pj_app` opens it from File ▸ Extensions Marketplace... (Ctrl+Shift+M, `MainWindow::onOpenMarketplace`): a
 `MarketplaceWindow` over the session's `ExtensionManager` is kept as a hidden controller and its `contentWidget()` is

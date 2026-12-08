@@ -313,6 +313,10 @@ class ExtensionManager : public QObject {
 #endif
 
  signals:
+  // A waiting request became the running one, before it does anything: a sideload names no id until its manifest is
+  // read (installStarted), so this is the first moment a UI can show it running.
+  void installDispatched();
+
   // Emitted when an install or update starts.
   void installStarted(const QString& id);
 

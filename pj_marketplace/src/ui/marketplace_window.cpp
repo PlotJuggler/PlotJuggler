@@ -441,6 +441,15 @@ void MarketplaceWindow::setupSignals() {
     setStatus("Registry error: " + error, true);
   });
 
+  // A sideload names no id until its manifest is read (installStarted), so the running row and status show from the
+  // dispatch. Clears the sticky error like installStarted: a queue the manager drains on its own would otherwise keep
+  // the red error over the next request.
+  connect(ext_mgr_, &ExtensionManager::installDispatched, this, [this]() {
+    clearStickyStatus();
+    showInstallProgress();
+    rebuildTable();
+  });
+
   connect(ext_mgr_, &ExtensionManager::installStarted, this, [this](const QString& /*id*/) {
     // A new operation starts: clear the previous item's sticky error before showInstallProgress(), or a queue the
     // manager drains on its own would freeze the red error over the next item's progress.
@@ -1075,8 +1084,7 @@ void MarketplaceWindow::onInstallLocalClicked() {
   // The manager drops a file already running or waiting: installing the same archive twice would replace the id the
   // first pass just installed, staging it and demanding a restart for no gain.
   ext_mgr_->installFromLocalZip(path);
-  // Names the file while it runs (installStarted only arrives after the manifest read), or the new queue depth.
-  showInstallProgress();
+  showInstallProgress();  // the new queue depth, when the archive waits behind another operation
 }
 
 QString MarketplaceWindow::installedStatusText(const QString& id, bool from_file) const {
@@ -1192,16 +1200,9 @@ void MarketplaceWindow::onUpdateAllClicked() {
   clearStickyStatus();
   // Every loaded extension, not just the filtered subset; the manager skips what isUpdateCandidate() refuses and what
   // already runs or waits.
-  const auto count = std::ranges::count_if(extensions_, [this](const Extension& ext) {
-    return ext_mgr_->isUpdateCandidate(ext) && ext_mgr_->queuedInstall(ext.id) == nullptr;
-  });
-  if (count == 0) {
-    return;
+  if (ext_mgr_->updateAll(extensions_) > 0) {
+    rebuildTable();  // the queued rows show the "Installing" badge; the status already names the running update
   }
-  ui_->update_all_btn_->setEnabled(false);
-  setStatus("Updating " + QString::number(count) + " extensions...");
-  ext_mgr_->updateAll(extensions_);
-  rebuildTable();  // the queued rows show the "Installing" badge
 }
 
 void MarketplaceWindow::onDiagnosticsClicked() {
@@ -1235,8 +1236,7 @@ void MarketplaceWindow::onDiagnosticsClicked() {
 }
 
 void MarketplaceWindow::maybeShowRestartRequiredDialog() {
-  // Wait for the whole batch (a sideload runs id-less until its manifest is read): the next completion handler calls
-  // back here, so the dialog fires once when everything settles.
+  // Wait for the whole batch: installQueueSettled calls here once the queue drains, so the dialog fires once.
   if (restart_pending_count_ == 0 || restart_dialog_open_ || ext_mgr_->isInstallBusy()) {
     return;
   }
