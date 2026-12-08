@@ -28,10 +28,16 @@ struct SeriesStats {
   double max_at_s = 0.0;
   double mean = 0.0;
   double stddev = 0.0;
+  // Over finite samples, like min/max/mean: max - min, the root mean square, and the mean of |v|. Defaults (never NaN)
+  // when has_values is false.
+  double peak_to_peak = 0.0;
+  double rms = 0.0;
+  double mean_abs = 0.0;
   std::int64_t t_start_ns = 0;
   std::int64_t t_end_ns = 0;
   double duration_s = 0.0;
-  double rate_hz = 0.0;  // (count - 1) / duration_s, 0 when undefined
+  double rate_hz = 0.0;         // (count - 1) / duration_s, 0 when undefined
+  double avg_interval_s = 0.0;  // duration_s / (count - 1), the mean spacing of consecutive samples; 0 when undefined
   // Largest spacing between consecutive samples and where it starts (seconds relative to the first sample, the buckets'
   // time axis); defined with two or more samples (see has_gap). It makes "are there gaps in this recording?"
   // answerable: count, mean and rate all survive a dropout untouched.
@@ -64,6 +70,8 @@ struct SeriesBucket {
   }
   s.count = n;
   double sum = 0.0;
+  double sum_sq = 0.0;
+  double sum_abs = 0.0;
   std::size_t finite_count = 0;
   for (std::size_t i = 0; i < n; ++i) {
     const double v = values[i];
@@ -89,10 +97,15 @@ struct SeriesBucket {
       }
     }
     sum += v;
+    sum_sq += v * v;
+    sum_abs += std::abs(v);
     ++finite_count;
   }
   if (s.has_values) {
     s.mean = sum / static_cast<double>(finite_count);
+    s.peak_to_peak = s.max - s.min;
+    s.rms = std::sqrt(sum_sq / static_cast<double>(finite_count));
+    s.mean_abs = sum_abs / static_cast<double>(finite_count);
     double sq = 0.0;
     for (std::size_t i = 0; i < n; ++i) {
       const double v = values[i];
@@ -109,6 +122,7 @@ struct SeriesBucket {
   s.duration_s = static_cast<double>(s.t_end_ns - s.t_start_ns) * 1e-9;
   if (s.duration_s > 0.0 && n > 1) {
     s.rate_hz = static_cast<double>(n - 1) / s.duration_s;
+    s.avg_interval_s = s.duration_s / static_cast<double>(n - 1);
   }
   if (n > 1) {
     std::int64_t max_gap_ns = 0;

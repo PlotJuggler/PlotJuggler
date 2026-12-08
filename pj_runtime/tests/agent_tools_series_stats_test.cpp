@@ -41,6 +41,37 @@ TEST(SeriesStats, BasicStats) {
   EXPECT_NEAR(s.stddev, 1.4142135623730951, 1e-9);
 }
 
+TEST(SeriesStats, PeakToPeakRmsMeanAbsAndAverageInterval) {
+  std::vector<std::int64_t> ts = {0, kSec, 3 * kSec, 6 * kSec};
+  std::vector<double> v = {-2.0, 2.0, -4.0, 4.0};
+  auto s = computeStats(ts, v);
+  EXPECT_DOUBLE_EQ(s.peak_to_peak, 8.0);
+  // sqrt((4 + 4 + 16 + 16) / 4)
+  EXPECT_NEAR(s.rms, std::sqrt(10.0), 1e-12);
+  EXPECT_DOUBLE_EQ(s.mean_abs, 3.0);
+  // 6 s over 3 intervals.
+  EXPECT_DOUBLE_EQ(s.avg_interval_s, 2.0);
+}
+
+TEST(SeriesStats, NaNIsExcludedFromRmsAndMeanAbs) {
+  std::vector<std::int64_t> ts = {0, kSec, 2 * kSec};
+  std::vector<double> v = {3.0, kNaN, -4.0};
+  auto s = computeStats(ts, v);
+  EXPECT_DOUBLE_EQ(s.peak_to_peak, 7.0);
+  EXPECT_NEAR(s.rms, std::sqrt(12.5), 1e-12);
+  EXPECT_DOUBLE_EQ(s.mean_abs, 3.5);
+}
+
+TEST(SeriesStats, SingleSampleHasNoAverageInterval) {
+  std::vector<std::int64_t> ts = {42};
+  std::vector<double> v = {-7.0};
+  auto s = computeStats(ts, v);
+  EXPECT_EQ(s.avg_interval_s, 0.0);
+  EXPECT_DOUBLE_EQ(s.peak_to_peak, 0.0);
+  EXPECT_DOUBLE_EQ(s.rms, 7.0);
+  EXPECT_DOUBLE_EQ(s.mean_abs, 7.0);
+}
+
 // max_at_s/min_at_s must report the FIRST occurrence: the max repeats at
 // t=3s but has to stay pinned at t=1s.
 TEST(SeriesStats, MinMaxAtSReportFirstOccurrence) {

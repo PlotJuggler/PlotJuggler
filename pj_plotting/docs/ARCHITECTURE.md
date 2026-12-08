@@ -36,6 +36,31 @@ invariants; each header's doc-comment owns its API contract; measurements and pl
   curves' pens), `fillMissingCurveColors` (a saved plot's curves get the colours the plot would pick), and
   `prepareTabCopy` (Duplicate Tab and the layout's per-dataset tab copies).
 
+## Statistics panel
+
+`PlotStatsPanel` is a table with one row per curve of the plot it is bound to, over either the plot's visible X range
+or the whole series. "Show Data Statistics..." in the plot's context menu (a time-series plot with a curve, never an XY
+plot) calls `PlotWidget::showStatsWindow`, which shows it in one non-modal `Dialog` per plot.
+
+- **The numbers come from the datastore, not from the curve adapters.** An adapter serves a window around the visible
+  span, so it cannot answer for the whole series. `computeCurveStats` (`core/`, no Qt Widgets) maps the visible X range
+  to raw time through the display offset of the curve's own dataset, waits for a derived series to finish replaying
+  before a whole-series read (`DataEngine::awaitCompleteSeries`), copies the samples out through a reader and computes
+  the statistics after it is released, with `agent_tools::computeStats`, the function the agent tools use. A curve with
+  no series to read (a placeholder, a vanished topic) shows "no data"; a window with no finite value shows a dash, not 0.
+- **Refresh is coalesced.** `curveListChanged`, `curveVisibilityChanged`, `visibleXRangeChanged` (visible-range mode
+  only) and the display-offset signals request a refresh after a short delay; `samplesIngested` requests one after a
+  longer delay, and only when the batch touches a topic the plot draws. One single-shot timer serves all of them: a
+  request never postpones a refresh that is already pending, and a shorter delay pulls it forward. The visible range is
+  read when the timer fires, not in the slot, because the signal can fire before the axis map settles.
+- **The plot owns the window.** The `Dialog` is the plot's child: a layout restore or undo moves the plot, and the
+  window with it, into a new `DockWidget`, and a restore that drops the plot drops the window. `~PlotWidget` deletes it
+  before any member, because the panel reads the plot's curves; a switch to XY mode or to other data services deletes
+  it too. Since plots die before the session, so does the window.
+- **The title follows the dock.** `DockWidget` hands its name to its plot (`PlotWidget::setHostName`) on `setName`,
+  on an interactive rename and when it takes a plot, with the never-named `"..."` label as no name. The name travels
+  with the plot, so the title stays right after a restore puts the plot in another dock.
+
 ## Wheel zoom keys
 
 Holding X or Y constrains mouse-wheel zoom to that axis on the hovered plot, including a canvas with keyboard focus.
@@ -413,6 +438,10 @@ The performance baseline is in `pj_scene3D/docs/TECHNICAL_NOTES.md` "Performance
 - A dock split never laid out (its window never shown) saves 50/50 where its layout said 70/30:
   `saveChildNodesState` reads the live `QSplitter::sizes()`, which do not hold the restored weights before the first
   layout (pj_app ARCHITECTURE "Known gaps").
+- The statistics table formats numbers with six significant digits, not the Preferences float precision, and its
+  columns are sized by hand: no auto-fit, and none can be hidden.
+- The statistics window, like `XYCurveDialog`, sizes its title bar from the default `ChromeMetrics`: the plot family
+  does not receive the main window's live ones.
 - Custom dash patterns, other symbol styles, area brushes and `Fitted` curves draw approximately on `PlotRhiCanvas`
   (see "Items"); nothing in PJ4 produces them today.
 - `DatastoreCurveAdapter`'s virtual-index lookups are wrong when chunks overlap in time (sizing only).
