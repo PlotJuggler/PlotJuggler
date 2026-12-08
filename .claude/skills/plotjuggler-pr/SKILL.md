@@ -124,7 +124,7 @@ Apply the Fix rows and any Ask rows the user approves, one at a time:
 
 - **Deterministically reproducible:** follow `fix-red-first`: the test first, its failure captured, then the fix.
 - **No practical test (such as a race, or a fixture too large for CI):** fix it and say in its row that no unit test
-  pins it. Use a sanitizer lane (`./build.sh --sanitize tsan`, [docs/SANITIZERS.md](../../../docs/SANITIZERS.md)).
+  pins it. Run `ship-check`'s sanitizer step (Gate 1) on it.
 
 Run one build at a time, then `./build.sh` and `./test.sh` once at the end: that run is `ship-check` Gate 1's build
 and test run for the fixed tree. There is one fix round. Re-review only
