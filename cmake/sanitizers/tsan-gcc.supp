@@ -1,0 +1,53 @@
+# ThreadSanitizer suppressions added to tsan.supp for a tree built with GCC; test.sh
+# joins the two (TSan reads one file) when the tree's cache records
+# PJ_TSAN_COMPILER_ID=GNU. A Clang tree never reads this file.
+#
+# Each entry is the GCC twin of an audited per-site entry in tsan.supp, written
+# from a GCC 15 report. GCC's built-in symbolizer prints an inlined frame by its
+# short name ("impl", "runFunctor", "~StoredFunctionCall"), so tsan.supp's
+# qualified QCallableObject<...> and StoredFunctionCall<...> frames never appear
+# under GCC; full debug info does not change that (checked with GCC 15.2).
+#
+# race: matches every frame of every stack in a report, the creation stacks of
+# the threads involved included. A pattern found on the way into
+# QtConcurrent::run (QThreadPool::start creates the pool's threads inside it)
+# would hide every later race on that pool thread, so none is used here: the
+# QtConcurrent twins match a task's destruction or its run on the pool thread,
+# frames no pool thread's creation stack contains.
+#
+# tsan.supp entries with no twin here, because no GCC report has shown their
+# frames yet: StoredFunctionCall<pj::scene3d::PointCloudLayer::startDecode>,
+# <pj::scene3d::TrailLayer::startRebuild>, <pj::scene3d::LatestWinsWorker>,
+# <PJ::DownloadManager::onReplyFinished> (covered by the ~StoredFunctionCall entry
+# below when the race is the task's destruction), QFutureInterface<LatestWinsWorker>,
+# and the QCallableObject entries for ToolboxRuntimeHost::onCreateParserIngest,
+# ::postIngestFinished, ::onNotifyDataChanged, wireSourceCapture and
+# attachFinished. Add a twin from the GCC report when one appears; for a queued
+# or connected lambda it takes the form "race:QtPrivate::FunctorCall<*PJ::<site>".
+# deleteOrphaned and vtableWithCreate name a function rather than a template
+# argument and should match under GCC as they are; no GCC report has shown
+# either yet, so that is unchecked.
+#
+# A report from a queued call's destruction (~QCallableObject, impl, then the
+# lambda's destructor) names its site only by file and line, so no entry here
+# can match it: check it against the site's tsan.supp entry before treating it
+# as a new race.
+
+# A QtConcurrent task object (and its captures) freed on the pool thread after the
+# caller built it, ordered by the pool's queue inside libQt6Core; seen for
+# MeshLoader::load and loadFromMemory. Not race_top: the report's top frame is the
+# runtime's operator delete. It covers the destruction of every QtConcurrent task.
+race:~StoredFunctionCall
+# MeshLoader's task body and its result hand-off: the GCC form of tsan.supp's
+# StoredFunctionCall<pj::scene3d::MeshLoader::load entry, which Clang matches on
+# the task's runFunctor frame. The pool thread's stack carries
+# RunFunctionTaskBase<MeshData>::run (thread creation goes through ::start, not
+# ::run); seen against the GUI thread clearing the stored MeshData, deleting the
+# future's state and its mutex. MeshLoader is the only producer of
+# QFuture<MeshData>.
+race:QtConcurrent::RunFunctionTaskBase<pj::scene3d::MeshData>::run
+# Queued lambdas posted from provider, ingest or plugin worker threads. Like their
+# QCallableObject twins, these also match a thread started from inside the lambda.
+race:QtPrivate::FunctorCall<*PJ::HeadlessDescriptorProviderSession::startImport
+race:QtPrivate::FunctorCall<*PJ::*makePluginMessageBoxHandler
+race:QtPrivate::FunctorCall<*PJ::Scene2DLayer::makeQueuedRepaintCallback

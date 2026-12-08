@@ -266,23 +266,38 @@ PJ_FLAG_ARGS+=(
 # sanitizer runtimes of the app, the SDK and the plugins consistent. Named
 # explicitly because a cached compiler would otherwise be kept. The Conan profile
 # stays GCC: Clang compiles against the same libstdc++, so the prebuilt
-# dependency binaries link unchanged. Without clang++, asan and tsan fall back to
-# the host GCC from 15 on (the oldest verified; its TSan intercepts
-# pthread_cond_clockwait). See docs/SANITIZERS.md.
+# dependency binaries link unchanged. A clang++ older than the pinned major (Clang
+# 15 cannot build the plugins and its TSan runtime crashes) is passed over; then
+# asan and tsan fall back to the host GCC from 15 on, the oldest verified (its
+# TSan intercepts pthread_cond_clockwait). See docs/SANITIZERS.md.
+compiler_major() {  # prints the leading major version of `$1 -dumpfullversion`, or nothing
+  local v
+  v="$("$1" -dumpfullversion 2>/dev/null || true)"
+  [[ "$v" =~ ^([0-9]+) ]] && echo "${BASH_REMATCH[1]}"
+  return 0
+}
+SANITIZER_CLANG_MIN="${PJ_SANITIZER_CLANG_VERSION:-22}"
 SANITIZER_COMPILER_ARGS=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++)
 SANITIZER_COMPILER_ERROR=""
-if [[ "${PJ_SANITIZE}" != none ]]; then
+if [[ "${PJ_SANITIZE}" =~ ^(asan|tsan)$ ]]; then
+  clang_note="clang++ not on PATH"
   if command -v clang++ >/dev/null 2>&1; then
-    echo "Sanitizer lane ${PJ_SANITIZE}: Clang $(clang++ -dumpversion)"
-  elif [[ "${PJ_SANITIZE}" == msan ]]; then
-    : # refused above: MemorySanitizer does not exist in GCC
-  elif ! command -v g++ >/dev/null 2>&1; then
-    SANITIZER_COMPILER_ERROR="neither clang++ nor g++ is on PATH"
-  elif gcc_version="$(g++ -dumpfullversion)"; (( ${gcc_version%%.*} < 15 )); then
-    SANITIZER_COMPILER_ERROR="clang++ is not on PATH and g++ is GCC ${gcc_version}; the GCC fallback needs GCC 15 or newer (GCC 11's TSan misses pthread_cond_clockwait, GCC PR 101978)"
+    clang_major="$(compiler_major clang++)"
+    clang_note="clang++ ${clang_major:-of unknown version} is older than ${SANITIZER_CLANG_MIN}"
+  fi
+  gxx_major="$(command -v g++ >/dev/null 2>&1 && compiler_major g++ || true)"
+  gcc_major="$(command -v gcc >/dev/null 2>&1 && compiler_major gcc || true)"
+  if [[ -n "${clang_major:-}" ]] && (( clang_major >= SANITIZER_CLANG_MIN )); then
+    echo "Sanitizer lane ${PJ_SANITIZE}: Clang ${clang_major}"
+  elif [[ -z "${gxx_major}" || -z "${gcc_major}" ]]; then
+    SANITIZER_COMPILER_ERROR="${clang_note}, and could not read the gcc/g++ version"
+  elif (( gxx_major < 15 || gcc_major < 15 )); then
+    gcc_reason="GCC 15 is the oldest verified"
+    [[ "${PJ_SANITIZE}" == tsan ]] && gcc_reason="GCC 11's TSan misses pthread_cond_clockwait, GCC PR 101978; GCC 15 is the oldest verified"
+    SANITIZER_COMPILER_ERROR="${clang_note}, and gcc/g++ are GCC ${gcc_major}/${gxx_major}; the GCC fallback needs GCC 15 or newer (${gcc_reason})"
   else
     SANITIZER_COMPILER_ARGS=(-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++)
-    echo "Sanitizer lane ${PJ_SANITIZE}: GCC ${gcc_version} (clang++ not on PATH; Release build only)"
+    echo "Sanitizer lane ${PJ_SANITIZE}: GCC ${gxx_major} (${clang_note}; Release build only)"
   fi
 fi
 case "${PJ_SANITIZE}" in
@@ -508,13 +523,10 @@ if [[ "$TSAN" == "1" ]]; then
   if [[ -n "${PJ_BUILD_TARGET:-}" && "${PJ_BUILD_TARGET}" != all ]]; then
     tsan_filter=(-R "^(${PJ_BUILD_TARGET}([.$]|$)|sanitizer_race_selftest$)")
   fi
-  # No input-method plugin, as in test.sh: a session's ibus entry loads Qt's D-Bus
-  # client into every test, and uninstrumented libdbus then floods TSan.
-  QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" QT_IM_MODULE="" \
-  TSAN_OPTIONS="halt_on_error=1 history_size=4 suppressions=${SCRIPT_DIR}/cmake/sanitizers/tsan.supp ${TSAN_OPTIONS:-}" \
-    env -u QT_IM_MODULES ${SAN_LAUNCH[@]+"${SAN_LAUNCH[@]}"} \
-    ctest --test-dir "$BUILD_DIR" --output-on-failure --no-tests=error --timeout 120 \
-      ${tsan_filter[@]+"${tsan_filter[@]}"}
+  # test.sh owns the test environment: headless Qt, no input-method plugin, the
+  # TSan options and the suppression file that matches the tree's compiler.
+  "${SCRIPT_DIR}/test.sh" --sanitize tsan --timeout 120 \
+    ${tsan_filter[@]+"${tsan_filter[@]}"}
   exit 0
 fi
 

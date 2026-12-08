@@ -105,6 +105,9 @@ elseif(PJ_ENABLE_TSAN)
     pj_use_clang_shared_sanitizer_runtime(tsan)
   endif()
   message(STATUS "Sanitizers: ThreadSanitizer")
+  # test.sh reads this from the tree's cache: a GCC tree adds tsan-gcc.supp, whose
+  # entries match GCC's frame names.
+  set(PJ_TSAN_COMPILER_ID "${CMAKE_CXX_COMPILER_ID}" CACHE INTERNAL "")
 elseif(PJ_ENABLE_MSAN)
   set(PJ_SANITIZERS_ACTIVE TRUE)
   # track-origins=2 reports WHERE the uninitialised value came from, not just

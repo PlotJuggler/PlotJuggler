@@ -28,7 +28,7 @@ lanes rebuild PJ4 and the pinned SDK from source.
 | --- | --- |
 | Ordinary builds, packaging, release | **GCC 11.4**, the image default and the compiler PJ4 ships with |
 | `asan`, `tsan`, `msan` | **Clang 22** from LLVM's apt repository, provisioned per run |
-| `asan`, `tsan` on a host without `clang++` | the host **GCC 15** or newer |
+| `asan`, `tsan` on a host without `clang++` 22 or newer | the host **GCC 15** or newer |
 
 The instrumented lanes do not use GCC 11:
 
@@ -40,7 +40,9 @@ The instrumented lanes do not use GCC 11:
 - **MemorySanitizer** exists only in Clang.
 - **One compiler for all instrumentation.** Code instrumented for one compiler's
   sanitizer runtime cannot be loaded into a process running another's, so the
-  app, the SDK sources and the plugins are all built with the same Clang.
+  app, the SDK sources and the plugins are all built with the same Clang. The
+  GCC fallback keeps that rule by building no plugins: its process holds only
+  GCC-instrumented code.
 
 Clang comes from LLVM's apt repository (apt.llvm.org), not from Ubuntu 22.04's
 archive, whose newest is clang-15. Clang 15 fails twice: it cannot compile C++20
@@ -105,14 +107,17 @@ compiler's version and redone when that changes.
 
 ## Local lanes without Clang: the GCC fallback
 
-On a host without `clang++`, `build.sh --sanitize asan|tsan` compiles the lane with
-the host GCC instead of refusing, when `g++` is GCC 15 or newer; older GCC is
-refused with the reason, and `msan` always needs Clang. Clang stays preferred
-whenever it is on `PATH`. The lane prints the compiler it picked as its first
-line (`PJ_DRY_RUN=1` shows it too), and otherwise runs the Clang lane's path
-unchanged: the same Conan install and CMake configure, the same `build/asan` and
-`build/tsan` trees, ccache, and `test.sh --sanitize` with the same runtime
-options and suppression files, which both runtimes parse alike.
+On a host without `clang++` at the pinned major (`PJ_SANITIZER_CLANG_VERSION`,
+default 22) or newer, `build.sh --sanitize asan|tsan` compiles the lane with the
+host GCC instead of refusing, when `gcc` and `g++` are GCC 15 or newer; anything
+else is refused with the reason, and `msan` always needs Clang. A recent enough
+Clang stays preferred. The lane prints one line naming the compiler and, for
+GCC, why Clang was passed over (`PJ_DRY_RUN=1` shows it too). Otherwise it runs
+the Clang lane's path unchanged: the same Conan install and CMake configure, the
+same `build/asan` and `build/tsan` trees, ccache, and `test.sh --sanitize` with
+the same runtime options. A tree changes compiler when a suitable `clang++`
+appears on or leaves `PATH`: CMake then resets the cache and rebuilds the tree
+from scratch.
 
 ```bash
 ./build.sh --sanitize asan
@@ -134,16 +139,19 @@ which is what `PjSanitizers.cmake` asks Clang for with `-shared-libsan`. Limits:
   into a GCC-instrumented process; plugin coverage stays with
   `build_in_docker.sh`.
 - **Suppression names.** GCC's built-in symbolizer prints inlined frames by
-  their short name (`impl`, `runFunctor`), so the per-site `race:` entries
-  written against Clang's qualified `QCallableObject<…>` frames never match
-  (full debug info does not change that, checked with GCC 15.2).
-  `tsan.supp` carries a GCC twin of each, matching the site in a template
-  argument (`FunctorCall<*PJ::…`, `run<pj::…`); a new per-site entry needs its
-  twin. The library entries match under both runtimes. A report from a queued
-  call's destruction (`~QCallableObject`, `impl`, then the lambda's destructor)
-  names the site only by file and line, so no twin can match it and GCC still
-  reports it: check such a report against the site's entry above, or rerun the
-  case on the Clang lane, before treating it as a new race.
+  their short name (`impl`, `runFunctor`), so the per-site `race:` entries in
+  `tsan.supp`, written against Clang's qualified `QCallableObject<…>` frames,
+  never match (full debug info does not change that, checked with GCC 15.2).
+  [`tsan-gcc.supp`](../cmake/sanitizers/tsan-gcc.supp) holds GCC twins written
+  from GCC reports; `test.sh` joins it to `tsan.supp` in the tree (TSan reads one
+  file) when the tree's cache records `PJ_TSAN_COMPILER_ID=GNU`, so Clang trees
+  and CI never read it. Not every per-site entry has a twin yet: the file lists
+  those without one, and each gets its twin when a GCC report shows its frames.
+  A report from a queued call's destruction (`~QCallableObject`, `impl`, then the
+  lambda's destructor) names the site only by file and line, so no twin can match
+  it and GCC still reports it: check such a report against the site's entry in
+  `tsan.supp`, or rerun the case on the Clang lane, before treating it as a new
+  race.
 - **Uninstrumented-Qt noise.** `tsan.supp` was measured with Clang 22. A TSan
   report whose stack has no PJ4 frame, such as one in
   `dbus_connection_get_is_connected` inside `libdbus`, comes from uninstrumented
@@ -296,10 +304,9 @@ Two limits of those library entries matter:
   instrumented Qt: the suite then fails 391 tests, with 385 of its 390 reports
   inside `libQt6Core`.
 
-The build script's test invocation sets `halt_on_error=1` (stop at the first
-race), `history_size=4` (retain more access history for the report) and the
-suppression file. `test.sh` applies the same defaults for the `tsan` lane, so
-rerunning a subset needs only a filter:
+The lane's test run goes through `test.sh`, which sets `halt_on_error=1` (stop
+at the first race), `history_size=4` (retain more access history for the report)
+and the suppression file, so rerunning a subset needs only a filter:
 
 ```bash
 ./test.sh --sanitize tsan --timeout 120 -R '^pj_datastore_tests\.'

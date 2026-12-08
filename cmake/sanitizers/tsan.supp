@@ -150,28 +150,6 @@ race:QObjectPrivate::ConnectionData::deleteOrphaned
 # after the post.
 race:QtPrivate::QCallableObject<PJ::Scene2DLayer::makeQueuedRepaintCallback
 
-# The same audited sites as GCC's runtime names them. GCC 15's built-in
-# symbolizer prints an inlined frame by its short name ("impl", "runFunctor",
-# "~StoredFunctionCall"), so the qualified QCallableObject<…> and
-# StoredFunctionCall<…> frames above never appear; the site survives only in the
-# template arguments of FunctorCall<…> (a queued or connected lambda),
-# QtConcurrent::run<…> and the task's result type. Keep each entry in step with
-# its twin above.
-race:run<pj::scene3d::MeshLoader::load
-race:QtConcurrent::RunFunctionTaskBase<pj::scene3d::MeshData>
-race:run<pj::scene3d::PointCloudLayer::startDecode
-race:run<pj::scene3d::TrailLayer::startRebuild
-race:run<pj::scene3d::LatestWinsWorker
-race:run<PJ::DownloadManager::onReplyFinished
-race:QtPrivate::FunctorCall<*PJ::HeadlessDescriptorProviderSession::startImport
-race:QtPrivate::FunctorCall<*PJ::ToolboxRuntimeHost::onCreateParserIngest
-race:QtPrivate::FunctorCall<*PJ::ToolboxRuntimeHost::postIngestFinished
-race:QtPrivate::FunctorCall<*PJ::ToolboxRuntimeHost::onNotifyDataChanged
-race:QtPrivate::FunctorCall<*PJ::wireSourceCapture
-race:QtPrivate::FunctorCall<*PJ::*makePluginMessageBoxHandler
-race:QtPrivate::FunctorCall<*PJ::*attachFinished
-race:QtPrivate::FunctorCall<*PJ::Scene2DLayer::makeQueuedRepaintCallback
-
 # Test plugin libraries are dlclosed between tests and reloaded at the same
 # address. TSan keeps the unloaded library's access history, so the next load's
 # one-time guarded init of the plugin vtable is reported against a worker of the

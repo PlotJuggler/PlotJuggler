@@ -189,7 +189,7 @@ need `VK_ICD_FILENAMES` pointing at a Vulkan driver such as lavapipe.
 
 Sanitizer lanes build into `build/asan` and `build/tsan` (`./build.sh --sanitize
 asan|tsan`) and run with `./test.sh --sanitize asan|tsan`; they compile with Clang
-when `clang++` is on `PATH` and otherwise with GCC 15 or newer (Release only, no
+when `clang++` 22 or newer is on `PATH` and otherwise with GCC 15 or newer (Release only, no
 `msan`). Commands, limits and suppressions: [SANITIZERS.md](./SANITIZERS.md).
 
 Before a push, `scripts/perf/gate_par.sh <out> [--wasm] [--baseline

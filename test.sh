@@ -62,7 +62,14 @@ if [[ "$PJ_SANITIZE" != none ]]; then
   # Prebuilt Qt/GLib/FFmpeg are uninstrumented, so TSan cannot see their
   # lock-free ordering and reports races they do not have; without these the
   # PJ4 suite emits hundreds of reports, almost none in code we compile.
-  export TSAN_OPTIONS="${TSAN_OPTIONS-halt_on_error=1 history_size=4 suppressions=${SCRIPT_DIR}/cmake/sanitizers/tsan.supp}"
+  # A GCC-built tree also needs tsan-gcc.supp (GCC's runtime names inlined frames
+  # differently). TSan reads one suppressions file, so the two are joined in the tree.
+  TSAN_SUPPRESSIONS="${SCRIPT_DIR}/cmake/sanitizers/tsan.supp"
+  if [[ "$PJ_SANITIZE" == tsan ]] && grep -qx 'PJ_TSAN_COMPILER_ID:INTERNAL=GNU' "$TEST_DIR/CMakeCache.txt" 2>/dev/null; then
+    cat "$TSAN_SUPPRESSIONS" "${SCRIPT_DIR}/cmake/sanitizers/tsan-gcc.supp" > "$TEST_DIR/tsan-gcc-combined.supp"
+    TSAN_SUPPRESSIONS="$TEST_DIR/tsan-gcc-combined.supp"
+  fi
+  export TSAN_OPTIONS="${TSAN_OPTIONS-halt_on_error=1 history_size=4 suppressions=${TSAN_SUPPRESSIONS}}"
   # CPython's obmalloc pools hide individual allocations from ASan.
   export PYTHONMALLOC="${PYTHONMALLOC-malloc}"
 fi
