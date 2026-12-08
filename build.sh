@@ -259,15 +259,32 @@ PJ_FLAG_ARGS+=(
   "-DPJ_BUILD_MARKETPLACE_APP=${PJ_BUILD_MARKETPLACE_APP}"
 )
 [[ -n "${PJ_BUILD_RASTER_HELPER:-}" ]] && PJ_FLAG_ARGS+=("-DPJ_BUILD_RASTER_HELPER=${PJ_BUILD_RASTER_HELPER}")
-# Every instrumented lane compiles with Clang; ordinary builds keep the default
-# GCC. GCC 11's ThreadSanitizer cannot see condition_variable timed waits (GCC PR
+# The instrumented lanes compile with Clang; ordinary builds keep the default GCC.
+# GCC 11's ThreadSanitizer cannot see condition_variable timed waits (GCC PR
 # 101978) and reports a false double lock at every wait_for; MemorySanitizer
 # exists only in Clang; and one compiler for all instrumentation keeps the
 # sanitizer runtimes of the app, the SDK and the plugins consistent. Named
-# explicitly because a cached GCC would otherwise be kept. The Conan profile stays
-# GCC: Clang compiles against the same GCC 11 libstdc++, so the prebuilt
-# dependency binaries link unchanged. See docs/SANITIZERS.md.
+# explicitly because a cached compiler would otherwise be kept. The Conan profile
+# stays GCC: Clang compiles against the same libstdc++, so the prebuilt
+# dependency binaries link unchanged. Without clang++, asan and tsan fall back to
+# the host GCC from 15 on (the oldest verified; its TSan intercepts
+# pthread_cond_clockwait). See docs/SANITIZERS.md.
 SANITIZER_COMPILER_ARGS=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++)
+SANITIZER_COMPILER_ERROR=""
+if [[ "${PJ_SANITIZE}" != none ]]; then
+  if command -v clang++ >/dev/null 2>&1; then
+    echo "Sanitizer lane ${PJ_SANITIZE}: Clang $(clang++ -dumpversion)"
+  elif [[ "${PJ_SANITIZE}" == msan ]]; then
+    : # refused above: MemorySanitizer does not exist in GCC
+  elif ! command -v g++ >/dev/null 2>&1; then
+    SANITIZER_COMPILER_ERROR="neither clang++ nor g++ is on PATH"
+  elif gcc_version="$(g++ -dumpfullversion)"; (( ${gcc_version%%.*} < 15 )); then
+    SANITIZER_COMPILER_ERROR="clang++ is not on PATH and g++ is GCC ${gcc_version}; the GCC fallback needs GCC 15 or newer (GCC 11's TSan misses pthread_cond_clockwait, GCC PR 101978)"
+  else
+    SANITIZER_COMPILER_ARGS=(-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++)
+    echo "Sanitizer lane ${PJ_SANITIZE}: GCC ${gcc_version} (clang++ not on PATH; Release build only)"
+  fi
+fi
 case "${PJ_SANITIZE}" in
   # PJ_WARNINGS_AS_ERRORS explicitly: the sanitizer lanes force it OFF in the cache.
   none) PJ_FLAG_ARGS+=(-DPJ_ENABLE_SANITIZERS=OFF -DPJ_ENABLE_TSAN=OFF -DPJ_SDK_FORCE_SOURCE=OFF -DPJ_WARNINGS_AS_ERRORS=ON) ;;
@@ -337,6 +354,7 @@ fi
 if [[ "${PJ_DRY_RUN:-0}" == "1" ]]; then
   printf 'Sanitizer lane: %s\nBuild directory: %s\n' "${PJ_SANITIZE}" "${BUILD_DIR}"
   printf 'Compile jobs: %s\n' "${PJ_BUILD_JOBS}"
+  [[ -z "${SANITIZER_COMPILER_ERROR}" ]] || printf 'A real run refuses: %s\n' "${SANITIZER_COMPILER_ERROR}"
   printf 'cmake'
   printf ' %q' "${CMAKE_ARGS[@]}"
   printf '\n'
@@ -344,8 +362,8 @@ if [[ "${PJ_DRY_RUN:-0}" == "1" ]]; then
 fi
 
 # Checked after the dry-run preview so the preview works without a toolchain.
-if [[ "${PJ_SANITIZE}" != none ]] && ! command -v clang++ >/dev/null 2>&1; then
-  echo "--sanitize ${PJ_SANITIZE} compiles with Clang (see docs/SANITIZERS.md), but clang++ is not on PATH." >&2
+if [[ -n "${SANITIZER_COMPILER_ERROR}" ]]; then
+  echo "--sanitize ${PJ_SANITIZE}: ${SANITIZER_COMPILER_ERROR} (see docs/SANITIZERS.md)." >&2
   echo "  Install clang-${PJ_SANITIZER_CLANG_VERSION:-22} from apt.llvm.org and link it as clang/clang++, or run the lane through" >&2
   echo "  packaging/appimage/build_in_docker.sh, which provisions it." >&2
   exit 2
@@ -490,9 +508,11 @@ if [[ "$TSAN" == "1" ]]; then
   if [[ -n "${PJ_BUILD_TARGET:-}" && "${PJ_BUILD_TARGET}" != all ]]; then
     tsan_filter=(-R "^(${PJ_BUILD_TARGET}([.$]|$)|sanitizer_race_selftest$)")
   fi
-  QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+  # No input-method plugin, as in test.sh: a session's ibus entry loads Qt's D-Bus
+  # client into every test, and uninstrumented libdbus then floods TSan.
+  QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" QT_IM_MODULE="" \
   TSAN_OPTIONS="halt_on_error=1 history_size=4 suppressions=${SCRIPT_DIR}/cmake/sanitizers/tsan.supp ${TSAN_OPTIONS:-}" \
-    ${SAN_LAUNCH[@]+"${SAN_LAUNCH[@]}"} \
+    env -u QT_IM_MODULES ${SAN_LAUNCH[@]+"${SAN_LAUNCH[@]}"} \
     ctest --test-dir "$BUILD_DIR" --output-on-failure --no-tests=error --timeout 120 \
       ${tsan_filter[@]+"${tsan_filter[@]}"}
   exit 0

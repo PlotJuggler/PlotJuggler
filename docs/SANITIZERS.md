@@ -17,15 +17,18 @@ equivalent and the command-line option wins. The default is `none`.
 
 ## One builder image, two compilers
 
-All diagnostic lanes run in the existing `pj4-appimage-builder` container
-(Ubuntu 22.04). There is no sanitizer-specific image: the local builder already
-contains Qt and the Release Conan dependency closure, and every lane
-reuses them. The instrumented lanes rebuild PJ4 and the pinned SDK from source.
+CI and the container wrapper run every diagnostic lane in the existing
+`pj4-appimage-builder` container (Ubuntu 22.04); a host without Clang runs `asan`
+and `tsan` with its own GCC (see the GCC fallback below). There is no
+sanitizer-specific image: the local builder already contains Qt and the
+Release Conan dependency closure, and every lane reuses them. The instrumented
+lanes rebuild PJ4 and the pinned SDK from source.
 
 | Lanes | Compiler |
 | --- | --- |
 | Ordinary builds, packaging, release | **GCC 11.4**, the image default and the compiler PJ4 ships with |
 | `asan`, `tsan`, `msan` | **Clang 22** from LLVM's apt repository, provisioned per run |
+| `asan`, `tsan` on a host without `clang++` | the host **GCC 15** or newer |
 
 The instrumented lanes do not use GCC 11:
 
@@ -99,6 +102,55 @@ optional: GCC's runtimes symbolize internally, Clang's only through an external
 `race:` suppression can match one. The `msan` lane additionally builds its instrumented libc++ into a
 persistent volume, once per LLVM release: the build is stamped with the
 compiler's version and redone when that changes.
+
+## Local lanes without Clang: the GCC fallback
+
+On a host without `clang++`, `build.sh --sanitize asan|tsan` compiles the lane with
+the host GCC instead of refusing, when `g++` is GCC 15 or newer; older GCC is
+refused with the reason, and `msan` always needs Clang. Clang stays preferred
+whenever it is on `PATH`. The lane prints the compiler it picked as its first
+line (`PJ_DRY_RUN=1` shows it too), and otherwise runs the Clang lane's path
+unchanged: the same Conan install and CMake configure, the same `build/asan` and
+`build/tsan` trees, ccache, and `test.sh --sanitize` with the same runtime
+options and suppression files, which both runtimes parse alike.
+
+```bash
+./build.sh --sanitize asan
+./test.sh --sanitize asan -R '^pj_datastore_tests\.'
+./build.sh --sanitize tsan              # builds, then runs the whole suite
+./test.sh --sanitize tsan -R 'engine_concurrency|engine_thread_safety'
+```
+
+GCC 15's TSan runtime intercepts `pthread_cond_clockwait`, so the GCC 11 false
+double lock above does not occur. GCC links its own shared `libasan`/`libtsan`,
+which is what `PjSanitizers.cmake` asks Clang for with `-shared-libsan`. Limits:
+
+- **Release only.** `build.sh` builds every lane `Release` with
+  `PJ_DEBUG_INFO=lines`; the Conan toolchain carries only Release package data,
+  so a hand-configured `RelWithDebInfo` tree gets imported targets with no
+  include directories.
+- **No `msan`**: MemorySanitizer exists only in Clang.
+- **PJ4 and the SDK only.** Plugins built by the container's Clang cannot load
+  into a GCC-instrumented process; plugin coverage stays with
+  `build_in_docker.sh`.
+- **Suppression names.** GCC's built-in symbolizer prints inlined frames by
+  their short name (`impl`, `runFunctor`), so the per-site `race:` entries
+  written against Clang's qualified `QCallableObject<…>` frames never match
+  (full debug info does not change that, checked with GCC 15.2).
+  `tsan.supp` carries a GCC twin of each, matching the site in a template
+  argument (`FunctorCall<*PJ::…`, `run<pj::…`); a new per-site entry needs its
+  twin. The library entries match under both runtimes. A report from a queued
+  call's destruction (`~QCallableObject`, `impl`, then the lambda's destructor)
+  names the site only by file and line, so no twin can match it and GCC still
+  reports it: check such a report against the site's entry above, or rerun the
+  case on the Clang lane, before treating it as a new race.
+- **Uninstrumented-Qt noise.** `tsan.supp` was measured with Clang 22. A TSan
+  report whose stack has no PJ4 frame, such as one in
+  `dbus_connection_get_is_connected` inside `libdbus`, comes from uninstrumented
+  libraries and is not a PJ4 race. Its usual cause is a session's
+  `QT_IM_MODULES=…;ibus` loading Qt's D-Bus input plugin, which `test.sh` and the
+  lane's own run in `build.sh` clear. Under TSan, run a Qt binary by hand with
+  `setarch -R` and without `QT_IM_MODULES`, as `test.sh` does.
 
 ## Ordinary build (`none`)
 
