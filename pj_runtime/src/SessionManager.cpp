@@ -952,11 +952,11 @@ void SessionManager::publishDatasetRows(DatasetId dataset_id) {
     ids.insert(ids.end(), outputs.begin(), outputs.end());
   }
   notifyIngest(QVector<TopicId>(ids.begin(), ids.end()), /*live=*/false, dataset_id);
-  // The rows first, then the TF: the canonical entries no ingest tap feeds are drained, and the docks told. Also while
-  // a refill is open (the drain writes the active buffer, which commitReplacingLoad then replaces; the publication
-  // after the commit drains them again). Checked after the announcement, whose observers may remove the dataset: a
-  // removed dataset's buffer would be created again.
-  if (transform_service_ == nullptr) {
+  // The rows first, then the TF: the canonical entries no ingest tap feeds are drained, and the docks told. Not while a
+  // refill is open: the drain writes the active buffer, which a rollback keeps, so an aborted reload's transforms would
+  // stay; the publication after commitReplacingLoad drains the new generation whole. Checked after the announcement,
+  // whose observers may remove the dataset: a removed dataset gets no TF slot and no signal.
+  if (transform_service_ == nullptr || refillOpen(dataset_id)) {
     return;
   }
   {

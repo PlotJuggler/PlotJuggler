@@ -168,17 +168,18 @@ does not link it.
 - **Producer contract.** Rows a producer writes straight into the stores are published (the eager filters start to
   advance over them, the marker rules on their inputs go stale, `samplesIngested` announces them, then the dataset's
   TF is published: `TransformService::publishTransforms` drains the `FrameTransforms` entries no ingest tap feeds and
-  emits `datasetTransformsReady`) before the producer's terminal; the filters are current with them once the derived series settled (`derivedSettled`, "Sliced
+  emits `datasetTransformsReady`, except while a reload's refill is open) before the producer's terminal; the filters are current with them once the derived series settled (`derivedSettled`, "Sliced
   flush advance"). Publication goes through
   `publishDatasetRows` or a stream's tick: a file load's progress and end, a fan-out entry's end, a reload's commit or
-  rollback (`RefillGuard`), a stream's tick, stop and resume, a toolbox's progress, release, notify and teardown
+  rollback (`RefillGuard`, rows only), a stream's tick, stop and resume, a toolbox's progress, release, notify and teardown
   (`ToolboxRuntimeHost` `on_rows_flushed`, bound in both `pj_app` owners), a headless provider's import. Rows left
   unpublished reach no filter output and no marker, and a curve or a scene never sees them. A removed dataset
   publishes nothing: `notifyIngest` drops a dataset that no longer exists, so a stream tick or an ingest end queued
   before the removal neither wakes a consumer nor marks it live again. A stale token emits no lifecycle signal
   (`liveEntry`), while `updateIngest` still publishes its rows for an existing dataset. A producer adds no TF call of its
   own, except where TF arrives without rows: a toolbox's write-surface TF at a notify (`on_transforms_written`) and a
-  reload's commit (`commitReplacingLoad`, followed by the publication that drains what the commit replaced). Streams
+  reload's end (`commitReplacingLoad` adopts the staged transforms, then the load end's publication drains the new
+  generation's canonical entries; a rollback drops the staging buffer and the active one was never drained into). Streams
   feed TF through the ingest tap and the 3D docks' live drain. `pj_app`'s `tests/producer_conformance_test.cpp` enters
   each producer as production does and checks this.
 - **Loader metadata.** `setDatasetMetadata` / `datasetMetadata` / `clearDatasetMetadata`

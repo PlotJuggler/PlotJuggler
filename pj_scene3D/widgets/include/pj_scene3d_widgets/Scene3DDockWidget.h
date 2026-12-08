@@ -325,9 +325,9 @@ class Scene3DDockWidget : public SceneDockWidget {
   // layers) survives catalog churn and advances to the live edge solely because of this set.
   std::unordered_set<uint32_t> config_topics_;
   QMetaObject::Connection live_samples_conn_;
-  // A progressive file load folds TF into the buffer incrementally (FileLoader emits this signal on each flush):
-  // re-render at last_tracker_display_ so the scene fills as the file loads. Streaming uses ingestNewTransforms (no
-  // signal) and the live-samples slot, so this fires on the file path only.
+  // A file load, toolbox or headless import folds TF into the buffer at each row publication
+  // (SessionManager::publishDatasetRows emits this signal): re-render at last_tracker_display_ so the scene fills as
+  // the data arrives. Streaming uses ingestNewTransforms (no signal) and the live-samples slot.
   QMetaObject::Connection tf_ready_conn_;
   // Last finite display-axis time pushed via onTrackerTime, replayed when the TF
   // buffer changes mid-load to re-resolve layers against the new transforms.

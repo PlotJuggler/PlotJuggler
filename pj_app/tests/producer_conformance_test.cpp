@@ -329,6 +329,7 @@ class Conformance {
     const auto buffer = transforms->transformBuffer(dataset_);
     std::size_t edges = 0;
     std::vector<std::string> missing;
+    std::set<std::string> stored_frames;
     for (const PJ::ObjectTopicId topic : store.listTopics(dataset_)) {
       if (store.descriptor(topic).metadata_json != pj_app_test::kProbeTransformsMetadata) {
         continue;
@@ -340,6 +341,8 @@ class Conformance {
         ASSERT_TRUE(decoded.has_value()) << decoded.error();
         for (const PJ::sdk::FrameTransform& edge : decoded->transforms) {
           ++edges;
+          stored_frames.insert(edge.parent_frame_id);
+          stored_frames.insert(edge.child_frame_id);
           const pj::tf::TimePoint stamp{std::chrono::nanoseconds(edge.timestamp_ns + entry->payload_stamp_shift)};
           if (!buffer->tryLookupTransform(edge.parent_frame_id, edge.child_frame_id, stamp, pj::tf::Clock::kHeader)
                    .has_value()) {
@@ -351,6 +354,12 @@ class Conformance {
     EXPECT_GT(edges, 0U) << "F: the producer stored no transform";
     EXPECT_TRUE(missing.empty()) << "F: " << missing.size() << " of " << edges
                                  << " stored transforms are not in the dataset's TF buffer, first " << missing.front();
+    // Nothing beyond the store either: a frame no stored transform names is left over from data that is gone (an
+    // aborted reload's attempt).
+    for (const std::string& frame : buffer->getAllFrames()) {
+      EXPECT_TRUE(stored_frames.contains(frame))
+          << "F: frame " << frame << " is in the TF buffer, in no stored transform";
+    }
   }
 
   void expectNoLifecycleAfterTheEnd() const {
@@ -743,6 +752,22 @@ TEST_F(ProducerConformanceTest, ARolledBackReloadRestoresWhatItPublished) {
   // published from the attempted data meanwhile. A second would be the failed load's end running the rules again.
   probe().expectRuleReruns(1);
   probe().expectNoLifecycleAfterTheEnd();
+  probe().expectTransformsPublished();
+}
+
+// A reload that published a tick, then was shut down: the rollback restores the prior rows, and the TF buffer holds
+// only the prior transforms. The attempt writes more child frames than the first load, so its leftovers show.
+TEST_F(ProducerConformanceTest, AReloadShutDownAfterATickLeavesOnlyThePriorTransforms) {
+  const QString path = file(u"shutdown.reloadprobe"_s);
+  ASSERT_TRUE(
+      pj_app_test::loadAndWait(loader(), path, reloadHints(uR"({"first_value":-10,"rows":3,"transforms":true})"_s)));
+  probe().watch(datasetNamed("shutdown.reloadprobe"), "reload_probe/value", "value");
+  ASSERT_TRUE(
+      loader().loadFile(
+          path, nullptr, reloadHints(uR"({"first_value":-50,"rows":5,"park":true,"transforms":true})"_s)));
+  ASSERT_TRUE(pumpUntil([] { return pj_app_test::reloadProbeParked(); }));
+  pj_app_test::flushQueuedEvents(2);  // the tick the worker queued before it parked
+  loader().joinForShutdown();
   probe().expectTransformsPublished();
 }
 

@@ -887,7 +887,9 @@ retention (`MainWindow` calls `setLiveCacheWindow`).
   load's or an import's progress and end, a toolbox's flush), and so does a toolbox's `notify_data_changed`:
   `ToolboxRuntimeHost` reports the datasets that gained TF entries (`on_transforms_written`) and the shell calls
   `publishTransforms` on each.
-- Each of those publications emits `datasetTransformsReady`, so a progressive load refreshes the docks as it goes;
+- Each of those publications emits `datasetTransformsReady`, so a progressive load refreshes the docks as it goes; an
+  in-place reload drains nothing until its end, so its transforms replace the old ones at once (or never, on a
+  rollback);
   docks re-read frame hierarchies at the playhead.
 - Streaming: `Scene3DDockWidget::setSessionManager` connects `SessionManager::samplesIngested` (UI thread, after
   each retention trim; `live` only while following a live stream). Each live tick refreshes orphan states from the
