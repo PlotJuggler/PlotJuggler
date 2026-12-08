@@ -16,7 +16,19 @@ namespace PJ {
 // ---------------------------------------------------------------------------
 
 TypedColumnBuffer::TypedColumnBuffer(ColumnDescriptor descriptor)
-    : descriptor_(std::move(descriptor)), kind_(storageKindOf(descriptor_.logical_type)) {}
+    : descriptor_(std::move(descriptor)), kind_(storageKindOf(descriptor_.logical_type)), direct_kind_(kind_) {
+  switch (descriptor_.logical_type) {
+    case PrimitiveType::kInt8:
+    case PrimitiveType::kInt16:
+    case PrimitiveType::kUint8:
+    case PrimitiveType::kUint16:
+    case PrimitiveType::kUint32:
+      direct_kind_ = static_cast<StorageKind>(0xFF);
+      break;
+    default:
+      break;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Accessors

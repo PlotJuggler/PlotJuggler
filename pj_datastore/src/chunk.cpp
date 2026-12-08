@@ -322,84 +322,113 @@ void TopicChunkBuilder::beginRow(Timestamp timestamp) {
 }
 
 template <>
-void TopicChunkBuilder::set<float>(std::size_t col_index, float value) {
-  PJ_ASSERT(row_in_progress_, "set<float> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  if (columns_[col_index].kind() != StorageKind::kFloat32) [[unlikely]] {
-    setNumber(col_index, double{value});
-    return;
-  }
+void TopicChunkBuilder::store<float>(std::size_t col_index, float value) {
   padColumn(col_index).appendFloat32(value);
   updateColumnStats(col_index, static_cast<double>(value));
   noteFloat(col_index, static_cast<double>(value));
 }
 
 template <>
-void TopicChunkBuilder::set<double>(std::size_t col_index, double value) {
-  PJ_ASSERT(row_in_progress_, "set<double> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  if (columns_[col_index].kind() != StorageKind::kFloat64) [[unlikely]] {
-    setNumber(col_index, value);
-    return;
-  }
+void TopicChunkBuilder::store<double>(std::size_t col_index, double value) {
   padColumn(col_index).appendFloat64(value);
   updateColumnStats(col_index, value);
   noteFloat(col_index, value);
 }
 
 template <>
-void TopicChunkBuilder::set<int32_t>(std::size_t col_index, int32_t value) {
-  PJ_ASSERT(row_in_progress_, "set<int32_t> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  if (columns_[col_index].kind() != StorageKind::kInt32) [[unlikely]] {
-    setNumber(col_index, int64_t{value});
-    return;
-  }
+void TopicChunkBuilder::store<int32_t>(std::size_t col_index, int32_t value) {
   padColumn(col_index).appendInt32(value);
   updateColumnStats(col_index, static_cast<double>(value));
 }
 
 template <>
-void TopicChunkBuilder::set<int64_t>(std::size_t col_index, int64_t value) {
-  PJ_ASSERT(row_in_progress_, "set<int64_t> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  if (columns_[col_index].kind() != StorageKind::kInt64) [[unlikely]] {
-    setNumber(col_index, value);
-    return;
-  }
+void TopicChunkBuilder::store<int64_t>(std::size_t col_index, int64_t value) {
   padColumn(col_index).appendInt64(value);
   updateColumnStats(col_index, static_cast<double>(value));
 }
 
 template <>
-void TopicChunkBuilder::set<uint64_t>(std::size_t col_index, uint64_t value) {
-  PJ_ASSERT(row_in_progress_, "set<uint64_t> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  if (columns_[col_index].kind() != StorageKind::kUint64) [[unlikely]] {
-    setNumber(col_index, value);
-    return;
-  }
+void TopicChunkBuilder::store<uint64_t>(std::size_t col_index, uint64_t value) {
   padColumn(col_index).appendUint64(value);
   updateColumnStats(col_index, static_cast<double>(value));
 }
 
 template <>
-void TopicChunkBuilder::set<bool>(std::size_t col_index, bool value) {
-  PJ_ASSERT(row_in_progress_, "set<bool> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  if (columns_[col_index].kind() != StorageKind::kBool) [[unlikely]] {
-    setNumber(col_index, int64_t{value});
-    return;
-  }
+void TopicChunkBuilder::store<bool>(std::size_t col_index, bool value) {
   padColumn(col_index).appendBool(value);
   updateColumnStats(col_index, value ? 1.0 : 0.0);
 }
 
 template <>
+void TopicChunkBuilder::set<float>(std::size_t col_index, float value) {
+  PJ_ASSERT(row_in_progress_, "set<float> called without begin_row");
+  // One branch on the fast path; setNumber() drops a value for an unknown column.
+  if (col_index >= columns_.size() || !columns_[col_index].takesDirectly(StorageKind::kFloat32)) [[unlikely]] {
+    setNumber(col_index, double{value});
+    return;
+  }
+  store(col_index, value);
+}
+
+template <>
+void TopicChunkBuilder::set<double>(std::size_t col_index, double value) {
+  PJ_ASSERT(row_in_progress_, "set<double> called without begin_row");
+  // One branch on the fast path; setNumber() drops a value for an unknown column.
+  if (col_index >= columns_.size() || !columns_[col_index].takesDirectly(StorageKind::kFloat64)) [[unlikely]] {
+    setNumber(col_index, value);
+    return;
+  }
+  store(col_index, value);
+}
+
+template <>
+void TopicChunkBuilder::set<int32_t>(std::size_t col_index, int32_t value) {
+  PJ_ASSERT(row_in_progress_, "set<int32_t> called without begin_row");
+  // One branch on the fast path; setNumber() drops a value for an unknown column.
+  if (col_index >= columns_.size() || !columns_[col_index].takesDirectly(StorageKind::kInt32)) [[unlikely]] {
+    setNumber(col_index, int64_t{value});
+    return;
+  }
+  store(col_index, value);
+}
+
+template <>
+void TopicChunkBuilder::set<int64_t>(std::size_t col_index, int64_t value) {
+  PJ_ASSERT(row_in_progress_, "set<int64_t> called without begin_row");
+  // One branch on the fast path; setNumber() drops a value for an unknown column.
+  if (col_index >= columns_.size() || !columns_[col_index].takesDirectly(StorageKind::kInt64)) [[unlikely]] {
+    setNumber(col_index, value);
+    return;
+  }
+  store(col_index, value);
+}
+
+template <>
+void TopicChunkBuilder::set<uint64_t>(std::size_t col_index, uint64_t value) {
+  PJ_ASSERT(row_in_progress_, "set<uint64_t> called without begin_row");
+  // One branch on the fast path; setNumber() drops a value for an unknown column.
+  if (col_index >= columns_.size() || !columns_[col_index].takesDirectly(StorageKind::kUint64)) [[unlikely]] {
+    setNumber(col_index, value);
+    return;
+  }
+  store(col_index, value);
+}
+
+template <>
+void TopicChunkBuilder::set<bool>(std::size_t col_index, bool value) {
+  PJ_ASSERT(row_in_progress_, "set<bool> called without begin_row");
+  // One branch on the fast path; setNumber() drops a value for an unknown column.
+  if (col_index >= columns_.size() || !columns_[col_index].takesDirectly(StorageKind::kBool)) [[unlikely]] {
+    setNumber(col_index, int64_t{value});
+    return;
+  }
+  store(col_index, value);
+}
+
+template <>
 void TopicChunkBuilder::set<std::string_view>(std::size_t col_index, std::string_view value) {
   PJ_ASSERT(row_in_progress_, "set<string_view> called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  if (columns_[col_index].kind() != StorageKind::kString) [[unlikely]] {
+  if (col_index >= columns_.size() || columns_[col_index].kind() != StorageKind::kString) [[unlikely]] {
     setNull(col_index);
     return;
   }
@@ -442,49 +471,53 @@ template <typename T>
 }  // namespace
 
 void TopicChunkBuilder::setNumber(std::size_t col_index, const ExactNumber& number) {
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
-  const auto set_or_null = [this, col_index](const auto& value) {
+  PJ_ASSERT(row_in_progress_, "setNumber called without begin_row");
+  if (col_index >= columns_.size()) [[unlikely]] {
+    return;
+  }
+  // store(), not set(): a narrow integer column would send the value back here.
+  const auto store_or_null = [this, col_index](const auto& value) {
     if (value) {
-      set(col_index, *value);
+      store(col_index, *value);
     } else {
       setNull(col_index);
     }
   };
   switch (columns_[col_index].descriptor().logical_type) {
     case PrimitiveType::kFloat32:
-      set_or_null(roundedAs<float>(number));
+      store_or_null(roundedAs<float>(number));
       break;
     case PrimitiveType::kFloat64:
     case PrimitiveType::kUnspecified:  // stored as float64, see storageKindOf()
-      set_or_null(roundedAs<double>(number));
+      store_or_null(roundedAs<double>(number));
       break;
     case PrimitiveType::kInt8:
-      set_or_null(exactStored<int8_t, int64_t>(number));
+      store_or_null(exactStored<int8_t, int64_t>(number));
       break;
     case PrimitiveType::kInt16:
-      set_or_null(exactStored<int16_t, int64_t>(number));
+      store_or_null(exactStored<int16_t, int64_t>(number));
       break;
     case PrimitiveType::kInt32:
-      set_or_null(exactStored<int32_t>(number));
+      store_or_null(exactStored<int32_t>(number));
       break;
     case PrimitiveType::kInt64:
-      set_or_null(exactStored<int64_t>(number));
+      store_or_null(exactStored<int64_t>(number));
       break;
     case PrimitiveType::kUint8:
-      set_or_null(exactStored<uint8_t, uint64_t>(number));
+      store_or_null(exactStored<uint8_t, uint64_t>(number));
       break;
     case PrimitiveType::kUint16:
-      set_or_null(exactStored<uint16_t, uint64_t>(number));
+      store_or_null(exactStored<uint16_t, uint64_t>(number));
       break;
     case PrimitiveType::kUint32:
-      set_or_null(exactStored<uint32_t, uint64_t>(number));
+      store_or_null(exactStored<uint32_t, uint64_t>(number));
       break;
     case PrimitiveType::kUint64:
-      set_or_null(exactStored<uint64_t>(number));
+      store_or_null(exactStored<uint64_t>(number));
       break;
     case PrimitiveType::kBool: {
       const std::optional<uint8_t> bit = exactAs<uint8_t>(number);
-      set_or_null(bit && *bit <= 1 ? std::optional<bool>(*bit == 1) : std::nullopt);
+      store_or_null(bit && *bit <= 1 ? std::optional<bool>(*bit == 1) : std::nullopt);
       break;
     }
     case PrimitiveType::kString:
@@ -495,7 +528,9 @@ void TopicChunkBuilder::setNumber(std::size_t col_index, const ExactNumber& numb
 
 void TopicChunkBuilder::setNull(std::size_t col_index) {
   PJ_ASSERT(row_in_progress_, "set_null called without begin_row");
-  PJ_ASSERT(col_index < columns_.size(), "col_index out of bounds");
+  if (col_index >= columns_.size()) [[unlikely]] {
+    return;
+  }
   padColumn(col_index).appendNull();
   stats_.column_stats[col_index].null_count++;
 }

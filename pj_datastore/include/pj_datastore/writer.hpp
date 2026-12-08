@@ -124,8 +124,8 @@ class DataWriter {
   [[nodiscard]] PJ::Status finishRow(PJ::TopicId topic_id);
 
   /// T: float, double, int32_t, int64_t, uint64_t, bool, std::string_view. A value of another storage kind than the
-  /// column's is converted to it as TopicChunkBuilder::setNumber() does, or stored as null (a string in a numeric
-  /// column, a number in a string column).
+  /// column's, or into a narrow integer column, is converted as TopicChunkBuilder::setNumber() does, or stored as null
+  /// (a string in a numeric column, a number in a string column). An unknown column index drops the value.
   template <typename T>
   void set(PJ::TopicId topic_id, std::size_t col_index, T value);
 

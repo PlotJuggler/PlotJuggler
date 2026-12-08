@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "pj_base/dataset.hpp"
@@ -22,6 +23,7 @@
 #include "pj_base/types.hpp"
 #include "pj_datastore/chunk.hpp"
 #include "pj_datastore/engine.hpp"
+#include "pj_datastore/merge_result.hpp"
 #include "pj_datastore/plugin_data_host.hpp"
 #include "pj_datastore/topic_storage.hpp"
 #include "pj_datastore/writer.hpp"
@@ -255,15 +257,19 @@ struct KindTopic {
 
   DataEngine engine;
   DataWriter writer{engine};
+  std::vector<PrimitiveType> types;
   TopicId topic = 0;
 
-  KindTopic() {
+  explicit KindTopic(
+      std::vector<PrimitiveType> column_types = {kTypes.begin(), kTypes.end()}, uint32_t max_chunk_rows = 1024)
+      : types(std::move(column_types)) {
     const auto dataset = *engine.createDataset(DatasetDescriptor{.source_name = "src", .time_domain_id = 0});
     TopicDescriptor desc;
     desc.name = "t";
+    desc.max_chunk_rows = max_chunk_rows;
     topic = *writer.registerTopic(dataset, desc);
-    for (std::size_t col = 0; col < kTypes.size(); ++col) {
-      EXPECT_EQ(*writer.ensureColumn(topic, "c" + std::to_string(col), kTypes[col]), col);
+    for (std::size_t col = 0; col < types.size(); ++col) {
+      EXPECT_EQ(*writer.ensureColumn(topic, "c" + std::to_string(col), types[col]), col);
     }
   }
 
@@ -278,7 +284,7 @@ struct KindTopic {
       for (std::size_t row = 0; row < chunk.timestamps.size(); ++row) {
         if (chunk.isNull(col, row)) {
           out.emplace_back(std::nullopt);
-        } else if (kTypes[col] == PrimitiveType::kBool) {
+        } else if (types[col] == PrimitiveType::kBool) {
           out.emplace_back(chunk.readBool(col, row) ? 1.0 : 0.0);
         } else {
           out.emplace_back(chunk.readNumericAsDouble(col, row));
@@ -422,6 +428,108 @@ TEST(BulkWriterTypeCheckTest, AppendColumnsRefusesAnUnknownOrRepeatedColumn) {
   ASSERT_TRUE(kt.writer.appendColumns(kt.topic, times, good).has_value());
   kt.commit();
   EXPECT_EQ(kt.read(KindTopic::kF64), (Values{1.0, 2.0, 3.0}));
+}
+
+// A narrow integer column (stored widened) takes a value of its storage kind only when its own type holds it: the
+// same exact-or-null rule as a value of another kind, so set<int64_t>(300) and set<int32_t>(300) agree on an int8.
+TEST(RowWriterTypeCoercionTest, ANarrowIntegerColumnTakesOnlyValuesInItsRange) {
+  KindTopic kt(
+      {PrimitiveType::kInt8, PrimitiveType::kInt16, PrimitiveType::kUint8, PrimitiveType::kUint16,
+       PrimitiveType::kUint32});
+  const auto row = [&](Timestamp t, auto value) {
+    ASSERT_TRUE(kt.writer.beginRow(kt.topic, t).has_value());
+    for (std::size_t col = 0; col < kt.types.size(); ++col) {
+      kt.writer.set(kt.topic, col, value);
+    }
+    ASSERT_TRUE(kt.writer.finishRow(kt.topic).has_value());
+  };
+  row(0, int64_t{100});
+  row(1, int64_t{300});
+  row(2, int64_t{-1});
+  row(3, uint64_t{70000});
+  row(4, uint64_t{1} << 33);
+  row(5, int32_t{300});
+  kt.commit();
+  const std::optional<double> null;
+  EXPECT_EQ(kt.read(0), (Values{100.0, null, -1.0, null, null, null}));       // int8
+  EXPECT_EQ(kt.read(1), (Values{100.0, 300.0, -1.0, null, null, 300.0}));     // int16
+  EXPECT_EQ(kt.read(2), (Values{100.0, null, null, null, null, null}));       // uint8
+  EXPECT_EQ(kt.read(3), (Values{100.0, 300.0, null, null, null, 300.0}));     // uint16
+  EXPECT_EQ(kt.read(4), (Values{100.0, 300.0, null, 70000.0, null, 300.0}));  // uint32
+}
+
+// A value for a column index the topic does not have is dropped; the row and its other columns land.
+TEST(RowWriterTypeCoercionTest, AValueForAnUnknownColumnIsDropped) {
+  KindTopic kt;
+  constexpr std::size_t kUnknown = 1000;
+  for (int i = 0; i < 8; ++i) {
+    ASSERT_TRUE(kt.writer.beginRow(kt.topic, i).has_value());
+    kt.writer.set<double>(kt.topic, kUnknown, 1.0);
+    kt.writer.set<std::string_view>(kt.topic, kUnknown, "x");
+    kt.writer.setNull(kt.topic, kUnknown);
+    kt.writer.set<double>(kt.topic, KindTopic::kF64, i);
+    ASSERT_TRUE(kt.writer.finishRow(kt.topic).has_value());
+  }
+  kt.commit();
+  EXPECT_EQ(kt.read(KindTopic::kF64), (Values{0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0}));
+}
+
+// A converted value and a converted null count in the chunk's stats as what was stored.
+TEST(RowWriterTypeCoercionTest, StatsDescribeTheConvertedValues) {
+  KindTopic kt;
+  const std::vector<double> written = {1.5, 7.0, 3.0, -1e300};
+  for (std::size_t i = 0; i < written.size(); ++i) {
+    ASSERT_TRUE(kt.writer.beginRow(kt.topic, static_cast<Timestamp>(i)).has_value());
+    kt.writer.set<double>(kt.topic, KindTopic::kI32, written[i]);
+    kt.writer.set<double>(kt.topic, KindTopic::kF32, written[i]);
+    ASSERT_TRUE(kt.writer.finishRow(kt.topic).has_value());
+  }
+  kt.commit();
+  const auto& chunks = kt.engine.getTopicStorage(kt.topic)->sealedChunks();
+  ASSERT_EQ(chunks.size(), 1U);
+  const ColumnStats& ints = chunks[0].stats.column_stats[KindTopic::kI32];
+  EXPECT_EQ(ints.null_count, 2U);
+  EXPECT_EQ(ints.min_value, std::optional<double>(3.0));
+  EXPECT_EQ(ints.max_value, std::optional<double>(7.0));
+  const ColumnStats& floats = chunks[0].stats.column_stats[KindTopic::kF32];
+  EXPECT_EQ(floats.null_count, 1U);
+  EXPECT_EQ(floats.min_value, std::optional<double>(1.5));
+  EXPECT_EQ(floats.max_value, std::optional<double>(7.0));
+}
+
+// A merge copies a source's narrow integer field into the union column, which takes the anchor's type: a value that
+// type cannot hold is null, as a row write of it is.
+TEST(RowWriterTypeCoercionTest, AMergeCopiesANarrowFieldIntoTheAnchorTypeExactlyOrNull) {
+  DataEngine engine;
+  const auto make = [&](std::string_view name, PrimitiveType type, Timestamp t, int64_t value) {
+    const auto dataset =
+        *engine.createDataset(DatasetDescriptor{.source_name = std::string(name), .time_domain_id = 0});
+    DataWriter writer(engine);
+    TopicDescriptor desc;
+    desc.name = "t";
+    const TopicId topic = *writer.registerTopic(dataset, desc);
+    EXPECT_EQ(*writer.ensureColumn(topic, "x", type), 0U);
+    EXPECT_TRUE(writer.beginRow(topic, t).has_value());
+    writer.set<int64_t>(topic, 0, value);
+    EXPECT_TRUE(writer.finishRow(topic).has_value());
+    engine.commitChunks(writer.flushAll());
+    return std::pair{dataset, topic};
+  };
+  const auto [anchor, anchor_topic] = make("a", PrimitiveType::kInt8, 1, 5);
+  const auto [source, source_topic] = make("b", PrimitiveType::kInt16, 2, 300);
+  const auto [source2, source2_topic] = make("c", PrimitiveType::kInt16, 3, -7);
+  ASSERT_TRUE(
+      engine
+          .mergeDatasets(anchor, {DatasetMergeSource{.dataset_id = source}, DatasetMergeSource{.dataset_id = source2}})
+          .has_value());
+  Values stored;
+  for (const auto& chunk : engine.getTopicStorage(anchor_topic)->sealedChunks()) {
+    ASSERT_EQ(chunk.columns[0].descriptor->logical_type, PrimitiveType::kInt8);
+    for (std::size_t row = 0; row < chunk.timestamps.size(); ++row) {
+      stored.push_back(chunk.isNull(0, row) ? std::nullopt : std::optional(chunk.readNumericAsDouble(0, row)));
+    }
+  }
+  EXPECT_EQ(stored, (Values{5.0, std::nullopt, -7.0}));
 }
 
 }  // namespace

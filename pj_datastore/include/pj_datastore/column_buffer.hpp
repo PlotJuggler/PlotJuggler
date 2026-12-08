@@ -114,6 +114,12 @@ class TypedColumnBuffer {
     return kind_;
   }
 
+  /// Whether a value of `kind` is appended as it is: the column's kind, unless the column is a narrow integer
+  /// (int8/16, uint8/16/32), whose values are range-checked first.
+  [[nodiscard]] bool takesDirectly(StorageKind kind) const noexcept {
+    return direct_kind_ == kind;
+  }
+
   [[nodiscard]] std::size_t rowCount() const noexcept;
 
   [[nodiscard]] bool hasNulls() const noexcept;
@@ -198,6 +204,7 @@ class TypedColumnBuffer {
  private:
   ColumnDescriptor descriptor_;
   StorageKind kind_;
+  StorageKind direct_kind_;  // kind_, or a value outside the enum for a narrow integer column
   RawBuffer values_;
   BitVector validity_;
   RawBuffer offsets_;
