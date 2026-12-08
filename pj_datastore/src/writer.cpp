@@ -342,10 +342,13 @@ PJ::Status DataWriter::appendColumns(
     return PJ::unexpected(fmt::format("Topic {} not found", topic_id));
   }
 
-  // Checked before any row is appended, so a refused call writes nothing. A later batch's builder has these columns
-  // too: columns are only added at the end and keep their type.
+  // Checked before any row is appended, so a refused call writes nothing.
   const TopicChunkBuilder& builder = getOrCreateBuilder(topic_id, storage);
-  std::vector<bool> given(builder.columnCount(), false);
+  if (builder.isRowInProgress()) {
+    return PJ::unexpected(fmt::format("Topic {} has a row in progress; finish it before appending columns", topic_id));
+  }
+  const std::size_t column_count = builder.columnCount();
+  std::vector<bool> given(column_count, false);
   for (const auto& col : columns) {
     if (col.col_index >= builder.columnCount()) {
       return PJ::unexpected(fmt::format("Column {} is not a column of topic {}", col.col_index, topic_id));
@@ -363,6 +366,13 @@ PJ::Status DataWriter::appendColumns(
     if (n != timestamps.size()) {
       return PJ::unexpected(
           fmt::format("Column {} has {} rows but {} timestamps provided", col.col_index, n, timestamps.size()));
+    }
+    // Offsets need not start at 0 (a sliced Arrow array), but they must stay inside the bytes.
+    if (const auto* strings = std::get_if<ColumnData::StringData>(&col.data); strings != nullptr && n > 0) {
+      const Span<const uint32_t> offsets = strings->offsets;
+      if (!std::is_sorted(offsets.begin(), offsets.end()) || offsets[n] > strings->values.size()) {
+        return PJ::unexpected(fmt::format("Column {} string offsets are not inside its data", col.col_index));
+      }
     }
 
     if (!col.validity.empty()) {
@@ -385,6 +395,14 @@ PJ::Status DataWriter::appendColumns(
 
   while (offset < total) {
     auto& b = getOrCreateBuilder(topic_id);
+    // A later batch's builder is made from the topic's layout as it is then: refuse one without the columns checked
+    // above.
+    if (b.columnCount() < column_count || std::ranges::any_of(columns, [&](const ColumnData& col) {
+          return col.kind() != b.columnKind(col.col_index);
+        })) {
+      return PJ::unexpected(
+          fmt::format("Topic {} changed layout during appendColumns; {} of {} rows written", topic_id, offset, total));
+    }
     const std::size_t batch_size = std::min(total - offset, static_cast<std::size_t>(b.remainingCapacity()));
 
     b.appendTimestamps(timestamps.subspan(offset, batch_size));

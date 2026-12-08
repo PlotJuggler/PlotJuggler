@@ -497,6 +497,56 @@ TEST(RowWriterTypeCoercionTest, StatsDescribeTheConvertedValues) {
   EXPECT_EQ(floats.max_value, std::optional<double>(7.0));
 }
 
+// The up-front checks cover every chunk a batch is split into: a refused batch longer than a chunk writes nothing.
+TEST(BulkWriterTypeCheckTest, ARefusedBatchSplitAcrossChunksWritesNothing) {
+  KindTopic kt({PrimitiveType::kFloat64, PrimitiveType::kFloat32}, /*max_chunk_rows=*/2);
+  const std::vector<Timestamp> times = {1, 2, 3, 4, 5};
+  const std::vector<double> doubles = {1.0, 2.0, 3.0, 4.0, 5.0};
+  const std::vector<ColumnData> mismatched = {ColumnData::float64(0, doubles), ColumnData::float64(1, doubles)};
+  EXPECT_FALSE(kt.writer.appendColumns(kt.topic, times, mismatched).has_value());
+  kt.commit();
+  EXPECT_TRUE(kt.read(0).empty());
+}
+
+// appendColumns while a row is begun would interleave the batch with the half-written row.
+TEST(BulkWriterTypeCheckTest, AppendColumnsRefusesWhileARowIsInProgress) {
+  KindTopic kt;
+  ASSERT_TRUE(kt.writer.beginRow(kt.topic, 0).has_value());
+  kt.writer.set<double>(kt.topic, KindTopic::kF64, 9.0);
+  const std::vector<Timestamp> times = {1, 2};
+  const std::vector<double> doubles = {1.0, 2.0};
+  const std::vector<ColumnData> batch = {ColumnData::float64(KindTopic::kF64, doubles)};
+  EXPECT_FALSE(kt.writer.appendColumns(kt.topic, times, batch).has_value());
+  ASSERT_TRUE(kt.writer.finishRow(kt.topic).has_value());
+  ASSERT_TRUE(kt.writer.appendColumns(kt.topic, times, batch).has_value());
+  kt.commit();
+  EXPECT_EQ(kt.read(KindTopic::kF64), (Values{9.0, 1.0, 2.0}));
+}
+
+// String offsets index the bytes the call is given: decreasing offsets, or an end past the bytes, are refused (they
+// need not start at 0, as a sliced Arrow array's do not).
+TEST(BulkWriterTypeCheckTest, AppendColumnsRefusesStringOffsetsOutsideTheirData) {
+  KindTopic kt;
+  const std::vector<Timestamp> times = {1, 2};
+  const std::string bytes = "abcdef";
+  const Span<const char> data(bytes.data(), bytes.size());
+  const std::vector<uint32_t> past_end = {0, 3, 64};
+  const std::vector<uint32_t> decreasing = {4, 2, 5};
+  const std::vector<uint32_t> sliced = {2, 4, 6};
+  const std::vector<ColumnData> past_end_batch = {ColumnData::string(KindTopic::kString, past_end, data)};
+  EXPECT_FALSE(kt.writer.appendColumns(kt.topic, times, past_end_batch).has_value());
+  const std::vector<ColumnData> decreasing_batch = {ColumnData::string(KindTopic::kString, decreasing, data)};
+  EXPECT_FALSE(kt.writer.appendColumns(kt.topic, times, decreasing_batch).has_value());
+  const std::vector<ColumnData> sliced_batch = {ColumnData::string(KindTopic::kString, sliced, data)};
+  ASSERT_TRUE(kt.writer.appendColumns(kt.topic, times, sliced_batch).has_value());
+  kt.commit();
+  const auto& chunks = kt.engine.getTopicStorage(kt.topic)->sealedChunks();
+  ASSERT_EQ(chunks.size(), 1U);
+  ASSERT_EQ(chunks[0].timestamps.size(), 2U);
+  EXPECT_EQ(chunks[0].readString(KindTopic::kString, 0), "cd");
+  EXPECT_EQ(chunks[0].readString(KindTopic::kString, 1), "ef");
+}
+
 // A merge copies a source's narrow integer field into the union column, which takes the anchor's type: a value that
 // type cannot hold is null, as a row write of it is.
 TEST(RowWriterTypeCoercionTest, AMergeCopiesANarrowFieldIntoTheAnchorTypeExactlyOrNull) {

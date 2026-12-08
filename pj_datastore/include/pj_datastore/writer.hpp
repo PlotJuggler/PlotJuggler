@@ -132,8 +132,11 @@ class DataWriter {
   void setNull(PJ::TopicId topic_id, std::size_t col_index);
 
   // ---- Bulk column append ----
-  /// Columns aligned with `timestamps`; splits into chunks as needed. Errors, writing nothing, for a column the topic
-  /// does not have, a column given twice, or data whose alternative is not the column's StorageKind.
+  /// Columns aligned with `timestamps`; splits into chunks as needed. Errors, writing nothing, for a row in progress on
+  /// the topic, a column the topic does not have (a column another writer added since this writer's builder was made
+  /// counts as one), a column given twice, data whose alternative is not the column's StorageKind, or string offsets
+  /// that decrease or end past the bytes. Errors after writing the batches before it when the topic's layout changes
+  /// between two of its chunks.
   [[nodiscard]] PJ::Status appendColumns(
       PJ::TopicId topic_id, PJ::Span<const PJ::Timestamp> timestamps, PJ::Span<const ColumnData> columns);
 
