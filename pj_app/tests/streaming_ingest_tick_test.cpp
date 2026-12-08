@@ -257,6 +257,34 @@ TEST_F(StreamingIngestTickTest, AResumeSkipsPausedRowsOfADatasetTheMainStoreNoLo
   EXPECT_FALSE(session_.sessionManager().isLive(dataset_id_)) << "a dataset that is gone turned live";
 }
 
+// Trashing a stream's object topic while paused evicts it from the main store (MainWindow::onCatalogTrashRequested
+// calls SessionManager::evictObjectTopics) and nothing else drops its paused entries. The resume still merges the
+// other topics' entries: ObjectStore::flushTo refuses as a whole when one topic has no destination, so without the
+// pause buffer's reconcile every later resume merged no object entry of any stream.
+TEST_F(StreamingIngestTickTest, AResumeAfterAPausedObjectTopicWasTrashedMergesTheOtherTopics) {
+  ObjectStore& primary = session_.sessionManager().objectStore();
+  ObjectStore& paused = manager_.secondaryStoreForTests();
+  for (ObjectStore* store : {&primary, &paused}) {
+    for (const char* name : {"cloud", "image"}) {
+      ASSERT_TRUE(
+          store->findOrRegisterTopic({.dataset_id = dataset_id_, .topic_name = name, .metadata_json = {}}).has_value());
+    }
+  }
+  manager_.onPauseToggled(true);
+  manager_.applyWriteTargetsForCurrentPauseState(*host_);
+  for (const char* name : {"cloud", "image"}) {
+    ASSERT_TRUE(paused.pushOwned(*paused.findTopic(dataset_id_, name), 10, {1, 2, 3}).has_value());
+  }
+  session_.sessionManager().evictObjectTopics({*primary.findTopic(dataset_id_, "cloud")});
+
+  manager_.onPauseToggled(false);
+
+  const auto image = primary.findTopic(dataset_id_, "image");
+  ASSERT_TRUE(image.has_value());
+  EXPECT_EQ(primary.entryCount(*image), 1U) << "the paused entry of a topic still in the main store did not merge";
+  EXPECT_TRUE(manager_.pauseBufferViolations().isEmpty()) << manager_.pauseBufferViolations().join(u'\n').toStdString();
+}
+
 // The merged rows are trimmed to the retention window too, as the stream's ticks would have trimmed them had it never
 // paused. The fixture's first row is at 1 ns, so a paused row 2 s later leaves it outside a 1 s window.
 TEST_F(StreamingIngestTickTest, AResumeTrimsTheMergedRowsOfADatasetWhoseStreamHasNoSession) {

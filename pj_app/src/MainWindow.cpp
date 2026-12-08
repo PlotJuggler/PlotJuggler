@@ -1175,7 +1175,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
       });
     }
     // A consumed dataset is erased as removeDatasetData erases one: its stream stops, and the rows it paused, which
-    // the resume's merge can no longer place, go. Kept, they fail every later resume's merge, for every stream.
+    // the resume's merge can no longer place, go now rather than at the next resume, so the audit finds none.
     if (streaming_manager_ != nullptr) {
       for (const DatasetId id : consumed) {
         static_cast<void>(streaming_manager_->stopDatasetAndWait(id, tr("dataset merged")));
@@ -1540,6 +1540,12 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
         emitDiagnostic(DiagnosticLevel::kError, "Streaming", "stream-failed", message);
         MessageBox::warning(this, tr("Streaming"), tr("The stream failed:\n\n%1").arg(message));
       });
+  // Not modal: it lands at the end of a resume, and the paused rows that did merge are already on screen.
+  connect(streaming_manager_.get(), &StreamingSourceManager::pausedRowsNotMerged, this, [this](const QString& message) {
+    emitDiagnostic(
+        DiagnosticLevel::kError, "Streaming", "pause-merge-failed",
+        tr("Some data received while paused could not be added: %1").arg(message));
+  });
   connect(
       streaming_manager_.get(), &StreamingSourceManager::streamStopped, this,
       [this, snap_streaming_playback_to_live_edge](DatasetId id, const QString& reason) {

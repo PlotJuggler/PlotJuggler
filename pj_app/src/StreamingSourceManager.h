@@ -16,6 +16,7 @@
 #include "DialogWatch.h"
 #include "LayoutXml.h"
 #include "pj_base/types.hpp"
+#include "pj_runtime/PauseBuffer.h"
 #include "pj_runtime/RecordingService.h"
 #include "pj_widgets/ChromeMetrics.h"
 
@@ -110,10 +111,10 @@ class StreamingSourceManager : public QObject {
   // withdrawn (and discards it).
   bool stopDatasetAndWait(DatasetId dataset_id, const QString& reason);
 
-  // Drops what `dataset_id` holds in the secondary (paused) buffers. A stopped or discarded stream's teardown does
-  // it, a stop requested without waiting included; whoever erases a dataset must too: a stream that ended on its own
-  // while paused leaves its rows behind, and rows of a dataset the primary no longer has make every later resume
-  // (DataEngine::flushTo) merge nothing, for every stream.
+  // Drops what `dataset_id` holds in the pause buffer (PauseBuffer::removeDataset). A stopped or discarded stream's
+  // teardown does it, a stop requested without waiting included; an eraser calls it to free a stream's paused rows at
+  // once, since one that ended on its own while paused leaves them behind. The buffer drops them itself at the next
+  // resume or stream start otherwise.
   void removeSecondaryDataset(DatasetId dataset_id);
 
   // Asks the session streaming into `dataset_id` to stop, without waiting: streamStopped follows from the event loop
@@ -133,13 +134,11 @@ class StreamingSourceManager : public QObject {
   // recording's ended-session counters.
   [[nodiscard]] RecordingTargets recordingTargets();
 
-  // Points `host`'s write targets, and while paused its dataset's TF, at the primary or the secondary tail buffer
+  // Points `host`'s write targets, and while paused its dataset's TF, at the primary or the pause buffer
   // according to the pause state: the one place that decides, for onPauseToggled and launchSession.
   void applyWriteTargetsForCurrentPauseState(DataSourceRuntimeHost& host);
 
-  // The runtime audit of the pause buffer (RuntimeAudit.h): each paused topic holding rows or entries needs a topic of
-  // the same dataset and name in the primary store, or the next resume merges nothing, for every stream. One line
-  // per topic that has none; empty when the buffer is consistent. GUI thread only.
+  // The runtime audit of the pause buffer (RuntimeAudit.h, PauseBuffer::violations). GUI thread only.
   [[nodiscard]] QStringList pauseBufferViolations() const;
 
   DataEngine& secondaryEngineForTests();
@@ -183,10 +182,11 @@ class StreamingSourceManager : public QObject {
   // shuts down, or the plugin ends it.
   void onStartRequested(const QString& plugin_id);
 
-  // Pause redirects every session's writes into the secondary tail buffers, so the primary (what the views read)
+  // Pause redirects every session's writes into the pause buffer, so the primary (what the views read)
   // stays frozen while the workers keep polling; ingest ticks carry live=false. Resume merges the tail into the
   // primary, then catches up every dataset it merged into: the eager processors, the marker rules, the re-trim and a
-  // live announcement. A stream that ended during the pause then ends again, after its merged rows.
+  // live announcement. A stream that ended during the pause then ends again, after its merged rows. A merge a store
+  // refuses is reported through pausedRowsNotMerged.
   void onPauseToggled(bool paused);
 
   // The retention window in seconds; every session's next ingest tick applies it, and retentionWindowChanged
@@ -218,6 +218,10 @@ class StreamingSourceManager : public QObject {
   // the second, streamStopped follows once the worker has wound down.
   void streamError(DatasetId dataset_id, QString message);
 
+  // GUI thread, at the end of a resume whose merge a store refused (PauseFlushResult::error): the paused rows that
+  // store held did not reach the views.
+  void pausedRowsNotMerged(QString message);
+
  private slots:
   // Queued by the worker as its last act: joins it, tears the session down, emits streamStopped().
   void onWorkerFinished(DatasetId dataset_id);
@@ -246,7 +250,7 @@ class StreamingSourceManager : public QObject {
       const dialog_presenter::DialogWatch& on_dialog, StartDone done);
 
   // The construction both starts share, up to and including bind(): handle, time domain and dataset
-  // ("[stream] <label>", mirrored with the same ids on the secondary engine), runtime host and services.
+  // ("[stream] <label>", mirrored with the same ids in the pause buffer), runtime host and services.
   // Configuration stays with the caller. Returns null with `error` set, the dataset it created already discarded.
   [[nodiscard]] std::unique_ptr<StreamingSession> createSession(
       const RuntimeDataSourcePlugin& source, const QString& label, QString& error);
@@ -278,20 +282,6 @@ class StreamingSourceManager : public QObject {
   // workers run; the session is erased only after its worker is joined.
   void workerLoop(StreamingSession& session);
 
-  // Moves every object entry of the secondary store into the primary. Call only after the write targets are back on
-  // the primary, so no push lands on the secondary during the move.
-  void flushSecondaryIntoPrimary();
-
-  // Moves every sealed chunk of the secondary DataEngine into the primary; same call-order rule as
-  // flushSecondaryIntoPrimary.
-  void flushSecondaryDataEngineIntoPrimary();
-
-  // The datasets with rows or object entries in the secondary stores and no session: their stream ended during the
-  // pause. Read before the resume flush, which empties those stores. A dataset the primary no longer lists (a merge
-  // consumed its id) is left out: its rows have nowhere to merge, and announcing it would mark a dataset that is gone
-  // live.
-  [[nodiscard]] std::vector<DatasetId> endedDatasetsWithPausedRows() const;
-
   SessionManager& session_manager_;
   ExtensionCatalogService& extensions_;
   CatalogModel& catalog_;
@@ -309,14 +299,10 @@ class StreamingSourceManager : public QObject {
   // GUI thread only (the worker reads it only inside its queued ingest tick), so not atomic.
   bool paused_ = false;
 
-  // Receives every session's object pushes while paused; drained into the primary at resume. One instance for all
-  // sessions, because pause is global.
-  std::unique_ptr<ObjectStore> secondary_object_store_;
-
-  // Scalar twin of secondary_object_store_. Its time domains and datasets carry the primary's ids (createSession
-  // forces them) and DataSourceRuntimeHost mirrors each topic, so the resume merge matches topics by dataset and
-  // name with no translation.
-  std::unique_ptr<DataEngine> secondary_data_engine_;
+  // Receives every session's writes while paused; merged into the primary at resume. One for all sessions, because
+  // pause is global. Before `sessions_` and `pending_starts_`: their runtime hosts point at its stores, so it is
+  // destroyed after them (the destructor joins the workers first).
+  PauseBuffer pause_buffer_;
 
   // unique_ptr: the worker keeps a pointer to its session across map mutations on the GUI thread.
   std::unordered_map<DatasetId, std::unique_ptr<StreamingSession>> sessions_;

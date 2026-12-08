@@ -127,6 +127,8 @@ Plugin hosts and extensions:
 - `parse_locked.h`: decode one object through a topic's parser under the binding's per-topic mutex (parsers are not
   thread-safe).
 - `TransformService.h`: per-dataset TF buffers and TF ingest; lock-free immutable snapshots for scripts.
+- `PauseBuffer.h`: the streaming pause buffer (the paused stores, mirror, flush into the primary, reconcile against
+  it, the audit); owned by `pj_app`'s `StreamingSourceManager`, destroyed after every host writing into it.
 
 Data processors and derived data:
 - `DataProcessorService.h`: filters and transforms as eager `IncrementalEngine` nodes; time-sliced create, history

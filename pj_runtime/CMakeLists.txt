@@ -44,6 +44,7 @@ add_library(pj_runtime STATIC
     src/PlaybackControlHost.cpp
     src/PlaybackEngine.cpp
     src/ParserRoutingService.cpp
+    src/PauseBuffer.cpp
     src/PlotTabsRuntimeHost.cpp
     src/QSettingsBackend.cpp
     src/RecipeGraph.cpp
@@ -93,6 +94,7 @@ add_library(pj_runtime STATIC
     include/pj_runtime/NodeScheduler.h
     include/pj_runtime/ObjectIngestTap.h
     include/pj_runtime/OnDemandService.h
+    include/pj_runtime/PauseBuffer.h
     include/pj_runtime/PlaybackControlHost.h
     include/pj_runtime/PlaybackEngine.h
     include/pj_runtime/PlaybackRate.h
@@ -297,6 +299,8 @@ if(PJ_BUILD_TESTS)
         tests/usage_counters_test.cpp
         tests/usage_reporter_test.cpp
         tests/app_session_test.cpp
+        # The streaming pause buffer: mirror, flush, reconcile against the primary, audit.
+        tests/pause_buffer_test.cpp
         # A load's flush advances the processors in time slices; the settled state.
         tests/sliced_flush_advance_test.cpp
         # The playhead and time-origin policy table.

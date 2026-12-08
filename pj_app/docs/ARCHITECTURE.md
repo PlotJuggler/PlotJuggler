@@ -253,11 +253,12 @@ captures the new base state.
 
 ## Streaming sources
 
-`StreamingSourceManager` owns the live sessions (one `DatasetId` each) and the secondary tail buffers used while
-paused. Those buffers can hold rows of a stream that already ended (they merge at resume), and a merge moves nothing
-for a topic with no destination: whoever erases a dataset also drops its secondary copy
-(`StreamingSourceManager::removeSecondaryDataset`). `MainWindow`'s `AppSession::datasetsMerged` handler does it for
-every dataset a merge consumes, after stopping a stream still running into one.
+`StreamingSourceManager` owns the live sessions (one `DatasetId` each), the pause flag and the `PauseBuffer` the
+sessions write into while paused (pj_runtime ARCHITECTURE "Streaming pause buffer"). The buffer can hold rows of a
+stream that already ended (they merge at resume). It drops what the primary no longer has before each resume and each
+stream start; erasers still drop a dataset's paused rows at once (`StreamingSourceManager::removeSecondaryDataset`), so
+the audit after a removal finds none: `removeDatasetData`, "Remove all" and `MainWindow`'s `AppSession::datasetsMerged`
+handler, for every dataset a merge consumes, after stopping a stream still running into one.
 
 **Followed stream.** While streaming, the timeline follows one stream's live edge (`MainWindow` scopes it with
 `AppSession::setActiveStreamingDataset`). Each launch hands live-follow to the stream just launched. When the followed
@@ -303,16 +304,17 @@ buffer smaller than the user's default would never apply. `MainWindow::restoreLe
 runs at `commitRestoredLayout`, so a progressive restore that aborts changes neither the streams nor the panel.
 Streams the layout starts itself run with the previous window until that commit.
 
-**Pause and resume.** While paused, each session writes to the secondary engine and object store. Resume swaps the write
-targets back first (a push already in flight finishes on the secondary, the next lands on the primary; flushing first
-would race new arrivals), then moves the secondary chunks and entries into the primary without copying. TF follows the same pause through
-`TransformService` (`pauseDataset`, then `resumePausedDatasets` after the move; pj_scene3D ARCHITECTURE "Streaming and
-TF ingest"). Every dataset
+**Pause and resume.** While paused, each session writes to the pause buffer's engine and object store. Resume swaps the
+write targets back first (a push already in flight finishes in the buffer, the next lands on the primary; flushing first
+would race new arrivals), then `PauseBuffer::flushInto` moves the buffer's chunks and entries into the primary without
+copying. TF follows the same pause through `TransformService` (`pauseDataset`, then `resumePausedDatasets` after the
+move; pj_scene3D ARCHITECTURE "Streaming and TF ingest"). A store that refuses the move reaches the user as a
+`pause-merge-failed` error diagnostic (`StreamingSourceManager::pausedRowsNotMerged`). Every dataset
 the move merged into is caught up: the eager processors and marker rules on the merged tail, then a re-trim (the engine
 flush does not trim), then a live ingest announcement, so follow-live consumers (plot auto-fit, the Scene2D latest
 frame, the 3D view's TF drain, on-demand recipes and series) land on the merged edge. That includes a stream that ended
-during the pause: it left its rows in the secondary stores and no session, so the datasets to catch up are read before
-the move. Its announcement is the last live tick it never got, and its end is replayed after it, because its first end
+during the pause: it left its rows in the buffer and no session, so the datasets to catch up are the ones the flush
+reports, not the live sessions. Its announcement is the last live tick it never got, and its end is replayed after it, because its first end
 came before these rows and an on-demand series computes its tail only at an end. With no stream left running,
 `MainWindow` widens the timeline over a live ingest as over a file's. A stream stopped during the pause leaves nothing
 for the resume: the joined stop (`stop_stream`, a removal, a merge) and the requested one (`requestStopDataset`, an
@@ -888,8 +890,8 @@ whatever dialog a failure would raise, so the case reports instead of hanging.
 Runtime audits (`RuntimeAudit.h`) check invariants inside the running app, so every GUI test and every QA script also
 tests them. Every test main that can build a window (`cmake/test_mains/pj_test_audit.h`) sets `PJ_AUDIT=1` and fails the
 running test on a `pj.audit` line; `pjqa.py` sets it too and fails `run` and `regress` on one in `app.log`. Each owner
-states its invariant: `StreamingSourceManager::pauseBufferViolations` (every paused topic holding rows has its twin in
-the main store, or the next resume merges nothing), `CatalogModel::consistencyViolations` (no dataset the tree lists is
+states its invariant: `StreamingSourceManager::pauseBufferViolations` (`PauseBuffer::violations`: every paused topic
+holding rows has its twin in the main store, or the next resume drops its rows), `CatalogModel::consistencyViolations` (no dataset the tree lists is
 gone or relabelled in the datastore) and `MainWindow::historyRestoreDifferences` (an undo or redo restores the history
 state). `MainWindow::auditInvariants` runs the first two at teardown, after "Remove all", at a stream's end, at pause
 and resume, and before every MCP reply; `restoreHistoryState` runs the third before `hydrateCurrentUndoState` replaces

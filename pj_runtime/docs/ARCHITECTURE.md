@@ -268,6 +268,29 @@ does not link it.
   samples are disowned (`DataEngine::evictTopicHistory`) when a real reference arrives, so
   they never draw a bogus flat segment.
 
+### Streaming pause buffer
+
+`PauseBuffer` holds what the streams write while the user pauses: a `DataEngine` and an `ObjectStore` beside
+`SessionManager`'s, which stay still so the views show a frozen snapshot. `pj_app`'s `StreamingSourceManager` owns it,
+keeps the pause flag and the sessions, and calls it at each step:
+
+- A new stream's dataset and time domain are mirrored with the primary's ids (`mirrorDataset`); `DataSourceRuntimeHost`
+  registers each topic on both sides, so the flush matches topics by dataset and name.
+- Pausing points every host's write targets at the buffer, its dataset's TF first (`TransformService::pauseDataset`);
+  resuming points them back, then `flushInto` moves every chunk and entry into the primary without copying, hands the
+  paused TF back (`resumePausedDatasets`) and returns the datasets it merged into, for the caller's catch-up, and the
+  error of a store that refused (`pj_app` reports it as a `pause-merge-failed` diagnostic).
+- `DataEngine::flushTo` and `ObjectStore::flushTo` refuse as a whole when one source topic has no destination. So the
+  buffer reconciles against the primary before each flush and each mirror: it drops the datasets the primary no longer
+  lists (or a merge consumed), with their paused TF, and the paused topics holding rows that have no twin there (an
+  object topic a trash evicted). A remover that forgets the buffer costs its own paused rows only. Removers still call
+  `removeDataset` (through `StreamingSourceManager::removeSecondaryDataset`) to free them at once: the runtime audit
+  (`violations`) runs right after a removal, and reports every paused topic with rows and no twin.
+- A stream's tick trims the buffer while paused (`enforceRetention`), the primary otherwise.
+
+The hosts keep raw pointers to the buffer's stores and their workers write through them, so its owner destroys it only
+after every worker is joined and every host gone.
+
 ### Playback and view hosts
 
 - `PlaybackControlHost` (`pj.playback.v1`): topic conversion rejects unknown or ambiguous
@@ -1000,7 +1023,7 @@ of the module: its files keep their own SPDX and copyright lines.
 - The settled state is session-wide: a completed load's progress row waits for every dataset's derived series,
   another load's backlog included.
 - Transform inputs bind whole scalar topics: no binding to one column of a multi-column input.
-- Streaming pause: an in-flight push can strand a frame in the secondary store across the resume flush, and the
+- Streaming pause: an in-flight push can strand a frame in the pause buffer across the resume flush, and the
   resume's catch-up `notifyIngest` lists scalar topics only, so an object-only flush gets no nudge.
 - A lazy object fetch returning zero bytes counts as a failure (the SDK's push glue has no failure signal), so a
   legitimately empty payload (an empty `FrameTransforms` set) is reported lost.
