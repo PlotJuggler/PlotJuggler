@@ -1375,8 +1375,8 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
   comments fixed. Merged 2026-12-08 (0685ce30d). Full suite green; ASan+UBSan 134 of 134 over the driver, pause,
   preset, ingest, TF, AppSession, persistence, teardown and conformance suites; TSan 133 of 134.
   - The TSan report was on main: `QtDiagnosticBridge::sink()` posts from a loader worker with a plain
-    `invokeMethod`, the hand-off class `tsan::invokeQueued` fixed in `FileLoader`. Not fixed yet: the helper lives in
-    `pj_runtime`, which `pj_marketplace` does not link.
+    `invokeMethod`, the hand-off class `tsan::invokeQueued` fixed in `FileLoader`; the bridge lived in
+    `pj_marketplace`, which does not link `pj_runtime`. #1838 moves it.
   - Windows CI showed a test race on main: `LayoutImportBatchTest` pumped until `isFinished()` and counted the
     queued `finished()` after it. Fixed in the same PR (the tests wait for the signal).
   - Second extraction, #1833 merged 2026-12-08 (12e10a7d2): `publishDatasetRows` publishes the dataset's TF after
@@ -1393,8 +1393,18 @@ state against live Qt geometry (identity and order in #1795, #1800, #1801, #1807
     (merged 2026-12-08, c96526a20): `pj.source_object_write.v1` registers in the primary and mirrors into the pause
     buffer under the same id. Its test found the worse half too: a topic registered live had no paused twin, so every
     push while paused failed ("unknown topic") and the paused object data was lost.
-  - Order after it: the removal storage core, a layout
-    restore session inside `pj_app`, the marketplace queue into `ExtensionManager`.
+  - Fourth extraction, #1837 merged 2026-12-08 (9efe81424): `removeDatasetStorage` (`pj_runtime`'s `CatalogModel.h`)
+    is the one storage erase of a single dataset (TF, object topics, catalog items, engine, in that order), used by
+    `MainWindow::removeDatasetData`, 8 `FileLoader` cleanup sites and 5 `StreamingSourceManager` sites; the three
+    hand-ordered copies are gone. `RemovalConformanceTest` failed on main for a stream start cancelled at its dialog:
+    its TF frames stayed behind. The fan-out prologue's cleanup now also evicts object topics a plugin registered
+    before its first row. One opus review: no defect; the operation moved from `SessionManager` to a free function so
+    the session does not drive the catalog that observes it.
+  - #1838 (open): `QtDiagnosticBridge` moves to `pj_runtime` and posts through `tsan::invokeQueued`, which removes
+    the TSan report above and its suppression. The TSan lane then showed a gap in the helper itself: a post Qt
+    discards undelivered (its receiver destroyed first) freed its captures with no visible hand-off; the functor now
+    acquires before its destruction too. TSan: 0 reports over the conformance, removal, ingest and loader suites.
+  - Order after it: a layout restore session inside `pj_app`, the marketplace queue into `ExtensionManager`.
   - Already on main, seen by the review: a tap callback running while the lease is released is not waited for; a
     worker mid-callback at shutdown would reach a destroyed service. #1832 makes it rarer (the service now outlives
     every producer `MainWindow` owns).
