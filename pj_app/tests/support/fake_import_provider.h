@@ -13,6 +13,7 @@
 //        "materialized":bool,   // optional: overrides the cache verdict
 //        "identity":"...",      // optional: overrides the source identity
 //        "topic":"...",         // optional: published topic of the progressive and capture modes
+//        "transforms":bool,     // optional: progressive also writes a FrameTransforms entry with its row
 //        "loader":"..."}        // optional: progressive-promoted's stock loader
 //     query_descriptor answers trust/path/identity/estimate and the is_materialized verdict (defaults: identity =
 //     "fake:"+path, materialized = whether the file exists; override both to script verdicts independent of the
@@ -49,6 +50,7 @@
 #include "pj_base/sdk/service_traits.hpp"
 #include "pj_base/sdk/toolbox_plugin_base.hpp"
 #include "pj_base/toolbox_protocol.h"
+#include "probe_transforms.h"
 
 namespace pj_fake_import {
 
@@ -264,6 +266,7 @@ struct ProgressiveScript {
   std::string descriptor;  // verbatim descriptor json for the promotion request
   std::string loader_id;   // promoted mode's stock loader manifest id
   bool promoted = false;
+  bool transforms = false;  // a FrameTransforms entry with the row, through the write surface
 };
 
 using ImportTerminalFn = void (*)(void*, PJ_descriptor_import_outcome_t, PJ_string_view_t) PJ_NOEXCEPT;
@@ -322,6 +325,15 @@ inline void progressiveWorker(
       !appended) {
     conclude(PJ_DESCRIPTOR_IMPORT_FAILED, "progressive fake: appendRecord failed");
     return;
+  }
+  if (script.transforms) {
+    const auto tf =
+        script.toolbox.registerObjectTopic(*source, script.topic + "/tf", pj_app_test::kProbeTransformsMetadata);
+    const std::vector<std::uint8_t> bytes = pj_app_test::probeTransformPayload(1, PJ::Timestamp{100});
+    if (!tf.has_value() || !script.toolbox.pushOwnedObject(*tf, PJ::Timestamp{100}, {bytes.data(), bytes.size()})) {
+      conclude(PJ_DESCRIPTOR_IMPORT_FAILED, "progressive fake: the FrameTransforms write failed");
+      return;
+    }
   }
 
   // One deterministic tick: immediately throttle-eligible, it flushes the write host so the record is
@@ -507,6 +519,7 @@ inline bool fakeStartImport(
     script.loader_id =
         scripted.value(QStringLiteral("loader")).toString(QStringLiteral("mock-file-source")).toStdString();
     script.promoted = mode == QStringLiteral("progressive-promoted");
+    script.transforms = scripted.value(QStringLiteral("transforms")).toBool(false);
     job->worker = std::thread([job, script = std::move(script), on_dataset, on_terminal, callback_ctx] {
       progressiveWorker(job, script, on_dataset, on_terminal, callback_ctx);
     });
