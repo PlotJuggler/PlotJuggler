@@ -13,7 +13,7 @@
 #include <utility>
 
 #include "pj_base/diagnostic_sink.hpp"
-#include "pj_marketplace/qt_diagnostic_bridge.hpp"
+#include "pj_runtime/QtDiagnosticBridge.h"
 
 namespace PJ {
 

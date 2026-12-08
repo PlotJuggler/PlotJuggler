@@ -47,6 +47,7 @@ add_library(pj_runtime STATIC
     src/PauseBuffer.cpp
     src/PlotTabsRuntimeHost.cpp
     src/QSettingsBackend.cpp
+    src/QtDiagnosticBridge.cpp
     src/RecipeGraph.cpp
     src/Recorder.cpp
     src/RecordingService.cpp
@@ -102,6 +103,7 @@ add_library(pj_runtime STATIC
     include/pj_runtime/PlotTabsRuntimeHost.h
     include/pj_runtime/PluginSettingsKeys.h
     include/pj_runtime/QSettingsBackend.h
+    include/pj_runtime/QtDiagnosticBridge.h
     include/pj_runtime/RecipeGraph.h
     include/pj_runtime/RecordTap.h
     include/pj_runtime/Recorder.h
@@ -152,8 +154,7 @@ endif()
 if(EMSCRIPTEN)
     # The browser's streaming download (the page's fetch() into MEMFS).
     target_sources(pj_runtime PRIVATE src/BrowserFetch.cpp include/pj_runtime/BrowserFetch.h)
-    # DiagnosticHistory uses the lightweight QtDiagnosticBridge type. The wasm
-    # app compiles that bridge directly while the rest of marketplace is absent.
+    # A static web build has no marketplace library, but its headers stay includable.
     target_include_directories(pj_runtime PRIVATE ${CMAKE_SOURCE_DIR}/pj_marketplace/include)
 endif()
 

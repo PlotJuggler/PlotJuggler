@@ -36,7 +36,6 @@ add_library(pj_marketplace STATIC
   src/core/ExtensionManager.cpp
   src/core/PlatformUtils.cpp
   src/core/PluginCheckRunner.cpp
-  src/core/QtDiagnosticBridge.cpp
   src/core/RegistryResolver.cpp
   src/core/RegistryManager.cpp
   src/models/content_manifest.cpp
@@ -58,7 +57,6 @@ add_library(pj_marketplace STATIC
   include/pj_marketplace/extension_manager.hpp
   include/pj_marketplace/plugin_check_runner.hpp
   include/pj_marketplace/plugin_compatibility.hpp
-  include/pj_marketplace/qt_diagnostic_bridge.hpp
   include/pj_marketplace/registry_resolver.hpp
   include/pj_marketplace/registry_manager.hpp
 )

@@ -1,12 +1,12 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 
-#include <QLoggingCategory>
-#include <QMetaObject>
-#include <QPointer>
-#include <Qt>
+#include "pj_runtime/QtDiagnosticBridge.h"
 
-#include "pj_marketplace/qt_diagnostic_bridge.hpp"
+#include <QLoggingCategory>
+#include <QPointer>
+
+#include "pj_runtime/TsanAnnotations.h"
 
 namespace PJ {
 
@@ -31,17 +31,14 @@ DiagnosticSink QtDiagnosticBridge::sink() {
     if (!guard) {
       return;
     }
-    QMetaObject::invokeMethod(
-        guard.data(),
-        [guard, diagnostic]() {
-          if (!guard) {
-            return;
-          }
-          emit guard->diagnosticReported(
-              static_cast<int>(diagnostic.level), QString::fromStdString(diagnostic.source),
-              QString::fromStdString(diagnostic.id), QString::fromStdString(diagnostic.message));
-        },
-        Qt::QueuedConnection);
+    tsan::invokeQueued(guard.data(), [guard, diagnostic]() {
+      if (!guard) {
+        return;
+      }
+      emit guard->diagnosticReported(
+          static_cast<int>(diagnostic.level), QString::fromStdString(diagnostic.source),
+          QString::fromStdString(diagnostic.id), QString::fromStdString(diagnostic.message));
+    });
   };
 }
 

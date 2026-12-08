@@ -21,8 +21,8 @@ Public (`pj_runtime/CMakeLists.txt`): `Qt6::Core`, `Qt6::Network`, `Qt6::Xml`,
   `applyFilter` through the Luau filter catalogue and `BatchEngine` runs rules through
   `runMarkerScript`.
 - On `EMSCRIPTEN` the `pj_marketplace` link is dropped and only `pj_marketplace/include`
-  is added as a private include directory, so `DiagnosticHistory`'s lightweight
-  `QtDiagnosticBridge` type still compiles.
+  is added as a private include directory, so the marketplace headers that
+  `ExtensionCatalogService` and `PluginRuntimeCatalog` include still compile.
 
 Private: `plotjuggler_sdk::source` (not on WebAssembly; the source-cache mechanics
 `SourceCacheStore` wraps), `tsl::robin_map`, `pj_internal_fmt`, and `mcap::mcap` (not on

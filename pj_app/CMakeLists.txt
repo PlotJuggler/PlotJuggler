@@ -182,11 +182,7 @@ if(EMSCRIPTEN)
     target_sources(pj_app_shell PRIVATE
         src/BrowserPickedFile.cpp
         src/BrowserPickedFile.h)
-    # DiagnosticHistory consumes this QObject bridge, normally supplied by the
-    # marketplace library that is intentionally absent in a static web build.
-    target_sources(pj_app_shell PRIVATE
-        ${CMAKE_SOURCE_DIR}/pj_marketplace/src/core/QtDiagnosticBridge.cpp
-        ${CMAKE_SOURCE_DIR}/pj_marketplace/include/pj_marketplace/qt_diagnostic_bridge.hpp)
+    # A static web build has no marketplace library, but its headers stay includable.
     target_include_directories(pj_app_shell PRIVATE
         ${CMAKE_SOURCE_DIR}/pj_marketplace/include)
 

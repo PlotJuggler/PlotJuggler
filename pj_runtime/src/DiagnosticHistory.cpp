@@ -5,7 +5,7 @@
 
 #include <algorithm>
 
-#include "pj_marketplace/qt_diagnostic_bridge.hpp"
+#include "pj_runtime/QtDiagnosticBridge.h"
 
 namespace PJ {
 
