@@ -105,7 +105,8 @@ the hover inspector and the curve editor show it; the curve's identity stays its
 `itemsAdded`, `itemsRemoved`, `itemsChanged` and `cleared` schedule one `refreshCurveTitles` per event-loop turn, which
 re-titles what changed and emits `curveTitlesChanged`, never `curveListChanged`: the latter would re-fit the axes,
 rebuild the marker scopes, resync topic demand and record an undo step for a change that is display only. An XY
-curve's title is the user's alias, saved with the layout, and is never re-titled. The State Transitions rows
+curve's title is the user's alias, saved with the layout, and is never re-titled; nor is a curve keyed apart from its
+source series (the Filter Editor's filtered preview, titled by the panel). The State Transitions rows
 (`StateTransitionsController::seriesNamesChanged`) and the Filter Editor's source list use the same qualified name; a
 filter's output name keeps the bare one, so it does not depend on which other datasets are loaded.
 

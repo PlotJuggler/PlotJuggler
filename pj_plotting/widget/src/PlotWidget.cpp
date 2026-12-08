@@ -2396,9 +2396,10 @@ void PlotWidget::refreshCurveTitles() {
   }
   bool changed = false;
   for (CurveInfo& info : curveList()) {
-    // Only time-series curves: an XY curve's title is the alias the user typed, saved with the layout.
+    // Only the time-series curves this plot titled: an XY curve's title is the alias the user typed, and a curve keyed
+    // apart from its source (the Filter Editor's filtered preview) carries its caller's title.
     const auto* adapter = info.curve != nullptr ? dynamic_cast<DatastoreCurveAdapter*>(info.curve->data()) : nullptr;
-    if (adapter == nullptr) {
+    if (adapter == nullptr || adapter->source().name != info.source_name) {
       continue;
     }
     const QString title = curveTitle(adapter->source());
