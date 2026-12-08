@@ -730,8 +730,10 @@ node's output), so a generic layout binds on another recording while the name st
 
 Views show the same label beside a series name several datasets share: `CatalogModel::sharedNameQualifier` gives the
 label of a scalar field whose `curveDisplayName` another listed dataset also has, and `curveDisplayName(descriptor,
-label)` (`CurveDisplayName.h`) writes "topic/field [label]", without a leading "[tag] " of the label (a stream's
-"[stream] Dummy Streamer" reads "topic/field [Dummy Streamer]"). That form is display only: no resolver parses it, and
+label)` (`CurveDisplayName.h`) writes "topic/field [label]". The qualifier drops a label's leading "[tag] " (a stream's
+"[stream] Dummy Streamer" reads "topic/field [Dummy Streamer]") only while no other listed label reads the same
+without its own tag: the engine keeps labels unique as a whole, so "[day 1] run.ulg" and "[day 2] run.ulg" keep theirs.
+That form is display only: no resolver parses it, and
 nothing persists it, since it changes as datasets load, go or are relabelled.
 
 ### Custom Topics delete policy

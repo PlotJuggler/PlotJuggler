@@ -197,3 +197,20 @@ TEST(PlotWidgetCurveTitles, AStreamLabelIsBracketedOnce) {
 
   EXPECT_EQ(fixture.title(key_b), fixture.bare + u" [Dummy Streamer]"_s);
 }
+
+// The tag is dropped only while the rest still tells the datasets apart.
+TEST(PlotWidgetCurveTitles, ALabelKeepsItsTagWhenTheRestIsNotUnique) {
+  TitlesFixture fixture;
+  const QString key_day1 = fixture.loadSecond("[day 1] run.ulg");
+  const QString key_day2 = fixture.loadSecond("[day 2] run.ulg");
+  const QString key_tagged_a = fixture.loadSecond("[x] a.ulg");
+  for (const QString& key : {key_day1, key_day2, key_tagged_a}) {
+    ASSERT_NE(fixture.plot->addCurve(key), nullptr);
+  }
+  QCoreApplication::processEvents();
+
+  EXPECT_EQ(fixture.title(key_day1), fixture.bare + u" [[day 1] run.ulg]"_s);
+  EXPECT_EQ(fixture.title(key_day2), fixture.bare + u" [[day 2] run.ulg]"_s);
+  EXPECT_EQ(fixture.title(key_tagged_a), fixture.bare + u" [[x] a.ulg]"_s) << "a.ulg is another dataset's label";
+  EXPECT_EQ(fixture.title(fixture.key_a), fixture.bare + u" [a.ulg]"_s);
+}

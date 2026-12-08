@@ -621,7 +621,27 @@ std::optional<QString> CatalogModel::sharedNameQualifier(const QString& key) con
   if (!impl_->shared_display_names->contains(curveDisplayName(curveFromItem(item)))) {
     return std::nullopt;
   }
-  return item.dataset_name;
+  // A label's leading "[tag] " (a stream is "[stream] <label>") is dropped, so the suffix is not bracketed twice, while
+  // no other listed label reads the same without it: labels are unique only as a whole.
+  const auto untagged = [](const QString& label) -> QStringView {
+    if (label.startsWith(QLatin1Char('['))) {
+      const qsizetype tag_end = label.indexOf(QLatin1String("] "));
+      if (tag_end > 0 && !QStringView(label).left(tag_end).contains(QLatin1Char(']'))) {
+        return QStringView(label).mid(tag_end + 2);
+      }
+    }
+    return label;
+  };
+  const QStringView short_label = untagged(item.dataset_name);
+  if (short_label.size() == item.dataset_name.size()) {
+    return item.dataset_name;
+  }
+  for (const auto& [dataset_id, label] : impl_->listedDatasets()) {
+    if (dataset_id != item.dataset_id && untagged(label) == short_label) {
+      return item.dataset_name;
+    }
+  }
+  return short_label.toString();
 }
 
 std::optional<QString> CatalogModel::objectTopicKey(DatasetId dataset, ObjectTopicId topic) const {

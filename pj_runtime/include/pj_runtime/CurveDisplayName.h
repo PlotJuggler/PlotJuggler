@@ -47,19 +47,8 @@ inline QString curveDisplayName(const CurveDescriptor& descriptor) {
 // `name` followed by " [label]" when a dataset label is given: how a view tells apart series of several datasets that
 // share a name (CatalogModel::sharedNameQualifier supplies the label). Display only: never parse it back, never
 // persist it.
-// A label's leading "[tag] " (a stream dataset is "[stream] <label>") is dropped, so the suffix is not bracketed twice.
 inline QString withDatasetQualifier(const QString& name, const std::optional<QString>& dataset_label) {
-  if (!dataset_label.has_value()) {
-    return name;
-  }
-  QStringView label = *dataset_label;
-  if (label.startsWith(QLatin1Char('['))) {
-    const qsizetype tag_end = label.indexOf(QLatin1String("] "));
-    if (tag_end > 0 && !label.left(tag_end).contains(QLatin1Char(']'))) {
-      label = label.mid(tag_end + 2);
-    }
-  }
-  return name + QStringLiteral(" [") + label + QLatin1Char(']');
+  return dataset_label.has_value() ? name + QStringLiteral(" [") + *dataset_label + QLatin1Char(']') : name;
 }
 
 // curveDisplayName with the dataset qualifier: "topic/field [label]" for a name several datasets share.

@@ -248,8 +248,9 @@ class CatalogModel : public QObject {
   /// object topic's name, qualified by its dataset label when another dataset has that topic too. nullopt for an
   /// unknown key. GUI thread only.
   [[nodiscard]] std::optional<std::string> pluginDropName(const QString& key) const;
-  /// The dataset label to show beside the scalar field `key` (the label the tree lists it under) when another listed
-  /// dataset has a scalar field of the same name, as curveDisplayName spells it; nullopt for a name only one dataset
+  /// The dataset label to show beside the scalar field `key` (the label the tree lists it under, less a leading
+  /// "[tag] " while no other listed label reads the same without its own) when another listed dataset has a scalar
+  /// field of the same name, as curveDisplayName spells it; nullopt for a name only one dataset
   /// has, an object topic, a placeholder or an unknown key. A display hint, never an identity: it changes as datasets
   /// load, go or are relabelled (itemsAdded, itemsRemoved, itemsChanged, cleared). Memoized until the items change;
   /// nullopt at once while fewer than two datasets are listed. GUI thread only.
