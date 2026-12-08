@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "pj_datastore/engine.hpp"
+#include "pj_datastore/log_entries.hpp"
 #include "pj_datastore/object_store.hpp"
 #include "pj_datastore/reader.hpp"
 #include "pj_datastore/writer.hpp"
@@ -213,14 +214,64 @@ TEST_F(PauseBufferTest, TheAuditNamesEachPausedTopicWithRowsAndNoTwin) {
   EXPECT_TRUE(violations.join(u'\n').contains(u"'image'")) << violations.join(u'\n').toStdString();
 }
 
-// An empty paused topic with no twin is no violation: a stream worker registers the paused topic before its primary
-// twin, so the audit can catch one between the two.
-TEST_F(PauseBufferTest, TheAuditIgnoresAnEmptyPausedTopic) {
+// An empty orphan costs nothing until a push lands in it, so the audit does not report it; the drop removes it anyway,
+// since an object push in flight at the resume can still land in one between the drop and the merge.
+TEST_F(PauseBufferTest, AnEmptyOrphanIsNoViolationButIsDropped) {
   const DatasetId dataset_id = addStream("[stream] one");
   DataWriter writer = buffer_.dataEngine().createWriter();
   ASSERT_TRUE(writer.registerScalarSeries(dataset_id, "only_paused", NumericType::kFloat64).has_value());
+  session_.evictObjectTopics({*session_.objectStore().findTopic(dataset_id, "cloud")});
 
-  EXPECT_TRUE(buffer_.violations().isEmpty());
+  EXPECT_TRUE(buffer_.violations().isEmpty()) << buffer_.violations().join(u'\n').toStdString();
+
+  buffer_.dropOrphans();
+
+  EXPECT_FALSE(buffer_.objectStore().findTopic(dataset_id, "cloud").has_value());
+  const DataReader reader(buffer_.dataEngine());
+  for (const TopicId topic_id : buffer_.dataEngine().listTopics(dataset_id)) {
+    EXPECT_NE(reader.getMetadata(topic_id)->name, "only_paused");
+  }
+  EXPECT_TRUE(buffer_.objectStore().findTopic(dataset_id, "image").has_value()) << "a topic with a twin went too";
+}
+
+// ObjectStore::flushTo refuses a twin stored as a log on one side only, so such a twin counts as none.
+TEST_F(PauseBufferTest, AnObjectTwinOfAnotherStorageKindIsNoTwin) {
+  const DatasetId dataset_id = addStream("[stream] one");
+  const std::string log_metadata = R"({"builtin_object_type":"kLog"})";
+  ASSERT_TRUE(isCanonicalLogMetadata(log_metadata));
+  ASSERT_TRUE(
+      session_.objectStore()
+          .findOrRegisterTopic({.dataset_id = dataset_id, .topic_name = "rosout", .metadata_json = log_metadata})
+          .has_value());
+  const auto paused_log = buffer_.objectStore().findOrRegisterTopic(
+      {.dataset_id = dataset_id, .topic_name = "rosout", .metadata_json = {}});
+  ASSERT_TRUE(paused_log.has_value());
+  ASSERT_TRUE(buffer_.objectStore().pushOwned(*paused_log, 10, {1, 2, 3}).has_value());
+  pushPaused(dataset_id, "image", 10);
+  EXPECT_EQ(buffer_.violations().size(), 1) << buffer_.violations().join(u'\n').toStdString();
+
+  const PauseFlushResult result = buffer_.flushInto();
+
+  EXPECT_TRUE(result.error.isEmpty()) << result.error.toStdString();
+  EXPECT_EQ(entryCount(session_.objectStore(), dataset_id, "image"), 1U);
+}
+
+// A merge consumes a running stream's dataset before its handler stops the stream: the drop leaves that dataset alone.
+TEST_F(PauseBufferTest, DropOrphansSparesAGoneDatasetStillInUse) {
+  const DatasetId running = addStream("[stream] running");
+  const DatasetId ended = addStream("[stream] ended");
+  writePaused(running, "a", 10);
+  pushPaused(running, "cloud", 10);
+  writePaused(ended, "a", 10);
+  eraseFromPrimary(running);
+  eraseFromPrimary(ended);
+
+  buffer_.dropOrphans({running});
+
+  EXPECT_NE(buffer_.dataEngine().getDataset(running), nullptr);
+  EXPECT_EQ(rowCount(buffer_.dataEngine(), running, "a"), 1U);
+  EXPECT_EQ(entryCount(buffer_.objectStore(), running, "cloud"), 1U);
+  EXPECT_EQ(buffer_.dataEngine().getDataset(ended), nullptr);
 }
 
 TEST_F(PauseBufferTest, RetentionTrimsOnlyTheBuffer) {

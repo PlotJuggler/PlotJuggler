@@ -108,6 +108,22 @@ StreamingSourceManager::StreamingSourceManager(
   connect(
       &topic_demand_tracker_, &TopicDemandTracker::activeTopicsChanged, this,
       &StreamingSourceManager::onActiveTopicsChanged);
+  // Whoever erases from the primary, its paused twin goes at once, so the audit after a trash or a removal finds none.
+  connect(&session_manager_, &SessionManager::datasetRemoved, this, [this](DatasetId) { dropOrphanedPausedData(); });
+  connect(&session_manager_, &SessionManager::objectTopicsEvicted, this, [this] { dropOrphanedPausedData(); });
+}
+
+void StreamingSourceManager::dropOrphanedPausedData() {
+  std::vector<DatasetId> in_use;
+  for (const auto& [dataset_id, _sess] : sessions_) {
+    in_use.push_back(dataset_id);
+  }
+  for (const auto& start : pending_starts_) {
+    if (start->session != nullptr) {
+      in_use.push_back(start->session->dataset_id);
+    }
+  }
+  pause_buffer_.dropOrphans(in_use);
 }
 
 StreamingSourceManager::~StreamingSourceManager() {

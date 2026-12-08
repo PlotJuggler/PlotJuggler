@@ -112,9 +112,9 @@ class StreamingSourceManager : public QObject {
   bool stopDatasetAndWait(DatasetId dataset_id, const QString& reason);
 
   // Drops what `dataset_id` holds in the pause buffer (PauseBuffer::removeDataset). A stopped or discarded stream's
-  // teardown does it, a stop requested without waiting included; an eraser calls it to free a stream's paused rows at
-  // once, since one that ended on its own while paused leaves them behind. The buffer drops them itself at the next
-  // resume or stream start otherwise.
+  // teardown does it, a stop requested without waiting included. An eraser need not: the manager drops the paused
+  // twins of what the primary loses (SessionManager::datasetRemoved, objectTopicsEvicted) and the buffer reconciles
+  // before each resume and stream start.
   void removeSecondaryDataset(DatasetId dataset_id);
 
   // Asks the session streaming into `dataset_id` to stop, without waiting: streamStopped follows from the event loop
@@ -254,6 +254,10 @@ class StreamingSourceManager : public QObject {
   // Configuration stays with the caller. Returns null with `error` set, the dataset it created already discarded.
   [[nodiscard]] std::unique_ptr<StreamingSession> createSession(
       const RuntimeDataSourcePlugin& source, const QString& label, QString& error);
+
+  // PauseBuffer::dropOrphans, sparing the datasets of live sessions and pending starts: a merge consumes a running
+  // stream's dataset before its handler stops the stream, which then drops its paused rows.
+  void dropOrphanedPausedData();
 
   // Points the write hosts at the current pause target, calls start(), records the capabilities, pushes the initial
   // demand, spawns the worker and emits streamStarted(). On a start() failure returns false with `error` set; the

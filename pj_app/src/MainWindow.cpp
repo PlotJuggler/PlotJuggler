@@ -1175,7 +1175,8 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
       });
     }
     // A consumed dataset is erased as removeDatasetData erases one: its stream stops, and the rows it paused, which
-    // the resume's merge can no longer place, go now rather than at the next resume, so the audit finds none.
+    // the resume's merge can no longer place, go now: a merge erases no dataset (no datasetRemoved), and the pause
+    // buffer drops a consumed dataset's paused rows by itself only at the next resume or stream start.
     if (streaming_manager_ != nullptr) {
       for (const DatasetId id : consumed) {
         static_cast<void>(streaming_manager_->stopDatasetAndWait(id, tr("dataset merged")));
@@ -3413,9 +3414,8 @@ void MainWindow::removeDatasetData(DatasetId dataset_id) {
   }
   // Any stream, not only the active one: its worker must stop writing before the storage is erased.
   if (streaming_manager_ != nullptr) {
+    // A stream that ended on its own has no session to stop; its paused rows go with the erase (datasetRemoved).
     static_cast<void>(streaming_manager_->stopDatasetAndWait(dataset_id, tr("dataset removed")));
-    // A stream that ended on its own had no session to stop, and may have left paused rows.
-    streaming_manager_->removeSecondaryDataset(dataset_id);
   }
   if (dataset_id == session_->activeStreamingDataset()) {
     // Before the catalog drops it: its handlers no longer follow it.
@@ -3529,10 +3529,6 @@ void MainWindow::removeAllDatasets() {
   session_->catalogModel().clearAll(/*tombstone=*/false);
   SessionManager& session_manager = session_->sessionManager();
   for (const DatasetId id : session_manager.dataEngine().listDatasets()) {
-    // A stream that ended on its own while paused had no session to stop, and left its paused rows.
-    if (streaming_manager_ != nullptr) {
-      streaming_manager_->removeSecondaryDataset(id);
-    }
     // Again before each erase, as in removeDatasetData: an erase that retires topics rebuilds the catalog, which lists
     // the datasets this loop has yet to erase.
     session_->catalogModel().removeDataset(id, /*tombstone=*/false);

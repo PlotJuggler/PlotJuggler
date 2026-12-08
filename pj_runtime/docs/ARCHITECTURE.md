@@ -278,14 +278,16 @@ keeps the pause flag and the sessions, and calls it at each step:
   registers each topic on both sides, so the flush matches topics by dataset and name.
 - Pausing points every host's write targets at the buffer, its dataset's TF first (`TransformService::pauseDataset`);
   resuming points them back, then `flushInto` moves every chunk and entry into the primary without copying, hands the
-  paused TF back (`resumePausedDatasets`) and returns the datasets it merged into, for the caller's catch-up, and the
-  error of a store that refused (`pj_app` reports it as a `pause-merge-failed` diagnostic).
-- `DataEngine::flushTo` and `ObjectStore::flushTo` refuse as a whole when one source topic has no destination. So the
-  buffer reconciles against the primary before each flush and each mirror: it drops the datasets the primary no longer
-  lists (or a merge consumed), with their paused TF, and the paused topics holding rows that have no twin there (an
-  object topic a trash evicted). A remover that forgets the buffer costs its own paused rows only. Removers still call
-  `removeDataset` (through `StreamingSourceManager::removeSecondaryDataset`) to free them at once: the runtime audit
-  (`violations`) runs right after a removal, and reports every paused topic with rows and no twin.
+  paused TF back (`resumePausedDatasets`) and returns the datasets whose rows reached the primary (a refusing store
+  adds none), for the caller's catch-up, and the error of a store that refused (`pj_app` reports it as a `pause-merge-failed` diagnostic).
+- `DataEngine::flushTo` and `ObjectStore::flushTo` refuse as a whole when one source topic has no destination, or (for
+  objects) one stored as a log on one side only. So the buffer drops its orphans (`dropOrphans`): the datasets the
+  primary no longer lists (or a merge consumed), with their paused TF, and the paused topics with no twin of the same
+  name and storage kind there, empty ones included, since an object push in flight at the resume can still land in
+  one. It runs before each flush and each mirror, and `StreamingSourceManager` runs it on
+  `SessionManager::datasetRemoved` and `objectTopicsEvicted`, sparing the gone datasets a live stream still writes
+  into (a merge consumes one before its handler stops the stream). An eraser owes the buffer nothing; the runtime
+  audit (`violations`) reports each orphan holding rows or entries.
 - A stream's tick trims the buffer while paused (`enforceRetention`), the primary otherwise.
 
 The hosts keep raw pointers to the buffer's stores and their workers write through them, so its owner destroys it only

@@ -258,9 +258,9 @@ TEST_F(StreamingIngestTickTest, AResumeSkipsPausedRowsOfADatasetTheMainStoreNoLo
 }
 
 // Trashing a stream's object topic while paused evicts it from the main store (MainWindow::onCatalogTrashRequested
-// calls SessionManager::evictObjectTopics) and nothing else drops its paused entries. The resume still merges the
-// other topics' entries: ObjectStore::flushTo refuses as a whole when one topic has no destination, so without the
-// pause buffer's reconcile every later resume merged no object entry of any stream.
+// calls SessionManager::evictObjectTopics). The pause buffer drops the paused twin at once, and the resume still merges
+// the other topics' entries: ObjectStore::flushTo refuses as a whole when one topic has no destination, so a twin left
+// behind made every later resume merge no object entry of any stream.
 TEST_F(StreamingIngestTickTest, AResumeAfterAPausedObjectTopicWasTrashedMergesTheOtherTopics) {
   ObjectStore& primary = session_.sessionManager().objectStore();
   ObjectStore& paused = manager_.secondaryStoreForTests();
@@ -276,6 +276,9 @@ TEST_F(StreamingIngestTickTest, AResumeAfterAPausedObjectTopicWasTrashedMergesTh
     ASSERT_TRUE(paused.pushOwned(*paused.findTopic(dataset_id_, name), 10, {1, 2, 3}).has_value());
   }
   session_.sessionManager().evictObjectTopics({*primary.findTopic(dataset_id_, "cloud")});
+  // At once, not at the resume: the runtime audit runs at an MCP reply or a stream's end while still paused.
+  EXPECT_TRUE(manager_.pauseBufferViolations().isEmpty()) << manager_.pauseBufferViolations().join(u'\n').toStdString();
+  EXPECT_FALSE(paused.findTopic(dataset_id_, "cloud").has_value()) << "the evicted topic's paused twin stayed";
 
   manager_.onPauseToggled(false);
 

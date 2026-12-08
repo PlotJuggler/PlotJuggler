@@ -1950,6 +1950,9 @@ void SessionManager::evictObjectTopics(const std::vector<ObjectTopicId>& topic_i
     resumeOnDemandLater(dataset_id);
   }
   notifyGlobalTimeReferenceIfChanged();
+  if (!topic_ids.empty()) {
+    emit objectTopicsEvicted();
+  }
 }
 
 void SessionManager::clearAllObjects() {

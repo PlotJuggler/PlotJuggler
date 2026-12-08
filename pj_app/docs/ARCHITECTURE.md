@@ -217,7 +217,7 @@ prompt while `FileLoader` is busy; otherwise it routes by the strip's displayed 
 
 `MainWindow::removeDatasetData` erases one dataset, for the "Remove" prompt and MCP `unload_file` (through
 `removeDatasets`) and for a preset or layout-import rollback. It discards the dataset's Log panel topics and scene
-restores before the data goes, and drops its paused rows (`StreamingSourceManager::removeSecondaryDataset`). A removal
+restores before the data goes; its paused rows go with the erase (see "Streaming sources"). A removal
 keeps each plot's curve drops and the derived entries a layout kept, even when it removes the last dataset: they wait
 for a later file or stream.
 
@@ -256,9 +256,11 @@ captures the new base state.
 `StreamingSourceManager` owns the live sessions (one `DatasetId` each), the pause flag and the `PauseBuffer` the
 sessions write into while paused (pj_runtime ARCHITECTURE "Streaming pause buffer"). The buffer can hold rows of a
 stream that already ended (they merge at resume). It drops what the primary no longer has before each resume and each
-stream start; erasers still drop a dataset's paused rows at once (`StreamingSourceManager::removeSecondaryDataset`), so
-the audit after a removal finds none: `removeDatasetData`, "Remove all" and `MainWindow`'s `AppSession::datasetsMerged`
-handler, for every dataset a merge consumes, after stopping a stream still running into one.
+stream start, and the manager drops the paused twin of whatever the primary loses as it goes
+(`SessionManager::datasetRemoved`, `objectTopicsEvicted`: a removal, "Remove all", a trash), sparing the datasets of
+live sessions, so an eraser owes the buffer nothing and the audit after it finds no orphan. A merge erases no dataset:
+`MainWindow`'s `AppSession::datasetsMerged` handler stops a stream still running into a consumed dataset and drops each
+consumed dataset's paused rows (`StreamingSourceManager::removeSecondaryDataset`).
 
 **Followed stream.** While streaming, the timeline follows one stream's live edge (`MainWindow` scopes it with
 `AppSession::setActiveStreamingDataset`). Each launch hands live-follow to the stream just launched. When the followed
@@ -313,8 +315,8 @@ move; pj_scene3D ARCHITECTURE "Streaming and TF ingest"). A store that refuses t
 the move merged into is caught up: the eager processors and marker rules on the merged tail, then a re-trim (the engine
 flush does not trim), then a live ingest announcement, so follow-live consumers (plot auto-fit, the Scene2D latest
 frame, the 3D view's TF drain, on-demand recipes and series) land on the merged edge. That includes a stream that ended
-during the pause: it left its rows in the buffer and no session, so the datasets to catch up are the ones the flush
-reports, not the live sessions. Its announcement is the last live tick it never got, and its end is replayed after it, because its first end
+during the pause: it left its rows in the buffer and no session, so the catch-up covers every live session plus each
+dataset the flush reports merged that has none. Its announcement is the last live tick it never got, and its end is replayed after it, because its first end
 came before these rows and an on-demand series computes its tail only at an end. With no stream left running,
 `MainWindow` widens the timeline over a live ingest as over a file's. A stream stopped during the pause leaves nothing
 for the resume: the joined stop (`stop_stream`, a removal, a merge) and the requested one (`requestStopDataset`, an
