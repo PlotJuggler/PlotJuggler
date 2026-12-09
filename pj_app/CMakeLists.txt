@@ -134,6 +134,12 @@ add_library(pj_app_shell OBJECT
     src/ui/McpJobsDialog.cpp
     src/ui/McpJobsDialog.h
     src/ui/McpJobsDialog.ui
+    src/ui/PlotConfigPanel.cpp
+    src/ui/PlotConfigPanel.h
+    src/ui/PlotConfigPanel.ui
+    src/ui/StateTransitionsConfigPanel.cpp
+    src/ui/StateTransitionsConfigPanel.h
+    src/ui/StateTransitionsConfigPanel.ui
     src/ui/TimelineWidget.cpp
     src/ui/TimelineWidget.h
     src/ui/TimelineWidget.ui

@@ -73,6 +73,7 @@
 #include "pj_widgets/VisualizationPlaceholderWidget.h"
 #include "support/gui_test_env.h"
 #include "support/modal_answerer.h"
+#include "ui/PlotConfigPanel.h"
 #ifdef PJ_WITH_SCENE3D
 #include "pj_scene3d_widgets/Scene3DDockWidget.h"
 #endif
@@ -226,6 +227,12 @@ class MainWindowHistoryTestPeer {
 }  // namespace PJ
 
 namespace {
+
+// The plot page's editor: the State Transitions page has a CurveEditor of its own.
+PJ::CurveEditor* plotPageEditor(PJ::MainWindow& window) {
+  auto* page = window.findChild<PJ::PlotConfigPanel*>();
+  return page != nullptr ? page->findChild<PJ::CurveEditor*>() : nullptr;
+}
 
 PJ::PlotWidget* ensureCurrentPlot(PJ::MainWindow& window) {
   auto* tabbed = window.findChild<PJ::TabbedPlotWidget*>(u"tabbedPlotWidget"_s);
@@ -1310,7 +1317,7 @@ TEST_F(MainWindowHistoryFixture, UndoOnAReusedPlotRestoresCurveOrderAndTheEditor
   for (const QString& key : keys) {
     ASSERT_NE(plot->addCurve(key), nullptr);
   }
-  auto* editor = window.findChild<PJ::CurveEditor*>();
+  auto* editor = plotPageEditor(window);
   ASSERT_NE(editor, nullptr);
   editor->setPlot(plot);
   PJ::MainWindowHistoryTestPeer::resetHistory(window);
@@ -1357,7 +1364,7 @@ TEST_F(MainWindowHistoryFixture, DuplicateTabBindsTheEditorToTheCopyRows) {
   plot->curveFromTitle(keys[1])->curve->setVisible(false);
   auto* tabbed = window.findChild<PJ::TabbedPlotWidget*>(u"tabbedPlotWidget"_s);
   ASSERT_NE(tabbed, nullptr);
-  auto* editor = window.findChild<PJ::CurveEditor*>();
+  auto* editor = plotPageEditor(window);
   ASSERT_NE(editor, nullptr);
 
   PJ::PlotDocker* copy = tabbed->duplicateTab(tabbed->currentTab());
@@ -1385,7 +1392,7 @@ TEST_F(MainWindowHistoryFixture, UndoKeepsTheFocusedPlotBoundToTheCurveEditor) {
   ASSERT_NE(docker, nullptr);
   docker->focusDock(docker->plotAt(0));
   QCoreApplication::processEvents();
-  auto* editor = window.findChild<PJ::CurveEditor*>();
+  auto* editor = plotPageEditor(window);
   ASSERT_NE(editor, nullptr);
   ASSERT_EQ(editor->plot(), plot);
 

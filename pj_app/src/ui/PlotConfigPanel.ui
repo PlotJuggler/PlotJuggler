@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>PlotConfigPanel</class>
+ <widget class="QWidget" name="PlotConfigPanel">
+  <!-- The curve list and the trailing spacer share the free height: Y Range sits under a half-height list. -->
+  <layout class="QVBoxLayout" name="rootLayout" stretch="0,0,0,0,1,0,1">
+   <property name="spacing"><number>0</number></property>
+   <property name="leftMargin"><number>0</number></property>
+   <property name="topMargin"><number>0</number></property>
+   <property name="rightMargin"><number>0</number></property>
+   <property name="bottomMargin"><number>0</number></property>
+   <item>
+    <widget class="PJ::SectionHeaderBand" name="widgetLabelCurveWidth">
+     <property name="text"><string>Curve Width</string></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QWidget" name="curveWidthStrip" native="true"/>
+   </item>
+   <item>
+    <widget class="PJ::SectionHeaderBand" name="widgetLabelCurveStyle">
+     <property name="text"><string>Curve Style</string></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QWidget" name="curveStyleStrip" native="true"/>
+   </item>
+   <item>
+    <widget class="PJ::CurveEditor" name="curveEditor"/>
+   </item>
+   <item>
+    <widget class="PJ::PlotYRangePanel" name="yRangePanel"/>
+   </item>
+   <item>
+    <spacer name="pageStretch">
+     <property name="orientation"><enum>Qt::Orientation::Vertical</enum></property>
+     <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+    </spacer>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>PJ::SectionHeaderBand</class>
+   <extends>QWidget</extends>
+   <header>pj_widgets/SectionHeaderBand.h</header>
+  </customwidget>
+  <customwidget>
+   <class>PJ::CurveEditor</class>
+   <extends>QWidget</extends>
+   <header>pj_plotting/CurveEditor.h</header>
+  </customwidget>
+  <customwidget>
+   <class>PJ::PlotYRangePanel</class>
+   <extends>QWidget</extends>
+   <header>pj_plotting/PlotYRangePanel.h</header>
+  </customwidget>
+ </customwidgets>
+</ui>

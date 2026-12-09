@@ -125,8 +125,9 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
 - `PreferencesDialog.{h,cpp,ui}` (+ `PreferencesNavRow`), `TitleBar.{h,cpp,ui}`, `BundledFont.{h,cpp}`: window chrome,
   Preferences dialog, bundled font registration.
 - `ui/`: embedded sub-widgets and app dialogs (`LeftPanel`, `CurveListPanel`, `TimelineWidget`, `DiagnosticsDialog`,
-  `AboutDialog` + `NoticesDialog.ui`, `DatasetInfoDialog`, `LayoutDatasetDialog`, the Scene2D/Scene3D config panels,
-  the Custom Widget picker menu and config page, `McpJobsDialog`).
+  `AboutDialog` + `NoticesDialog.ui`, `DatasetInfoDialog`, `LayoutDatasetDialog`, the right-panel pages
+  (`PlotConfigPanel`, `StateTransitionsConfigPanel`, the Scene2D/Scene3D config panels), the Custom Widget picker menu
+  and config page, `McpJobsDialog`).
 - `FileLoader`, `FileLoadFlushInterval.h`, `LoadInput.h`, `FanoutConfig`, `DialogPresenter`, `DialogWatch.h`,
   `ui/BatchLoadDialog`, `ui/LoaderChoiceDialog`: file loading, plugin dialogs, the question asked once for a batch of
   files and the choice between several loaders of one file type.

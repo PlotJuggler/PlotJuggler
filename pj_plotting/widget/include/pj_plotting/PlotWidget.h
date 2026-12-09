@@ -210,6 +210,11 @@ class PlotWidget : public PlotWidgetBase {
   /// or a plugin's plot in its own tab. Any other `zoomOut` call re-arms the announcement.
   void zoomOutUnlinked();
 
+  // The persisted Curve Width: "1.0", "1.5", "2.0", "3.0".
+  [[nodiscard]] static QString lineWidthToString(LineWidth width);
+  // Maps a raw pen-width in pixels (a per-curve width in older layouts) to the closest LineWidth, accepting both the
+  // raw {1.0, 1.5, 2.0, 3.0} and the lineWidthValue()-scaled forms.
+  [[nodiscard]] static LineWidth lineWidthFromPixels(double pixels);
  public slots:
   void zoomOut(bool emit_signal = true);
   void onZoomOutHorizontalTriggered(bool emit_signal = true);
@@ -397,11 +402,7 @@ class PlotWidget : public PlotWidgetBase {
   [[nodiscard]] bool allCurvesDroppable(const QStringList& curves) const;
   // True iff `name` is a scalar-shaped (kNone) advertised placeholder, a droppable name allCurvesKnown would reject.
   [[nodiscard]] bool isPlaceholderCurveName(const QString& name) const;
-  [[nodiscard]] static QString lineWidthToString(LineWidth width);
   [[nodiscard]] static LineWidth lineWidthFromString(QString value);
-  // Maps a raw pen-width in pixels (a per-curve width in older layouts) to the closest LineWidth, accepting both the
-  // raw {1.0, 1.5, 2.0, 3.0} and the lineWidthValue()-scaled forms.
-  [[nodiscard]] static LineWidth lineWidthFromPixels(double pixels);
   [[nodiscard]] static QString curveStyleToString(CurveStyle style);
   [[nodiscard]] static CurveStyle curveStyleFromString(QString value);
 
