@@ -46,7 +46,7 @@ PlotYRangePanel::PlotYRangePanel(QWidget* parent) : QWidget(parent), ui_(std::ma
     });
   }
   // PJ3's "Default Limits": both edges follow the data again.
-  ui_->yRangeHeader->trailingButton()->setToolTip(tr("Default limits: Max and Min follow the data"));
+  ui_->yRangeHeader->trailingButton()->setToolTip(tr("Default limits"));
   connect(ui_->yRangeHeader->trailingButton(), &QPushButton::clicked, this, [this]() {
     if (plot_ != nullptr && plot_->yLimits() != PlotWidgetBase::YLimits{} && plot_->setYLimits({})) {
       emit plot_->undoableChange();

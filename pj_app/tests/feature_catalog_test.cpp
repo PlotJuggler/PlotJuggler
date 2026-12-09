@@ -196,6 +196,9 @@ LiveLabels readLiveLabels(PJ::MainWindow& window) {
   labels["plot.split_h"] = toolTipOf(window, "buttonSplitHorizontal");
   labels["plot.split_v"] = toolTipOf(window, "buttonSplitVertical");
   labels["plot.fullscreen"] = toolTipOf(window, "buttonFullscreen");
+  labels["plot.y_min"] = textOf(window, "checkYMin");
+  labels["plot.y_max"] = textOf(window, "checkYMax");
+  labels["plot.y_default"] = toolTipOf(window, "buttonYRangeDefault");
   PJ::VisualizationPlaceholderWidget placeholder;
   labels["viz.2d"] = toolTipOf(placeholder, "buttonVizScene2D");
   labels["viz.3d"] = toolTipOf(placeholder, "buttonVizScene3D");
@@ -240,6 +243,7 @@ const std::map<std::string, std::vector<std::string>>& labelsNamedBy() {
       {"custom_widget", {"viz.custom", "datasets.title"}},
       {"log_panel", {"viz.log", "datasets.title"}},
       {"plot_tabs", {"plot.split_h", "plot.split_v", "plot.fullscreen", "datasets.title"}},
+      {"plot_y_range", {"plot.y_min", "plot.y_max", "plot.y_default"}},
       // This entry uses command-line flags or held keys, without widget labels.
       {"axis_wheel_zoom", {}},
       {"preferences", {"menu.file", "action.preferences"}},
