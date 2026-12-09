@@ -447,7 +447,7 @@ QSet<QString> CatalogModel::ephemeralPreviewKeys() const {
       if (node == nullptr || !node->recipe.ephemeral) {
         continue;
       }
-      for (const ObjectTopicId topic : on_demand.history().topicsOf(node_key)) {
+      for (const ObjectTopicId topic : on_demand.topicsOf(node_key)) {
         if (std::optional<QString> key = objectTopicKey(dataset, topic)) {
           keys.insert(*std::move(key));
         }

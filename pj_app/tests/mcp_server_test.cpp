@@ -1255,6 +1255,67 @@ TEST_F(McpServerTest, AHoldJoinClassTakesInputsThatShareNoTimestamps) {
   EXPECT_FALSE(held_error) << held;
 }
 
+TEST_F(McpServerTest, ScriptedTfWorksThroughCreateDerivedObject) {
+  ASSERT_NE(loadMock(), 0);
+
+  // Dynamic trajectory kFrameTransforms via create_derived_object.
+  const auto [od_text, od_error] = result(call(
+      "create_derived_object", {{"name", "od_tf"},
+                                {"inputs", {"mock/file_data/value"}},
+                                {"outputs", {"tf:kFrameTransforms"}},
+                                {"body",
+                                 "return { tf = pj.tf.new():add{parent='world', child='od_drone', "
+                                 "translation={inputs['mock/file_data/value'], 0, 1}}:finish() }"}}));
+  ASSERT_FALSE(od_error) << od_text;
+
+  // Pinned /tf_static-equivalent transform via create_derived_object.
+  const auto [st_text, st_error] = result(call(
+      "create_derived_object", {{"name", "static_mount"},
+                                {"inputs", {"mock/file_data/value"}},
+                                {"outputs", {"tf:kFrameTransforms"}},
+                                {"pin_at_s", 1.0},
+                                {"body",
+                                 "return { tf = pj.tf.new():add{parent='od_drone', child='camera', "
+                                 "translation={0, 0, 0.5}, static=true}:finish() }"}}));
+  ASSERT_FALSE(st_error) << st_text;
+
+  // Both frames appear in the dataset's live TF tree (readable by scripts via pj.tf.frames()).
+  std::string last_eval;
+  const auto has_frame = [&](const std::string& frame) {
+    const auto [eval_text, eval_err] = result(call(
+        "evaluate", {{"inputs", {"mock/file_data/value"}},
+                     {"outputs", {"found:number"}},
+                     {"body",
+                      "local found = 0\n"
+                      "for _, f in ipairs(pj.tf.frames()) do if f == '" +
+                          frame + "' then found = 1 end end\nreturn { found = found }"},
+                     {"at_s", 1.0}}));
+    last_eval = eval_text;
+    if (eval_err) {
+      return false;
+    }
+    const json doc = json::parse(eval_text, nullptr, false);
+    if (!doc.contains("bundles") || !doc["bundles"].is_array() || doc["bundles"].empty()) {
+      return false;
+    }
+    const json& b = doc["bundles"][0];
+    if (!b.contains("outputs") || !b["outputs"].contains("found")) {
+      return false;
+    }
+    const json& found = b["outputs"]["found"];
+    return found.is_object() ? found.value("value", 0.0) == 1.0 : found.is_number() && found.get<double>() == 1.0;
+  };
+  ASSERT_TRUE(pumpUntil([&] { return has_frame("od_drone") && has_frame("camera"); }, 5000)) << last_eval;
+
+  // Removing both clears both frames from the TF tree.
+  const auto [rm_od, rm_od_err] = result(call("remove_derived_series", {{"name", "od_tf"}}));
+  ASSERT_FALSE(rm_od_err) << rm_od;
+  const auto [rm_st, rm_st_err] = result(call("remove_derived_series", {{"name", "static_mount"}}));
+  ASSERT_FALSE(rm_st_err) << rm_st;
+  EXPECT_FALSE(has_frame("od_drone"));
+  EXPECT_FALSE(has_frame("camera"));
+}
+
 // While a stream runs, a hold join waits for its quiet input, and the end of the stream writes the rows it held back;
 // an evaluate reads its result once, so it never waits.
 TEST_F(McpServerTest, AHoldJoinWaitsForAQuietStreamAndEvaluateDoesNot) {

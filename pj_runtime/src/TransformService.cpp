@@ -24,6 +24,7 @@
 #include "pj_base/time.hpp"
 #include "pj_datastore/engine.hpp"
 #include "pj_datastore/object_store.hpp"
+#include "pj_datastore/saturating_time.hpp"
 #include "pj_plugins/sdk/message_parser_plugin_base.hpp"
 #include "pj_runtime/CatalogModel.h"  // objectTypeFromMetadata
 #include "pj_runtime/SessionManager.h"
@@ -63,13 +64,17 @@ void applyFrameTransforms(
     StampedTransform st;
     // Each transform carries its OWN inner stamp from the payload, which the store never rewrites. A time-shifted
     // dataset merge records the slide in payload_stamp_shift; adding it puts a merged source's frames on the anchor's
-    // clock (0 for unmerged data).
-    st.stamp = PJ::fromRaw(t.timestamp_ns + payload_stamp_shift);
+    // clock (0 for unmerged data). A static transform (kStaticTransformTimestamp, equivalent to ROS /tf_static) stays
+    // at TimePoint::min() in BOTH clocks and skips payload_stamp_shift so it resolves at every time.
+    const bool is_static = (t.timestamp_ns == pj::tf::kStaticTransformTimestamp);
+    st.stamp = is_static ? PJ::fromRaw(pj::tf::kStaticTransformTimestamp)
+                         : PJ::fromRaw(PJ::saturatingAdd(t.timestamp_ns, payload_stamp_shift));
     st.parent_frame = t.parent_frame_id;
     st.child_frame = t.child_frame_id;
     st.transform.t = glm::dvec3{t.translation.x, t.translation.y, t.translation.z};
     st.transform.q = glm::dquat{t.rotation.w, t.rotation.x, t.rotation.y, t.rotation.z};
-    const auto result = tf_buffer.setTransform(st, PJ::fromRaw(store_ts));
+    const PJ::Timepoint entry_time = is_static ? PJ::fromRaw(pj::tf::kStaticTransformTimestamp) : PJ::fromRaw(store_ts);
+    const auto result = tf_buffer.setTransform(st, entry_time);
     if (result.has_value()) {
       ++stats.ingested;
       continue;
@@ -252,6 +257,14 @@ void TransformService::resetDrainState(PJ::DatasetId dataset_id) {
 }
 
 void TransformService::rebuildFromStore(PJ::DatasetId dataset_id) {
+  Q_ASSERT(QThread::currentThread() == thread());
+  {
+    std::lock_guard lock(tap_mutex_);
+    if (const auto it = transform_buffers_.find(dataset_id);
+        it != transform_buffers_.end() && it->second.replacement_in_progress) {
+      return;
+    }
+  }
   invalidateDataset(dataset_id);
   ingestFrameTransformsForDataset(dataset_id);
 }
@@ -416,6 +429,13 @@ void TransformService::ingestFrameTransformsForDataset(PJ::DatasetId dataset_id)
 
 void TransformService::publishTransforms(PJ::DatasetId dataset_id) {
   Q_ASSERT(QThread::currentThread() == thread());
+  {
+    std::lock_guard lock(tap_mutex_);
+    if (const auto it = transform_buffers_.find(dataset_id);
+        it != transform_buffers_.end() && it->second.replacement_in_progress) {
+      return;
+    }
+  }
   (void)ingestNewTransforms(dataset_id);
   emit datasetTransformsReady(dataset_id);
 }

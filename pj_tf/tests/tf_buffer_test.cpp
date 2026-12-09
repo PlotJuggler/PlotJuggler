@@ -1397,5 +1397,65 @@ TEST(TransformSnapshotBench, SnapshotAndCopyOnWriteCost) {
   measure("complete 1 h file", file);
 }
 
+TEST(TransformBufferStatic, StaticSentinelResolvesAtEveryTimeAndSurvivesRollingWindow) {
+  TransformBuffer buffer(5s);
+  const TimePoint kStatic(Duration(pj::tf::kStaticTransformTimestamp));
+  const auto static_tf = makeTranslation(1.0, 2.0, 3.0);
+
+  ASSERT_TRUE(buffer.setTransform(makeStamped("map", "sensor", kStatic, static_tf), kStatic).has_value());
+  const uint64_t rev_after_first = buffer.revision();
+  // Repeated identical static insert is a no-op.
+  ASSERT_TRUE(buffer.setTransform(makeStamped("map", "sensor", kStatic, static_tf), kStatic).has_value());
+  EXPECT_EQ(buffer.revision(), rev_after_first);
+
+  // Add a dynamic edge spanning [0s, 100s] to verify rolling eviction and composition.
+  for (int sec = 0; sec <= 100; sec += 10) {
+    const TimePoint t = tp(std::chrono::seconds(sec));
+    ASSERT_TRUE(
+        buffer.setTransform(makeStamped("world", "map", t, makeTranslation(static_cast<double>(sec))), t).has_value());
+  }
+
+  for (const Clock clock : {Clock::kHeader, Clock::kEntry}) {
+    // Static edge resolves at negative, zero, and far-future timestamps.
+    for (const TimePoint query : {tp(-1000s), tp(0s), tp(50s), tp(100s), tp(1000s)}) {
+      const auto resolved = buffer.tryLookupTransform("map", "sensor", query, clock);
+      ASSERT_TRUE(resolved.has_value()) << "query ns=" << query.time_since_epoch().count();
+      expectTranslation(*resolved, 1.0, 2.0, 3.0);
+    }
+    // Composed with dynamic edge at 100s (within the 5s rolling window).
+    const auto composed = buffer.tryLookupTransform("world", "sensor", tp(100s), clock);
+    ASSERT_TRUE(composed.has_value());
+    expectTranslation(*composed, 101.0, 2.0, 3.0);
+    // Static-only edge imposes no time bound on latestCommonTime.
+    EXPECT_EQ(buffer.latestCommonTime("map", "sensor", clock), TimePoint{});
+    EXPECT_EQ(buffer.latestCommonTime("world", "sensor", clock), tp(100s));
+    // chainSampleTimes over a finite window skips TimePoint::min().
+    std::vector<TimePoint> samples;
+    buffer.chainSampleTimes("map", "sensor", tp(0s), tp(100s), clock, samples);
+    EXPECT_TRUE(samples.empty());
+  }
+}
+
+TEST(TransformBufferStatic, InterpolatingAcrossStaticSentinelHoldsStaticValueWithoutOverflow) {
+  TransformBuffer buffer(TransformBuffer::kKeepAll);
+  const TimePoint kStatic(Duration(pj::tf::kStaticTransformTimestamp));
+  ASSERT_TRUE(
+      buffer.setTransform(makeStamped("map", "base", kStatic, makeTranslation(1.0, 2.0, 3.0)), kStatic).has_value());
+  ASSERT_TRUE(
+      buffer.setTransform(makeStamped("map", "base", tp(10s), makeTranslation(11.0, 22.0, 33.0)), tp(10s)).has_value());
+
+  for (const Clock clock : {Clock::kHeader, Clock::kEntry}) {
+    // Between TimePoint::min() and 10s, interpolating must hold the static transform rather than overflowing.
+    const auto at5 = buffer.tryLookupTransform("map", "base", tp(5s), clock, pj::tf::Sampling::kInterpolate);
+    ASSERT_TRUE(at5.has_value());
+    expectTranslation(*at5, 1.0, 2.0, 3.0);
+
+    // At 10s the dynamic transform takes effect cleanly.
+    const auto at10 = buffer.tryLookupTransform("map", "base", tp(10s), clock, pj::tf::Sampling::kInterpolate);
+    ASSERT_TRUE(at10.has_value());
+    expectTranslation(*at10, 11.0, 22.0, 33.0);
+  }
+}
+
 }  // namespace
 }  // namespace PJ

@@ -18,6 +18,7 @@
 #include "luau_int64.h"
 #include "luau_sandbox_state.h"
 #include "native/depth_ops.h"
+#include "native/frame_transforms_ops.h"
 #include "native/image_annotations_ops.h"
 #include "native/image_ops.h"
 #include "native/point_cloud_builder.h"
@@ -28,6 +29,7 @@
 #include "pj_scripting/object_script.h"
 #include "script_contract.h"
 #include "script_media.h"
+#include "tf_math.h"
 
 namespace PJ::scripting::detail {
 namespace {
@@ -42,6 +44,7 @@ enum Tag : int {
   kDecodedTag,
   kCloudBuilderTag,
   kVoxelsBuilderTag,
+  kTfBuilderTag,
 };
 
 constexpr const char* kUnavailableMetatable = "pj.unavailable";
@@ -478,6 +481,7 @@ using SceneSlot = std::optional<native::SceneEntityBuilder>;
 using AnnotationsSlot = std::optional<native::ImageAnnotationsBuilder>;
 using CloudSlot = std::optional<native::PointCloudBuilder>;
 using VoxelsSlot = std::optional<native::VoxelGridBuilder>;
+using TfSlot = std::optional<native::FrameTransformsBuilder>;
 
 constexpr sdk::ColorRGBA kWhite{255, 255, 255, 255};
 constexpr sdk::ColorRGBA kTransparent{0, 0, 0, 0};
@@ -574,6 +578,50 @@ VoxelsSlot& voxelsSlot(lua_State* L) {
   return checkBox<VoxelsSlot>(L, 1, kVoxelsBuilderTag, "voxels builder");
 }
 
+TfSlot& tfSlot(lua_State* L) {
+  return checkBox<TfSlot>(L, 1, kTfBuilderTag, "tf builder");
+}
+
+/// Optional orientation from either `rotation = {x, y, z, w}` or `rpy = {r, p, y}` (mutually exclusive); defaults to
+/// identity `{0, 0, 0, 1}`.
+sdk::Quaternion readOptionalOrientation(lua_State* L, int table, std::string_view rpy_field) {
+  lua_rawgetfield(L, table, "rotation");
+  const bool has_rot = !lua_isnil(L, -1);
+  lua_rawgetfield(L, table, "rpy");
+  const bool has_rpy = !lua_isnil(L, -1);
+  if (has_rot && has_rpy) {
+    lua_pop(L, 2);
+    raise(L, "specify 'rotation' or 'rpy', not both");
+  }
+  if (has_rot) {
+    const auto q = toArray<4>(L, lua_gettop(L) - 1, "'rotation'");
+    lua_pop(L, 2);
+    return sdk::Quaternion{q[0], q[1], q[2], q[3]};
+  }
+  if (has_rpy) {
+    const auto e = toArray<3>(L, lua_gettop(L), "'rpy'");
+    lua_pop(L, 2);
+    return nativeResult(L, quatFromRpy(e[0], e[1], e[2], rpy_field));
+  }
+  lua_pop(L, 2);
+  return sdk::Quaternion{0.0, 0.0, 0.0, 1.0};
+}
+
+/// Optional boolean field `key`, defaulting to `fallback`; rejects non-booleans when present.
+bool readOptionalBool(lua_State* L, int table, const char* key, bool fallback) {
+  lua_rawgetfield(L, table, key);
+  if (lua_isnil(L, -1)) {
+    lua_pop(L, 1);
+    return fallback;
+  }
+  if (lua_type(L, -1) != LUA_TBOOLEAN) {
+    luaL_error(L, "'%s' must be a boolean", key);
+  }
+  const bool value = lua_toboolean(L, -1) != 0;
+  lua_pop(L, 1);
+  return value;
+}
+
 /// The builder in `slot`, or an error when `finish()` already consumed it.
 template <class Builder>
 Builder& live(lua_State* L, std::optional<Builder>& slot) {
@@ -616,36 +664,59 @@ template <class Builder>
 int finishBuilder(lua_State* L, std::optional<Builder>& slot) {
   auto done = std::move(live(L, slot)).finish();
   slot.reset();
-  if constexpr (requires { done.value.timestamp_ns; }) {
+  if constexpr (std::is_same_v<Builder, native::FrameTransformsBuilder>) {
+    ScriptMedia& media = runMedia(L);
+    for (sdk::FrameTransform& tf : done.value.transforms) {
+      media.stampUnset(tf.timestamp_ns);
+    }
+  } else if constexpr (requires { done.value.timestamp_ns; }) {
     runMedia(L).stampUnset(done.value.timestamp_ns);
   }
   return pushCharged(L, std::move(done));
 }
 
-/// `pj.scene.new{frame_id=, id=}`.
+/// `pj.scene.new{frame_id=, id=, frame_locked=}`.
 int lSceneNew(lua_State* L) {
   luaL_checktype(L, 1, LUA_TTABLE);
   std::string frame_id = readString(L, 1, "frame_id");
   std::string id = readString(L, 1, "id");
-  auto builder = native::SceneEntityBuilder::create(std::move(frame_id), std::move(id), runMedia(L).limits().budget);
+  const bool frame_locked = readOptionalBool(L, 1, "frame_locked", false);
+  auto builder =
+      native::SceneEntityBuilder::create(std::move(frame_id), std::move(id), runMedia(L).limits().budget, frame_locked);
   newBox(L, kSceneBuilderTag, SceneSlot(nativeResult(L, std::move(builder))));
   return 1;
 }
 
-/// `:sphere{center=, diameter=, color=}`.
+/// `:sphere{center=, diameter=, color=, rotation=, rpy=}`.
 int lSceneSphere(lua_State* L) {
   native::SceneEntityBuilder& builder = liveWithOptions(L, sceneSlot(L));
   const auto center = readPoint<sdk::Vector3, 3>(L, 2, "center");
   const double diameter = readNumber(L, 2, "diameter");
-  return chain(L, builder.addSphere(center, diameter, readColor(L, 2, "color", kWhite)));
+  const sdk::ColorRGBA color = readColor(L, 2, "color", kWhite);
+  const sdk::Quaternion rotation = readOptionalOrientation(L, 2, "sphere: 'rpy'");
+  return chain(L, builder.addSphere(center, diameter, color, rotation));
 }
 
-/// `:cube{center=, size=, color=}`.
+/// `:cube{center=, size=, color=, rotation=, rpy=}`.
 int lSceneCube(lua_State* L) {
   native::SceneEntityBuilder& builder = liveWithOptions(L, sceneSlot(L));
   const auto center = readPoint<sdk::Vector3, 3>(L, 2, "center");
   const auto size = readPoint<sdk::Vector3, 3>(L, 2, "size");
-  return chain(L, builder.addCube(center, size, readColor(L, 2, "color", kWhite)));
+  const sdk::ColorRGBA color = readColor(L, 2, "color", kWhite);
+  const sdk::Quaternion rotation = readOptionalOrientation(L, 2, "cube: 'rpy'");
+  return chain(L, builder.addCube(center, size, color, rotation));
+}
+
+/// `:cylinder{center=, diameter=, height=, top_scale=, color=, rotation=, rpy=}`.
+int lSceneCylinder(lua_State* L) {
+  native::SceneEntityBuilder& builder = liveWithOptions(L, sceneSlot(L));
+  const auto center = readPoint<sdk::Vector3, 3>(L, 2, "center");
+  const double diameter = readNumber(L, 2, "diameter");
+  const double height = readNumber(L, 2, "height");
+  const double top_scale = readNumber(L, 2, "top_scale", 1.0);
+  const sdk::ColorRGBA color = readColor(L, 2, "color", kWhite);
+  const sdk::Quaternion rotation = readOptionalOrientation(L, 2, "cylinder: 'rpy'");
+  return chain(L, builder.addCylinder(center, diameter, height, color, top_scale, rotation));
 }
 
 /// `:text{position=, text=, font_size=, color=, billboard=}`.
@@ -671,6 +742,53 @@ int lSceneLineStrip(lua_State* L) {
 
 int lSceneFinish(lua_State* L) {
   return finishBuilder(L, sceneSlot(L));
+}
+
+/// `pj.tf.new()`.
+int lTfNew(lua_State* L) {
+  auto builder = native::FrameTransformsBuilder::create(runMedia(L).limits().budget);
+  newBox(L, kTfBuilderTag, TfSlot(nativeResult(L, std::move(builder))));
+  return 1;
+}
+
+/// `:add{parent=, child=, translation={x,y,z}?, rotation={x,y,z,w}?, rpy={r,p,y}?, static=bool?, timestamp_ns=int?}`.
+int lTfAdd(lua_State* L) {
+  native::FrameTransformsBuilder& builder = liveWithOptions(L, tfSlot(L));
+  std::string parent = readString(L, 2, "parent");
+  std::string child = readString(L, 2, "child");
+  sdk::Vector3 translation{0.0, 0.0, 0.0};
+  lua_rawgetfield(L, 2, "translation");
+  if (!lua_isnil(L, -1)) {
+    translation = toPoint<sdk::Vector3>(toArray<3>(L, lua_gettop(L), "'translation'"));
+  }
+  lua_pop(L, 1);
+  const sdk::Quaternion rotation = readOptionalOrientation(L, 2, "tf: 'rpy'");
+  const bool is_static = readOptionalBool(L, 2, "static", false);
+  lua_rawgetfield(L, 2, "timestamp_ns");
+  const bool has_stamp = !lua_isnil(L, -1);
+  Timestamp stamp = 0;
+  if (has_stamp) {
+    if (is_static) {
+      lua_pop(L, 1);
+      raise(L, "tf: 'static' and 'timestamp_ns' cannot both be set");
+    }
+    const std::optional<int64_t> exact = toExactInt64(L, -1);
+    lua_pop(L, 1);
+    if (!exact) {
+      raise(L, "tf: 'timestamp_ns' must be an integer number of nanoseconds or a pj.int64");
+    }
+    stamp = *exact;
+  } else {
+    lua_pop(L, 1);
+  }
+  if (is_static) {
+    stamp = kStaticTransformTimestamp;
+  }
+  return chain(L, builder.add(std::move(parent), std::move(child), translation, rotation, stamp));
+}
+
+int lTfFinish(lua_State* L) {
+  return finishBuilder(L, tfSlot(L));
 }
 
 /// `pj.annotations.new{image_topic=}`.
@@ -1053,16 +1171,11 @@ int lVideoFrameAt(lua_State* L) {
   if (video == nullptr) {
     luaL_typeerror(L, 1, "video frame");
   }
-  Timestamp t = 0;
-  if (const std::optional<int64_t> boxed = toInt64(L, 2)) {
-    t = *boxed;
-  } else {
-    const double ns = lua_type(L, 2) == LUA_TNUMBER ? lua_tonumber(L, 2) : std::nan("");
-    if (!(std::abs(ns) < 9.2e18) || std::floor(ns) != ns) {
-      luaL_error(L, "frame_at: time must be an integer number of nanoseconds or a pj.int64");
-    }
-    t = static_cast<Timestamp>(ns);
+  const std::optional<int64_t> exact = toExactInt64(L, 2);
+  if (!exact) {
+    luaL_error(L, "frame_at: time must be an integer number of nanoseconds or a pj.int64");
   }
+  const Timestamp t = *exact;
   ScriptMedia& media = runMedia(L);
   Expected<sdk::BuiltinObject> image = retryAfterCollect(L, [&] { return media.frameAt(video, t); });
   if (!image) {
@@ -1135,6 +1248,7 @@ void registerBinder(lua_State* L) {
   lua_setuserdatadtor(L, kDecodedTag, &destroy<DecodedPixels>);
   lua_setuserdatadtor(L, kCloudBuilderTag, &destroy<CloudSlot>);
   lua_setuserdatadtor(L, kVoxelsBuilderTag, &destroy<VoxelsSlot>);
+  lua_setuserdatadtor(L, kTfBuilderTag, &destroy<TfSlot>);
 
   newTagMetatable(L, "pj.object", kObjectTag);
   lua_createtable(L, 0, 1);  // methods by type
@@ -1177,10 +1291,11 @@ void registerBinder(lua_State* L) {
   lua_pop(L, 1);
 
   newTagMetatable(L, "pj.scene_builder", kSceneBuilderTag);
-  lua_createtable(L, 0, 5);
+  lua_createtable(L, 0, 6);
   setFunctions(
       L, {{"sphere", lSceneSphere},
           {"cube", lSceneCube},
+          {"cylinder", lSceneCylinder},
           {"text", lSceneText},
           {"line_strip", lSceneLineStrip},
           {"finish", lSceneFinish}});
@@ -1206,6 +1321,12 @@ void registerBinder(lua_State* L) {
   newTagMetatable(L, "pj.voxels_builder", kVoxelsBuilderTag);
   lua_createtable(L, 0, 2);
   setFunctions(L, {{"set", lVoxelsSet}, {"finish", lVoxelsFinish}});
+  lua_setfield(L, -2, "__index");
+  lua_pop(L, 1);
+
+  newTagMetatable(L, "pj.tf_builder", kTfBuilderTag);
+  lua_createtable(L, 0, 2);
+  setFunctions(L, {{"add", lTfAdd}, {"finish", lTfFinish}});
   lua_setfield(L, -2, "__index");
   lua_pop(L, 1);
 
@@ -1239,6 +1360,10 @@ void installBuilders(lua_State* L) {
   lua_createtable(L, 0, 1);
   setFunctions(L, {{"new", lVoxelsNew}});
   lua_setfield(L, -2, "voxels");
+}
+
+void installTfBuilder(lua_State* L) {
+  setFunctions(L, {{"new", lTfNew}});
 }
 
 void pushObject(lua_State* L, sdk::BuiltinObject object, std::shared_ptr<const native::MemoryReservation> charge) {

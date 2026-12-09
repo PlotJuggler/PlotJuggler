@@ -177,7 +177,11 @@ they share (which objects enter a script and at what stamp, the output binding, 
   field access (doing so makes a loop over a list O(N²)).
 - **Producible outputs:** an output declaration accepts only the object types a script can produce: `producible()` in
   `pj_scripting/src/script_contract.cpp` accepts every type with an SDK field table (`sdk::describe`) except
-  `kVideoFrame` (an input only) and `kFrameTransforms` ("Known gaps").
+  `kVideoFrame` (an input only). All `kFrameTransforms` outputs — both unpinned timeline trajectories and pinned
+  `/tf_static` findings — are owned and materialized into `ObjectStore` and `TransformService` by `TfRunner`
+  (`pj_runtime/include/pj_runtime/TfRunner.h`, owned by `OnDemandService`, `transforms()`), sharing `MaterializeQueue`
+  with `SeriesRunner` under one session-wide `kMaxRunningChunks = 1` cap (`ResultHistory` never manages
+  `kFrameTransforms` topics).
 - **Cloud presets and the voxel builder:** `pj.cloud.new{preset, frame_id}` builds a cloud of PCL's point types (xyz,
   xyzi, xyzrgb) by name and type (PCL itself is not a dependency), in 16-byte records whose colour is PJ4's canonical
   `rgb` (R, G, B, 255 by address); `cloud:downsample(voxel_size)` keeps one centroid per occupied cube as an xyz
@@ -888,7 +892,7 @@ Each recipe lists the files, the tests and the pitfalls. Write the failing test 
 
 **Add a script output type.**
 1. The type needs an SDK field table: `producible()` (`pj_scripting/src/script_contract.cpp`) accepts any type
-   `sdk::describe` knows, except `kVideoFrame` and `kFrameTransforms`. No table means an SDK release first, then a pin
+   `sdk::describe` knows, except `kVideoFrame`. No table means an SDK release first, then a pin
    bump.
 2. A native builder in `pj_scripting/src/native/` that charges its `MemoryReservation` before it allocates and is spent
    by `finish()` (the pattern of `point_cloud_builder.h`, `voxel_grid_ops.h`).
@@ -990,8 +994,7 @@ Each recipe lists the files, the tests and the pitfalls. Write the failing test 
   No production path writes there.
 
 **Inputs and outputs**
-- Frame-transform outputs are not producible: a derived TF topic would have to feed the dataset's buffer through the
-  ingest tap. Video frames are inputs only.
+- Video frames are inputs only.
 - A recipe needs at least one input: a zero-source (purely procedural) function is refused.
 - A window evaluation over a raw string input is refused, naming it: `GridRunner`'s scalar change lookup reads numeric
   series only. An instant is evaluated, and a series computes (its clock never takes a side input's changes). Upgrade:

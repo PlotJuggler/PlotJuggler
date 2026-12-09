@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "native/depth_ops.h"
+#include "native/frame_transforms_ops.h"
 #include "native/image_annotations_ops.h"
 #include "native/image_ops.h"
 #include "native/point_cloud_builder.h"
@@ -35,6 +36,7 @@
 #include "pj_scripting/object_script.h"
 #include "script_contract.h"
 #include "script_media.h"
+#include "tf_math.h"
 
 namespace PJ::scripting::detail {
 namespace {
@@ -94,6 +96,7 @@ using Scene = native::SceneEntityBuilder;
 using Annotations = native::ImageAnnotationsBuilder;
 using Cloud = native::PointCloudBuilder;
 using Voxels = native::VoxelGridBuilder;
+using FrameTransforms = native::FrameTransformsBuilder;
 
 /// The value of `pj.scene`, `pj.annotations` and `pj.tf`, which hold nothing.
 struct Unit {};
@@ -108,6 +111,7 @@ PyTypeObject* g_scene_type = nullptr;
 PyTypeObject* g_annotations_type = nullptr;
 PyTypeObject* g_cloud_type = nullptr;
 PyTypeObject* g_voxels_type = nullptr;
+PyTypeObject* g_tf_builder_type = nullptr;
 PyTypeObject* g_decoded_type = nullptr;
 
 /// A C++ value inside a Python object of a plain type.
@@ -840,33 +844,81 @@ py::object finish(PyObject* self) {
   if constexpr (std::is_same_v<Builder, Annotations>) {
     // Paired with the image input `image_topic` names (`ScriptMedia::pairing`).
     std::tie(done.value.image_topic, done.value.timestamp_ns) = currentRun().media.pairing(done.value.image_topic);
+  } else if constexpr (std::is_same_v<Builder, FrameTransforms>) {
+    ScriptMedia& media = currentRun().media;
+    for (sdk::FrameTransform& tf : done.value.transforms) {
+      media.stampUnset(tf.timestamp_ns);
+    }
   } else if constexpr (requires { done.value.timestamp_ns; }) {
     currentRun().media.stampUnset(done.value.timestamp_ns);
   }
   return newCharged(std::move(done));
 }
 
+sdk::Quaternion readOptionalOrientation(PyObject* rotation, PyObject* rpy, std::string_view rpy_field) {
+  const bool has_rot = rotation != nullptr && rotation != Py_None;
+  const bool has_rpy = rpy != nullptr && rpy != Py_None;
+  if (has_rot && has_rpy) {
+    throw py::value_error("specify 'rotation' or 'rpy', not both");
+  }
+  if (has_rot) {
+    const auto q = readNumbers<4>(rotation, "'rotation'");
+    return sdk::Quaternion{q[0], q[1], q[2], q[3]};
+  }
+  if (has_rpy) {
+    const auto e = readNumbers<3>(rpy, "'rpy'");
+    return valueOf(quatFromRpy(e[0], e[1], e[2], rpy_field));
+  }
+  return sdk::Quaternion{0.0, 0.0, 0.0, 1.0};
+}
+
 py::object sceneSphere(PyObject* self, PyObject* args, PyObject* kwargs) {
-  static constexpr const char* kNames[] = {"center", "diameter", "color", nullptr};
+  static constexpr const char* kNames[] = {"center", "diameter", "color", "rotation", "rpy", nullptr};
   PyObject* center = nullptr;
   double diameter = 0.0;
   PyObject* color = nullptr;
-  parse(args, kwargs, "Od|O:sphere", kNames, &center, &diameter, &color);
+  PyObject* rotation = nullptr;
+  PyObject* rpy = nullptr;
+  parse(args, kwargs, "Od|OOO:sphere", kNames, &center, &diameter, &color, &rotation, &rpy);
   const auto at = readPoint<sdk::Vector3, 3>(center, "'center'");
   const sdk::ColorRGBA paint = readColor(color, "color", kWhite);
-  return add<Scene>(self, [&](Scene& builder) { return builder.addSphere(at, diameter, paint); });
+  const sdk::Quaternion quat = readOptionalOrientation(rotation, rpy, "sphere: 'rpy'");
+  return add<Scene>(self, [&](Scene& builder) { return builder.addSphere(at, diameter, paint, quat); });
 }
 
 py::object sceneCube(PyObject* self, PyObject* args, PyObject* kwargs) {
-  static constexpr const char* kNames[] = {"center", "size", "color", nullptr};
+  static constexpr const char* kNames[] = {"center", "size", "color", "rotation", "rpy", nullptr};
   PyObject* center = nullptr;
   PyObject* size = nullptr;
   PyObject* color = nullptr;
-  parse(args, kwargs, "OO|O:cube", kNames, &center, &size, &color);
+  PyObject* rotation = nullptr;
+  PyObject* rpy = nullptr;
+  parse(args, kwargs, "OO|OOO:cube", kNames, &center, &size, &color, &rotation, &rpy);
   const auto at = readPoint<sdk::Vector3, 3>(center, "'center'");
   const auto extent = readPoint<sdk::Vector3, 3>(size, "'size'");
   const sdk::ColorRGBA paint = readColor(color, "color", kWhite);
-  return add<Scene>(self, [&](Scene& builder) { return builder.addCube(at, extent, paint); });
+  const sdk::Quaternion quat = readOptionalOrientation(rotation, rpy, "cube: 'rpy'");
+  return add<Scene>(self, [&](Scene& builder) { return builder.addCube(at, extent, paint, quat); });
+}
+
+py::object sceneCylinder(PyObject* self, PyObject* args, PyObject* kwargs) {
+  static constexpr const char* kNames[] = {"center", "diameter", "height", "top_scale",
+                                           "color",  "rotation", "rpy",    nullptr};
+  PyObject* center = nullptr;
+  double diameter = 0.0;
+  double height = 0.0;
+  PyObject* top_scale_obj = nullptr;
+  PyObject* color = nullptr;
+  PyObject* rotation = nullptr;
+  PyObject* rpy = nullptr;
+  parse(
+      args, kwargs, "Odd|OOOO:cylinder", kNames, &center, &diameter, &height, &top_scale_obj, &color, &rotation, &rpy);
+  const auto at = readPoint<sdk::Vector3, 3>(center, "'center'");
+  const double top_scale = numberOr(top_scale_obj, 1.0);
+  const sdk::ColorRGBA paint = readColor(color, "color", kWhite);
+  const sdk::Quaternion quat = readOptionalOrientation(rotation, rpy, "cylinder: 'rpy'");
+  return add<Scene>(
+      self, [&](Scene& builder) { return builder.addCylinder(at, diameter, height, paint, top_scale, quat); });
 }
 
 py::object sceneText(PyObject* self, PyObject* args, PyObject* kwargs) {
@@ -952,12 +1004,60 @@ py::object annotationsText(PyObject* self, PyObject* args, PyObject* kwargs) {
 }
 
 py::object sceneNew(PyObject* /*self*/, PyObject* args, PyObject* kwargs) {
-  static constexpr const char* kNames[] = {"frame_id", "id", nullptr};
+  static constexpr const char* kNames[] = {"frame_id", "id", "frame_locked", nullptr};
   const char* frame_id = nullptr;
   const char* id = nullptr;
-  parse(args, kwargs, "ss:new", kNames, &frame_id, &id);
+  int frame_locked = 0;
+  parse(args, kwargs, "ss|p:new", kNames, &frame_id, &id, &frame_locked);
   return newBoxed(
-      g_scene_type, BuilderSlot<Scene>{currentRun().generation, valueOf(Scene::create(frame_id, id, limits().budget))});
+      g_scene_type,
+      BuilderSlot<Scene>{
+          currentRun().generation, valueOf(Scene::create(frame_id, id, limits().budget, frame_locked != 0))});
+}
+
+py::object tfNew(PyObject* /*self*/) {
+  return newBoxed(
+      g_tf_builder_type,
+      BuilderSlot<FrameTransforms>{currentRun().generation, valueOf(FrameTransforms::create(limits().budget))});
+}
+
+py::object tfAdd(PyObject* self, PyObject* args, PyObject* kwargs) {
+  static constexpr const char* kNames[] = {"parent", "child",  "translation",  "rotation",
+                                           "rpy",    "static", "timestamp_ns", nullptr};
+  const char* parent = nullptr;
+  const char* child = nullptr;
+  PyObject* translation_obj = nullptr;
+  PyObject* rotation_obj = nullptr;
+  PyObject* rpy_obj = nullptr;
+  int is_static = 0;
+  PyObject* stamp_obj = nullptr;
+  parse(
+      args, kwargs, "ss|OOOpO:add", kNames, &parent, &child, &translation_obj, &rotation_obj, &rpy_obj, &is_static,
+      &stamp_obj);
+  sdk::Vector3 translation{0.0, 0.0, 0.0};
+  if (translation_obj != nullptr && translation_obj != Py_None) {
+    translation = readPoint<sdk::Vector3, 3>(translation_obj, "'translation'");
+  }
+  const sdk::Quaternion rotation = readOptionalOrientation(rotation_obj, rpy_obj, "tf: 'rpy'");
+  Timestamp stamp = 0;
+  const bool has_stamp = stamp_obj != nullptr && stamp_obj != Py_None;
+  if (has_stamp) {
+    if (is_static != 0) {
+      throw py::value_error("tf: 'static' and 'timestamp_ns' cannot both be set");
+    }
+    const std::optional<Timestamp> exact = toExactTimestamp(stamp_obj);
+    if (!exact) {
+      throw py::value_error("tf: 'timestamp_ns' must be an integer number of nanoseconds");
+    }
+    stamp = *exact;
+  }
+  if (is_static != 0) {
+    stamp = kStaticTransformTimestamp;
+  }
+  // O(1) push, keep the GIL held (like cloudAdd).
+  FrameTransforms& builder = live(unboxed<BuilderSlot<FrameTransforms>>(self));
+  valueOf(builder.add(std::string(parent), std::string(child), translation, rotation, stamp));
+  return py::reinterpret_borrow<py::object>(self);
 }
 
 py::object annotationsNew(PyObject* /*self*/, PyObject* args, PyObject* kwargs) {
@@ -977,26 +1077,11 @@ py::object frameAt(PyObject* self, PyObject* args, PyObject* kwargs) {
   static constexpr const char* kNames[] = {"t", nullptr};
   PyObject* when = nullptr;
   parse(args, kwargs, "O:frame_at", kNames, &when);
-  const auto refuse = [] { return py::value_error("frame_at: time must be a whole number of nanoseconds"); };
-  Timestamp t = 0;
-  if (PyBool_Check(when) != 0) {
-    throw refuse();
+  const std::optional<Timestamp> exact = toExactTimestamp(when);
+  if (!exact) {
+    throw py::value_error("frame_at: time must be a whole number of nanoseconds");
   }
-  if (PyLong_Check(when) != 0) {
-    int overflow = 0;
-    t = PyLong_AsLongLongAndOverflow(when, &overflow);
-    if (overflow != 0) {
-      throw refuse();
-    }
-  } else if (PyFloat_Check(when) != 0) {
-    const double ns = PyFloat_AS_DOUBLE(when);
-    if (!(std::abs(ns) < 9.2e18) || std::floor(ns) != ns) {
-      throw refuse();
-    }
-    t = static_cast<Timestamp>(ns);
-  } else {
-    throw refuse();
-  }
+  const Timestamp t = *exact;
   const sdk::VideoFrame* video = heldObject(self).get<sdk::VideoFrame>();
   if (video == nullptr) {
     throw py::type_error("frame_at: video frame expected");
@@ -1278,6 +1363,7 @@ PjNamespaces* registerTypes() {
   static PyMethodDef scene_methods[] = {
       {"sphere", cfunction(&withArguments<&sceneSphere>), kKeywords, nullptr},
       {"cube", cfunction(&withArguments<&sceneCube>), kKeywords, nullptr},
+      {"cylinder", cfunction(&withArguments<&sceneCylinder>), kKeywords, nullptr},
       {"text", cfunction(&withArguments<&sceneText>), kKeywords, nullptr},
       {"line_strip", cfunction(&withArguments<&sceneLineStrip>), kKeywords, nullptr},
       {"finish", cfunction(&withoutArguments<&finish<Scene>>), METH_NOARGS, nullptr},
@@ -1297,6 +1383,10 @@ PjNamespaces* registerTypes() {
       {"set", cfunction(&withArguments<&voxelsSet>), kKeywords, nullptr},
       {"finish", cfunction(&withoutArguments<&finish<Voxels>>), METH_NOARGS, nullptr},
       {nullptr, nullptr, 0, nullptr}};
+  static PyMethodDef tf_builder_methods[] = {
+      {"add", cfunction(&withArguments<&tfAdd>), kKeywords, nullptr},
+      {"finish", cfunction(&withoutArguments<&finish<FrameTransforms>>), METH_NOARGS, nullptr},
+      {nullptr, nullptr, 0, nullptr}};
   static PyMethodDef cloud_new[] = {
       {"new", cfunction(&withArguments<&cloudNew>), kKeywords, nullptr}, {nullptr, nullptr, 0, nullptr}};
   static PyMethodDef voxels_new[] = {
@@ -1308,6 +1398,7 @@ PjNamespaces* registerTypes() {
   static PyMethodDef tf_methods[] = {
       {"lookup", cfunction(&withArguments<&tfLookup>), kKeywords, nullptr},
       {"frames", cfunction(&withoutArguments<&tfFrames>), METH_NOARGS, nullptr},
+      {"new", cfunction(&withoutArguments<&tfNew>), METH_NOARGS, nullptr},
       {nullptr, nullptr, 0, nullptr}};
   static PyGetSetDef tf_properties[] = {
       {"now", &tfNow, nullptr, nullptr, nullptr}, {nullptr, nullptr, nullptr, nullptr, nullptr}};
@@ -1330,6 +1421,8 @@ PjNamespaces* registerTypes() {
       plainType<BuilderSlot<Annotations>>("pj_binder.AnnotationsBuilder", {{Py_tp_methods, annotations_methods}});
   g_cloud_type = plainType<BuilderSlot<Cloud>>("pj_binder.CloudBuilder", {{Py_tp_methods, cloud_methods}});
   g_voxels_type = plainType<BuilderSlot<Voxels>>("pj_binder.VoxelsBuilder", {{Py_tp_methods, voxels_methods}});
+  g_tf_builder_type = plainType<BuilderSlot<FrameTransforms>>(
+      "pj_binder.FrameTransformsBuilder", {{Py_tp_methods, tf_builder_methods}});
   PyTypeObject* scene_namespace = plainType<Unit>("pj_binder.SceneNamespace", {{Py_tp_methods, scene_new}});
   PyTypeObject* annotations_namespace =
       plainType<Unit>("pj_binder.AnnotationsNamespace", {{Py_tp_methods, annotations_new}});
@@ -1402,6 +1495,27 @@ const sdk::BuiltinObject* toObject(PyObject* value) {
 
 std::shared_ptr<const void> anchorOf(PyObject* value) {
   return g_object_type != nullptr && Py_TYPE(value) == g_object_type ? unboxed<StructView>(value).keep : nullptr;
+}
+
+std::optional<Timestamp> toExactTimestamp(PyObject* obj) {
+  if (obj == nullptr || PyBool_Check(obj) != 0) {
+    return std::nullopt;
+  }
+  if (PyLong_Check(obj) != 0) {
+    int overflow = 0;
+    const long long value = PyLong_AsLongLongAndOverflow(obj, &overflow);
+    if (overflow != 0) {
+      return std::nullopt;
+    }
+    return static_cast<Timestamp>(value);
+  }
+  if (PyFloat_Check(obj) != 0) {
+    const double ns = PyFloat_AS_DOUBLE(obj);
+    if (std::isfinite(ns) && std::abs(ns) < 9.2e18 && std::floor(ns) == ns) {
+      return static_cast<Timestamp>(ns);
+    }
+  }
+  return std::nullopt;
 }
 
 }  // namespace PJ::scripting::detail

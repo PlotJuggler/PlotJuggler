@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string_view>
 
 #include "pj_base/builtin/builtin_object.hpp"
@@ -43,6 +44,10 @@ namespace py = pybind11;
 
 /// A `str` of the UTF-8 `text`, or the pending Python error when the cap refused it.
 [[nodiscard]] py::object newString(std::string_view text);
+
+/// Exact int64 timestamp from a Python `int` (not `bool`, with overflow check) or integral `float`, else nullopt. GIL
+/// held.
+[[nodiscard]] std::optional<Timestamp> toExactTimestamp(PyObject* obj);
 
 /// What one run's binder calls read and record; the calling thread's run while alive. Its members are plain pointers:
 /// a pybind11 type's hidden visibility does not fit a struct the library exports.

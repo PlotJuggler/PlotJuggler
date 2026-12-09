@@ -3,9 +3,11 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "pj_base/builtin/builtin_object.hpp"
 #include "pj_base/sdk/object_topic_metadata.hpp"
+#include "pj_base/span.hpp"
 #include "pj_datastore/object_store.hpp"
 #include "pj_runtime/MarkerTopics.h"
 
@@ -37,6 +39,24 @@ namespace PJ {
   }
   const Expected<std::string> built = builder.build();
   return built.has_value() ? *built : std::string{"{}"};
+}
+
+/// Drops every stored entry from each non-empty topic in `topics` in a single `ObjectStore::pushOwnedBundle` call.
+inline void clearObjectTopics(ObjectStore& store, Span<const ObjectTopicId> topics) {
+  std::vector<OwnedObjectWrite> prune;
+  for (const ObjectTopicId topic : topics) {
+    if (store.entryCount(topic) == 0) {
+      continue;
+    }
+    OwnedObjectWrite write;
+    write.topic = topic;
+    write.append = false;
+    write.drop = [](Timestamp, SequentialUID) { return true; };
+    prune.push_back(std::move(write));
+  }
+  if (!prune.empty()) {
+    (void)store.pushOwnedBundle(std::move(prune));
+  }
 }
 
 /// True when `descriptor` describes an on-demand derived topic. Parses `metadata_json`:

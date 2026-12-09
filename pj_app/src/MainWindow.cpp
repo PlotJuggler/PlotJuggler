@@ -8469,7 +8469,7 @@ void MainWindow::refreshCustomTopicsPanel() {
       if (node == nullptr || node->recipe.ephemeral) {
         continue;
       }
-      const std::vector<ObjectTopicId> topics = on_demand.history().topicsOf(key);
+      const std::vector<ObjectTopicId> topics = on_demand.topicsOf(key);
       const std::optional<NodeScheduler::NodeState> state = on_demand.state(key);
       size_t object_output = 0;
       for (const scripting::OutputSpec& output : node->recipe.outputs) {

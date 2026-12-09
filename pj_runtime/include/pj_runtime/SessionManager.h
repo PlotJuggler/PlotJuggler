@@ -364,6 +364,11 @@ class SessionManager : public QObject {
   /// wrote goes through here.
   void publishDatasetTransforms(DatasetId dataset_id);
 
+  /// Clears and rebuilds `dataset_id`'s TF buffer from every surviving TF topic in the ObjectStore
+  /// (`TransformService::rebuildFromStore`), e.g. after a derived TF topic is edited, emptied or retired. No-op while
+  /// a refill is open, for a removed dataset, or without a TransformService.
+  void rebuildDatasetTransforms(DatasetId dataset_id);
+
   /// No filter or transform has work left (`DataProcessorService::materializationPending`): every derived output is
   /// current with its input. A load's terminal comes before it when the load leaves a backlog.
   [[nodiscard]] bool derivedSettled() const;
@@ -774,6 +779,7 @@ class SessionManager : public QObject {
   std::unordered_map<DatasetId, HeldTf> held_tf_;
   std::unordered_map<DatasetId, std::chrono::steady_clock::time_point> live_at_;
   // Built after object_store_ and data_engine_.
+  void syncDatasetTransforms(DatasetId dataset_id, bool rebuild);
   std::unique_ptr<BatchEngine> batch_engine_;
   // Records the stamps of `changed` and returns the names of the topics that moved since their last stamp.
   std::vector<std::string> stampMarkerInputs(const std::vector<TopicId>& changed);

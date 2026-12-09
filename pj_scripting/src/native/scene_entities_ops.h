@@ -25,12 +25,19 @@ class SceneEntityBuilder {
   /// `id` is the snapshot's de-duplication key and must not be empty; `frame_id` may be. `budget` null:
   /// unbounded.
   [[nodiscard]] static Expected<SceneEntityBuilder> create(
-      std::string frame_id, std::string id, std::shared_ptr<MemoryBudget> budget);
+      std::string frame_id, std::string id, std::shared_ptr<MemoryBudget> budget, bool frame_locked = false);
 
-  /// A sphere of `diameter` (> 0) at `center`, identity orientation.
-  [[nodiscard]] Status addSphere(sdk::Vector3 center, double diameter, sdk::ColorRGBA color);
-  /// A cuboid centred at `center` with extents `size` (each > 0).
-  [[nodiscard]] Status addCube(sdk::Vector3 center, sdk::Vector3 size, sdk::ColorRGBA color);
+  /// A sphere of `diameter` (> 0) at `center`, optional `rotation` (defaults to identity).
+  [[nodiscard]] Status addSphere(
+      sdk::Vector3 center, double diameter, sdk::ColorRGBA color, sdk::Quaternion rotation = {0, 0, 0, 1});
+  /// A cuboid centred at `center` with extents `size` (each > 0), optional `rotation` (defaults to identity).
+  [[nodiscard]] Status addCube(
+      sdk::Vector3 center, sdk::Vector3 size, sdk::ColorRGBA color, sdk::Quaternion rotation = {0, 0, 0, 1});
+  /// A cylinder centred at `center`, axis along local +z, with `diameter` (> 0), `height` (> 0), `top_scale` (>= 0;
+  /// 0 makes a cone pointing to +z), optional `rotation` (defaults to identity).
+  [[nodiscard]] Status addCylinder(
+      sdk::Vector3 center, double diameter, double height, sdk::ColorRGBA color, double top_scale = 1.0,
+      sdk::Quaternion rotation = {0, 0, 0, 1});
   /// A label at `position`; `text` must not be empty.
   [[nodiscard]] Status addText(
       sdk::Vector3 position, std::string text, double font_size, sdk::ColorRGBA color, bool billboard);

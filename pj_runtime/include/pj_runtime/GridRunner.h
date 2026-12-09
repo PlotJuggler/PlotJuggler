@@ -88,7 +88,7 @@ class GridRunner {
   struct ScalarChanges {
     std::vector<Timestamp> instants;  ///< its sample times inside the window, ascending
     std::optional<Timestamp> first;   ///< its oldest retained sample: a later one makes a leading gap
-    bool over_limit = false;          ///< more than the limit: `instants` stays empty
+    bool over_limit = false;          ///< more than the limit: `instants` holds the first `limit` timestamps
     /// Why the lookup did not read the series' changes; `submit` refuses a window that reads such a series.
     enum class Unreadable : uint8_t {
       kNone,
@@ -97,8 +97,9 @@ class GridRunner {
     };
     Unreadable unreadable = Unreadable::kNone;
   };
-  /// The samples of the scalar series `name` (bare) of `dataset` inside the inclusive [start, end]; past `limit` of
-  /// them it sets `over_limit` without collecting any. GUI thread.
+  /// The samples of the scalar series `name` (bare) of `dataset` inside the inclusive [start, end], capped at `limit`
+  /// instants; when more exist past `limit`, `over_limit` is set while `instants` keeps the first `limit` timestamps.
+  /// GUI thread.
   using ScalarChangeLookup = std::function<ScalarChanges(
       DatasetId dataset, std::string_view name, Timestamp start, Timestamp end, std::size_t limit)>;
 
@@ -138,6 +139,25 @@ class GridRunner {
   /// Called once, on the GUI thread, unless the job is cancelled first; the job has given its room back by then.
   using RowsDone = std::function<void(Rows)>;
 
+  /// A TF chunk's outcome (`submitTransforms`): serialized `sdk::FrameTransforms` entries per evaluated instant,
+  /// ready to push into `ObjectStore` without GUI-thread serialization.
+  struct TransformBatch {
+    struct Entry {
+      Timestamp stamp = 0;
+      /// One optional serialized `sdk::FrameTransforms` blob per `kFrameTransforms` output of the node, in
+      /// declaration order; nullopt when that output was unavailable or empty at this instant.
+      std::vector<std::optional<std::vector<uint8_t>>> payloads;
+    };
+    std::vector<Entry> entries;
+    std::optional<Timestamp> through;  ///< last instant evaluated (an entry or a gap); nullopt: none
+    bool has_more = false;             ///< more clock instants remain in `(through, until]`
+    std::string error;                 ///< why the chunk ended early (an input was replaced)
+    SequentialUID seen;                ///< object-input arrival cursor at the clock cut
+    bool restarted = false;            ///< an object entry arrived before `after` since `seen`
+  };
+  /// Called once, on the GUI thread, unless the job is cancelled first; the job has given its room back by then.
+  using TransformsDone = std::function<void(TransformBatch)>;
+
   struct Job;
   struct Result;  ///< one node's result in a job
   /// Called once, on the GUI thread, unless the job is cancelled first; the job has given its room back by then, and
@@ -171,6 +191,14 @@ class GridRunner {
   [[nodiscard]] Expected<std::shared_ptr<Job>> submitRows(
       RecipeGraph::Node node, std::optional<Timestamp> after, std::optional<Timestamp> until, SequentialUID seen,
       std::size_t limit, RowsDone done);
+  /// A TF materialization chunk: evaluates the installed `node` at up to `limit` instants in (`after`, `until`] of
+  /// its input clock (raw object inputs, findings, and raw scalar inputs) — or at the single instant `*pinned_t` for a
+  /// pinned recipe — serializing its `kFrameTransforms` outputs on the worker thread. Scalar-only single-node chunks
+  /// run all `limit` instants in one worker task to avoid per-instant event-loop bounces. Null when no instant exists
+  /// in (`after`, `until`] and nothing arrived late.
+  [[nodiscard]] Expected<std::shared_ptr<Job>> submitTransforms(
+      RecipeGraph::Node node, std::optional<Timestamp> after, std::optional<Timestamp> until, SequentialUID seen,
+      std::size_t limit, TransformsDone done);
   /// Ends `job` and drops its callback. A run in flight sees the cancellation inside the interpreter; the job's results
   /// and room go once the pool lets that run go. Nothing for a finished job. True when a run still holds its pool
   /// thread and the job's room: `released` is then called, on the GUI thread, once the pool lets it go, unless the
@@ -198,6 +226,9 @@ class GridRunner {
   void collect(const std::shared_ptr<Job>& job, const EnginePool::Outcome& outcome);
   /// Submits the run of the chain node at hand on `staged`.
   void submitRun(const std::shared_ptr<Job>& job, InputStager::Staged staged);
+  /// Fast path for a scalar-only single-node TF chunk: stages all instants in `job->grid` on the GUI thread and
+  /// runs them inside one worker task.
+  void submitScalarTransformBatch(const std::shared_ptr<Job>& job);
   /// Moves on to the next chain node, or adds the node's bundle and moves on to the next instant; false when that
   /// ended the job (the bundle did not fit: `budget_report`).
   [[nodiscard]] bool proceed(const std::shared_ptr<Job>& job, const InputStager::Staged& staged);

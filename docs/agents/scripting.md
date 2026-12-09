@@ -299,9 +299,13 @@ return { in_map = cloud:transform(tf) }
 Builders chain and end with `:finish()`, which returns the object. Colours are `{r, g, b[, a]}` in 0-255; vectors are
 `{x, y, z}` (Luau) or tuples (Python).
 
-- `pj.scene.new{frame_id, id}` with `:sphere{center, diameter, color}`, `:cube{center, size, color}`,
-  `:text{position, text, font_size, color, billboard}`, `:line_strip{points, thickness, color}`: a `SceneEntities`
-  snapshot. Each evaluation replaces the whole set, so an empty builder clears it.
+- `pj.scene.new{frame_id, id, frame_locked?}` with `:sphere{center, diameter, color?, rotation? | rpy?}`,
+  `:cube{center, size, color?, rotation? | rpy?}`, `:cylinder{center, diameter, height, top_scale?, color?, rotation? |
+  rpy?}`, `:text{position, text, font_size, color?, billboard?}`, `:line_strip{points, thickness, color?}`: a
+  `SceneEntities` snapshot. Each evaluation replaces the whole set, so an empty builder clears it.
+- `pj.tf.new()` with `:add{parent, child, translation?, rotation? | rpy?, static?, timestamp_ns?}`: a `FrameTransforms`
+  object feeding the dataset's TF tree (`rpy` is intrinsic ZYX / extrinsic XYZ roll-pitch-yaw in radians; `static =
+  true` emits a timeless `/tf_static`-equivalent transform; omitted `timestamp_ns` uses the evaluated instant).
 - `pj.annotations.new{image_topic}` with `:points{points, type, thickness, outline_color, fill_color}` (`type`:
   `points`, `line_list`, `line_strip`, `line_loop`), `:circle{center, diameter, thickness, outline_color,
   fill_color}`, `:text{position, text, font_size, text_color}`: pixel-space overlays for the image on `image_topic`

@@ -115,6 +115,10 @@ class ResultHistory {
   /// revision stays installed with its topics and results. Only another writer taking one of the names
   /// after that check fails with the previous results dropped; `publish` then refuses the node until an
   /// install succeeds.
+  /// Pre-flight check that every ring-managed object output can be registered without colliding with a topic of
+  /// another kind (ignoring topics already owned by this node or listed in `sibling_topics`, which the caller retires
+  /// before `install`).
+  [[nodiscard]] Status check(const RecipeGraph::Node& node, Span<const ObjectTopicId> sibling_topics = {}) const;
   [[nodiscard]] Expected<std::vector<ObjectTopicId>> install(const RecipeGraph::Node& node);
   /// Drops the node's results and retires its topics; returns the retired ids (none for an unknown key).
   std::vector<ObjectTopicId> forget(std::string_view key);
