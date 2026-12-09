@@ -11,14 +11,13 @@
 #include <QTemporaryDir>
 #include <atomic>
 #include <cmath>
-#include <condition_variable>
 #include <limits>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "event_pump_test_utils.h"
+#include "on_demand_test_utils.h"
 #include "pj_base/builtin/builtin_object_codec.hpp"
 #include "pj_datastore/writer.hpp"
 #include "pj_runtime/AppSession.h"
@@ -39,13 +38,21 @@ namespace {
 constexpr Timestamp kSec = 1'000'000'000LL;
 
 struct ScriptedTfFixture {
-  ScriptedTfFixture() {
+  /// `gated_run`: the `test::FakeRun` installed for this session, whose held runs the destructor lets through, so an
+  /// assertion failure cannot deadlock the pool's join.
+  explicit ScriptedTfFixture(test::FakeRun* gated_run = nullptr) : gated_run_(gated_run) {
     session.enableTransforms();
     auto domain = manager.dataEngine().createTimeDomain("dom");
     EXPECT_TRUE(domain.has_value());
     ds = manager.dataEngine()
              .createDataset(DatasetDescriptor{.source_name = "flight.mcap", .time_domain_id = *domain})
              .value();
+  }
+
+  ~ScriptedTfFixture() {
+    if (gated_run_ != nullptr) {
+      gated_run_->allow(1 << 20);
+    }
   }
 
   TopicId addScalarSeries(const std::string& name, const std::vector<std::pair<Timestamp, double>>& samples) {
@@ -90,6 +97,7 @@ struct ScriptedTfFixture {
     return res.has_value() ? std::optional<pj::tf::Transform>{*res} : std::nullopt;
   }
 
+  test::FakeRun* gated_run_ = nullptr;
   AppSession session;
   SessionManager& manager = session.sessionManager();
   DatasetId ds = 0;
@@ -400,46 +408,11 @@ return {
 }
 
 TEST(ScriptedTfTest, LiveEndWhileChunkInFlightStillMaterializesHeldTail) {
-  std::mutex gate_mu;
-  std::condition_variable gate_cv;
-  bool block_first = true;
-  bool entered_first = false;
-  int runs = 0;
-
-  OnDemandService::setRunForTest([&](const scripting::CompiledOnDemandScript& compiled,
-                                     Span<const scripting::NamedValue> inputs, std::string_view params_json,
-                                     Span<const scripting::OutputSpec> outputs, const scripting::RunOptions& options) {
-    {
-      std::unique_lock lock(gate_mu);
-      ++runs;
-      if (block_first) {
-        entered_first = true;
-        gate_cv.notify_all();
-        gate_cv.wait(lock, [&] { return !block_first; });
-      }
-    }
-    return scripting::runOnDemand(compiled, inputs, params_json, outputs, options);
-  });
-  struct ResetRun {
-    ~ResetRun() {
-      OnDemandService::setRunForTest({});
-    }
-  } reset_run;
-
-  ScriptedTfFixture fx;
-  // Unblock the worker BEFORE ~fx() joins EnginePool, so an assertion failure cannot deadlock.
-  struct Unblock {
-    std::mutex& mu;
-    std::condition_variable& cv;
-    bool& blocked;
-    ~Unblock() {
-      {
-        std::lock_guard lock(mu);
-        blocked = false;
-      }
-      cv.notify_all();
-    }
-  } unblock{gate_mu, gate_cv, block_first};
+  test::FakeRun fake;
+  fake.real = true;
+  fake.gated = true;
+  test::ScopedRun scoped_run(fake);
+  ScriptedTfFixture fx(&fake);
   // `fast` has [1s, 2s, 3s]; `slow` has [1s, 2s], so live_edge is 2s until endLive.
   fx.addScalarSeries("fast", {{1 * kSec, 1.0}, {2 * kSec, 2.0}, {3 * kSec, 3.0}});
   fx.addScalarSeries("slow", {{1 * kSec, 10.0}, {2 * kSec, 20.0}});
@@ -457,26 +430,14 @@ return { tf = pj.tf.new():add{parent = "world", child = "tail_body", translation
   ASSERT_TRUE(fx.manager.onDemandService().install(std::move(recipe)).has_value());
 
   // Pump until Chunk 1 (1s..2s) is actually executing on the worker thread.
-  test::pumpUntil(
-      [&] {
-        std::lock_guard lock(gate_mu);
-        return entered_first;
-      },
-      5000);
-  {
-    std::lock_guard lock(gate_mu);
-    ASSERT_TRUE(entered_first);
-  }
+  test::pumpUntil([&] { return fake.started() >= 1; }, 5000);
+  ASSERT_GE(fake.started(), 1);
 
   // While Chunk 1 is in flight, end the live stream (exposing the 3s tail).
   fx.manager.onDemandService().transforms().endLive(fx.ds);
 
   // Release Chunk 1 and wait for completion: the 3s tail must be materialized.
-  {
-    std::lock_guard lock(gate_mu);
-    block_first = false;
-  }
-  gate_cv.notify_all();
+  fake.allow(1 << 20);
 
   ASSERT_TRUE(fx.waitTfDone(key));
   auto at3 = fx.lookup("world", "tail_body", 3 * kSec);
@@ -486,54 +447,29 @@ return { tf = pj.tf.new():add{parent = "world", child = "tail_body", translation
 }
 
 TEST(ScriptedTfTest, SharedMaterializeQueueCapsConcurrentSeriesAndTfChunksToOne) {
-  std::mutex gate_mu;
-  std::condition_variable gate_cv;
-  bool hold_series = true;
-  bool series_entered = false;
+  // The gate holds the SeriesRunner's run; the wrapper counts the runs in flight (a FakeRun cannot) and the TF ones.
+  test::FakeRun fake;
+  fake.real = true;
+  fake.gated = true;
+  const NodeScheduler::RunFunction gated_run = fake.function();
   std::atomic<int> in_flight{0};
   std::atomic<int> peak_in_flight{0};
   std::atomic<int> tf_runs{0};
-
-  OnDemandService::setRunForTest([&](const scripting::CompiledOnDemandScript& compiled,
-                                     Span<const scripting::NamedValue> inputs, std::string_view params_json,
-                                     Span<const scripting::OutputSpec> outputs, const scripting::RunOptions& options) {
+  test::ScopedRun scoped_run([&](const scripting::CompiledOnDemandScript& compiled,
+                                 Span<const scripting::NamedValue> inputs, std::string_view params_json,
+                                 Span<const scripting::OutputSpec> outputs, const scripting::RunOptions& options) {
     const int cur = in_flight.fetch_add(1) + 1;
     int prev = peak_in_flight.load();
     while (cur > prev && !peak_in_flight.compare_exchange_weak(prev, cur)) {}
-    const bool is_tf = !outputs.empty() && outputs[0].object_type == sdk::BuiltinObjectType::kFrameTransforms;
-    if (is_tf) {
+    if (!outputs.empty() && outputs[0].object_type == sdk::BuiltinObjectType::kFrameTransforms) {
       tf_runs.fetch_add(1);
-    } else {
-      std::unique_lock lock(gate_mu);
-      if (hold_series) {
-        series_entered = true;
-        gate_cv.notify_all();
-        gate_cv.wait(lock, [&] { return !hold_series; });
-      }
     }
-    auto result = scripting::runOnDemand(compiled, inputs, params_json, outputs, options);
+    auto result = gated_run(compiled, inputs, params_json, outputs, options);
     in_flight.fetch_sub(1);
     return result;
   });
-  struct ResetRun {
-    ~ResetRun() {
-      OnDemandService::setRunForTest({});
-    }
-  } reset_run;
 
-  ScriptedTfFixture fx;
-  struct Unblock {
-    std::mutex& mu;
-    std::condition_variable& cv;
-    bool& hold;
-    ~Unblock() {
-      {
-        std::lock_guard lock(mu);
-        hold = false;
-      }
-      cv.notify_all();
-    }
-  } unblock{gate_mu, gate_cv, hold_series};
+  ScriptedTfFixture fx(&fake);
 
   // Register an object topic for a SeriesRunner recipe + scalar series for a TfRunner recipe.
   auto cloud_topic = fx.manager.objectStore().findOrRegisterTopic(
@@ -571,16 +507,8 @@ TEST(ScriptedTfTest, SharedMaterializeQueueCapsConcurrentSeriesAndTfChunksToOne)
   ASSERT_TRUE(fx.manager.onDemandService().install(std::move(series_recipe)).has_value());
   fx.manager.onDemandService().series().request(series_key);
 
-  test::pumpUntil(
-      [&] {
-        std::lock_guard lock(gate_mu);
-        return series_entered;
-      },
-      5000);
-  {
-    std::lock_guard lock(gate_mu);
-    ASSERT_TRUE(series_entered);
-  }
+  test::pumpUntil([&] { return fake.started() >= 1; }, 5000);
+  ASSERT_GE(fake.started(), 1);
 
   // Install the TF recipe while SeriesRunner holds the single MaterializeQueue slot.
   ASSERT_TRUE(fx.manager.onDemandService().install(std::move(tf_recipe)).has_value());
@@ -588,11 +516,7 @@ TEST(ScriptedTfTest, SharedMaterializeQueueCapsConcurrentSeriesAndTfChunksToOne)
   EXPECT_EQ(fx.manager.onDemandService().materializeQueue().activeChunks(), MaterializeQueue::kMaxRunningChunks);
   EXPECT_EQ(tf_runs.load(), 0) << "TfRunner must wait in MaterializeQueue while SeriesRunner holds the slot";
 
-  {
-    std::lock_guard lock(gate_mu);
-    hold_series = false;
-  }
-  gate_cv.notify_all();
+  fake.allow(1 << 20);
 
   const auto both_done = [&] {
     const auto s = fx.manager.onDemandService().series().state(series_key);
@@ -751,45 +675,11 @@ TEST(ScriptedTfTest, RetypeOutputBetweenFrameTransformsAndPointCloudSucceeds) {
 }
 
 TEST(ScriptedTfTest, ThrottledTfChunkFollowedByNoopSubmitStillPublishes) {
-  std::mutex gate_mu;
-  std::condition_variable gate_cv;
-  bool hold_second = true;
-  bool second_entered = false;
-  int call_count = 0;
-
-  OnDemandService::setRunForTest([&](const scripting::CompiledOnDemandScript& compiled,
-                                     Span<const scripting::NamedValue> inputs, std::string_view params_json,
-                                     Span<const scripting::OutputSpec> outputs, const scripting::RunOptions& options) {
-    {
-      std::unique_lock lock(gate_mu);
-      ++call_count;
-      if (call_count == 2 && hold_second) {
-        second_entered = true;
-        gate_cv.notify_all();
-        gate_cv.wait(lock, [&] { return !hold_second; });
-      }
-    }
-    return scripting::runOnDemand(compiled, inputs, params_json, outputs, options);
-  });
-  struct ResetRun {
-    ~ResetRun() {
-      OnDemandService::setRunForTest({});
-    }
-  } reset_run;
-
-  ScriptedTfFixture fx;
-  struct Unblock {
-    std::mutex& mu;
-    std::condition_variable& cv;
-    bool& hold;
-    ~Unblock() {
-      {
-        std::lock_guard lock(mu);
-        hold = false;
-      }
-      cv.notify_all();
-    }
-  } unblock{gate_mu, gate_cv, hold_second};
+  test::FakeRun fake;
+  fake.real = true;
+  fake.gated = true;
+  test::ScopedRun scoped_run(fake);
+  ScriptedTfFixture fx(&fake);
 
   const TopicId x_tid = fx.addScalarSeries("x", {{1 * kSec, 1.0}});
   fx.manager.onDemandService().transforms().appendLive(fx.ds);
@@ -800,6 +690,7 @@ TEST(ScriptedTfTest, ThrottledTfChunkFollowedByNoopSubmitStillPublishes) {
       "return { tf = pj.tf.new():add{parent = 'world', child = 'throttled_bot', translation = {inputs.x, 0, "
       "0}}:finish() }");
   const std::string key = recipe.key();
+  fake.allow(1);  // the first run goes through; the second is held
   ASSERT_TRUE(fx.manager.onDemandService().install(std::move(recipe)).has_value());
   ASSERT_TRUE(fx.waitTfDone(key));
   ASSERT_TRUE(fx.lookup("world", "throttled_bot", 1 * kSec).has_value());
@@ -808,26 +699,14 @@ TEST(ScriptedTfTest, ThrottledTfChunkFollowedByNoopSubmitStillPublishes) {
   fx.appendScalar(x_tid, {{2 * kSec, 22.0}});
   fx.manager.onDemandService().transforms().appendLive(fx.ds);
 
-  test::pumpUntil(
-      [&] {
-        std::lock_guard lock(gate_mu);
-        return second_entered;
-      },
-      5000);
-  {
-    std::lock_guard lock(gate_mu);
-    ASSERT_TRUE(second_entered);
-  }
+  test::pumpUntil([&] { return fake.started() >= 2; }, 5000);
+  ASSERT_GE(fake.started(), 2);
 
   // Fire endLive while Chunk 1 is in flight with NO extra sample beyond 2s: collect() sees dirty==true (rerun_needed)
   // and throttles publish, then the follow-up submit() finds no new instants.
   fx.manager.onDemandService().transforms().endLive(fx.ds);
 
-  {
-    std::lock_guard lock(gate_mu);
-    hold_second = false;
-  }
-  gate_cv.notify_all();
+  fake.allow(1 << 20);
 
   ASSERT_TRUE(fx.waitTfDone(key));
   const auto at2 = fx.lookup("world", "throttled_bot", 2 * kSec);
@@ -907,19 +786,14 @@ TEST(ScriptedTfTest, RestartedTfCollectSurvivesReentrantRemoveInTransformsReady)
 }
 
 TEST(ScriptedTfTest, ScalarTransformBatchIsolatesPerInstantException) {
-  OnDemandService::setRunForTest([](const scripting::CompiledOnDemandScript& compiled,
-                                    Span<const scripting::NamedValue> inputs, std::string_view params_json,
-                                    Span<const scripting::OutputSpec> outputs, const scripting::RunOptions& options) {
+  test::ScopedRun scoped_run([](const scripting::CompiledOnDemandScript& compiled,
+                                Span<const scripting::NamedValue> inputs, std::string_view params_json,
+                                Span<const scripting::OutputSpec> outputs, const scripting::RunOptions& options) {
     if (options.result_stamp == 2 * kSec) {
       throw std::runtime_error("synthetic worker failure at 2s");
     }
     return scripting::runOnDemand(compiled, inputs, params_json, outputs, options);
   });
-  struct ResetRun {
-    ~ResetRun() {
-      OnDemandService::setRunForTest({});
-    }
-  } reset_run;
 
   ScriptedTfFixture fx;
   fx.addScalarSeries("x", {{1 * kSec, 1.0}, {2 * kSec, 2.0}, {3 * kSec, 3.0}});

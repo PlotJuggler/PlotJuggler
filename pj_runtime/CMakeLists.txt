@@ -275,6 +275,7 @@ if(PJ_BUILD_TESTS)
         tests/series_runner_test.cpp
         # Scripted TF creation: on-demand kFrameTransforms (TfRunner) and pinned static TF findings.
         tests/scripted_tf_test.cpp
+        tests/scripted_tf_bench_test.cpp
         # links the shared marker engine the service drives
         tests/markers_runtime_host_test.cpp
         tests/data_processors_kind_router_test.cpp
