@@ -547,6 +547,10 @@ class MainWindow : public QMainWindow {
   void onRemoveDatasetsRequested(const QList<DatasetId>& dataset_ids);
   // "Remove all Datasets", and trash covering every curve: asks first, then removeAllDatasets().
   void onRemoveAllDatasetsRequested();
+  // Clears accumulated samples of every active streaming dataset in place (no confirmation).
+  void onClearStreamingDataRequested();
+  // Clears accumulated samples of the targeted active streaming datasets in place (no confirmation).
+  void clearStreamingDatasets(const QList<DatasetId>& dataset_ids);
   // Confirms, merges, and marks the result on the Source Timeline.
   void onMergeDatasetsRequested(const QList<DatasetId>& dataset_ids);
 

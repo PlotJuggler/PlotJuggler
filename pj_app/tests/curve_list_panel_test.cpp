@@ -1148,5 +1148,75 @@ TEST(CurveListPanelTest, AddButtonFollowsTheDeclaredEditor) {
   EXPECT_TRUE(add->isHidden());
 }
 
+TEST(CurveListPanelTest, DatasetContextMenuShowsClearDataPointsOnlyForActiveStreams) {
+  AppSession app_session;
+  const DatasetId stream_ds = pj_test::createDataset(app_session, "[stream] udp");
+  const DatasetId file_ds = pj_test::createDataset(app_session, "recording.mcap");
+  ASSERT_NE(stream_ds, 0U);
+  ASSERT_NE(file_ds, 0U);
+  ASSERT_NE(pj_test::addScalarTopic(app_session, stream_ds, "/imu", 100, 200), 0U);
+  ASSERT_NE(pj_test::addScalarTopic(app_session, file_ds, "/imu", 100, 200), 0U);
+  app_session.catalogModel().rebuildFromDatastore();
+
+  CurveListPanel panel;
+  panel.setCatalog(&app_session.catalogModel());
+  panel.setDatasetStreamingPredicate([stream_ds](DatasetId id) { return id == stream_ds; });
+  panel.resize(500, 500);
+  panel.show();
+  auto* tree = panel.findChild<CurveTreeView*>(u"treeView"_s);
+  ASSERT_NE(tree, nullptr);
+  QApplication::processEvents();
+
+  QTreeWidgetItem* stream_node = nullptr;
+  QTreeWidgetItem* file_node = nullptr;
+  for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+    QTreeWidgetItem* top = tree->topLevelItem(i);
+    if (top->text(0) == u"[stream] udp"_s) {
+      stream_node = top;
+    } else if (top->text(0) == u"recording.mcap"_s) {
+      file_node = top;
+    }
+  }
+  ASSERT_NE(stream_node, nullptr);
+  ASSERT_NE(file_node, nullptr);
+
+  // File dataset: no "Clear data points" entry.
+  EXPECT_FALSE(rightClickMenuButtons(*tree, file_node).contains(u"Clear data points"_s));
+
+  // Active streaming dataset: "Clear data points" is present.
+  EXPECT_TRUE(rightClickMenuButtons(*tree, stream_node).contains(u"Clear data points"_s));
+
+  // Mixed selection (stream + file): omitted so a file is never cleared implicitly.
+  tree->clearSelection();
+  stream_node->setSelected(true);
+  file_node->setSelected(true);
+  EXPECT_FALSE(rightClickMenuButtons(*tree, stream_node).contains(u"Clear data points"_s));
+
+  // Clicking "Clear data points" on the streaming dataset emits clearDatasetDataRequested({stream_ds}).
+  tree->clearSelection();
+  QList<DatasetId> cleared_ids;
+  QObject::connect(
+      &panel, &CurveListPanel::clearDatasetDataRequested, [&](const QList<DatasetId>& ids) { cleared_ids = ids; });
+  const QPoint pos = tree->visualItemRect(stream_node).center();
+  const QPoint global = tree->viewport()->mapToGlobal(pos);
+  QObject scope;
+  QTimer::singleShot(0, &scope, []() {
+    if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+      for (auto* button : menu->findChildren<QPushButton*>()) {
+        if (button->text() == u"Clear data points"_s) {
+          button->click();
+          return;
+        }
+      }
+      menu->close();
+    }
+  });
+  QContextMenuEvent context(QContextMenuEvent::Mouse, pos, global);
+  QApplication::sendEvent(tree->viewport(), &context);
+  QApplication::processEvents();
+  QApplication::processEvents();
+  EXPECT_EQ(cleared_ids, QList<DatasetId>{stream_ds});
+}
+
 }  // namespace
 }  // namespace PJ

@@ -28,6 +28,14 @@ Sources and the plugin each needs: [formats.md](../formats.md), "Live sources". 
   keeps arriving into a side buffer and merges on resume.
 - **MCP:** UI only. `playback` `pause` pauses playback, not the stream.
 
+## Clear streaming data points
+
+- **UI:** Stream page → "Clear streaming data points" (`buttonStreamingClear`), `Ctrl+Shift+C`, or right-click an
+  active streaming dataset in the Datasets panel → "Clear data points". Empties accumulated samples, objects, TF and
+  paused buffer of active streams immediately (no confirmation), keeping the streaming connections, topics, plots,
+  derived recipes and any co-loaded files intact.
+- **MCP:** UI only.
+
 ## How much history is kept
 
 - **UI:** Stream page → "Streaming buffer length (seconds)" (`streamingSpinBox`, suffix " sec"). It applies to every

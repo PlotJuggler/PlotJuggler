@@ -325,6 +325,7 @@ class Scene3DDockWidget : public SceneDockWidget {
   // layers) survives catalog churn and advances to the live edge solely because of this set.
   std::unordered_set<uint32_t> config_topics_;
   QMetaObject::Connection live_samples_conn_;
+  QMetaObject::Connection dataset_replace_conn_;
   // A file load, toolbox or headless import folds TF into the buffer at each row publication
   // (SessionManager::publishDatasetRows emits this signal): re-render at last_tracker_display_ so the scene fills as
   // the data arrives. Streaming uses ingestNewTransforms (no signal) and the live-samples slot.

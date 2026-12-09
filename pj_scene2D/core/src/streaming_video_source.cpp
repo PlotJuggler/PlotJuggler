@@ -78,12 +78,19 @@ void StreamingVideoSource::setTimestamp(int64_t ts_ns) {
   worker_.requestDecode(ts_ns);
 }
 
+void StreamingVideoSource::invalidate() {
+  worker_.invalidate();
+}
+
 std::optional<MediaFrame> StreamingVideoSource::takeFrame() {
   auto frame = worker_.take();
   if (!frame.has_value()) {
     return std::nullopt;
   }
   MediaFrame mf;
+  if (frame->isNull()) {
+    return mf;  // a clear: no pixels, which the compositor and the viewer drop
+  }
   mf.base = std::move(*frame);
   return mf;
 }
@@ -110,6 +117,11 @@ void StreamingVideoSource::decodeRequest(const AsyncFrameWorker::Request& reques
     last_decoded_ts_ = ts;
     last_decode_error_.clear();
     worker.deposit(std::move(*result));
+  } else if (request.force_redecode && last_decoded_ts_ != INT64_MIN) {
+    // An explicit invalidation (reload/clear) left no frame at `ts`: deposit a null frame to clear the viewer.
+    last_decoded_ts_ = INT64_MIN;
+    last_decode_error_.clear();
+    worker.deposit(DecodedFrame{});
   } else if (!result.has_value() && result.error() != "cancelled") {
     // Logged once per distinct error; "cancelled" is a preemption, not a failure.
     if (result.error() != last_decode_error_) {

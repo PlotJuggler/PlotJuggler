@@ -63,8 +63,9 @@ class DepthPipelineSource : public MediaSource {
   void startWorker();
 
   /// Worker thread. The entry at or before `ts_ns`: nullopt for no data, an unchanged entry or an undecodable
-  /// payload; a null frame (a clear) for an empty image or a seek before the shown entry with nothing there.
-  [[nodiscard]] std::optional<DecodedFrame> decodeAt(int64_t ts_ns);
+  /// payload; a null frame (a clear) for an empty image, a seek before the shown entry with nothing there, or a
+  /// `force_redecode` after the topic was cleared.
+  [[nodiscard]] std::optional<DecodedFrame> decodeAt(int64_t ts_ns, bool force_redecode = false);
   [[nodiscard]] std::optional<DecodedFrame> decodeDepthImage(const sdk::DepthImage& depth, int64_t pts) const;
 
   ObjectStore* store_;

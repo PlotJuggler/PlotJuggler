@@ -568,6 +568,43 @@ Expected<std::vector<TopicId>> DataProcessorService::rebindAndRecomputeForReplac
   return outputs;
 }
 
+std::vector<TopicId> DataProcessorService::resetProcessorsForClearedSources(
+    const std::vector<TopicId>& cleared_sources) {
+  std::vector<TopicId> affected_outputs;
+  if (cleared_sources.empty() || (recipes_.empty() && transform_recipes_.empty())) {
+    return affected_outputs;
+  }
+
+  std::unordered_set<TopicId> affected(cleared_sources.begin(), cleared_sources.end());
+  std::vector<NodeId> affected_nodes;
+  forEachDependentProcessor(
+      affected, /*include_ephemeral_transforms=*/true,
+      [&affected_nodes, &affected_outputs](TopicId output_topic_id, const FilterRecipe& recipe) {
+        affected_nodes.push_back(recipe.node_id);
+        affected_outputs.push_back(output_topic_id);
+      },
+      [&affected_nodes, &affected_outputs](const std::string&, const TransformRecipe& recipe) {
+        affected_nodes.push_back(recipe.node_id);
+        affected_outputs.insert(affected_outputs.end(), recipe.output_topic_ids.begin(), recipe.output_topic_ids.end());
+      });
+
+  if (!affected_nodes.empty()) {
+    for (const NodeId node : affected_nodes) {
+      backlog_.erase(node);
+      derived_->dropPendingWork(node);
+    }
+    if (Status recomputed = derived_->recomputeBatch(PJ::Span<const NodeId>(affected_nodes)); !recomputed.has_value()) {
+      qWarning().noquote() << "resetProcessorsForClearedSources:" << QString::fromStdString(recomputed.error());
+    }
+    reportTransformFailures();
+  }
+  if (materializationPending()) {
+    armMaterializationTimer();
+  }
+  notifySettledIfChanged();
+  return affected_outputs;
+}
+
 Expected<std::vector<TopicId>> DataProcessorService::rebindAndRecompute(const std::vector<TopicId>& replaced_inputs) {
   std::vector<TopicId> affected_outputs;
   if (replaced_inputs.empty() || (recipes_.empty() && transform_recipes_.empty())) {

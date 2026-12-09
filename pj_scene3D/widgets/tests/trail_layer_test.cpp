@@ -273,5 +273,23 @@ TEST(TrailLayerTest, ReplacedTfHistoryRebuildsTheTrail) {
   EXPECT_EQ(layer.pointCountForTest(), 2U);
 }
 
+TEST(TrailLayerTest, ClearTrailEmptiesPointsAndBumpsRenderKey) {
+  auto buffer = std::make_shared<TransformBuffer>(TransformBuffer::kKeepAll);
+  (void)buffer->setTransform(stampedAt(10ns, "odom", "base", 1.0));
+  (void)buffer->setTransform(stampedAt(20ns, "odom", "base", 2.0));
+
+  TrailLayer layer(PJ::ObjectTopicId{42}, TrailSource::tfFrame(u"base"_s));
+  layer.injectContextForTest(buffer);
+  layer.rebuildNowForTest(u"odom"_s);
+  ASSERT_EQ(layer.pointCountForTest(), 2U);
+  const uint64_t key_before = layer.renderKey(tp(20ns));
+
+  buffer->clear();
+  layer.clearTrail();
+  EXPECT_EQ(layer.pointCountForTest(), 0U);
+  EXPECT_TRUE(layer.points().empty());
+  EXPECT_NE(layer.renderKey(tp(20ns)), key_before) << "renderKey must move so tracker gate repaints empty trail";
+}
+
 }  // namespace
 }  // namespace pj::scene3d

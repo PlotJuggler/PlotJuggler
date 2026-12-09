@@ -1461,6 +1461,62 @@ TEST(TransformServiceSnapshot, SnapshotReadsNeedNoLockWhileTheTapWrites) {
   EXPECT_EQ(snapshotX(*service.snapshot(1), 5000), 5001.0);
 }
 
+// An invalidation while a worker tap is mid-decode discards that pre-clear tap's edges instead of writing them into
+// the freshly cleared buffer, while subsequent post-clear taps still land.
+TEST(TransformService, InvalidateDatasetDiscardsInFlightPreClearTap) {
+  static std::atomic<bool> block_next{false};
+  static std::atomic<bool> parse_entered{false};
+  static std::atomic<bool> release_parse{false};
+  block_next.store(true);
+  parse_entered.store(false);
+  release_parse.store(false);
+
+  class BlockingTfParser : public PJ::MessageParserPluginBase {
+   public:
+    BlockingTfParser() {
+      registerSchemaHandler(
+          kTfSchema, PJ::sdk::SchemaHandler{
+                         .object_type = PJ::sdk::BuiltinObjectType::kFrameTransforms,
+                         .parse_scalars = {},
+                         .parse_object = [](PJ::Timestamp ts,
+                                            PJ::sdk::PayloadView payload) -> PJ::Expected<PJ::sdk::ObjectRecord> {
+                           if (block_next.exchange(false)) {
+                             parse_entered.store(true);
+                             while (!release_parse.load()) {
+                               std::this_thread::yield();
+                             }
+                           }
+                           return PJ::sdk::ObjectRecord{.ts = ts, .object = decodeFrameTransforms(ts, payload)};
+                         },
+                     });
+    }
+  };
+
+  PJ::SessionManager session;
+  const auto topic = registerTopic(session.objectStore(), /*dataset_id=*/1, "/tf");
+  session.registerObjectTopicParser(
+      topic, makeBoundHandle(kTfSchema, []() noexcept -> void* { return new BlockingTfParser(); }));
+
+  TransformService service(session);
+  service.activateIngestTap();
+  const auto buffer = service.transformBuffer(1);
+
+  std::thread worker([&]() { invokeTfTap(session, topic, 1, 100, edgePayload(/*parent=*/0, /*child=*/1)); });
+
+  while (!parse_entered.load()) {
+    std::this_thread::yield();
+  }
+  service.invalidateDataset(1);
+  release_parse.store(true);
+  worker.join();
+
+  EXPECT_TRUE(buffer->getAllFrames().empty()) << "in-flight pre-clear tap must not repopulate the cleared buffer";
+
+  invokeTfTap(session, topic, 1, 200, edgePayload(/*parent=*/0, /*child=*/2));
+  EXPECT_TRUE(resolves(*buffer, "f0", "f2", 200)) << "post-clear taps must still land in the cleared buffer";
+  EXPECT_FALSE(resolves(*buffer, "f0", "f1", 100));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {

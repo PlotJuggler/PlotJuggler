@@ -1011,3 +1011,53 @@ TEST(ImagePipelineSourceTest, ASeekBeforeTheShownEntryClearsThePixels) {
   EXPECT_TRUE(shown->base.has_value()) << "the entry decodes again";
   EXPECT_EQ(image.rectificationStatus(), Status::kReady);
 }
+
+// Clearing a dataset empties its object topics while keeping the cursor at or past the old frame's timestamp: an
+// explicit invalidate() followed by setTimestamp() at the same timestamp must deposit an empty clearing frame for both
+// image and depth sources.
+TEST(ImagePipelineSourceTest, InvalidateAfterClearDepositsEmptyFrameAtSameTimestamp) {
+  const char* kMetadata = R"({"builtin_object_type":"kImage","image_codec":"pj_image_v1"})";
+  for (const bool depth : {false, true}) {
+    SCOPED_TRACE(depth);
+    const std::vector<uint8_t> bytes(depth ? 2 : 3, 7);
+    PJ::sdk::Image image;
+    image.width = 1;
+    image.height = 1;
+    image.encoding = depth ? "16UC1" : "rgb8";
+    image.data = PJ::Span<const uint8_t>(bytes.data(), bytes.size());
+    image.timestamp_ns = 2'000;
+
+    PJ::ObjectStore store;
+    const auto topic = store.registerTopic({PJ::DatasetId{1}, "/cam", kMetadata});
+    ASSERT_TRUE(topic.has_value());
+    ASSERT_TRUE(store.pushOwned(*topic, 2'000, PJ::serializeImage(image)));
+
+    FrameSync sync;
+    std::unique_ptr<PJ::MediaSource> source;
+    if (depth) {
+      auto made = std::make_unique<PJ::DepthPipelineSource>(&store, *topic);
+      sync.install(*made);
+      source = std::move(made);
+    } else {
+      auto made =
+          std::make_unique<PJ::ImagePipelineSource>(&store, *topic, PJ::ImagePipelineSource::CanonicalImageCodec{});
+      sync.install(*made);
+      source = std::move(made);
+    }
+
+    source->setTimestamp(2'000);
+    ASSERT_TRUE(sync.waitReady());
+    auto shown = source->takeFrame();
+    ASSERT_TRUE(shown.has_value());
+    ASSERT_TRUE(depth ? !shown->pixel_layers.empty() : shown->base.has_value());
+
+    store.clearDataset(PJ::DatasetId{1});
+    source->invalidate();
+    source->setTimestamp(2'000);  // unchanged timestamp >= old entry stamp
+    ASSERT_TRUE(sync.waitReady()) << "invalidate on emptied topic must deposit a clearing frame";
+    auto cleared = source->takeFrame();
+    ASSERT_TRUE(cleared.has_value());
+    EXPECT_FALSE(cleared->base.has_value());
+    EXPECT_TRUE(cleared->pixel_layers.empty());
+  }
+}

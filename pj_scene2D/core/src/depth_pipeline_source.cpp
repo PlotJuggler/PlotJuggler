@@ -135,7 +135,7 @@ void DepthPipelineSource::startWorker() {
         if (req.force_redecode) {
           last_entry_uid_ = {};
         }
-        auto result = decodeAt(req.target_ns);
+        auto result = decodeAt(req.target_ns, req.force_redecode);
         if (result.has_value() && result->isNull()) {
           {
             std::lock_guard<std::mutex> lock(last_frame_mutex_);
@@ -186,7 +186,7 @@ std::optional<MediaFrame> DepthPipelineSource::takeFrame() {
   return media;
 }
 
-std::optional<DecodedFrame> DepthPipelineSource::decodeAt(int64_t ts_ns) {
+std::optional<DecodedFrame> DepthPipelineSource::decodeAt(int64_t ts_ns, bool force_redecode) {
   if (store_ == nullptr) {
     return std::nullopt;
   }
@@ -195,9 +195,9 @@ std::optional<DecodedFrame> DepthPipelineSource::decodeAt(int64_t ts_ns) {
   const auto already_delivered = [this](SequentialUID uid) { return uid == last_entry_uid_; };
   const auto entry_id = store_->latestEntryIdAt(topic_, ts_ns);
   if (!entry_id.has_value()) {
-    if (last_entry_stamp_ && ts_ns < *last_entry_stamp_) {
-      // A seek before the shown entry, with nothing there: clear it. At or after it, the entry was evicted under
-      // the cursor and stays.
+    if (last_entry_stamp_ && (force_redecode || ts_ns < *last_entry_stamp_)) {
+      // A seek before the shown entry, or an explicit invalidation (reload/clear) that emptied the topic: clear it.
+      // Otherwise at or after the shown entry, it was evicted under the cursor and stays.
       last_entry_stamp_.reset();
       last_entry_uid_ = {};
       return DecodedFrame{};

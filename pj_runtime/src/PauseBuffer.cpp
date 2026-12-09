@@ -216,6 +216,11 @@ void PauseBuffer::removeDataset(DatasetId dataset_id) {
   }
 }
 
+void PauseBuffer::clearDatasetData(DatasetId dataset_id) {
+  data_engine_->clearDatasetChunks(dataset_id);
+  object_store_->clearDataset(dataset_id);
+}
+
 void PauseBuffer::enforceRetention(Timestamp window_ns, DatasetId dataset_id) {
   data_engine_->enforceRetention(window_ns, dataset_id);
 }

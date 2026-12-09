@@ -1200,6 +1200,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
       session_->sessionManager().batchEngine().refreshAll(dataset_id);
     }
   });
+  connect(ui_->curveListPanel, &CurveListPanel::clearDatasetDataRequested, this, &MainWindow::clearStreamingDatasets);
   // The "+" opens the toolbox whose manifest declares `custom_topics_editor`, like any toolbox.
   connect(ui_->curveListPanel, &CurveListPanel::createCustomTopicRequested, this, [this]() {
     if (const QString editor = session_->extensionCatalog().customTopicsEditorId(); !editor.isEmpty()) {
@@ -1483,6 +1484,11 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   connect(
       ui_->leftPanel, &LeftPanel::streamingPauseToggled, streaming_manager_.get(),
       &StreamingSourceManager::onPauseToggled);
+  connect(ui_->leftPanel, &LeftPanel::streamingClearRequested, this, &MainWindow::onClearStreamingDataRequested);
+  // Window-scoped so it works regardless of which Sources tab is open.
+  auto* clear_streaming_shortcut = new QShortcut(QKeySequence(LeftPanel::kClearStreamingShortcut), this);
+  clear_streaming_shortcut->setContext(Qt::WindowShortcut);
+  connect(clear_streaming_shortcut, &QShortcut::activated, this, &MainWindow::onClearStreamingDataRequested);
   // Connected after the manager's slot, so it audits the state the toggle left.
   connect(ui_->leftPanel, &LeftPanel::streamingPauseToggled, this, [this](bool paused) {
     auditInvariants(paused ? u"pause"_s : u"resume"_s);
@@ -1532,6 +1538,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
     auto& engine = session_->playbackEngine();
     engine.setCurrentTime(engine.rangeMax());
     engine.play();
+    ui_->leftPanel->setStreamingActive(true);
     refreshStreamingSeekLock();
   });
   connect(streaming_manager_.get(), &StreamingSourceManager::setupError, this, [this](const QString& message) {
@@ -1574,6 +1581,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
         if (recording_service_ != nullptr && recording_service_->isRecording()) {
           recording_service_->onSourceEnded(static_cast<quint64>(id), reason);
         }
+        ui_->leftPanel->setStreamingActive(streaming_manager_->hasActiveSession());
         auditInvariants(u"stream ended"_s);
       });
   connect(&playback, &PlaybackEngine::playingChanged, this, [this, snap_streaming_playback_to_live_edge](bool playing) {
@@ -1687,9 +1695,12 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
         });
   });
   file_loader_->setLoaderChooser(&LoaderChoiceDialog::ask);
-  // Reload/Replace only for file-backed datasets.
+  // Reload/Replace only for file-backed datasets; Clear data points only for active streaming datasets.
   ui_->curveListPanel->setDatasetSourcePathResolver(
       [this](DatasetId dataset_id) { return file_loader_->sourcePathForDataset(dataset_id); });
+  ui_->curveListPanel->setDatasetStreamingPredicate([this](DatasetId dataset_id) {
+    return streaming_manager_ != nullptr && streaming_manager_->isDatasetStreaming(dataset_id);
+  });
   connect(ui_->curveListPanel, &CurveListPanel::reloadDatasetRequested, this, &MainWindow::onReloadDatasetRequested);
   connect(ui_->curveListPanel, &CurveListPanel::replaceDatasetRequested, this, &MainWindow::onReplaceDatasetRequested);
   connect(ui_->curveListPanel, &CurveListPanel::datasetInfoRequested, this, &MainWindow::onDatasetInfoRequested);
@@ -3486,6 +3497,44 @@ void MainWindow::onRemoveAllDatasetsRequested() {
       });
 }
 
+void MainWindow::onClearStreamingDataRequested() {
+  if (streaming_manager_ != nullptr) {
+    clearStreamingDatasets(streaming_manager_->activeStreamingDatasets());
+  }
+}
+
+void MainWindow::clearStreamingDatasets(const QList<DatasetId>& dataset_ids) {
+  if (streaming_manager_ == nullptr || dataset_ids.isEmpty()) {
+    return;
+  }
+  bool any_cleared = false;
+  for (const DatasetId id : dataset_ids) {
+    if (!streaming_manager_->clearDatasetData(id)) {
+      continue;
+    }
+    any_cleared = true;
+    if (id == session_->activeStreamingDataset()) {
+      streaming_playback_seeded_ = false;
+    }
+  }
+  if (!any_cleared) {
+    return;
+  }
+  const std::optional<DisplaySeconds> range_min = session_->recomputeRange();
+  // When the cleared followed stream holds no data yet and either playback is following it live or no other dataset
+  // supplies a range, collapse range/cursor to [0, 0] without pausing live-follow so the timeline does not keep
+  // showing stale pre-clear timestamps while waiting for new samples.
+  const DatasetId followed = session_->activeStreamingDataset();
+  const bool followed_empty = followed != 0 && !session_->sessionManager().datasetDisplayRange(followed).has_value();
+  auto& playback = session_->playbackEngine();
+  if (followed_empty && (playback.isPlaying() || !range_min.has_value())) {
+    playback.setRangeAndCurrentTime(DisplayRange{DisplaySeconds{0.0}, DisplaySeconds{0.0}}, DisplaySeconds{0.0});
+  }
+  refreshStreamingSeekLock();
+  broadcastTrackerTime(toAxisDouble(playback.currentTime()));
+  auditInvariants(u"clear streaming data"_s);
+}
+
 void MainWindow::removeDatasets(const QList<DatasetId>& dataset_ids) {
   for (const DatasetId id : dataset_ids) {
     removeDatasetData(id);
@@ -3545,6 +3594,7 @@ void MainWindow::removeAllDatasets() {
   }
   // A restart is not paused. The pause buffer is empty by now, so the resume this toggles merges nothing.
   ui_->leftPanel->setStreamingPaused(false);
+  ui_->leftPanel->setStreamingActive(false);
   resetUndoHistory();
 #ifdef PJ_TARGET_WASM
   updateBrowserLayoutActions();

@@ -4,6 +4,7 @@
 
 #include <QDomDocument>
 #include <QDomElement>
+#include <QKeyCombination>
 #include <QWidget>
 #include <optional>
 #include <vector>
@@ -26,6 +27,9 @@ class LeftPanel : public QWidget {
   explicit LeftPanel(QWidget* parent = nullptr);
   ~LeftPanel() override;
 
+  // Shared by the Clear button tooltip and MainWindow's window-scoped QShortcut so they cannot drift.
+  static constexpr QKeyCombination kClearStreamingShortcut{Qt::CTRL | Qt::SHIFT, Qt::Key_C};
+
  signals:
   void loadDataRequested();
   void reloadDataRequested();
@@ -38,6 +42,8 @@ class LeftPanel : public QWidget {
   void streamingStartRequested(QString source);
   // Pause/resume of every stream session (StreamingSourceManager::onPauseToggled).
   void streamingPauseToggled(bool paused);
+  // Clear accumulated samples of every active stream while keeping topics, plots and connections.
+  void streamingClearRequested();
   // Record/Stop of every active stream. The panel never decides the button's state: MainWindow drives
   // RecordingService and reflects the outcome through setRecordingActive().
   void streamingRecordToggled(bool record);
@@ -62,6 +68,8 @@ class LeftPanel : public QWidget {
   void setRecordingActive(bool active);
   // Sets the Pause button as a click does: streamingPauseToggled follows when the state changes.
   void setStreamingPaused(bool paused);
+  // Enables or disables controls that act only on live streams (Clear streaming data points).
+  void setStreamingActive(bool active);
   // Elided to the label's width (re-elided on resize and font change), full text in the tooltip.
   void setRecordingStatusText(const QString& text);
 

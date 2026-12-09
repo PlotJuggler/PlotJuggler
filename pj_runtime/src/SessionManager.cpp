@@ -1592,6 +1592,98 @@ void SessionManager::replaceDataset(
   resumeOnDemandLater(primary_id);
 }
 
+void SessionManager::clearDatasetData(DatasetId dataset_id) {
+  Q_ASSERT(thread() == QThread::currentThread());
+  {
+    const auto lock = data_engine_.lockEngine();
+    if (data_engine_.getDataset(dataset_id) == nullptr) {
+      return;
+    }
+  }
+
+  const std::vector<TopicId> all_scalar_topics = data_engine_.listTopics(dataset_id);
+  // Exclude only processor outputs (not on-demand series topics): a filter or transform reading an on-demand series
+  // topic in this dataset must also reset its state and clear any cross-dataset outputs.
+  const std::unordered_set<TopicId> processor_outputs =
+      processor_service_ ? processor_service_->processorOutputTopics() : std::unordered_set<TopicId>{};
+  std::vector<TopicId> source_scalar_topics;
+  source_scalar_topics.reserve(all_scalar_topics.size());
+  for (const TopicId topic_id : all_scalar_topics) {
+    if (!processor_outputs.contains(topic_id)) {
+      source_scalar_topics.push_back(topic_id);
+    }
+  }
+
+  // Cross-dataset processors reading `dataset_id` can output into another dataset: drop those adapters' caches too
+  // before recomputeBatch detaches their output chunks.
+  std::vector<DatasetId> affected_datasets{dataset_id};
+  if (processor_service_ && !source_scalar_topics.empty()) {
+    const std::vector<TopicId> dep_outputs = processor_service_->dependentProcessorOutputs(source_scalar_topics);
+    if (!dep_outputs.empty()) {
+      const auto lock = data_engine_.lockEngine();
+      for (const TopicId out_id : dep_outputs) {
+        if (const TopicStorage* storage = data_engine_.getTopicStorage(out_id); storage != nullptr) {
+          const DatasetId out_ds = storage->descriptor().dataset_id;
+          if (std::ranges::find(affected_datasets, out_ds) == affected_datasets.end()) {
+            affected_datasets.push_back(out_ds);
+          }
+        }
+      }
+    }
+  }
+
+  // (0) Cancel in-flight derived work so nothing publishes stale results computed from pre-clear data.
+  if (batch_engine_) {
+    batch_engine_->cancelRunsOn(dataset_id);
+  }
+  suspendOnDemand(dataset_id);
+
+  // (1) Synchronously invalidate plot adapters and scene layers before any chunk deque or object entry is freed.
+  for (const DatasetId affected : affected_datasets) {
+    notifyDatasetAboutToBeReplaced(affected);
+  }
+
+  // (2) Empty both stores in place, keeping dataset, topic ids, columns, schemas and parser bindings intact.
+  data_engine_.clearDatasetChunks(dataset_id);
+  object_store_.clearDataset(dataset_id);
+
+  // (3) Clear TF buffers and cursors (a paused dataset stays paused with a fresh empty tail).
+  if (TransformService* const transforms = transformService(); transforms != nullptr) {
+    transforms->invalidateDataset(dataset_id);
+  }
+
+  // (4) Drop pending work, reset stateful filters and transforms reading this dataset, and replay over emptied inputs.
+  std::vector<TopicId> changed = all_scalar_topics;
+  if (processor_service_ && !source_scalar_topics.empty()) {
+    const std::vector<TopicId> reset_outputs =
+        processor_service_->resetProcessorsForClearedSources(source_scalar_topics);
+    if (!reset_outputs.empty()) {
+      std::unordered_set<TopicId> seen(changed.begin(), changed.end());
+      for (const TopicId out : reset_outputs) {
+        if (seen.insert(out).second) {
+          changed.push_back(out);
+        }
+      }
+    }
+  }
+
+  // (5) Re-stamp marker inputs and re-run marker rules (clears bound markers and updates all_datasets sets).
+  (void)stampMarkerInputs(changed);
+  if (batch_engine_ && batch_engine_->hasGenerators()) {
+    (void)batch_engine_->recomputeForDataset(dataset_id);
+  }
+  notifyMarkersChanged();
+
+  // (6) Drop the cleared dataset's earliest-sample pin so notifyIngest re-bases "Use time offset" cleanly.
+  invalidateDatasetMinTimestamp(dataset_id);
+
+  // (7) Publish empty TF and announce the cleared state to plots, logs, custom widgets, state strips and timelines.
+  publishDatasetTransforms(dataset_id);
+  notifyIngest(QVector<TopicId>(changed.begin(), changed.end()), /*live=*/false, dataset_id);
+  resumeOnDemandLater(dataset_id);
+  emit datasetDataCleared(dataset_id);
+}
+
 std::optional<DatasetMergeReport> SessionManager::mergeDatasets(
     DatasetId anchor, const std::vector<DatasetMergeSource>& sources) {
   // (0) What the engine would refuse (unknown anchor or source, a source that is the anchor or listed twice) is

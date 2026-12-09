@@ -50,10 +50,14 @@ derived-data design (on-demand, batch and series engines, scheduling, TF) is in
   values and replays at each slice.
 - **Parser routing lock order**: `ExtensionCatalogService` takes its routing lock before its catalog lock, in resolution
   and in `reload()` alike; the reverse order deadlocks a poll-thread resolution against a GUI reload.
-- **`TransformService` concurrency barriers**: `ingestTappedObject()` relies on its `routing_generation` retry loop so
-  concurrent tap writes are not lost across pause/resume/reload; `TransformService::snapshot()` calls
-  `buffer->revision()` (shared lock) *after* `weak_ptr::lock()` as a synchronization barrier against an in-place tap
-  write that observed `use_count() == 1` — removing or reordering it introduces a data race.
+- **`TransformService` concurrency barriers**: `ingestTappedObject()` captures the per-dataset `BufferSlot`'s
+  `invalidation_generation` before decoding, then takes `BufferSlot::mutex` to verify the generation and apply the
+  decoded edges into the current target (`staging`, `paused`, or `active`). `invalidateDataset()`, `invalidateAll()`,
+  and `ingestFrameTransformsForDataset()` (when the tap is active) bump `invalidation_generation` and call
+  `active->clear()` under `BufferSlot::mutex`, and `tap_mutex_` is strictly a map-lookup lock (never nested with
+  `BufferSlot::mutex` or parser locks). `TransformService::snapshot()` calls `buffer->revision()` (shared lock) *after*
+  `weak_ptr::lock()` as a synchronization barrier against an in-place tap write that observed `use_count() == 1` —
+  removing or reordering it introduces a data race.
 - **`ToolboxRuntimeHost::IngestProgress` ordering**: progress slots are retained until host teardown (reused via
   generation-tagged CAS), and `postIngestFinished` must use `Qt::QueuedConnection` (never `AutoConnection`) so a
   GUI-thread release cannot overtake an off-thread `progress_start`.

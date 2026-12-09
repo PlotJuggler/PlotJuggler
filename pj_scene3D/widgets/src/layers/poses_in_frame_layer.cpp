@@ -232,6 +232,9 @@ void PosesInFrameLayer::onDatasetAboutToBeReplaced(PJ::DatasetId dataset_id) {
     return;
   }
   clearGeometry();
+  if (trail_ != nullptr) {
+    trail_->clearTrail();
+  }
   staged_uid_ = {};
   staged_revision_ = -1;
   markDirty();

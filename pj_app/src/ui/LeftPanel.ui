@@ -175,6 +175,17 @@
              </widget>
             </item>
             <item>
+             <widget class="QPushButton" name="buttonStreamingClear">
+              <property name="enabled"><bool>false</bool></property>
+              <property name="minimumSize"><size><width>24</width><height>24</height></size></property>
+              <property name="maximumSize"><size><width>24</width><height>24</height></size></property>
+              <property name="iconSize"><size><width>20</width><height>20</height></size></property>
+              <property name="text"><string/></property>
+              <property name="flat"><bool>true</bool></property>
+              <property name="toolTip"><string>Clear streaming data points</string></property>
+             </widget>
+            </item>
+            <item>
              <widget class="QPushButton" name="buttonStreamingRecord">
               <property name="minimumSize"><size><width>24</width><height>24</height></size></property>
               <property name="maximumSize"><size><width>24</width><height>24</height></size></property>

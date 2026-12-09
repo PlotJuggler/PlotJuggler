@@ -326,7 +326,7 @@ ImagePipelineSource::ImagePipelineSource(
         if (req.force_redecode) {
           last_entry_uid_ = {};
         }
-        if (auto result = decodeAt(req.target_ns)) {
+        if (auto result = decodeAt(req.target_ns, req.force_redecode)) {
           worker.deposit(std::move(*result));  // a null frame is a clear
         }
       },
@@ -347,7 +347,7 @@ ImagePipelineSource::ImagePipelineSource(
         if (req.force_redecode) {
           last_entry_uid_ = {};
         }
-        if (auto result = decodeAt(req.target_ns)) {
+        if (auto result = decodeAt(req.target_ns, req.force_redecode)) {
           worker.deposit(std::move(*result));  // a null frame is a clear
         }
       },
@@ -367,7 +367,7 @@ ImagePipelineSource::ImagePipelineSource(ObjectStore* store, ObjectTopicId topic
         if (req.force_redecode) {
           last_entry_uid_ = {};
         }
-        if (auto result = decodeAt(req.target_ns)) {
+        if (auto result = decodeAt(req.target_ns, req.force_redecode)) {
           worker.deposit(std::move(*result));  // a null frame is a clear
         }
       },
@@ -413,14 +413,14 @@ void ImagePipelineSource::setFrameReadyCallback(std::function<void()> cb) {
   worker_.setFrameReadyCallback(std::move(cb));
 }
 
-std::optional<DecodedFrame> ImagePipelineSource::decodeAt(int64_t ts_ns) {
+std::optional<DecodedFrame> ImagePipelineSource::decodeAt(int64_t ts_ns, bool force_redecode) {
   // Dedup metadata-first by the entry's UID (latestEntryIdAt never resolves the bytes): no timestamp can mean
   // "none", since a derived finding sits at INT64_MIN, and a same-stamp replacement still decodes.
   const auto entry_id = store_->latestEntryIdAt(topic_, ts_ns);
   if (!entry_id.has_value()) {
-    if (last_entry_stamp_ && ts_ns < *last_entry_stamp_) {
-      // A seek before the shown entry, with nothing there (a derived image computed only later): clear it. At or
-      // after it, the entry was evicted under the cursor and stays.
+    if (last_entry_stamp_ && (force_redecode || ts_ns < *last_entry_stamp_)) {
+      // A seek before the shown entry, or an explicit invalidation (reload/clear) that emptied the topic: clear it.
+      // Otherwise at or after the shown entry, it was evicted under the cursor and stays.
       last_entry_stamp_.reset();
       last_entry_uid_ = {};
       rectification_status_.store(RectificationStatus::kWaitingForImage, std::memory_order_relaxed);
