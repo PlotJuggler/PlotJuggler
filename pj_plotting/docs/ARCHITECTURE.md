@@ -115,12 +115,14 @@ scope=all rule may publish under a series key (`markerTargetTopics`, the resolve
 
 ### Curve style and width
 
-A plot has one style (`defaultCurveStyle()`, `PlotWidgetBase::CurveStyle`) and one line width (`lineWidth()`); a curve may
-carry its own of either (`CurveInfo::style_override`, a `CurveStyleOverride`), and a `nullopt` field follows the plot.
-`effectiveStyle` / `effectiveWidth` resolve the two.
+A plot has one style (`defaultCurveStyle()`, `PlotWidgetBase::CurveStyle`) and one line width (`lineWidth()`); a
+curve may carry its own of either (`CurveInfo::style_override`, a `CurveStyleOverride`), and a `nullopt` field follows
+the plot. `effectiveStyle` / `effectiveWidth` resolve the two.
 
-- `PlotWidgetBase::applyCurveStyle` is the one place that turns a curve's effective style and width into its pen and
-  Qwt style (`styleCurve`); `addCurve`, `updateCurvesStyle` and the per-curve setter all go through it.
+- `PlotWidgetBase::applyCurveStyle` turns a curve's effective style and width into its pen and Qwt style
+  (`styleCurve`); `updateCurvesStyle`, the per-curve setter, a load and `replaceCurve` (the filtered output
+  takes the source curve's own style and width with its colour) go through it. `addCurve` styles a new curve at the
+  plot's values through `styleCurve` directly: a new curve has no override yet.
 - `setDefaultStyle` / `setLineWidth` set the plot's values and restyle only the curves that follow them: MainWindow's
   Dots toggle and a layout load go through them, and keep every curve's own style and width. The user's plot-wide
   choice in MainWindow's Curve Style / Curve Width strip goes through `setStyleForAllCurves` / `setWidthForAllCurves`,

@@ -69,20 +69,26 @@ the panel picker (Plot, 2D, 3D, Log, State Transitions, Custom Widget).
 The curve editor is in the right panel: focus a plot, then the window title-bar button "Toggle right panel". From
 top to bottom:
 
-- **"Curve Width":** "Line width 1.0", "1.5", "2.0", "3.0" (`globalWidth1_0` ...), for the whole plot.
+- **"Curve Width":** "Line width 1.0", "1.5", "2.0", "3.0" (`globalWidth1_0` ...), for the whole plot: it also clears
+  every curve's own width.
 - **"Curve Style":** "Lines", "Dots", "Lines and Dots", "Sticks", "Steps (pre)", "Steps (post)" (`globalStyleLines`
-  ...), for the whole plot.
+  ...), for the whole plot: it also clears every curve's own style.
 - **"Curves"** list (`listWidget`, "Filter..." box `filterCurves`). Per row: a colour swatch (click to pick a colour),
-  the name, "Toggle marker visibility" (`curveMarkersToggle`), "Toggle curve visibility" (`curveVisibilityToggle`),
+  "Curve style and width" (`curveStyleButton`, the curve's style glyph, faded while the curve follows the plot), the
+  name, "Toggle marker visibility" (`curveMarkersToggle`), "Toggle curve visibility" (`curveVisibilityToggle`),
   "Remove this curve from its plot" (`curveTrashToggle`). The menu button "Curves options" (`buttonCurvesMenu`) holds
   "Clear all curves".
+- **A curve's own style and width:** click its "Curve style and width" button. The popup has a "Width" and a "Style"
+  strip and "Reset Style", which returns the curve to the plot's style and width. Each click is one undo step; picking
+  the plot's own value makes the curve follow the plot again.
 - **Marker rows** at the foot (`markerScopesFooter`): "Dataset markers" and "Global markers", each with a show/hide
   toggle for this plot.
 - **Legend:** clicking a legend entry hides or shows that curve; Ctrl + wheel over the legend changes its font size.
 - **Remove every curve:** right-click the plot → "Remove ALL curves".
 - **MCP:** `plot_tab` `"add"`/`"remove"` on the agent's tab; `set_widget_state` changes the curves, colours and style of
   any plot.
-- **Gotchas:** curves cannot be renamed in the list. Width and style apply to the whole plot; only colour is per curve.
+- **Gotchas:** curves cannot be renamed in the list. "Show data point markers on curves" (`buttonDots`) keeps every
+  curve's own style.
 
 ## Global plot options (right toolbar)
 

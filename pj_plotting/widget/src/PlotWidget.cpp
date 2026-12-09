@@ -479,18 +479,26 @@ void PlotWidget::replaceCurve(const QString& source_key, const QString& output_k
   if (session_ == nullptr || catalog_ == nullptr || !catalog_->curveDescriptor(output_key).has_value()) {
     return;
   }
-  // Inherit the source curve's colour, if plotted, so the filtered output takes its place with the same colour.
+  // Inherit the source curve's colour and own style / width, if plotted, so the filtered output takes its place drawn
+  // the same way.
   QColor color = Qt::transparent;
+  CurveStyleOverride style_override;
   for (const CurveInfo& info : curveList()) {
     if (info.source_name == source_key && info.curve != nullptr) {
       color = info.curve->pen().color();
+      style_override = info.style_override;
       break;
     }
   }
   // Removing a plot's only curve reads as emptying it, which would drop a fit the output still needs.
   const PendingFit pending_fit = pending_fit_;
-  removeCurve(source_key);      // no-op if the source is not currently plotted
-  addCurve(output_key, color);  // explicit colour honoured as-is; transparent => palette
+  removeCurve(source_key);  // no-op if the source is not currently plotted
+  // Explicit colour honoured as-is; transparent => palette.
+  if (CurveInfo* output = addCurve(output_key, color); output != nullptr && style_override.isSet()) {
+    output->style_override = style_override;
+    applyCurveStyle(*output);
+    emit curveStylesChanged();
+  }
   pending_fit_ = pending_fit;
   replot();
 }

@@ -180,18 +180,21 @@ TEST(PlotWidgetCurveStyle, CurveOverrideIsDroppedByTheMatchingPlotWideChoice) {
   PJ::PlotWidget plot(&session, &catalog);
   QwtPlotCurve* curve_a = plot.addCurve(key_a)->curve;
   QwtPlotCurve* curve_b = plot.addCurve(key_b)->curve;
-  plot.setCurveStyleOverride(key_a, {.style = PJ::PlotWidgetBase::kDots, .width = PJ::LineWidth::kPoints30});
 
   // The plot-wide width replaces the curve's width and keeps its style.
+  plot.setCurveStyleOverride(key_a, {.style = PJ::PlotWidgetBase::kDots, .width = PJ::LineWidth::kPoints30});
   plot.setWidthForAllCurves(PJ::LineWidth::kPoints20);
   EXPECT_EQ(curve_a->style(), QwtPlotCurve::Dots);
   EXPECT_DOUBLE_EQ(curve_a->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints20));
   EXPECT_DOUBLE_EQ(curve_b->pen().widthF(), PJ::lineWidthValue(PJ::LineWidth::kPoints20));
 
-  // The plot-wide style replaces the curve's style.
+  // The plot-wide style replaces the curve's style and keeps its width.
+  plot.setCurveStyleOverride(key_a, {.style = PJ::PlotWidgetBase::kDots, .width = PJ::LineWidth::kPoints30});
   plot.setStyleForAllCurves(PJ::PlotWidgetBase::kSteps);
   EXPECT_EQ(curve_a->style(), QwtPlotCurve::Steps);
+  EXPECT_DOUBLE_EQ(curve_a->pen().widthF(), PJ::lineWidthValue(PJ::LineWidth::kPoints30));
   EXPECT_EQ(curve_b->style(), QwtPlotCurve::Steps);
+  EXPECT_DOUBLE_EQ(curve_b->pen().widthF(), PJ::lineWidthValue(PJ::LineWidth::kPoints20));
 }
 
 // Returning a curve to nullopt makes it follow the plot again, and an override equal to nothing is not saved.
@@ -224,7 +227,65 @@ TEST(PlotWidgetCurveStyle, CurveOverrideIsSavedAndResetByNullopt) {
   EXPECT_EQ(curve_a->style(), QwtPlotCurve::Lines);
   EXPECT_DOUBLE_EQ(curve_a->pen().widthF(), PJ::lineWidthValue(PJ::LineWidth::kPoints10));
   QDomDocument doc_after;
-  EXPECT_FALSE(plot.xmlSaveState(doc_after).firstChildElement(u"curve"_s).hasAttribute(u"style_override"_s));
+  const QDomElement first_after = plot.xmlSaveState(doc_after).firstChildElement(u"curve"_s);
+  EXPECT_FALSE(first_after.hasAttribute(u"style_override"_s));
+  EXPECT_FALSE(first_after.hasAttribute(u"width_override"_s));
+}
+
+// A whole <plot> round-trips through xmlLoadState: the plot's style and width, and each curve's own. Reloading a state
+// without the curve's own values returns the curve to the plot's.
+TEST(PlotWidgetCurveStyle, PlotStateRoundTripsCurveOverrides) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "drive.mcap"});
+  ASSERT_TRUE(dataset.has_value()) << dataset.error();
+  const QString key_a = keyForTopic(catalog, addScalarTopic(session, *dataset, "/imu/x"));
+  const QString key_b = keyForTopic(catalog, addScalarTopic(session, *dataset, "/imu/y"));
+  ASSERT_FALSE(key_a.isEmpty());
+  ASSERT_FALSE(key_b.isEmpty());
+
+  QDomDocument doc;
+  QDomElement saved;
+  {
+    PJ::PlotWidget source(&session, &catalog);
+    ASSERT_NE(source.addCurve(key_a), nullptr);
+    ASSERT_NE(source.addCurve(key_b), nullptr);
+    source.setStyleForAllCurves(PJ::PlotWidgetBase::kSteps);
+    source.setWidthForAllCurves(PJ::LineWidth::kPoints20);
+    source.setCurveStyleOverride(key_a, {.style = PJ::PlotWidgetBase::kDots, .width = PJ::LineWidth::kPoints30});
+    saved = source.xmlSaveState(doc);
+  }
+  // A time-series <curve> is saved by topic; the app's layout pass resolves it to the session key in `name`.
+  QDomElement first = saved.firstChildElement(u"curve"_s);
+  ASSERT_FALSE(first.nextSiblingElement(u"curve"_s).isNull());
+  first.setAttribute(u"name"_s, key_a);
+  first.nextSiblingElement(u"curve"_s).setAttribute(u"name"_s, key_b);
+
+  PJ::PlotWidget plot(&session, &catalog);
+  ASSERT_TRUE(plot.xmlLoadState(saved));
+  EXPECT_EQ(plot.defaultCurveStyle(), PJ::PlotWidgetBase::kSteps);
+  EXPECT_EQ(plot.lineWidth(), PJ::LineWidth::kPoints20);
+  const PJ::PlotWidgetBase::CurveInfo* info_a = plot.curveFromTitle(key_a);
+  const PJ::PlotWidgetBase::CurveInfo* info_b = plot.curveFromTitle(key_b);
+  ASSERT_NE(info_a, nullptr);
+  ASSERT_NE(info_b, nullptr);
+  EXPECT_EQ(info_a->curve->style(), QwtPlotCurve::Dots);
+  EXPECT_DOUBLE_EQ(info_a->curve->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints30));
+  EXPECT_FALSE(info_b->style_override.isSet());
+  EXPECT_EQ(info_b->curve->style(), QwtPlotCurve::Steps);
+  EXPECT_DOUBLE_EQ(info_b->curve->pen().widthF(), PJ::lineWidthValue(PJ::LineWidth::kPoints20));
+
+  for (QDomElement curve = saved.firstChildElement(u"curve"_s); !curve.isNull();
+       curve = curve.nextSiblingElement(u"curve"_s)) {
+    curve.removeAttribute(u"style_override"_s);
+    curve.removeAttribute(u"width_override"_s);
+  }
+  ASSERT_TRUE(plot.xmlLoadState(saved));
+  info_a = plot.curveFromTitle(key_a);
+  ASSERT_NE(info_a, nullptr);
+  EXPECT_FALSE(info_a->style_override.isSet());
+  EXPECT_EQ(info_a->curve->style(), QwtPlotCurve::Steps);
+  EXPECT_DOUBLE_EQ(info_a->curve->pen().widthF(), PJ::lineWidthValue(PJ::LineWidth::kPoints20));
 }
 
 // A field equal to the plot's is stored as "follow the plot": it is not saved, and a later plot-wide change moves the

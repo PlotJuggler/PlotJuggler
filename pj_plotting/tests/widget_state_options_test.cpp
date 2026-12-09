@@ -69,6 +69,8 @@ QDomElement savedTimeSeriesPlot(Session& s, QDomDocument& doc) {
   PJ::PlotWidget plot(&s.session, &s.catalog);
   EXPECT_NE(plot.addCurve(s.key_a), nullptr);
   EXPECT_NE(plot.addCurve(s.key_b), nullptr);
+  // A curve's own style and width, so their attributes are saved too.
+  plot.setCurveStyleOverride(s.key_a, {.style = PJ::PlotWidgetBase::kSticks, .width = PJ::LineWidth::kPoints30});
   plot.setZoomRectangle(QRectF(0.0, -5.0, 1.0, 10.0), /*emit_signal=*/false);
   plot.setDatasetMarkerScopeVisible(s.dataset, PJ::MarkerScope::kDataset, false);
   const QDomElement saved = plot.xmlSaveState(doc);
@@ -127,6 +129,7 @@ TEST(WidgetStateOptions, UnknownTokensStayTolerated) {
   for (const auto& [tag, attribute] :
        {std::pair{u"plot"_s, u"mode"_s}, std::pair{u"plot"_s, u"style"_s}, std::pair{u"plot"_s, u"line_width"_s},
         std::pair{u"range"_s, u"x_basis"_s}, std::pair{u"curve"_s, u"visible"_s},
+        std::pair{u"curve"_s, u"style_override"_s}, std::pair{u"curve"_s, u"width_override"_s},
         std::pair{u"marker_scope"_s, u"scope"_s}}) {
     QDomDocument doc;
     const QDomElement root = copyOf(doc, saved);

@@ -80,6 +80,33 @@ TEST(PlotWidgetReplaceCurve, OutputInheritsSourceColourAndReplacesSource) {
   EXPECT_EQ(only.curve->pen().color(), chosen);
 }
 
+// The filtered output also takes the source curve's own style and width, as it takes its colour.
+TEST(PlotWidgetReplaceCurve, OutputInheritsSourceStyleOverride) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "drive.mcap"});
+  ASSERT_TRUE(dataset.has_value()) << dataset.error();
+  const QString src_key = keyForTopic(catalog, addScalarTopic(session, *dataset, "/imu/accel"));
+  const QString out_key = keyForTopic(catalog, addScalarTopic(session, *dataset, "/imu/accel[Filtered]"));
+  ASSERT_FALSE(src_key.isEmpty());
+  ASSERT_FALSE(out_key.isEmpty());
+
+  PJ::PlotWidget plot(&session, &catalog);
+  ASSERT_NE(plot.addCurve(src_key), nullptr);
+  const PJ::PlotWidgetBase::CurveStyleOverride own{
+      .style = PJ::PlotWidgetBase::kDots, .width = PJ::LineWidth::kPoints30};
+  plot.setCurveStyleOverride(src_key, own);
+
+  plot.replaceCurve(src_key, out_key);
+
+  ASSERT_EQ(plot.curveList().size(), 1U);
+  const auto& only = plot.curveList().front();
+  EXPECT_EQ(only.source_name, out_key);
+  EXPECT_EQ(only.style_override, own);
+  EXPECT_EQ(only.curve->style(), QwtPlotCurve::Dots);
+  EXPECT_DOUBLE_EQ(only.curve->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints30));
+}
+
 // A source not currently plotted is just added (no spurious removal/crash).
 TEST(PlotWidgetReplaceCurve, AbsentSourceJustAddsOutput) {
   PJ::SessionManager session;

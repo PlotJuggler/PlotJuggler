@@ -111,8 +111,9 @@ class PlotWidget : public PlotWidgetBase {
   /// converted through the wrong dataset's offset.
   bool restoreCurveOrder(const QStringList& source_names);
 
-  // Replaces the curve plotting `source_key` with one plotting `output_key`, which inherits its color and place: the
-  // Filter Editor's "filtered series replaces the input". If `source_key` is absent, `output_key` is simply added.
+  // Replaces the curve plotting `source_key` with one plotting `output_key`, which inherits its color, its own style
+  // and width, and its place: the Filter Editor's "filtered series replaces the input". If `source_key` is absent,
+  // `output_key` is simply added.
   // No-op if data services are unset or `output_key` is not in the catalog.
   void replaceCurve(const QString& source_key, const QString& output_key);
 
