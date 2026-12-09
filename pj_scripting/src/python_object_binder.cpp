@@ -855,21 +855,18 @@ py::object finish(PyObject* self) {
   return newCharged(std::move(done));
 }
 
+/// Optional orientation from `rotation=(x, y, z, w)` or `rpy=(r, p, y)` (`orientationFrom`).
 sdk::Quaternion readOptionalOrientation(PyObject* rotation, PyObject* rpy, std::string_view rpy_field) {
-  const bool has_rot = rotation != nullptr && rotation != Py_None;
-  const bool has_rpy = rpy != nullptr && rpy != Py_None;
-  if (has_rot && has_rpy) {
-    throw py::value_error("specify 'rotation' or 'rpy', not both");
-  }
-  if (has_rot) {
+  std::optional<sdk::Quaternion> quat;
+  std::optional<std::array<double, 3>> euler;
+  if (rotation != nullptr && rotation != Py_None) {
     const auto q = readNumbers<4>(rotation, "'rotation'");
-    return sdk::Quaternion{q[0], q[1], q[2], q[3]};
+    quat = sdk::Quaternion{q[0], q[1], q[2], q[3]};
   }
-  if (has_rpy) {
-    const auto e = readNumbers<3>(rpy, "'rpy'");
-    return valueOf(quatFromRpy(e[0], e[1], e[2], rpy_field));
+  if (rpy != nullptr && rpy != Py_None) {
+    euler = readNumbers<3>(rpy, "'rpy'");
   }
-  return sdk::Quaternion{0.0, 0.0, 0.0, 1.0};
+  return valueOf(orientationFrom(quat, euler, rpy_field));
 }
 
 py::object sceneSphere(PyObject* self, PyObject* args, PyObject* kwargs) {
@@ -1062,24 +1059,17 @@ py::object tfAdd(PyObject* self, PyObject* args, PyObject* kwargs) {
     translation = readPoint<sdk::Vector3, 3>(translation_obj, "'translation'");
   }
   const sdk::Quaternion rotation = readOptionalOrientation(rotation_obj, rpy_obj, "tf: 'rpy'");
-  Timestamp stamp = 0;
-  const bool has_stamp = stamp_obj != nullptr && stamp_obj != Py_None;
-  if (has_stamp) {
-    if (is_static != 0) {
-      throw py::value_error("tf: 'static' and 'timestamp_ns' cannot both be set");
-    }
-    const std::optional<Timestamp> exact = toExactTimestamp(stamp_obj);
-    if (!exact) {
+  std::optional<Timestamp> stamp;
+  if (stamp_obj != nullptr && stamp_obj != Py_None) {
+    stamp = toExactTimestamp(stamp_obj);
+    if (!stamp) {
       throw py::value_error("tf: 'timestamp_ns' must be an integer number of nanoseconds");
     }
-    stamp = *exact;
   }
-  if (is_static != 0) {
-    stamp = kStaticTransformTimestamp;
-  }
+  const Timestamp stored = valueOf(transformStamp(stamp, is_static != 0));
   // O(1) push, keep the GIL held (like cloudAdd).
   FrameTransforms& builder = live(unboxed<BuilderSlot<FrameTransforms>>(self));
-  valueOf(builder.add(std::string(parent), std::string(child), translation, rotation, stamp));
+  valueOf(builder.add(std::string(parent), std::string(child), translation, rotation, stored));
   return py::reinterpret_borrow<py::object>(self);
 }
 

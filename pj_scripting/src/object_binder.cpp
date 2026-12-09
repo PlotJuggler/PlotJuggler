@@ -582,29 +582,21 @@ TfSlot& tfSlot(lua_State* L) {
   return checkBox<TfSlot>(L, 1, kTfBuilderTag, "tf builder");
 }
 
-/// Optional orientation from either `rotation = {x, y, z, w}` or `rpy = {r, p, y}` (mutually exclusive); defaults to
-/// identity `{0, 0, 0, 1}`.
+/// Optional orientation from `rotation = {x, y, z, w}` or `rpy = {r, p, y}` (`orientationFrom`).
 sdk::Quaternion readOptionalOrientation(lua_State* L, int table, std::string_view rpy_field) {
+  std::optional<sdk::Quaternion> rotation;
+  std::optional<std::array<double, 3>> rpy;
   lua_rawgetfield(L, table, "rotation");
-  const bool has_rot = !lua_isnil(L, -1);
+  if (!lua_isnil(L, -1)) {
+    const auto q = toArray<4>(L, lua_gettop(L), "'rotation'");
+    rotation = sdk::Quaternion{q[0], q[1], q[2], q[3]};
+  }
   lua_rawgetfield(L, table, "rpy");
-  const bool has_rpy = !lua_isnil(L, -1);
-  if (has_rot && has_rpy) {
-    lua_pop(L, 2);
-    raise(L, "specify 'rotation' or 'rpy', not both");
-  }
-  if (has_rot) {
-    const auto q = toArray<4>(L, lua_gettop(L) - 1, "'rotation'");
-    lua_pop(L, 2);
-    return sdk::Quaternion{q[0], q[1], q[2], q[3]};
-  }
-  if (has_rpy) {
-    const auto e = toArray<3>(L, lua_gettop(L), "'rpy'");
-    lua_pop(L, 2);
-    return nativeResult(L, quatFromRpy(e[0], e[1], e[2], rpy_field));
+  if (!lua_isnil(L, -1)) {
+    rpy = toArray<3>(L, lua_gettop(L), "'rpy'");
   }
   lua_pop(L, 2);
-  return sdk::Quaternion{0.0, 0.0, 0.0, 1.0};
+  return nativeResult(L, orientationFrom(rotation, rpy, rpy_field));
 }
 
 /// Optional boolean field `key`, defaulting to `fallback`; rejects non-booleans when present.
@@ -764,27 +756,18 @@ int lTfAdd(lua_State* L) {
   lua_pop(L, 1);
   const sdk::Quaternion rotation = readOptionalOrientation(L, 2, "tf: 'rpy'");
   const bool is_static = readOptionalBool(L, 2, "static", false);
+  std::optional<Timestamp> stamp;
   lua_rawgetfield(L, 2, "timestamp_ns");
-  const bool has_stamp = !lua_isnil(L, -1);
-  Timestamp stamp = 0;
-  if (has_stamp) {
-    if (is_static) {
+  if (!lua_isnil(L, -1)) {
+    stamp = toExactInt64(L, -1);
+    if (!stamp) {
       lua_pop(L, 1);
-      raise(L, "tf: 'static' and 'timestamp_ns' cannot both be set");
-    }
-    const std::optional<int64_t> exact = toExactInt64(L, -1);
-    lua_pop(L, 1);
-    if (!exact) {
       raise(L, "tf: 'timestamp_ns' must be an integer number of nanoseconds or a pj.int64");
     }
-    stamp = *exact;
-  } else {
-    lua_pop(L, 1);
   }
-  if (is_static) {
-    stamp = kStaticTransformTimestamp;
-  }
-  return chain(L, builder.add(std::move(parent), std::move(child), translation, rotation, stamp));
+  lua_pop(L, 1);
+  const Timestamp stored = nativeResult(L, transformStamp(stamp, is_static));
+  return chain(L, builder.add(std::move(parent), std::move(child), translation, rotation, stored));
 }
 
 int lTfFinish(lua_State* L) {

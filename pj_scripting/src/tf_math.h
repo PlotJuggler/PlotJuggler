@@ -2,14 +2,17 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
-// Validation and Euler-to-quaternion helpers for scripted FrameTransforms, shared by the Luau and Python object
-// binders and the native builders.
+// The argument rules of scripted transforms and posed scene entities, shared by the Luau and Python object binders
+// and the native builders, so both languages accept and reject the same calls with the same messages.
 
+#include <array>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "native/field_checks.h"
 #include "pj_base/builtin/frame_transforms.hpp"
 #include "pj_base/expected.hpp"
 #include "pj_base/types.hpp"
@@ -19,30 +22,43 @@ namespace PJ::scripting::detail {
 
 using pj::tf::kStaticTransformTimestamp;
 
-/// Intrinsic Z-Y-X / extrinsic X-Y-Z (ROS `tf2::Quaternion::setRPY`, aerospace 3-2-1) Euler angles in radians.
+/// Intrinsic Z-Y-X / extrinsic X-Y-Z (ROS `tf2::Quaternion::setRPY`, aerospace 3-2-1) Euler angles in radians;
+/// glm's Euler constructor takes them as (x = roll, y = pitch, z = yaw).
 [[nodiscard]] inline Expected<sdk::Quaternion> quatFromRpy(
     double roll, double pitch, double yaw, std::string_view field = "tf: 'rpy'") {
-  if (!std::isfinite(roll) || !std::isfinite(pitch) || !std::isfinite(yaw)) {
-    return unexpected(std::string(field) + " must be finite");
+  if (Status finite = native::checkFinite(field, {roll, pitch, yaw}); !finite) {
+    return unexpected(std::move(finite.error()));
   }
-  const double cr = std::cos(roll * 0.5);
-  const double sr = std::sin(roll * 0.5);
-  const double cp = std::cos(pitch * 0.5);
-  const double sp = std::sin(pitch * 0.5);
-  const double cy = std::cos(yaw * 0.5);
-  const double sy = std::sin(yaw * 0.5);
-  return sdk::Quaternion{
-      sr * cp * cy - cr * sp * sy,
-      cr * sp * cy + sr * cp * sy,
-      cr * cp * sy - sr * sp * cy,
-      cr * cp * cy + sr * sp * sy,
-  };
+  const glm::dquat q(glm::dvec3{roll, pitch, yaw});
+  return sdk::Quaternion{q.x, q.y, q.z, q.w};
+}
+
+/// The orientation from `rotation` or `rpy`, at most one of them; identity when neither is given.
+[[nodiscard]] inline Expected<sdk::Quaternion> orientationFrom(
+    const std::optional<sdk::Quaternion>& rotation, const std::optional<std::array<double, 3>>& rpy,
+    std::string_view rpy_field) {
+  if (rotation && rpy) {
+    return unexpected(std::string("specify 'rotation' or 'rpy', not both"));
+  }
+  if (rpy) {
+    return quatFromRpy((*rpy)[0], (*rpy)[1], (*rpy)[2], rpy_field);
+  }
+  return rotation.value_or(sdk::Quaternion{});
+}
+
+/// The stored stamp of one scripted transform: `kStaticTransformTimestamp` when `is_static`, else `stamp`, else 0
+/// (stamped with the result's stamp at `finish`, `ScriptMedia::stampUnset`).
+[[nodiscard]] inline Expected<Timestamp> transformStamp(std::optional<Timestamp> stamp, bool is_static) {
+  if (is_static && stamp) {
+    return unexpected(std::string("tf: 'static' and 'timestamp_ns' cannot both be set"));
+  }
+  return is_static ? kStaticTransformTimestamp : stamp.value_or(0);
 }
 
 /// Validates and normalizes a quaternion (`{x, y, z, w}`), matching `pj::tf::TransformBuffer`'s norm threshold.
 [[nodiscard]] inline Expected<sdk::Quaternion> normalizeQuaternion(sdk::Quaternion q, std::string_view field) {
-  if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w)) {
-    return unexpected(std::string(field) + " must be finite");
+  if (Status finite = native::checkFinite(field, {q.x, q.y, q.z, q.w}); !finite) {
+    return unexpected(std::move(finite.error()));
   }
   const double norm_sq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
   if (!std::isfinite(norm_sq) || norm_sq < 1e-12) {
@@ -55,17 +71,14 @@ using pj::tf::kStaticTransformTimestamp;
 /// Validates one scripted transform and returns a canonical `sdk::FrameTransform` with a unit quaternion.
 [[nodiscard]] inline Expected<sdk::FrameTransform> makeValidatedTransform(
     std::string parent, std::string child, sdk::Vector3 translation, sdk::Quaternion rotation, Timestamp timestamp_ns) {
-  if (parent.empty()) {
-    return unexpected(std::string("tf: 'parent' must not be empty"));
-  }
-  if (child.empty()) {
-    return unexpected(std::string("tf: 'child' must not be empty"));
+  if (Status checked = native::firstFailure(
+          {native::checkNonEmpty("tf: 'parent'", parent), native::checkNonEmpty("tf: 'child'", child),
+           native::checkFinite("tf: 'translation'", {translation.x, translation.y, translation.z})});
+      !checked) {
+    return unexpected(std::move(checked.error()));
   }
   if (parent == child) {
     return unexpected("tf: 'parent' and 'child' must differ ('" + parent + "')");
-  }
-  if (!std::isfinite(translation.x) || !std::isfinite(translation.y) || !std::isfinite(translation.z)) {
-    return unexpected(std::string("tf: 'translation' must be finite"));
   }
   Expected<sdk::Quaternion> unit = normalizeQuaternion(rotation, "tf: 'rotation'");
   if (!unit) {
