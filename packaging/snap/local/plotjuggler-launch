@@ -6,6 +6,8 @@ unset QT_IM_MODULE
 export QT_PLUGIN_PATH="${SNAP}/usr/plugins"
 # Embedded CPython must find the bundled stdlib unless the caller already set PYTHONHOME.
 export PYTHONHOME="${PYTHONHOME:-${SNAP}/usr}"
+export FONTCONFIG_FILE="${SNAP}/etc/fonts/fonts.conf"
+export FONTCONFIG_PATH="${SNAP}/etc/fonts"
 export XDG_DATA_DIRS="${SNAP}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 
 # core26 Glycin from the snap cannot rely on the host; Glycin treats Exec as an

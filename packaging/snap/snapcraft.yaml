@@ -70,6 +70,7 @@ parts:
       - ca-certificates
       - libfontconfig1
       - libgtk-3-0t64
+      - libcanberra-gtk3-module
       - libcups2t64
       # GTK's pixbuf stack uses external Glycin helpers, not Qt image plugins.
       - glycin-loaders
