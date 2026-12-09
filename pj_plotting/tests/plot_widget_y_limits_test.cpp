@@ -297,3 +297,14 @@ TEST(PlotYRangePanel, DefaultLimitsButtonClearsBothEdges) {
   reset->click();  // nothing left to clear: no undo step
   EXPECT_EQ(undo_steps.count(), 1);
 }
+
+// A live light/dark switch re-tints the header's "Default limits" icon.
+TEST(PlotYRangePanel, DefaultLimitsIconFollowsTheTheme) {
+  PJ::PlotYRangePanel panel;
+  auto* reset = panel.findChild<QPushButton*>(u"buttonYRangeDefault"_s);
+  ASSERT_NE(reset, nullptr);
+  panel.onStylesheetChanged(u"light"_s);
+  const QImage light = reset->icon().pixmap(32).toImage();
+  panel.onStylesheetChanged(u"dark"_s);
+  EXPECT_NE(reset->icon().pixmap(32).toImage(), light);
+}

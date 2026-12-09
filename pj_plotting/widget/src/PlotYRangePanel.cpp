@@ -12,6 +12,7 @@
 #include "pj_plotting/PlotWidget.h"
 #include "pj_widgets/DoubleScrubber.h"
 #include "pj_widgets/FrameworkTokens.h"
+#include "pj_widgets/SvgUtil.h"
 #include "ui_PlotYRangePanel.h"
 
 namespace PJ {
@@ -72,6 +73,10 @@ void PlotYRangePanel::setPlot(PlotWidget* plot) {
 
 void PlotYRangePanel::onChromeMetricsChanged(const ChromeMetrics& metrics) {
   ui_->yRangeHeader->onChromeMetricsChanged(metrics);
+}
+
+void PlotYRangePanel::onStylesheetChanged(const QString& theme) {
+  ui_->yRangeHeader->trailingButton()->setIcon(loadSvg(ui_->yRangeHeader->trailingButtonIcon(), theme));
 }
 
 void PlotYRangePanel::syncFromPlot() {

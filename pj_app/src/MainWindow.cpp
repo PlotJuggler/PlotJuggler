@@ -2045,6 +2045,8 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   plot_config_layout->addWidget(curve_editor_, /*stretch=*/1);
   plot_y_range_panel_ = new PlotYRangePanel(plot_config_page_);
   plot_y_range_panel_->onChromeMetricsChanged(chrome_metrics_);
+  plot_y_range_panel_->onStylesheetChanged(theme_->currentTheme());
+  connect(this, &MainWindow::stylesheetChanged, plot_y_range_panel_, &PlotYRangePanel::onStylesheetChanged);
   connect(this, &MainWindow::chromeMetricsChanged, plot_y_range_panel_, &PlotYRangePanel::onChromeMetricsChanged);
   plot_config_layout->addWidget(plot_y_range_panel_);
   // Equal to the editor's stretch: the curve list takes half the free height and Y Range sits right under it, as the

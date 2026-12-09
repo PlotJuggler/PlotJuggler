@@ -32,6 +32,8 @@ class PlotYRangePanel : public QWidget {
 
  public slots:
   void onChromeMetricsChanged(const ChromeMetrics& metrics);
+  // Re-tints the header's "Default limits" icon to the new theme.
+  void onStylesheetChanged(const QString& theme);
 
  private:
   // Shows the plot's limits, and the axis edges in the unfixed rows, without echoing back through apply().
