@@ -8,6 +8,7 @@ export QT_PLUGIN_PATH="${SNAP}/usr/plugins"
 export QT_QPA_PLATFORMTHEME=generic
 # Embedded CPython must find the bundled stdlib unless the caller already set PYTHONHOME.
 export PYTHONHOME="${PYTHONHOME:-${SNAP}/usr}"
+# Use the bundled fontconfig rules so host distro configs cannot break core26 fontconfig.
 export FONTCONFIG_FILE="${SNAP}/etc/fonts/fonts.conf"
 export FONTCONFIG_PATH="${SNAP}/etc/fonts"
 export XDG_DATA_DIRS="${SNAP}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
@@ -23,17 +24,25 @@ if [[ -z "${GRPC_DEFAULT_SSL_ROOTS_FILE_PATH:-}" ]]; then
   done
 fi
 
-# Classic ELF patching disables default library directories.
-# Preserve sourced ROS paths and append existing host library dirs for external plugins
-# (Debian multiarch first, then /usr/lib64:/lib64:/usr/lib for Fedora/RHEL/etc.)
-# without introducing an empty entry.
 case "${SNAP_ARCH}" in
   amd64) arch_triplet=x86_64-linux-gnu ;;
   arm64) arch_triplet=aarch64-linux-gnu ;;
   *) echo "Unsupported architecture: ${SNAP_ARCH}" >&2; exit 1 ;;
 esac
-export __EGL_VENDOR_LIBRARY_DIRS="${SNAP}/etc/glvnd/egl_vendor.d:${SNAP}/usr/share/glvnd/egl_vendor.d"
+
+# Prefer bundled core26 Mesa/GBM/VAAPI drivers and drirc over host copies to avoid glibc skew.
+# Keep host GLVND vendor dirs as fallback so proprietary NVIDIA EGL (10_nvidia.json) still works;
+# Mesa's 50_mesa.json resolves libEGL_mesa.so.0 from the snap via libEGL.so.1's RPATH.
+export __EGL_VENDOR_LIBRARY_DIRS="${SNAP}/etc/glvnd/egl_vendor.d:${SNAP}/usr/share/glvnd/egl_vendor.d:/etc/glvnd/egl_vendor.d:/usr/share/glvnd/egl_vendor.d"
 export LIBGL_DRIVERS_PATH="${SNAP}/usr/lib/${arch_triplet}/dri"
+export GBM_BACKENDS_PATH="${SNAP}/usr/lib/${arch_triplet}/gbm"
+export LIBVA_DRIVERS_PATH="${SNAP}/usr/lib/${arch_triplet}/dri"
+export DRIRC_CONFIGDIR="${SNAP}/usr/share/drirc.d"
+
+# Classic ELF patching disables default library directories.
+# Preserve sourced ROS paths and append existing host library dirs for external plugins
+# (Debian multiarch first, then /usr/lib64:/lib64:/usr/lib for Fedora/RHEL/etc.)
+# without introducing an empty entry.
 for libdir in "/usr/lib/${arch_triplet}" "/lib/${arch_triplet}" /usr/lib64 /lib64 /usr/lib; do
   if [[ -d "${libdir}" ]]; then
     LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}${libdir}"

@@ -69,6 +69,8 @@ parts:
       # Desktop integration for the downloaded Qt kit. APT supplies dependencies.
       - ca-certificates
       - libfontconfig1
+      # core26 libfreetype.so.6 dlopens libharfbuzz.so.0 at runtime; stage it to avoid host glibc skew.
+      - libharfbuzz0b
       - libcups2t64
       - shared-mime-info
       # XCB support libraries not supplied by core26.
@@ -77,7 +79,7 @@ parts:
       - libxcb-keysyms1
       - libxcb-shape0
       - libxkbcommon-x11-0
-      # Qt Wayland plugins load these independently of the GTK runtime.
+      # Qt Wayland plugin runtime libraries not supplied by core26.
       - libwayland-cursor0
       - libwayland-egl1
       # Keep graphics userspace compatible with the base, not the host distro.

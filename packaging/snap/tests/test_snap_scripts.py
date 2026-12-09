@@ -92,9 +92,11 @@ class InstallExtensionsTests(unittest.TestCase):
 
 
 class DeployRuntimeTests(unittest.TestCase):
-    def test_platform_themes_do_not_require_gtk(self):
-        self.assertNotIn("platformthemes/libqgtk3.so", deploy_runtime.REQUIRED_QT_PLUGINS)
-        self.assertIn("platformthemes/libqxdgdesktopportal.so", deploy_runtime.REQUIRED_QT_PLUGINS)
+    def test_no_platform_theme_plugin_required(self):
+        self.assertFalse(
+            any(rel.startswith("platformthemes/") for rel in deploy_runtime.REQUIRED_QT_PLUGINS),
+            "QT_QPA_PLATFORMTHEME=generic uses Qt's built-in theme and never loads platformthemes/ plugins",
+        )
 
     def _make_fake_qt(self, qt_dir: Path, include_adwaita: bool = True) -> None:
         plugins = qt_dir / "plugins"
@@ -224,23 +226,24 @@ class SnapWrapperAndLauncherTests(unittest.TestCase):
                 if dist_snap.exists():
                     dist_snap.unlink()
 
-    def test_launcher_env_without_gtk_or_glycin_setup(self):
+    def test_launcher_env(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             snap = root / "snap"
-            user_data = root / "user-data"
-            user_data.mkdir()
 
             fake_bin = snap / "usr/bin/plotjuggler4"
             fake_bin.parent.mkdir(parents=True)
             fake_bin.write_text(
                 "#!/usr/bin/env bash\n"
                 "printf 'PYTHONHOME=%s\\n' \"${PYTHONHOME:-}\"\n"
-                "printf 'GLYCIN_DATA_DIR=%s\\n' \"${GLYCIN_DATA_DIR:-}\"\n"
-                "printf 'GTK_PATH=%s\\n' \"${GTK_PATH:-}\"\n"
                 "printf 'PLATFORMTHEME=%s\\n' \"${QT_QPA_PLATFORMTHEME:-}\"\n"
                 "printf 'FONTCONFIG_FILE=%s\\n' \"${FONTCONFIG_FILE:-}\"\n"
                 "printf 'FONTCONFIG_PATH=%s\\n' \"${FONTCONFIG_PATH:-}\"\n"
+                "printf 'EGL_VENDORS=%s\\n' \"${__EGL_VENDOR_LIBRARY_DIRS:-}\"\n"
+                "printf 'LIBGL_DRIVERS=%s\\n' \"${LIBGL_DRIVERS_PATH:-}\"\n"
+                "printf 'GBM_BACKENDS=%s\\n' \"${GBM_BACKENDS_PATH:-}\"\n"
+                "printf 'LIBVA_DRIVERS=%s\\n' \"${LIBVA_DRIVERS_PATH:-}\"\n"
+                "printf 'DRIRC=%s\\n' \"${DRIRC_CONFIGDIR:-}\"\n"
                 "printf 'GRPC=%s\\n' \"${GRPC_DEFAULT_SSL_ROOTS_FILE_PATH:-}\"\n"
                 "printf 'LD=%s\\n' \"${LD_LIBRARY_PATH:-}\"\n"
                 "printf 'ARGS=%s\\n' \"$*\"\n"
@@ -250,10 +253,14 @@ class SnapWrapperAndLauncherTests(unittest.TestCase):
             env = {
                 "PATH": os.environ["PATH"],
                 "SNAP": str(snap),
-                "SNAP_USER_DATA": str(user_data),
                 "SNAP_ARCH": "amd64",
                 "PYTHONHOME": "/custom/py",
                 "QT_QPA_PLATFORMTHEME": "gtk3",
+                "__EGL_VENDOR_LIBRARY_DIRS": "/host/egl",
+                "LIBGL_DRIVERS_PATH": "/host/dri",
+                "GBM_BACKENDS_PATH": "/host/gbm",
+                "LIBVA_DRIVERS_PATH": "/host/va",
+                "DRIRC_CONFIGDIR": "/host/drirc",
             }
             res = subprocess.run(
                 ["bash", str(LOCAL_DIR / "plotjuggler-launch"), "--version"],
@@ -268,14 +275,21 @@ class SnapWrapperAndLauncherTests(unittest.TestCase):
             self.assertFalse(lines["LD"].startswith(":"))
             self.assertFalse(lines["LD"].endswith(":"))
 
-            self.assertEqual(lines["GLYCIN_DATA_DIR"], "")
-            self.assertEqual(lines["GTK_PATH"], "")
             self.assertEqual(lines["PLATFORMTHEME"], "generic")
             self.assertEqual(lines["FONTCONFIG_FILE"], f"{snap}/etc/fonts/fonts.conf")
             self.assertEqual(lines["FONTCONFIG_PATH"], f"{snap}/etc/fonts")
-            self.assertFalse((user_data / "glycin").exists())
+            self.assertEqual(
+                lines["EGL_VENDORS"],
+                f"{snap}/etc/glvnd/egl_vendor.d:{snap}/usr/share/glvnd/egl_vendor.d"
+                ":/etc/glvnd/egl_vendor.d:/usr/share/glvnd/egl_vendor.d",
+            )
+            self.assertEqual(lines["LIBGL_DRIVERS"], f"{snap}/usr/lib/x86_64-linux-gnu/dri")
+            self.assertEqual(lines["GBM_BACKENDS"], f"{snap}/usr/lib/x86_64-linux-gnu/gbm")
+            self.assertEqual(lines["LIBVA_DRIVERS"], f"{snap}/usr/lib/x86_64-linux-gnu/dri")
+            self.assertEqual(lines["DRIRC"], f"{snap}/usr/share/drirc.d")
 
             del env["PYTHONHOME"]
+            env["SNAP_ARCH"] = "arm64"
             res2 = subprocess.run(
                 ["bash", str(LOCAL_DIR / "plotjuggler-launch")],
                 env=env,
@@ -285,7 +299,9 @@ class SnapWrapperAndLauncherTests(unittest.TestCase):
             )
             lines2 = dict(line.split("=", 1) for line in res2.stdout.strip().splitlines())
             self.assertEqual(lines2["PYTHONHOME"], f"{snap}/usr")
-            self.assertFalse((user_data / "glycin").exists())
+            self.assertEqual(lines2["LIBGL_DRIVERS"], f"{snap}/usr/lib/aarch64-linux-gnu/dri")
+            self.assertEqual(lines2["GBM_BACKENDS"], f"{snap}/usr/lib/aarch64-linux-gnu/gbm")
+            self.assertEqual(lines2["LIBVA_DRIVERS"], f"{snap}/usr/lib/aarch64-linux-gnu/dri")
 
 
 if __name__ == "__main__":

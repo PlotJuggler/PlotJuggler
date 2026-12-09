@@ -16,7 +16,6 @@ REQUIRED_QT_PLUGINS = (
     "platforms/libqxcb.so",
     "platforms/libqwayland.so",
     "platforms/libqoffscreen.so",
-    "platformthemes/libqxdgdesktopportal.so",
     "platforminputcontexts/libcomposeplatforminputcontextplugin.so",
     "xcbglintegrations/libqxcb-egl-integration.so",
     "xcbglintegrations/libqxcb-glx-integration.so",
