@@ -911,7 +911,7 @@ void PlotWidgetBase::styleCurve(QwtPlotCurve* curve, CurveStyle style, LineWidth
 }
 
 void PlotWidgetBase::applyCurveStyle(const CurveInfo& info) {
-  styleCurve(info.curve, info.style_override.value_or(curveStyle()), info.width_override.value_or(lineWidth()));
+  styleCurve(info.curve, effectiveStyle(info), effectiveWidth(info));
 }
 
 void PlotWidgetBase::applyStyleToCurve(QwtPlotCurve* curve, CurveStyle style, LineWidth width) {

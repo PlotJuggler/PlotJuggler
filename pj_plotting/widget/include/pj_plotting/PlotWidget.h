@@ -214,10 +214,10 @@ class PlotWidget : public PlotWidgetBase {
   void onZoomOutVerticalTriggered(bool emit_signal = true);
   void setTrackerPosition(double display_time_sec);
   void onChangeCurveColor(const QString& curve_name, QColor new_color);
-  // Per-curve overrides of the plot-wide width and style (setLineWidth / setDefaultStyle); nullopt makes the curve
-  // follow the plot again. Each is an undo step, and is saved on the <curve>.
-  void setCurveLineWidth(const QString& curve_name, std::optional<LineWidth> width);
-  void setCurveStyle(const QString& curve_name, std::optional<CurveStyle> style);
+  // Sets `curve_name`'s own style and width, over the plot-wide ones (setDefaultStyle / setLineWidth). A field equal to
+  // the plot's is stored as nullopt: the curve draws the same and follows later plot-wide changes. One undo step, and
+  // curveStylesChanged; a no-op if the stored value does not change.
+  void setCurveStyleOverride(const QString& curve_name, CurveStyleOverride value);
   // No-op, with no replot or undo step, if the visibility does not change.
   void setCurveVisible(const QString& curve_name, bool visible) override;
   // Whether this curve contributes plot markers to the overlay (CurveInfo::show_markers); independent of
@@ -474,8 +474,7 @@ class PlotWidget : public PlotWidgetBase {
     QColor color;  // invalid: the plot picks one
     bool visible = true;
     bool markers_visible = true;
-    std::optional<CurveStyle> style_override;
-    std::optional<LineWidth> width_override;
+    CurveStyleOverride style_override;
     QString name;  // a time-series curve's session key; an XY curve's alias
     QString curve_x;
     QString curve_y;

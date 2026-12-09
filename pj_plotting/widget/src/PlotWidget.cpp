@@ -243,11 +243,13 @@ PlotWidget::ParsedCurve PlotWidget::parseCurveElement(const QDomElement& curve) 
       .color = QColor(readReported(curve, {.attribute = u"color"_s, .type = u"color"_s})),
       .visible = read_bool(u"visible"_s),
       .markers_visible = read_bool(u"markers_visible"_s),
-      .style_override = curveStyleTokens().contains(style_override)
-                            ? std::optional(curveStyleFromString(style_override))
-                            : std::nullopt,
-      .width_override = lineWidthTokens().contains(width_override) ? std::optional(lineWidthFromString(width_override))
+      .style_override =
+          {
+              .style = curveStyleTokens().contains(style_override) ? std::optional(curveStyleFromString(style_override))
                                                                    : std::nullopt,
+              .width = lineWidthTokens().contains(width_override) ? std::optional(lineWidthFromString(width_override))
+                                                                  : std::nullopt,
+          },
       .name = readXmlText(curve, u"name"_s),
       .curve_x = readXmlText(curve, u"curve_x"_s),
       .curve_y = readXmlText(curve, u"curve_y"_s),
@@ -1010,11 +1012,11 @@ QDomElement PlotWidget::xmlSaveState(QDomDocument& doc) const {
     curve_element.setAttribute(u"color"_s, info.curve->pen().color().name());
     curve_element.setAttribute(u"visible"_s, info.curve->isVisible() ? u"true"_s : u"false"_s);
     curve_element.setAttribute(u"markers_visible"_s, info.show_markers ? u"true"_s : u"false"_s);
-    if (info.style_override.has_value()) {
-      curve_element.setAttribute(u"style_override"_s, curveStyleToString(*info.style_override));
+    if (const auto style = info.style_override.style) {
+      curve_element.setAttribute(u"style_override"_s, curveStyleToString(*style));
     }
-    if (info.width_override.has_value()) {
-      curve_element.setAttribute(u"width_override"_s, lineWidthToString(*info.width_override));
+    if (const auto width = info.style_override.width) {
+      curve_element.setAttribute(u"width_override"_s, lineWidthToString(*width));
     }
     if (auto* xy_series = dynamic_cast<PointSeriesXY*>(info.curve->data())) {
       // An XY curve's title is the user alias (not derivable from x/y), so it is persisted.
@@ -1397,10 +1399,8 @@ PlotWidget::CurveInfo* PlotWidget::applyParsedCurve(const ParsedCurve& parsed, b
   if (loaded_curve != nullptr) {
     loaded_curve->curve->setVisible(parsed.visible);
     loaded_curve->show_markers = parsed.markers_visible;
-    if (loaded_curve->style_override != parsed.style_override ||
-        loaded_curve->width_override != parsed.width_override) {
+    if (loaded_curve->style_override != parsed.style_override) {
       loaded_curve->style_override = parsed.style_override;
-      loaded_curve->width_override = parsed.width_override;
       applyCurveStyle(*loaded_curve);
       emit curveStylesChanged();
     }
@@ -1495,26 +1495,22 @@ void PlotWidget::onChangeCurveColor(const QString& curve_name, QColor new_color)
   }
 }
 
-void PlotWidget::setCurveLineWidth(const QString& curve_name, std::optional<LineWidth> width) {
+void PlotWidget::setCurveStyleOverride(const QString& curve_name, CurveStyleOverride value) {
   CurveInfo* info = curveFromTitle(curve_name);
-  if (info == nullptr || info->curve == nullptr || info->width_override == width) {
+  if (info == nullptr || info->curve == nullptr) {
     return;
   }
-  info->width_override = width;
-  applyCurveStyle(*info);
-  emit curveStylesChanged();
-  replot();
-  if (!loading_state_) {
-    emit undoableChange();
+  // Equal to the plot's is "follow the plot": it draws the same, and the saved layout stays bare.
+  if (value.style == curveStyle()) {
+    value.style.reset();
   }
-}
-
-void PlotWidget::setCurveStyle(const QString& curve_name, std::optional<CurveStyle> style) {
-  CurveInfo* info = curveFromTitle(curve_name);
-  if (info == nullptr || info->curve == nullptr || info->style_override == style) {
+  if (value.width == lineWidth()) {
+    value.width.reset();
+  }
+  if (info->style_override == value) {
     return;
   }
-  info->style_override = style;
+  info->style_override = value;
   applyCurveStyle(*info);
   emit curveStylesChanged();
   replot();

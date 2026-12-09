@@ -116,19 +116,20 @@ scope=all rule may publish under a series key (`markerTargetTopics`, the resolve
 ### Curve style and width
 
 A plot has one style (`curveStyle()`, `PlotWidgetBase::CurveStyle`) and one line width (`lineWidth()`); a curve may
-carry its own of either (`CurveInfo::style_override`, `width_override`), and `nullopt` follows the plot.
+carry its own of either (`CurveInfo::style_override`, a `CurveStyleOverride`), and a `nullopt` field follows the plot.
+`effectiveStyle` / `effectiveWidth` resolve the two.
 
 - `PlotWidgetBase::applyCurveStyle` is the one place that turns a curve's effective style and width into its pen and
-  Qwt style (`styleCurve`); `addCurve`, `updateCurvesStyle` and the per-curve setters all go through it.
+  Qwt style (`styleCurve`); `addCurve`, `updateCurvesStyle` and the per-curve setter all go through it.
 - `setDefaultStyle` / `setLineWidth` set the plot's values and restyle only the curves that follow them: MainWindow's
   Dots toggle, its Curve Style / Curve Width strip and a layout load go through them, and keep every curve's own style
   and width.
-- `PlotWidget::setCurveStyle` / `setCurveLineWidth` set one curve's override, each an undo step, and emit
-  `curveStylesChanged` (as do the plot-wide setters and a load that changes an override). The CurveEditor's style
-  button, right of a curve's swatch, shows the curve's effective style glyph (faded while it follows the plot) and
-  opens a `CurveStylePickerPopup` (`pj_widgets`, plot-agnostic: options are ids the editor maps to `CurveStyle` /
-  `LineWidth`); the editor stores a choice equal to the plot's as `nullopt` and re-reads the glyphs on
-  `curveStylesChanged`.
+- `PlotWidget::setCurveStyleOverride` sets one curve's override as a whole, so a reset of both fields is one undo step.
+  It stores a field equal to the plot's as `nullopt` and emits `curveStylesChanged` (as do the plot-wide setters and a
+  load that changes an override). The CurveEditor's style button, right of a curve's swatch, shows the curve's
+  effective style glyph (faded while it follows the plot) and opens a `CurveStylePickerPopup` (`pj_widgets`,
+  plot-agnostic: options are ids the editor maps to `CurveStyle` / `LineWidth`); the editor re-reads the glyphs and
+  the open popup on `curveStylesChanged`.
 - **Persistence.** The plot's values are the `<plot>` `style` and `line_width`; a curve's own are the `<curve>`
   `style_override` and `width_override` (same tokens), written only when set. They are named apart from `style` /
   `line_width` because `parseState` reads those on a `<curve>` as the fallback of an older layout that stored the

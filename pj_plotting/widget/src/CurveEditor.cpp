@@ -26,7 +26,6 @@
 #include <QWidgetAction>
 #include <algorithm>
 #include <functional>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -705,27 +704,24 @@ void CurveEditor::ensureStylePicker() {
   style_picker_->setResetText(tr("Reset Style"), tr("Use the plot's style and width for this curve"));
   style_picker_->setChromeMetrics(chrome_metrics_);
 
-  // A choice equal to the plot's is stored as "follow the plot": it draws the same, and the saved layout stays bare.
+  // Each choice changes one field of the curve's override and keeps the other. The popup is re-synced by the
+  // curveStylesChanged a change emits (refreshStyleButtons); a choice that changes nothing is already what it shows.
   connect(style_picker_, &CurveStylePickerPopup::styleChosen, this, [this](int id) {
-    if (plot_ != nullptr) {
-      const auto style = static_cast<PlotWidget::CurveStyle>(id);
-      plot_->setCurveStyle(active_style_curve_, style == plot_->curveStyle() ? std::nullopt : std::optional(style));
+    if (const auto* info = plot_ != nullptr ? plot_->curveFromTitle(active_style_curve_) : nullptr) {
+      plot_->setCurveStyleOverride(
+          active_style_curve_, {.style = static_cast<PlotWidget::CurveStyle>(id), .width = info->style_override.width});
     }
-    syncStylePopup();
   });
   connect(style_picker_, &CurveStylePickerPopup::widthChosen, this, [this](int id) {
-    if (plot_ != nullptr) {
-      const auto width = static_cast<LineWidth>(id);
-      plot_->setCurveLineWidth(active_style_curve_, width == plot_->lineWidth() ? std::nullopt : std::optional(width));
+    if (const auto* info = plot_ != nullptr ? plot_->curveFromTitle(active_style_curve_) : nullptr) {
+      plot_->setCurveStyleOverride(
+          active_style_curve_, {.style = info->style_override.style, .width = static_cast<LineWidth>(id)});
     }
-    syncStylePopup();
   });
   connect(style_picker_, &CurveStylePickerPopup::resetRequested, this, [this]() {
     if (plot_ != nullptr) {
-      plot_->setCurveStyle(active_style_curve_, std::nullopt);
-      plot_->setCurveLineWidth(active_style_curve_, std::nullopt);
+      plot_->setCurveStyleOverride(active_style_curve_, {});
     }
-    syncStylePopup();
   });
 }
 
@@ -749,9 +745,8 @@ void CurveEditor::syncStylePopup() {
     return;
   }
   style_picker_->setState(
-      static_cast<int>(info->style_override.value_or(plot_->curveStyle())),
-      static_cast<int>(info->width_override.value_or(plot_->lineWidth())),
-      info->style_override.has_value() || info->width_override.has_value());
+      static_cast<int>(plot_->effectiveStyle(*info)), static_cast<int>(plot_->effectiveWidth(*info)),
+      info->style_override.isSet());
 }
 
 void CurveEditor::updateStyleButton(SvgButton* button, const QString& curve_name) const {
@@ -759,7 +754,7 @@ void CurveEditor::updateStyleButton(SvgButton* button, const QString& curve_name
   if (info == nullptr) {
     return;
   }
-  const PlotWidget::CurveStyle style = info->style_override.value_or(plot_->curveStyle());
+  const PlotWidget::CurveStyle style = plot_->effectiveStyle(*info);
   for (const StyleEntry& entry : kStyleEntries) {
     if (entry.style == style) {
       button->setIconPath(QString::fromLatin1(entry.icon));
@@ -771,7 +766,7 @@ void CurveEditor::updateStyleButton(SvgButton* button, const QString& curve_name
     effect = new QGraphicsOpacityEffect(button);
     button->setGraphicsEffect(effect);
   }
-  effect->setOpacity(info->style_override.has_value() || info->width_override.has_value() ? 1.0 : kFollowingOpacity);
+  effect->setOpacity(info->style_override.isSet() ? 1.0 : kFollowingOpacity);
 }
 
 void CurveEditor::refreshStyleButtons() {

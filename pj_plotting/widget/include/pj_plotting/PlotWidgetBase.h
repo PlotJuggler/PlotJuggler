@@ -44,6 +44,18 @@ class PlotWidgetBase : public QWidget {
  public:
   enum CurveStyle { kLines, kDots, kLinesAndDots, kSticks, kSteps, kStepsInverted };
 
+  // A curve's own style and width; a nullopt field follows the plot's (curveStyle() / lineWidth()). Saved on the
+  // <curve> as style_override / width_override, each only when set.
+  struct CurveStyleOverride {
+    std::optional<CurveStyle> style;
+    std::optional<LineWidth> width;
+
+    [[nodiscard]] bool isSet() const noexcept {
+      return style.has_value() || width.has_value();
+    }
+    bool operator==(const CurveStyleOverride&) const = default;
+  };
+
   struct CurveInfo {
     QString source_name;
     QwtPlotCurve* curve = nullptr;
@@ -52,10 +64,8 @@ class PlotWidgetBase : public QWidget {
     // marker scopes are separate, gated only by PlotWidget::setDatasetMarkerScopeVisible (the CurveEditor's
     // pseudo-rows), never by a curve's flag. Toggled per row in CurveEditor.
     bool show_markers = true;
-    // This curve's own style and width; nullopt follows the plot's (curveStyle() / lineWidth()). The plot-level
-    // setDefaultStyle / setLineWidth keep them.
-    std::optional<CurveStyle> style_override;
-    std::optional<LineWidth> width_override;
+    // Kept by the plot-level setDefaultStyle / setLineWidth.
+    CurveStyleOverride style_override;
   };
 
   explicit PlotWidgetBase(QWidget* parent = nullptr);
@@ -153,6 +163,13 @@ class PlotWidgetBase : public QWidget {
   [[nodiscard]] LineWidth lineWidth() const noexcept {
     return line_width_;
   }
+  // `info`'s own style / width where it has one, else the plot's: what the curve is drawn with.
+  [[nodiscard]] CurveStyle effectiveStyle(const CurveInfo& info) const noexcept {
+    return info.style_override.style.value_or(curveStyle());
+  }
+  [[nodiscard]] LineWidth effectiveWidth(const CurveInfo& info) const noexcept {
+    return info.style_override.width.value_or(line_width_);
+  }
 
   // Installs `filter` on the canvas and every visible axis scale widget so the caller sees Enter/Leave across the whole
   // chart (Qt does not bubble those events to ancestors). A replacement canvas (the raster fallback after a GPU
@@ -193,7 +210,7 @@ class PlotWidgetBase : public QWidget {
 
   // Gives `curve` the pen width and Qwt style of `style` at `width`, keeping its colour.
   void styleCurve(QwtPlotCurve* curve, CurveStyle style, LineWidth width);
-  // styleCurve with `info`'s own style and width where it has them, else the plot's.
+  // styleCurve at effectiveStyle(info) / effectiveWidth(info).
   void applyCurveStyle(const CurveInfo& info);
   // Maps a CurveStyle onto the Qwt style/symbol/attribute triple without touching the pen; the dots of kLinesAndDots
   // take `width`.

@@ -146,8 +146,7 @@ TEST(PlotWidgetCurveStyle, DefaultStyleChangeKeepsCurveOverride) {
   QwtPlotCurve* curve_a = plot.addCurve(key_a)->curve;
   QwtPlotCurve* curve_b = plot.addCurve(key_b)->curve;
 
-  plot.setCurveStyle(key_a, PJ::PlotWidgetBase::kDots);
-  plot.setCurveLineWidth(key_a, PJ::LineWidth::kPoints30);
+  plot.setCurveStyleOverride(key_a, {.style = PJ::PlotWidgetBase::kDots, .width = PJ::LineWidth::kPoints30});
   EXPECT_EQ(curve_a->style(), QwtPlotCurve::Dots);
   EXPECT_DOUBLE_EQ(curve_a->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints30));
   EXPECT_EQ(curve_b->style(), QwtPlotCurve::Lines);
@@ -180,8 +179,7 @@ TEST(PlotWidgetCurveStyle, CurveOverrideIsSavedAndResetByNullopt) {
   PJ::PlotWidget plot(&session, &catalog);
   QwtPlotCurve* curve_a = plot.addCurve(key_a)->curve;
   ASSERT_NE(plot.addCurve(key_b), nullptr);
-  plot.setCurveStyle(key_a, PJ::PlotWidgetBase::kSticks);
-  plot.setCurveLineWidth(key_a, PJ::LineWidth::kPoints15);
+  plot.setCurveStyleOverride(key_a, {.style = PJ::PlotWidgetBase::kSticks, .width = PJ::LineWidth::kPoints15});
 
   QDomDocument doc;
   const QDomElement saved = plot.xmlSaveState(doc);
@@ -193,12 +191,46 @@ TEST(PlotWidgetCurveStyle, CurveOverrideIsSavedAndResetByNullopt) {
   EXPECT_FALSE(second.hasAttribute(u"style_override"_s));
   EXPECT_FALSE(second.hasAttribute(u"width_override"_s));
 
-  plot.setCurveStyle(key_a, std::nullopt);
-  plot.setCurveLineWidth(key_a, std::nullopt);
+  plot.setCurveStyleOverride(key_a, {});
   EXPECT_EQ(curve_a->style(), QwtPlotCurve::Lines);
   EXPECT_DOUBLE_EQ(curve_a->pen().widthF(), PJ::lineWidthValue(PJ::LineWidth::kPoints10));
   QDomDocument doc_after;
   EXPECT_FALSE(plot.xmlSaveState(doc_after).firstChildElement(u"curve"_s).hasAttribute(u"style_override"_s));
+}
+
+// A field equal to the plot's is stored as "follow the plot": it is not saved, and a later plot-wide change moves the
+// curve with the plot. Resetting both fields in one call is one undo step.
+TEST(PlotWidgetCurveStyle, OverrideEqualToThePlotFollowsThePlot) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "drive.mcap"});
+  ASSERT_TRUE(dataset.has_value()) << dataset.error();
+  const QString key_a = keyForTopic(catalog, addScalarTopic(session, *dataset, "/imu/x"));
+  ASSERT_FALSE(key_a.isEmpty());
+
+  PJ::PlotWidget plot(&session, &catalog);
+  PJ::PlotWidgetBase::CurveInfo* info = plot.addCurve(key_a);
+  ASSERT_NE(info, nullptr);
+
+  // Lines is the plot's style: only the width is the curve's own.
+  plot.setCurveStyleOverride(key_a, {.style = PJ::PlotWidgetBase::kLines, .width = PJ::LineWidth::kPoints30});
+  EXPECT_FALSE(info->style_override.style.has_value());
+  EXPECT_EQ(info->style_override.width, PJ::LineWidth::kPoints30);
+  QDomDocument doc;
+  const QDomElement curve = plot.xmlSaveState(doc).firstChildElement(u"curve"_s);
+  EXPECT_FALSE(curve.hasAttribute(u"style_override"_s));
+  EXPECT_EQ(curve.attribute(u"width_override"_s), u"3.0"_s);
+
+  plot.setDefaultStyle(PJ::PlotWidgetBase::kSteps);
+  EXPECT_EQ(info->curve->style(), QwtPlotCurve::Steps);
+
+  int undo_steps = 0;
+  QObject::connect(&plot, &PJ::PlotWidget::undoableChange, [&] { ++undo_steps; });
+  plot.setCurveStyleOverride(key_a, {});
+  EXPECT_FALSE(info->style_override.isSet());
+  EXPECT_EQ(undo_steps, 1);
+  plot.setCurveStyleOverride(key_a, {});  // unchanged: no step
+  EXPECT_EQ(undo_steps, 1);
 }
 
 // Loading a <curve> applies its own style and width, and a <curve> without them returns the curve to the plot's.
