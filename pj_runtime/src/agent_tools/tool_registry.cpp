@@ -209,13 +209,12 @@ ToolRegistry::ToolRegistry() {
 
   add(
       {"create_derived_object",
-       "Install a live on-demand computation over object topics (point clouds, scene entities...) — "
-       "evaluated on request, not eagerly per sample like create_derived_series. 'body' reads "
-       "inputs[\"<topic>\"] and returns a table of the declared 'outputs' ([\"name:type\", …]). Without "
-       "'pin_at_s' it stays live for a later consumer (e.g. scene_view) to query; with 'pin_at_s' it is "
-       "a FINDING, evaluated once at that display-seconds instant and kept (shown under "
-       "<plugin>/<name>/…). Either way this call also evaluates it once itself and returns that first "
-       "bundle. Saved in layouts. Undo protection is verified when supported; failure is reported.",
+       "Install a live on-demand script over scalar or object topics (point clouds, scene entities, "
+       "frame transforms...). 'body' reads inputs[\"<topic>\"] and returns a table of 'outputs' "
+       "([\"name:type\", …]). 'kFrameTransforms' outputs (pj.tf.new()) feed the dataset's live TF tree "
+       "immediately (use pin_at_s + static=true for /tf_static). Other types stay live on demand, or "
+       "pin as a finding at 'pin_at_s' (display s). Evaluates once and returns that first bundle. "
+       "Saved in layouts.",
        {{"type", "object"},
         {"properties",
          {{"name", {{"type", "string"}, {"description", "name of the new node"}}},

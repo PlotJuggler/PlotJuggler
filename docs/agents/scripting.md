@@ -233,8 +233,10 @@ def evaluate(inputs, params):
 ### Inputs, outputs, time
 
 - **Outputs** are declared `"name:type"`: `number`, `string`, or a producible object type: `kPointCloud`,
-  `kSceneEntities`, `kImageAnnotations`, `kImage`, `kDepthImage`, `kCameraInfo`, `kVoxelGrid`. An occupancy grid, a
-  video frame and frame transforms cannot be outputs.
+  `kSceneEntities`, `kFrameTransforms`, `kImageAnnotations`, `kImage`, `kDepthImage`, `kCameraInfo`, `kVoxelGrid`. An
+  occupancy grid and a video frame cannot be outputs. A `kFrameTransforms` output materializes into the dataset's live
+  TF tree immediately on install (3D views and other scripts read it via `pj.tf.lookup`; binding another recipe's
+  `kFrameTransforms` output directly as an input is refused).
 - **Binding the return value:** a keyed table binds by name (an undeclared key or a missing output is an error), an
   array by position, a single value to a single output. Every value must have its declared type; `nil` counts as
   missing.
@@ -293,6 +295,34 @@ local tf, why = pj.tf.lookup("map", cloud.frame_id, cloud)
 if tf == nil then return { in_map = pj.unavailable(why) } end
 return { in_map = cloud:transform(tf) }
 ```
+
+**Synthesizing TF (`outputs: ["tf:kFrameTransforms"]`):** build dynamic trajectories across the timeline from scalar
+series (or object topics), or pin a recipe with `pin_at_s` and `static = true` for a timeless `/tf_static`-equivalent
+mount:
+
+```lua
+-- Dynamic trajectory: inputs = ["/odom/x", "/odom/y", "/odom/yaw"], outputs = ["tf:kFrameTransforms"]
+return {
+  tf = pj.tf.new()
+    :add{
+      parent = "map",
+      child = "base_link",
+      translation = { inputs["/odom/x"], inputs["/odom/y"], 0 },
+      rpy = { 0, 0, inputs["/odom/yaw"] },
+    }
+    :finish(),
+}
+
+-- Static mount (create_derived_object with pin_at_s = 0.0, inputs = ["/odom/x"], outputs = ["tf:kFrameTransforms"])
+return {
+  tf = pj.tf.new()
+    :add{ parent = "base_link", child = "lidar", translation = { 0.3, 0, 0.5 }, static = true }
+    :finish(),
+}
+```
+
+In Python (`Transform Editor` object scripts):
+`pj.tf.new().add(parent="map", child="base_link", translation=(x, y, 0.0), rpy=(0.0, 0.0, yaw)).finish()`.
 
 ### Builders
 

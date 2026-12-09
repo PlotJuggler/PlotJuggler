@@ -76,7 +76,9 @@ removes it. Removing an agent's series that an undo step plots clears the user's
   rows made by an agent or a plugin carry its badge. The Transform Editor (the "+" there) adds and edits the user's own.
 - All of these are saved with the layout, script included, and recompute when their inputs change, reload or stream.
 - A derived object computes only when something wants it: a scene layer showing it, a plotted number output, an
-  explicit evaluation. Moving the playhead reruns it only when a resolved input changes.
+  explicit evaluation. `kFrameTransforms` outputs are the exception: they materialize into the dataset's live TF tree
+  immediately on install so 3D views and `pj.tf.lookup` see the frames right away. Moving the playhead reruns an
+  on-demand object only when a resolved input changes.
 - Removing a series that someone else's series reads is refused: the removal would cascade.
 
 ## Streaming

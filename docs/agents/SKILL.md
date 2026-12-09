@@ -80,8 +80,9 @@ removing one they use.
 - `add_script_series`: the same in Luau **or Python**; a class with `output = "string"` returns text.
 - `add_filter`: one of the built-in filters (derivative, integral, moving average, ...).
 - `create_markers`: threshold or rule markers on the timeline.
-- `create_derived_object`: live object (recomputes with the playhead), or `pin_at_s` to freeze one instant as a
-  finding.
+- `create_derived_object`: live object (recomputes with the playhead), `kFrameTransforms` (via `pj.tf.new()`,
+  materializing dynamic TF trajectories or `pin_at_s` + `static = true` `/tf_static` mounts straight into the
+  dataset's TF tree from scalar or object inputs), or `pin_at_s` to freeze one instant as a finding.
 
 The languages these run, with their APIs and examples: [scripting.md](scripting.md). A Python script for
 `add_script_series` (first line is mandatory; only `math`, `cmath`, `statistics` import):
