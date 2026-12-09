@@ -50,7 +50,7 @@ parts:
       - python3-venv
       - ca-certificates
       - binutils
-      # Generate the MIME database used by GTK/Glycin in the staged payload.
+      # Generate the MIME database used by Qt's file type lookup.
       - shared-mime-info
       # Runtime game data for the separately built raster helper.
       - doom-wad-shareware
@@ -69,20 +69,17 @@ parts:
       # Desktop integration for the downloaded Qt kit. APT supplies dependencies.
       - ca-certificates
       - libfontconfig1
-      - libgtk-3-0t64
-      - libcanberra-gtk3-module
       - libcups2t64
-      # GTK's pixbuf stack uses external Glycin helpers, not Qt image plugins.
-      - glycin-loaders
       - shared-mime-info
-      # Required by the bundled SVG loader; Noble only provides libxml2.so.2.
-      - libxml2-16
       # XCB support libraries not supplied by core26.
       - libxcb-cursor0
       - libxcb-icccm4
       - libxcb-keysyms1
       - libxcb-shape0
       - libxkbcommon-x11-0
+      # Qt Wayland plugins load these independently of the GTK runtime.
+      - libwayland-cursor0
+      - libwayland-egl1
       # Keep graphics userspace compatible with the base, not the host distro.
       - libegl1
       - libegl-mesa0

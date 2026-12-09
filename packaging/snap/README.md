@@ -32,8 +32,9 @@ Do not build concurrently in the same context.
   embedded CPython runtime (trimmed of static/build files), and Conan runtime
   libraries.
 - Bundled core26-compatible Mesa graphics libraries and drivers.
-- Desktop integration, including the application launcher, icon and native
-  GTK file chooser.
+- Desktop integration, including the application launcher and icon. File picking
+  uses Qt's widget dialogs through `QT_QPA_PLATFORMTHEME=generic`, without a GTK
+  runtime or desktop portal requirement.
 - Raster helper with shareware game data and `pj-plugin-check`.
 - The marketplace extensions the AppImage bundles (`BUNDLE_IDS` in
   `local/install_extensions.py`): file loaders, streamers, message parsers and

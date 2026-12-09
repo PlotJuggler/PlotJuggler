@@ -4,7 +4,6 @@
 
 import importlib.util
 import os
-import shutil
 import stat
 import subprocess
 import sys
@@ -93,6 +92,10 @@ class InstallExtensionsTests(unittest.TestCase):
 
 
 class DeployRuntimeTests(unittest.TestCase):
+    def test_platform_themes_do_not_require_gtk(self):
+        self.assertNotIn("platformthemes/libqgtk3.so", deploy_runtime.REQUIRED_QT_PLUGINS)
+        self.assertIn("platformthemes/libqxdgdesktopportal.so", deploy_runtime.REQUIRED_QT_PLUGINS)
+
     def _make_fake_qt(self, qt_dir: Path, include_adwaita: bool = True) -> None:
         plugins = qt_dir / "plugins"
         for rel in deploy_runtime.REQUIRED_QT_PLUGINS:
@@ -221,16 +224,12 @@ class SnapWrapperAndLauncherTests(unittest.TestCase):
                 if dist_snap.exists():
                     dist_snap.unlink()
 
-    def test_launcher_env_and_glycin_atomic_setup(self):
+    def test_launcher_env_without_gtk_or_glycin_setup(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             snap = root / "snap"
             user_data = root / "user-data"
             user_data.mkdir()
-
-            conf = snap / "usr/share/glycin-loaders/2+/conf.d/svg.conf"
-            conf.parent.mkdir(parents=True)
-            conf.write_text("[loader:image/svg+xml]\nExec=/usr/libexec/glycin-loaders/2+/glycin-svg\n")
 
             fake_bin = snap / "usr/bin/plotjuggler4"
             fake_bin.parent.mkdir(parents=True)
@@ -238,6 +237,10 @@ class SnapWrapperAndLauncherTests(unittest.TestCase):
                 "#!/usr/bin/env bash\n"
                 "printf 'PYTHONHOME=%s\\n' \"${PYTHONHOME:-}\"\n"
                 "printf 'GLYCIN_DATA_DIR=%s\\n' \"${GLYCIN_DATA_DIR:-}\"\n"
+                "printf 'GTK_PATH=%s\\n' \"${GTK_PATH:-}\"\n"
+                "printf 'PLATFORMTHEME=%s\\n' \"${QT_QPA_PLATFORMTHEME:-}\"\n"
+                "printf 'FONTCONFIG_FILE=%s\\n' \"${FONTCONFIG_FILE:-}\"\n"
+                "printf 'FONTCONFIG_PATH=%s\\n' \"${FONTCONFIG_PATH:-}\"\n"
                 "printf 'GRPC=%s\\n' \"${GRPC_DEFAULT_SSL_ROOTS_FILE_PATH:-}\"\n"
                 "printf 'LD=%s\\n' \"${LD_LIBRARY_PATH:-}\"\n"
                 "printf 'ARGS=%s\\n' \"$*\"\n"
@@ -250,6 +253,7 @@ class SnapWrapperAndLauncherTests(unittest.TestCase):
                 "SNAP_USER_DATA": str(user_data),
                 "SNAP_ARCH": "amd64",
                 "PYTHONHOME": "/custom/py",
+                "QT_QPA_PLATFORMTHEME": "gtk3",
             }
             res = subprocess.run(
                 ["bash", str(LOCAL_DIR / "plotjuggler-launch"), "--version"],
@@ -264,13 +268,13 @@ class SnapWrapperAndLauncherTests(unittest.TestCase):
             self.assertFalse(lines["LD"].startswith(":"))
             self.assertFalse(lines["LD"].endswith(":"))
 
-            rewritten = (user_data / "glycin/glycin-loaders/2+/conf.d/svg.conf").read_text()
-            self.assertIn(f"Exec={snap}/usr/libexec/glycin-loaders/2+/glycin-svg", rewritten)
-            self.assertTrue((user_data / "glycin/.ready").is_file())
+            self.assertEqual(lines["GLYCIN_DATA_DIR"], "")
+            self.assertEqual(lines["GTK_PATH"], "")
+            self.assertEqual(lines["PLATFORMTHEME"], "generic")
+            self.assertEqual(lines["FONTCONFIG_FILE"], f"{snap}/etc/fonts/fonts.conf")
+            self.assertEqual(lines["FONTCONFIG_PATH"], f"{snap}/etc/fonts")
+            self.assertFalse((user_data / "glycin").exists())
 
-            # Empty glycin dir must not fail under set -e.
-            shutil.rmtree(snap / "usr/share/glycin-loaders")
-            shutil.rmtree(user_data / "glycin")
             del env["PYTHONHOME"]
             res2 = subprocess.run(
                 ["bash", str(LOCAL_DIR / "plotjuggler-launch")],
@@ -281,7 +285,7 @@ class SnapWrapperAndLauncherTests(unittest.TestCase):
             )
             lines2 = dict(line.split("=", 1) for line in res2.stdout.strip().splitlines())
             self.assertEqual(lines2["PYTHONHOME"], f"{snap}/usr")
-            self.assertTrue((user_data / "glycin/.ready").is_file())
+            self.assertFalse((user_data / "glycin").exists())
 
 
 if __name__ == "__main__":

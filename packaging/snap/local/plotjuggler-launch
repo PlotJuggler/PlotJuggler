@@ -4,37 +4,13 @@ set -e
 # Restrict Qt plugin loading to this kit; older host IBus plugins can crash Qt.
 unset QT_IM_MODULE
 export QT_PLUGIN_PATH="${SNAP}/usr/plugins"
+# The generic Unix theme uses Qt widget dialogs without GTK or a desktop portal.
+export QT_QPA_PLATFORMTHEME=generic
 # Embedded CPython must find the bundled stdlib unless the caller already set PYTHONHOME.
 export PYTHONHOME="${PYTHONHOME:-${SNAP}/usr}"
 export FONTCONFIG_FILE="${SNAP}/etc/fonts/fonts.conf"
 export FONTCONFIG_PATH="${SNAP}/etc/fonts"
 export XDG_DATA_DIRS="${SNAP}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-
-# core26 Glycin from the snap cannot rely on the host; Glycin treats Exec as an
-# absolute binary path. SNAP_USER_DATA is per user and revision, so write once
-# atomically per revision and never truncate live configs across concurrent runs.
-export GLYCIN_DATA_DIR="${SNAP_USER_DATA}/glycin"
-if [[ ! -f "${GLYCIN_DATA_DIR}/.ready" ]]; then
-  staging="${SNAP_USER_DATA}/glycin.tmp.$$"
-  rm -rf "${staging}"
-  mkdir -p "${staging}"
-  for config in "${SNAP}"/usr/share/glycin-loaders/*/conf.d/*.conf; do
-    [[ -f "${config}" ]] || continue
-    relative="${config#"${SNAP}/usr/share/"}"
-    target="${staging}/${relative}"
-    mkdir -p "${target%/*}"
-    sed "s|^Exec=/usr/libexec/glycin-loaders/|Exec=${SNAP}/usr/libexec/glycin-loaders/|" \
-      "${config}" > "${target}"
-  done
-  : > "${staging}/.ready"
-  if ! mv -T "${staging}" "${GLYCIN_DATA_DIR}" 2>/dev/null; then
-    # Another launch won the race, or a pre-existing directory lacked .ready.
-    if [[ ! -f "${GLYCIN_DATA_DIR}/.ready" ]]; then
-      cp -af "${staging}/." "${GLYCIN_DATA_DIR}/"
-    fi
-    rm -rf "${staging}"
-  fi
-fi
 
 # Bundled gRPC (e.g. Mosaico) compiles in a build-sandbox roots.pem path that
 # does not exist at runtime; point TLS clients at the host CA bundle.
@@ -56,7 +32,6 @@ case "${SNAP_ARCH}" in
   arm64) arch_triplet=aarch64-linux-gnu ;;
   *) echo "Unsupported architecture: ${SNAP_ARCH}" >&2; exit 1 ;;
 esac
-export GTK_PATH="${SNAP}/usr/lib/${arch_triplet}/gtk-3.0"
 export __EGL_VENDOR_LIBRARY_DIRS="${SNAP}/etc/glvnd/egl_vendor.d:${SNAP}/usr/share/glvnd/egl_vendor.d"
 export LIBGL_DRIVERS_PATH="${SNAP}/usr/lib/${arch_triplet}/dri"
 for libdir in "/usr/lib/${arch_triplet}" "/lib/${arch_triplet}" /usr/lib64 /lib64 /usr/lib; do
