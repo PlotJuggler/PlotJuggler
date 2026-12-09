@@ -10558,10 +10558,10 @@ void MainWindow::applyActivePlotWidth(double width) {
   if (plot == nullptr) {
     return;
   }
-  // Plot-level: later curves inherit it. The kWidthButtonSpecs index is the LineWidth value.
+  // Every curve, its own width included; later curves inherit it. The kWidthButtonSpecs index is the LineWidth value.
   for (int i = 0; i < static_cast<int>(kWidthButtonSpecs.size()); ++i) {
     if (qFuzzyCompare(kWidthButtonSpecs[i].second, width)) {
-      plot->setLineWidth(static_cast<LineWidth>(i));
+      plot->setWidthForAllCurves(static_cast<LineWidth>(i));
       onUndoableChange();
       break;
     }
@@ -10573,8 +10573,8 @@ void MainWindow::applyActivePlotStyle(int style) {
   if (plot == nullptr) {
     return;
   }
-  // Plot-level: later curves inherit it.
-  plot->setDefaultStyle(static_cast<PlotWidgetBase::CurveStyle>(style));
+  // Every curve, its own style included; later curves inherit it.
+  plot->setStyleForAllCurves(static_cast<PlotWidgetBase::CurveStyle>(style));
   onUndoableChange();
 }
 

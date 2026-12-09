@@ -131,7 +131,7 @@ TEST(PlotWidgetCurveStyle, StyleIsSavedOnThePlotNotPerCurve) {
 }
 
 // A curve's own style and width differ from the plot's and from another curve's. The plot's default style and width
-// (MainWindow's Dots toggle and Curve Style / Width strip, a layout load) restyle only the curves that follow the plot.
+// (MainWindow's Dots toggle, a layout load) restyle only the curves that follow the plot.
 TEST(PlotWidgetCurveStyle, DefaultStyleChangeKeepsCurveOverride) {
   PJ::SessionManager session;
   PJ::CatalogModel catalog(&session);
@@ -163,6 +163,35 @@ TEST(PlotWidgetCurveStyle, DefaultStyleChangeKeepsCurveOverride) {
   const QDomElement curve = plot.xmlSaveState(doc).firstChildElement(u"curve"_s);
   EXPECT_EQ(curve.attribute(u"style_override"_s), u"Dots"_s);
   EXPECT_EQ(curve.attribute(u"width_override"_s), u"3.0"_s);
+}
+
+// The user's plot-wide width choice (setWidthForAllCurves) drops the width overrides (and only those), the plot-wide
+// style choice (setStyleForAllCurves) the style overrides.
+TEST(PlotWidgetCurveStyle, CurveOverrideIsDroppedByTheMatchingPlotWideChoice) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "drive.mcap"});
+  ASSERT_TRUE(dataset.has_value()) << dataset.error();
+  const QString key_a = keyForTopic(catalog, addScalarTopic(session, *dataset, "/imu/x"));
+  const QString key_b = keyForTopic(catalog, addScalarTopic(session, *dataset, "/imu/y"));
+  ASSERT_FALSE(key_a.isEmpty());
+  ASSERT_FALSE(key_b.isEmpty());
+
+  PJ::PlotWidget plot(&session, &catalog);
+  QwtPlotCurve* curve_a = plot.addCurve(key_a)->curve;
+  QwtPlotCurve* curve_b = plot.addCurve(key_b)->curve;
+  plot.setCurveStyleOverride(key_a, {.style = PJ::PlotWidgetBase::kDots, .width = PJ::LineWidth::kPoints30});
+
+  // The plot-wide width replaces the curve's width and keeps its style.
+  plot.setWidthForAllCurves(PJ::LineWidth::kPoints20);
+  EXPECT_EQ(curve_a->style(), QwtPlotCurve::Dots);
+  EXPECT_DOUBLE_EQ(curve_a->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints20));
+  EXPECT_DOUBLE_EQ(curve_b->pen().widthF(), PJ::lineWidthValue(PJ::LineWidth::kPoints20));
+
+  // The plot-wide style replaces the curve's style.
+  plot.setStyleForAllCurves(PJ::PlotWidgetBase::kSteps);
+  EXPECT_EQ(curve_a->style(), QwtPlotCurve::Steps);
+  EXPECT_EQ(curve_b->style(), QwtPlotCurve::Steps);
 }
 
 // Returning a curve to nullopt makes it follow the plot again, and an override equal to nothing is not saved.

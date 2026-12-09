@@ -852,6 +852,13 @@ void PlotWidgetBase::setDefaultStyle(CurveStyle default_style) {
   updateCurvesStyle();
 }
 
+void PlotWidgetBase::setStyleForAllCurves(CurveStyle style) {
+  for (CurveInfo& info : plot_->curve_list) {
+    info.style_override.style.reset();
+  }
+  setDefaultStyle(style);
+}
+
 PlotWidgetBase::CurveStyle PlotWidgetBase::defaultCurveStyle() const noexcept {
   return plot_->default_curve_style;
 }
@@ -874,6 +881,13 @@ void PlotWidgetBase::setLineWidth(LineWidth width) {
   // Dots the larger dotWidthValue, Lines+Dots dot widths follow), as addCurve() gives a new curve; a plain pen-width
   // loop would miss that.
   updateCurvesStyle();
+}
+
+void PlotWidgetBase::setWidthForAllCurves(LineWidth width) {
+  for (CurveInfo& info : plot_->curve_list) {
+    info.style_override.width.reset();
+  }
+  setLineWidth(width);
 }
 
 void PlotWidgetBase::replot() {

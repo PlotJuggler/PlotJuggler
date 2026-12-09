@@ -122,8 +122,10 @@ carry its own of either (`CurveInfo::style_override`, a `CurveStyleOverride`), a
 - `PlotWidgetBase::applyCurveStyle` is the one place that turns a curve's effective style and width into its pen and
   Qwt style (`styleCurve`); `addCurve`, `updateCurvesStyle` and the per-curve setter all go through it.
 - `setDefaultStyle` / `setLineWidth` set the plot's values and restyle only the curves that follow them: MainWindow's
-  Dots toggle, its Curve Style / Curve Width strip and a layout load go through them, and keep every curve's own style
-  and width.
+  Dots toggle and a layout load go through them, and keep every curve's own style and width. The user's plot-wide
+  choice in MainWindow's Curve Style / Curve Width strip goes through `setStyleForAllCurves` / `setWidthForAllCurves`,
+  which drop every curve's own style (or width) first, each only its own field: a curve's override never outlives the
+  toolbar choice that contradicts it.
 - `PlotWidget::setCurveStyleOverride` sets one curve's override as a whole, so a reset of both fields is one undo step.
   It stores a field equal to the plot's as `nullopt` and emits `curveStylesChanged` (as do the plot-wide setters and a
   load that changes an override). The CurveEditor's style button, right of a curve's swatch, shows the curve's

@@ -64,7 +64,8 @@ class PlotWidgetBase : public QWidget {
     // marker scopes are separate, gated only by PlotWidget::setDatasetMarkerScopeVisible (the CurveEditor's
     // pseudo-rows), never by a curve's flag. Toggled per row in CurveEditor.
     bool show_markers = true;
-    // Kept by the plot-level setDefaultStyle / setLineWidth.
+    // Kept by setDefaultStyle / setLineWidth; setStyleForAllCurves clears every curve's style, and setWidthForAllCurves
+    // every curve's width.
     CurveStyleOverride style_override;
   };
 
@@ -153,6 +154,8 @@ class PlotWidgetBase : public QWidget {
   // Sets the plot-level curve style: restyles the curves that follow the plot, and is what new curves inherit
   // (addCurve() applies curveStyle()). A curve's own style stays.
   void setDefaultStyle(CurveStyle default_style);
+  // The user's plot-wide choice: drops every curve's own style, then setDefaultStyle. The curves' own widths stay.
+  void setStyleForAllCurves(CurveStyle style);
   [[nodiscard]] CurveStyle defaultCurveStyle() const noexcept;
   [[nodiscard]] CurveStyle curveStyle() const noexcept;
   void updateCurvesStyle();
@@ -160,6 +163,8 @@ class PlotWidgetBase : public QWidget {
   // Sets the plot-level line width: re-pens the curves that follow the plot, and is what new curves inherit. A curve's
   // own width stays.
   void setLineWidth(LineWidth width);
+  // The user's plot-wide choice: drops every curve's own width, then setLineWidth. The curves' own styles stay.
+  void setWidthForAllCurves(LineWidth width);
   [[nodiscard]] LineWidth lineWidth() const noexcept {
     return line_width_;
   }
