@@ -115,7 +115,7 @@ scope=all rule may publish under a series key (`markerTargetTopics`, the resolve
 
 ### Curve style and width
 
-A plot has one style (`curveStyle()`, `PlotWidgetBase::CurveStyle`) and one line width (`lineWidth()`); a curve may
+A plot has one style (`defaultCurveStyle()`, `PlotWidgetBase::CurveStyle`) and one line width (`lineWidth()`); a curve may
 carry its own of either (`CurveInfo::style_override`, a `CurveStyleOverride`), and a `nullopt` field follows the plot.
 `effectiveStyle` / `effectiveWidth` resolve the two.
 
@@ -392,7 +392,7 @@ and text cache: no QRhi text resource survives context teardown.
   and any other `QwtPlotItem`.
 - **Drawn approximately**, with a once-per-process `pj.plotting.rhi` warning: other symbol styles (Star2,
   path/pixmap/graphic/SVG/user; a filled square), the `UserCurve` style (symbols only), curve area brushes (not
-  filled), `Fitted` curves (unfitted). PJ4 produces none of these today: every curve style (`applyStyleToCurve`, the
+  filled), `Fitted` curves (unfitted). PJ4 produces none of these today: every curve style (`styleCurve`, the
   six layout-XML `style` values) sets no symbol, brush, `UserCurve` or `Fitted`; every marker symbol is an `Ellipse`;
   the SDK has no curve-style API; the dialog chart preview is its own raster `QwtPlot`. A new curve style that needs
   one of these must add it to the geometry path first.

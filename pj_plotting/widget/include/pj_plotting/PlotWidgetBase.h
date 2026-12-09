@@ -44,7 +44,7 @@ class PlotWidgetBase : public QWidget {
  public:
   enum CurveStyle { kLines, kDots, kLinesAndDots, kSticks, kSteps, kStepsInverted };
 
-  // A curve's own style and width; a nullopt field follows the plot's (curveStyle() / lineWidth()). Saved on the
+  // A curve's own style and width; a nullopt field follows the plot's (defaultCurveStyle() / lineWidth()). Saved on the
   // <curve> as style_override / width_override, each only when set.
   struct CurveStyleOverride {
     std::optional<CurveStyle> style;
@@ -152,12 +152,11 @@ class PlotWidgetBase : public QWidget {
 
   void setAcceptDrops(bool accept);
   // Sets the plot-level curve style: restyles the curves that follow the plot, and is what new curves inherit
-  // (addCurve() applies curveStyle()). A curve's own style stays.
+  // (addCurve() applies defaultCurveStyle()). A curve's own style stays.
   void setDefaultStyle(CurveStyle default_style);
   // The user's plot-wide choice: drops every curve's own style, then setDefaultStyle. The curves' own widths stay.
   void setStyleForAllCurves(CurveStyle style);
   [[nodiscard]] CurveStyle defaultCurveStyle() const noexcept;
-  [[nodiscard]] CurveStyle curveStyle() const noexcept;
   void updateCurvesStyle();
 
   // Sets the plot-level line width: re-pens the curves that follow the plot, and is what new curves inherit. A curve's
@@ -170,7 +169,7 @@ class PlotWidgetBase : public QWidget {
   }
   // `info`'s own style / width where it has one, else the plot's: what the curve is drawn with.
   [[nodiscard]] CurveStyle effectiveStyle(const CurveInfo& info) const noexcept {
-    return info.style_override.style.value_or(curveStyle());
+    return info.style_override.style.value_or(defaultCurveStyle());
   }
   [[nodiscard]] LineWidth effectiveWidth(const CurveInfo& info) const noexcept {
     return info.style_override.width.value_or(line_width_);
@@ -213,13 +212,11 @@ class PlotWidgetBase : public QWidget {
   virtual void beforeCanvasReplot() {}
   class QwtPlotPimpl;
 
-  // Gives `curve` the pen width and Qwt style of `style` at `width`, keeping its colour.
+  // Gives `curve` the pen width and the Qwt style/symbol/attribute triple of `style` at `width`, keeping its colour;
+  // the dots of kLinesAndDots take `width` too.
   void styleCurve(QwtPlotCurve* curve, CurveStyle style, LineWidth width);
   // styleCurve at effectiveStyle(info) / effectiveWidth(info).
   void applyCurveStyle(const CurveInfo& info);
-  // Maps a CurveStyle onto the Qwt style/symbol/attribute triple without touching the pen; the dots of kLinesAndDots
-  // take `width`.
-  void applyStyleToCurve(QwtPlotCurve* curve, CurveStyle style, LineWidth width);
   QColor nextColor();
   // plot_xml::freePaletteIndex over this plot's curves: their own pens decide, so a colour restored from a layout or
   // picked by the user counts like an auto-assigned one. Each draw advances the caller's counter, so a session-wide

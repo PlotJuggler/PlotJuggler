@@ -74,8 +74,9 @@ constexpr auto kMarkerScopeDatasetProperty = "markerScopeDataset";
 constexpr auto kMarkerScopeScopeProperty = "markerScopeScope";
 // objectName of a footer row's scope glyph: the QSS rule keyed on it keeps the glyph flat like the row toggles.
 constexpr auto kMarkerScopeGlyphName = "markerScopeGlyph";
-// The glyph is drawn this much smaller than the row so it reads as a marker, not a button.
-constexpr int kMarkerScopeGlyphInset = 6;
+// The marker-scope glyph and the style button's glyph are drawn this much smaller than the row; onChromeMetricsChanged
+// re-applies it to every row SvgButton.
+constexpr int kRowGlyphInset = 6;
 
 // Property keys tagged onto per-row QToolButtons so onStylesheetChanged finds them with findChildren and re-tints
 // without rebuilding rows.
@@ -85,8 +86,6 @@ constexpr auto kTrashButtonProperty = "pj.curveEditor.trashButton";
 constexpr auto kColorButtonProperty = "pj.curveEditor.colorButton";
 // The style button of a curve row; its value is the curve's key.
 constexpr auto kStyleButtonProperty = "pj.curveEditor.styleButton";
-// The style button's glyph is drawn this much smaller than the row, like the marker-scope glyph.
-constexpr int kStyleGlyphInset = 6;
 // A curve that follows the plot's style and width shows its style glyph at this opacity.
 constexpr qreal kFollowingOpacity = 0.45;
 
@@ -156,7 +155,7 @@ SvgButton* makeMarkerScopeGlyph(const char* icon_path, int row_height) {
   auto* glyph = new SvgButton(QString::fromLatin1(icon_path));
   glyph->setObjectName(QString::fromLatin1(kMarkerScopeGlyphName));
   glyph->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-  glyph->setExtent(row_height, std::max(kMarkerScopeGlyphInset, row_height - kMarkerScopeGlyphInset));
+  glyph->setExtent(row_height, std::max(kRowGlyphInset, row_height - kRowGlyphInset));
   return glyph;
 }
 
@@ -529,7 +528,7 @@ void CurveEditor::appendRow(
     style_button = new SvgButton(QString());
     style_button->setObjectName(u"curveStyleButton"_s);  // the QSS rule keeps it flat like the row's other buttons
     style_button->setProperty(kStyleButtonProperty, curve_key);
-    style_button->setExtent(row_height_, std::max(kStyleGlyphInset, row_height_ - kStyleGlyphInset));
+    style_button->setExtent(row_height_, std::max(kRowGlyphInset, row_height_ - kRowGlyphInset));
     style_button->setToolTip(tr("Curve style and width"));
     updateStyleButton(style_button, curve_key);
     connect(style_button, &QToolButton::clicked, this, [this, curve_key, style_button]() {
@@ -758,9 +757,9 @@ void CurveEditor::updateStyleButton(SvgButton* button, const QString& curve_name
   for (const StyleEntry& entry : kStyleEntries) {
     if (entry.style == style) {
       button->setIconPath(QString::fromLatin1(entry.icon));
+      break;
     }
   }
-  // The glyph is faded while the curve follows the plot, so the curves with a style of their own stand out.
   auto* effect = qobject_cast<QGraphicsOpacityEffect*>(button->graphicsEffect());
   if (effect == nullptr) {
     effect = new QGraphicsOpacityEffect(button);
@@ -906,7 +905,7 @@ void CurveEditor::onChromeMetricsChanged(const ChromeMetrics& metrics) {
     static_cast<CurveRowWidget*>(row)->setRowHeight(row_height_);
     for (auto* button : row->findChildren<QToolButton*>()) {
       if (auto* glyph = qobject_cast<SvgButton*>(button)) {
-        glyph->setExtent(row_height_, std::max(kMarkerScopeGlyphInset, row_height_ - kMarkerScopeGlyphInset));
+        glyph->setExtent(row_height_, std::max(kRowGlyphInset, row_height_ - kRowGlyphInset));
       } else {
         button->setIconSize(row_icon_size);
       }

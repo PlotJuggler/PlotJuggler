@@ -81,8 +81,8 @@ TEST_F(PlotScaleDrawTest, DecimalCommaLocale) {
 // Exposes the protected accessors needed by the wiring assertions below.
 class TestPlot : public PJ::PlotWidgetBase {
  public:
-  using PJ::PlotWidgetBase::applyStyleToCurve;
   using PJ::PlotWidgetBase::qwtPlot;
+  using PJ::PlotWidgetBase::styleCurve;
 };
 
 // The formatting only takes effect if QwtPlotPimpl installs PlotScaleDraw on
@@ -330,11 +330,11 @@ TEST_F(PlotScaleDrawTest, TrackerValueBoxFollowsACanvasResize) {
 TEST_F(PlotScaleDrawTest, LinesAndDotsMapsToLinesPlusBatchedDots) {
   TestPlot plot;
   PJ::PlotCurve curve(QStringLiteral("curve"));
-  plot.applyStyleToCurve(&curve, PJ::PlotWidgetBase::kLinesAndDots, PJ::LineWidth::kPoints10);
+  plot.styleCurve(&curve, PJ::PlotWidgetBase::kLinesAndDots, PJ::LineWidth::kPoints10);
   EXPECT_EQ(curve.style(), QwtPlotCurve::Lines);
   EXPECT_EQ(curve.symbol(), nullptr);
   EXPECT_GT(curve.dotWidth(), 0.0);
-  plot.applyStyleToCurve(&curve, PJ::PlotWidgetBase::kLines, PJ::LineWidth::kPoints10);
+  plot.styleCurve(&curve, PJ::PlotWidgetBase::kLines, PJ::LineWidth::kPoints10);
   EXPECT_EQ(curve.style(), QwtPlotCurve::Lines);
   EXPECT_EQ(curve.symbol(), nullptr);
   EXPECT_EQ(curve.dotWidth(), 0.0);

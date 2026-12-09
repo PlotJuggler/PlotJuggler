@@ -234,7 +234,8 @@ PlotWidget::ParsedCurve PlotWidget::parseCurveElement(const QDomElement& curve) 
                curve, {.attribute = attribute, .type = u"bool"_s, .values = kTrueFalse, .fallback = u"true"_s}) ==
            "true"_L1;
   };
-  // A curve's own style / width; absent (or not a token) follows the plot.
+  // A curve's own style / width; absent (or not a token) follows the plot. Named apart from style / line_width, which
+  // parseState reads on a <curve> as the fallback of a layout that stored the plot's value there.
   const QString style_override =
       readReported(curve, {.attribute = u"style_override"_s, .type = u"enum"_s, .values = curveStyleTokens()});
   const QString width_override =
@@ -944,8 +945,8 @@ QDomElement PlotWidget::xmlSaveState(QDomDocument& doc) const {
   plot_element.setAttribute(u"mode"_s, isXYPlot() ? u"XYPlot"_s : u"TimeSeries"_s);
   plot_element.setAttribute(u"line_width"_s, lineWidthToString(lineWidth()));
   // The plot-level style and width; a curve with its own carries them as style_override / width_override on its
-  // <curve>. Named apart from style / line_width: a layout that stored those per <curve> is read through them.
-  plot_element.setAttribute(u"style"_s, curveStyleToString(curveStyle()));
+  // <curve>.
+  plot_element.setAttribute(u"style"_s, curveStyleToString(defaultCurveStyle()));
   plot_element.setAttribute(u"title"_s, qwtPlot()->title().text());
   plot_element.setAttribute(u"tracker_enabled"_s, tracker_enabled_ ? u"true"_s : u"false"_s);
 
@@ -1501,7 +1502,7 @@ void PlotWidget::setCurveStyleOverride(const QString& curve_name, CurveStyleOver
     return;
   }
   // Equal to the plot's is "follow the plot": it draws the same, and the saved layout stays bare.
-  if (value.style == curveStyle()) {
+  if (value.style == defaultCurveStyle()) {
     value.style.reset();
   }
   if (value.width == lineWidth()) {

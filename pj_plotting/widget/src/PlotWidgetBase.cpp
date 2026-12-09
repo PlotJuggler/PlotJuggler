@@ -398,7 +398,7 @@ PlotWidgetBase::CurveInfo* PlotWidgetBase::addCurve(
   curve->setPaintAttribute(QwtPlotCurve::FilterPointsAggressive, true);
   curve->setData(series);
   curve->setPen(color == Qt::transparent ? nextColor() : color);
-  styleCurve(curve, curveStyle(), lineWidth());
+  styleCurve(curve, defaultCurveStyle(), lineWidth());
   curve->setRenderHint(QwtPlotItem::RenderAntialiased, true);
   curve->attach(qwtPlot());
 
@@ -863,10 +863,6 @@ PlotWidgetBase::CurveStyle PlotWidgetBase::defaultCurveStyle() const noexcept {
   return plot_->default_curve_style;
 }
 
-PlotWidgetBase::CurveStyle PlotWidgetBase::curveStyle() const noexcept {
-  return plot_->default_curve_style;
-}
-
 void PlotWidgetBase::updateCurvesStyle() {
   for (const auto& info : plot_->curve_list) {
     applyCurveStyle(info);
@@ -919,16 +915,12 @@ void PlotWidgetBase::removeAllCurves() {
   replot();
 }
 
-void PlotWidgetBase::styleCurve(QwtPlotCurve* curve, CurveStyle style, LineWidth width) {
-  curve->setPen(curve->pen().color(), style == kDots ? dotWidthValue(width) : lineWidthValue(width));
-  applyStyleToCurve(curve, style, width);
-}
-
 void PlotWidgetBase::applyCurveStyle(const CurveInfo& info) {
   styleCurve(info.curve, effectiveStyle(info), effectiveWidth(info));
 }
 
-void PlotWidgetBase::applyStyleToCurve(QwtPlotCurve* curve, CurveStyle style, LineWidth width) {
+void PlotWidgetBase::styleCurve(QwtPlotCurve* curve, CurveStyle style, LineWidth width) {
+  curve->setPen(curve->pen().color(), style == kDots ? dotWidthValue(width) : lineWidthValue(width));
   // kLinesAndDots draws plain Lines plus dots at each sample: PlotCurve's batched drawDots pass on the QPainter
   // canvases, square dot geometry of the same width in PlotRhiCanvas.
   if (auto* plot_curve = dynamic_cast<PlotCurve*>(curve); plot_curve != nullptr) {
