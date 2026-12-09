@@ -145,6 +145,7 @@ class MainWindow : public QMainWindow {
   friend class MainWindowViewportReframeTestPeer;
   friend class MainWindowPluginViewsTestPeer;
   friend class MainWindowHistoryTestPeer;
+  friend class RightPanelPagesTestPeer;
   friend class MainWindowPanelGeometryTestPeer;
   friend class MainWindowLayoutImportTestPeer;
   friend class MainWindowMarkerGeneratorTestPeer;
@@ -1177,8 +1178,8 @@ class MainWindow : public QMainWindow {
   // open/closed state is not saved.
   [[nodiscard]] QDomElement saveRightPanelState(QDomDocument& doc) const;
 
-  // Missing or mismatched values are ignored. Never writes QSettings: a layout must not change the user's
-  // defaults.
+  // Missing values and unknown styles are ignored; a width snaps to the nearest Curve Width step. Never writes
+  // QSettings: a layout must not change the user's defaults.
   void restoreRightPanelState(const QDomElement& element);
 
   // <chrome_state main_splitter_sizes left_panel_visible/>. Only the left panel's open/closed state is saved; the

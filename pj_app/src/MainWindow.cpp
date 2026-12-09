@@ -9714,14 +9714,14 @@ void MainWindow::restoreRightPanelState(const QDomElement& element) {
     bool ok = false;
     const double wanted = element.attribute(u"width"_s).toDouble(&ok);
     if (ok) {
-      // Nearest step: older layouts wrote "1" and "2".
       plot_config_panel_->showLineWidth(PlotWidget::lineWidthFromPixels(wanted));
     }
   }
   if (element.hasAttribute(u"style"_s)) {
     bool ok = false;
     const int wanted = element.attribute(u"style"_s).toInt(&ok);
-    if (ok) {
+    // Range-checked before the cast: a CurveStyle outside its enumerators is undefined behaviour.
+    if (ok && wanted >= PlotWidgetBase::kLines && wanted <= PlotWidgetBase::kStepsInverted) {
       plot_config_panel_->showCurveStyle(static_cast<PlotWidgetBase::CurveStyle>(wanted));
     }
   }

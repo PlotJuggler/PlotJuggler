@@ -729,6 +729,10 @@ if(PJ_BUILD_TESTS)
     list(APPEND PJ_APP_GUI_TEST_SOURCES
         tests/main_window_remove_all_test.cpp)
 
+    # The plot and State Transitions right-panel pages: which page a dock shows, what it binds, width/style as edits.
+    list(APPEND PJ_APP_GUI_TEST_SOURCES
+        tests/right_panel_pages_test.cpp)
+
     # The 2D scene panel's layer rows carry each layer's warning from the start.
     list(APPEND PJ_APP_GUI_TEST_SOURCES
         tests/scene2d_config_panel_test.cpp)

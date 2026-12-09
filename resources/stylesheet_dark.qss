@@ -1893,7 +1893,7 @@ QLineEdit#plotTabRenameEdit {
 }
 
 /* Accordion-header bands in the LHS panels and the right-side
-   CurveEditor "Curves" header share the title-bar tone; the code-built
+   CurveEditor "Curves" header share the title-bar tone; the other
    bands (Curve Width / Curve Style / 3D scene sections) are
    SectionHeaderBand widgets, themed by the class rule below. */
 QWidget#widgetLabelInput,

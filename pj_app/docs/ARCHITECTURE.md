@@ -48,7 +48,8 @@ An object dock's context menu offers Open/Close Settings; `settingsPanelToggleRe
 travels through `PlotDocker` to `MainWindow`, which binds the settings page to that dock and toggles the right panel.
 The right panel is a stack with one page class per widget kind: `PlotConfigPanel` (a plot), `StateTransitionsConfigPanel`
 (a strip), `Scene2DConfigPanel`, `Scene3DConfigPanel` and the Custom Widget page. `MainWindow::onDockFocused` binds each
-page to the focused dock of its kind, or to nothing, and shows that page; the dock owns the state and the page turns
+page to the focused dock of its kind, or to nothing, and shows that page; the plot page also binds the first plot of a tab
+added, and a plot added while it holds none, even while another page shows; the dock owns the state and the page turns
 gestures into dock calls. The plot, strip and Custom Widget pages also take `chromeMetricsChanged`.
 
 The Scene2D and Scene3D pages read what they list from the bound dock instead of applying each change notice: when the
