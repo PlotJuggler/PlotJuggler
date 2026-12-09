@@ -155,9 +155,8 @@ void forEachTaken(Map& map, const EvictionRange<Map, Owner>& range, Visit&& visi
   }
 }
 
-/// Ring-managed object outputs (`kFrameTransforms` is owned and materialized by `TfRunner` instead).
 bool isRingObjectOutput(const scripting::OutputSpec& spec) noexcept {
-  return spec.type == OutputType::kObject && spec.object_type != sdk::BuiltinObjectType::kFrameTransforms;
+  return spec.type == OutputType::kObject && !isFrameTransformsOutput(spec);
 }
 
 }  // namespace
@@ -780,11 +779,6 @@ std::optional<ResultHistory::OutputAt> ResultHistory::resultAt(
   }
   const Stored::Entry& entry = shown->second.entries[static_cast<size_t>(output - node.outputs.begin())];
   return OutputAt{shown->second.stamp, output->topic, entry.uid, entry.unavailable};
-}
-
-/// Ring-managed object outputs (`kFrameTransforms` is owned and materialized by `TfRunner` instead).
-bool isRingObjectOutput(const scripting::OutputSpec& spec) noexcept {
-  return spec.type == OutputType::kObject && spec.object_type != sdk::BuiltinObjectType::kFrameTransforms;
 }
 
 }  // namespace PJ

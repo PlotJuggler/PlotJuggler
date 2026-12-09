@@ -77,10 +77,7 @@ GridRunner::Hooks evaluationHooks(const OnDemandService::Services& services) {
 }
 
 bool hasNonTfOutput(const RecipeGraph::Node& node) {
-  return std::ranges::any_of(node.recipe.outputs, [](const scripting::OutputSpec& output) {
-    return output.type != scripting::OutputType::kObject ||
-           output.object_type != sdk::BuiltinObjectType::kFrameTransforms;
-  });
+  return !std::ranges::all_of(node.recipe.outputs, isFrameTransformsOutput);
 }
 
 }  // namespace
@@ -112,7 +109,7 @@ OnDemandService::OnDemandService(
           store, graph_, evaluations_,
           {std::move(services.transforms_published), std::move(services.transforms_rebuilt),
            [this](const RecipeGraph::Node& node) { return laggingLiveEdge(node); }},
-          &materialize_queue_),
+          materialize_queue_),
       installed_(std::move(services.installed)),
       epoch_(std::move(services.scheduling.epoch)),
       tf_revision_(std::move(services.scheduling.tf_revision)) {}
@@ -255,7 +252,7 @@ std::vector<ObjectTopicId> OnDemandService::topicsOf(std::string_view key) const
     if (output.type != scripting::OutputType::kObject) {
       continue;
     }
-    if (output.object_type == sdk::BuiltinObjectType::kFrameTransforms) {
+    if (isFrameTransformsOutput(output)) {
       if (tf_idx < tf.size()) {
         all.push_back(tf[tf_idx++]);
       }
@@ -324,8 +321,7 @@ bool OnDemandService::displayed(const RecipeGraph::Node& node) const {
   }
   const std::string key = node.recipe.key();
   return std::ranges::any_of(node.recipe.outputs, [&](const scripting::OutputSpec& output) {
-    return output.type == scripting::OutputType::kObject &&
-           output.object_type != sdk::BuiltinObjectType::kFrameTransforms &&
+    return output.type == scripting::OutputType::kObject && !isFrameTransformsOutput(output) &&
            names->second.contains(key + "/" + output.name);
   });
 }

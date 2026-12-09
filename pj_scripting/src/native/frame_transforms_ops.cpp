@@ -9,10 +9,6 @@
 
 namespace PJ::scripting::native {
 
-static_assert(
-    detail::kStaticTransformTimestamp == pj::tf::kStaticTransformTimestamp,
-    "pj_scripting and pj_tf must agree on kStaticTransformTimestamp");
-
 Expected<FrameTransformsBuilder> FrameTransformsBuilder::create(std::shared_ptr<MemoryBudget> budget) {
   MemoryReservation charge(std::move(budget));
   if (Status reserved = charge.grow(sizeof(sdk::FrameTransforms)); !reserved) {

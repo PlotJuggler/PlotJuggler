@@ -280,7 +280,7 @@ std::optional<GridRunner::Result> fromHistory(
   }
   GridRunner::Result result;
   for (const OutputSpec& output : node.recipe.outputs) {
-    if (output.type != OutputType::kObject || output.object_type == sdk::BuiltinObjectType::kFrameTransforms) {
+    if (output.type != OutputType::kObject || isFrameTransformsOutput(output)) {
       continue;
     }
     const std::optional<ResultHistory::OutputAt> at = history.resultAt(key, output.name, hit->stamp);
@@ -392,28 +392,29 @@ std::vector<Timestamp> findingStamps(const ResultHistory& history, const std::ve
   return stamps;
 }
 
-std::vector<std::optional<std::vector<uint8_t>>> serializeTransformOutputs(
-    const ScriptBundle& bundle, const std::vector<std::size_t>& tf_columns, bool* any_payload = nullptr) {
-  std::vector<std::optional<std::vector<uint8_t>>> payloads;
-  payloads.reserve(tf_columns.size());
-  for (const std::size_t col : tf_columns) {
-    std::optional<std::vector<uint8_t>> bytes;
-    if (col < bundle.outputs.size()) {
-      if (const auto* obj = std::get_if<sdk::BuiltinObject>(&bundle.outputs[col].value);
-          obj != nullptr && obj->type() == sdk::BuiltinObjectType::kFrameTransforms) {
-        if (const auto* ft = obj->get<sdk::FrameTransforms>(); ft != nullptr && !ft->transforms.empty()) {
-          if (Expected<std::vector<uint8_t>> serialized = serializeBuiltinObject(*obj)) {
-            bytes = std::move(*serialized);
-            if (any_payload != nullptr) {
-              *any_payload = true;
-            }
-          }
-        }
-      }
+using TransformPayloads = std::vector<std::optional<std::vector<uint8_t>>>;
+
+/// One serialized blob per `tf_columns` output; nullopt for a missing, empty or unserializable one.
+TransformPayloads serializeTransformOutputs(const ScriptBundle& bundle, const std::vector<std::size_t>& tf_columns) {
+  TransformPayloads payloads(tf_columns.size());
+  for (std::size_t i = 0; i < tf_columns.size(); ++i) {
+    if (tf_columns[i] >= bundle.outputs.size()) {
+      continue;
     }
-    payloads.push_back(std::move(bytes));
+    const auto* obj = std::get_if<sdk::BuiltinObject>(&bundle.outputs[tf_columns[i]].value);
+    const auto* ft = obj != nullptr ? obj->get<sdk::FrameTransforms>() : nullptr;
+    if (ft == nullptr || ft->transforms.empty()) {
+      continue;
+    }
+    if (Expected<std::vector<uint8_t>> serialized = serializeBuiltinObject(*obj)) {
+      payloads[i] = std::move(*serialized);
+    }
   }
   return payloads;
+}
+
+bool anyPayload(const TransformPayloads& payloads) {
+  return std::ranges::any_of(payloads, [](const auto& payload) { return payload.has_value(); });
 }
 
 }  // namespace
@@ -662,8 +663,7 @@ Expected<std::shared_ptr<GridRunner::Job>> GridRunner::submitTransforms(
   const std::optional<Timestamp> pinned_t = node.recipe.pinned_t;
   std::vector<std::size_t> tf_columns;
   for (std::size_t index = 0; index < node.recipe.outputs.size(); ++index) {
-    const OutputSpec& spec = node.recipe.outputs[index];
-    if (spec.type == OutputType::kObject && spec.object_type == sdk::BuiltinObjectType::kFrameTransforms) {
+    if (isFrameTransformsOutput(node.recipe.outputs[index])) {
       tf_columns.push_back(index);
     }
   }
@@ -682,8 +682,6 @@ Expected<std::shared_ptr<GridRunner::Job>> GridRunner::submitTransforms(
   if (pinned_t.has_value()) {
     job->grid = {*pinned_t};
     job->transforms->seen = SequentialUID::getNext();
-    job->transforms->has_more = false;
-    job->transforms->restarted = false;
   } else {
     const std::vector<ObjectTopicId> topics = objectTopics(stager_, dataset, raw.objects);
     const std::vector<Timestamp> findings_at = findingStamps(history_, findings);
@@ -926,16 +924,15 @@ void GridRunner::submitScalarTransformBatch(const std::shared_ptr<Job>& job) {
       try {
         StagedRun ran = runStaged(
             *store, *item.staged, run, *running.node.compiled, running.node.recipe.params_json,
-            running.node.recipe.outputs, opts, token);
+            running.node.recipe.outputs, std::move(opts), token);
         if (token.cancelled()) {
           return;
         }
         if (ran.result) {
-          bool any_payload = false;
           TransformBatch::Entry entry;
           entry.stamp = item.staged->stamp;
-          entry.payloads = serializeTransformOutputs(*ran.result, job->tf_columns, &any_payload);
-          if (any_payload) {
+          entry.payloads = serializeTransformOutputs(*ran.result, job->tf_columns);
+          if (anyPayload(entry.payloads)) {
             result->entries.push_back(std::move(entry));
           }
         }
@@ -1095,8 +1092,7 @@ bool GridRunner::proceed(const std::shared_ptr<Job>& job, const InputStager::Sta
     job->rows->through = job->grid[job->next];
   } else if (job->transforms) {
     const Result& result = *job->chain.back().memo;
-    const bool any_payload = std::ranges::any_of(result.tf_payloads, [](const auto& p) { return p.has_value(); });
-    if (any_payload) {
+    if (anyPayload(result.tf_payloads)) {
       job->transforms->entries.push_back(TransformBatch::Entry{staged.stamp, result.tf_payloads});
     }
     job->transforms->through = job->grid[job->next];

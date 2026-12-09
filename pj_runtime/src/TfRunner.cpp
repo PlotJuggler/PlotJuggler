@@ -10,13 +10,8 @@
 namespace PJ {
 
 TfRunner::TfRunner(
-    ObjectStore& store, const RecipeGraph& graph, GridRunner& runner, Hooks hooks, MaterializeQueue* queue)
-    : store_(store),
-      graph_(graph),
-      runner_(runner),
-      hooks_(std::move(hooks)),
-      owned_queue_(queue == nullptr ? std::make_unique<MaterializeQueue>() : nullptr),
-      queue_(queue != nullptr ? *queue : *owned_queue_) {
+    ObjectStore& store, const RecipeGraph& graph, GridRunner& runner, Hooks hooks, MaterializeQueue& queue)
+    : store_(store), graph_(graph), runner_(runner), hooks_(std::move(hooks)), queue_(queue) {
   lane_ = queue_.registerLane([this](const std::string& key) { return submit(key); });
 }
 
@@ -27,10 +22,7 @@ TfRunner::~TfRunner() {
 }
 
 bool TfRunner::hasTransforms(const RecipeGraph::Node& node) {
-  return std::ranges::any_of(node.recipe.outputs, [](const scripting::OutputSpec& output) {
-    return output.type == scripting::OutputType::kObject &&
-           output.object_type == sdk::BuiltinObjectType::kFrameTransforms;
-  });
+  return std::ranges::any_of(node.recipe.outputs, isFrameTransformsOutput);
 }
 
 std::vector<ObjectTopicId> TfRunner::topicIdsOf(const Entry& entry) {
@@ -50,14 +42,13 @@ Status TfRunner::check(const RecipeGraph::Node& node, Span<const ObjectTopicId> 
   std::vector<ObjectTopicId> own_topics(sibling_topics.begin(), sibling_topics.end());
   for (const auto* held : {&nodes_, &parked_}) {
     if (const auto found = held->find(key); found != held->end() && found->second.dataset == node.dataset) {
-      for (const Output& out : found->second.outputs) {
-        own_topics.push_back(out.topic);
-      }
+      const std::vector<ObjectTopicId> held_topics = topicIdsOf(found->second);
+      own_topics.insert(own_topics.end(), held_topics.begin(), held_topics.end());
     }
   }
   const std::string expected_meta = derivedTopicMetadata(sdk::BuiltinObjectType::kFrameTransforms);
   for (const scripting::OutputSpec& spec : node.recipe.outputs) {
-    if (spec.type != scripting::OutputType::kObject || spec.object_type != sdk::BuiltinObjectType::kFrameTransforms) {
+    if (!isFrameTransformsOutput(spec)) {
       continue;
     }
     const std::string name = key + "/" + spec.name;
@@ -82,8 +73,7 @@ std::vector<ObjectTopicId> TfRunner::retireConflicting(const RecipeGraph::Node& 
     bool touched = false;
     for (auto it = entry.outputs.begin(); it != entry.outputs.end();) {
       const bool claimed_non_tf = std::ranges::any_of(node.recipe.outputs, [&](const scripting::OutputSpec& spec) {
-        return spec.type == scripting::OutputType::kObject &&
-               spec.object_type != sdk::BuiltinObjectType::kFrameTransforms && spec.name == it->name;
+        return spec.type == scripting::OutputType::kObject && !isFrameTransformsOutput(spec) && spec.name == it->name;
       });
       if (!claimed_non_tf) {
         ++it;
@@ -137,7 +127,7 @@ Expected<std::vector<ObjectTopicId>> TfRunner::install(const RecipeGraph::Node& 
   std::vector<ObjectTopicId> kept_topics;
   const std::string meta = derivedTopicMetadata(sdk::BuiltinObjectType::kFrameTransforms);
   for (const scripting::OutputSpec& spec : node.recipe.outputs) {
-    if (spec.type != scripting::OutputType::kObject || spec.object_type != sdk::BuiltinObjectType::kFrameTransforms) {
+    if (!isFrameTransformsOutput(spec)) {
       continue;
     }
     Output output{spec.name, {}};
@@ -213,19 +203,11 @@ std::vector<ObjectTopicId> TfRunner::remove(std::string_view key) {
   for (auto* held : {&nodes_, &parked_}) {
     if (const auto found = held->find(key); found != held->end()) {
       cancel(found->second);
-      rebuilt.insert(found->second.dataset);
-      for (const Output& output : found->second.outputs) {
-        store_.removeTopic(output.topic);
-        retired.push_back(output.topic);
-      }
+      retire(found->second, retired, rebuilt);
       held->erase(found);
     }
   }
-  if (hooks_.transforms_rebuilt) {
-    for (const DatasetId dataset : rebuilt) {
-      hooks_.transforms_rebuilt(dataset);
-    }
-  }
+  rebuild(rebuilt);
   queue_.schedule();
   return retired;
 }
@@ -243,19 +225,10 @@ void TfRunner::park(std::string_view key) {
 std::vector<ObjectTopicId> TfRunner::sweepParked() {
   std::vector<ObjectTopicId> retired;
   std::unordered_set<DatasetId> rebuilt;
-  for (auto& [key, entry] : std::exchange(parked_, {})) {
-    (void)key;
-    rebuilt.insert(entry.dataset);
-    for (const Output& output : entry.outputs) {
-      store_.removeTopic(output.topic);
-      retired.push_back(output.topic);
-    }
+  for (const auto& [key, entry] : std::exchange(parked_, {})) {
+    retire(entry, retired, rebuilt);
   }
-  if (hooks_.transforms_rebuilt) {
-    for (const DatasetId dataset : rebuilt) {
-      hooks_.transforms_rebuilt(dataset);
-    }
-  }
+  rebuild(rebuilt);
   return retired;
 }
 
@@ -269,13 +242,7 @@ void TfRunner::invalidate(std::string_view key) {
   const DatasetId dataset = entry.dataset;
   queue_.erase(lane_, key);
   cancel(entry);
-  clearObjectTopics(store_, topicIdsOf(entry));
-  entry.watermark.reset();
-  entry.seen = {};
-  entry.state = {};
-  entry.last_publish = {};
-  entry.dirty = false;
-  entry.unpublished_writes = false;
+  reset(entry);
   if (hooks_.transforms_rebuilt) {
     hooks_.transforms_rebuilt(dataset);
   }
@@ -291,13 +258,7 @@ void TfRunner::suspend(DatasetId dataset) {
     }
     queue_.erase(lane_, key);
     cancel(entry);
-    clearObjectTopics(store_, topicIdsOf(entry));
-    entry.watermark.reset();
-    entry.seen = {};
-    entry.state = {};
-    entry.last_publish = {};
-    entry.dirty = false;
-    entry.unpublished_writes = false;
+    reset(entry);
     cleared = true;
   }
   if (cleared && hooks_.transforms_rebuilt) {
@@ -360,9 +321,8 @@ std::vector<ObjectTopicId> TfRunner::allTopicsOf(std::string_view key) const {
   std::vector<ObjectTopicId> ids;
   for (const auto* held : {&nodes_, &parked_}) {
     if (const auto found = held->find(key); found != held->end()) {
-      for (const Output& output : found->second.outputs) {
-        ids.push_back(output.topic);
-      }
+      const std::vector<ObjectTopicId> held_topics = topicIdsOf(found->second);
+      ids.insert(ids.end(), held_topics.begin(), held_topics.end());
     }
   }
   return ids;
@@ -409,27 +369,8 @@ bool TfRunner::submit(const std::string& key) {
   if (entry.chunk != nullptr || !wanted(entry)) {
     return false;
   }
-  if (entry.pinned_t) {
-    Expected<std::shared_ptr<GridRunner::Job>> chunk = runner_.submitTransforms(
-        *node, std::nullopt, std::nullopt, {}, 1,
-        [this, key](GridRunner::TransformBatch batch) { collect(key, std::move(batch)); });
-    if (!chunk) {
-      return false;
-    }
-    entry.chunk = std::move(*chunk);
-    if (entry.chunk != nullptr) {
-      entry.state.complete = false;
-      return true;
-    }
-    entry.state.complete = true;
-    if (std::exchange(entry.unpublished_writes, false) && hooks_.transforms_published) {
-      entry.last_publish = std::chrono::steady_clock::now();
-      const DatasetId dataset = entry.dataset;
-      hooks_.transforms_published(dataset);
-    }
-    return false;
-  }
-  const bool live = live_.contains(entry.dataset) && hooks_.live_edge;
+  // A pinned node evaluates its one instant whatever the live edge; submitTransforms ignores the window for it.
+  const bool live = !entry.pinned_t && live_.contains(entry.dataset) && hooks_.live_edge;
   const std::optional<Timestamp> until = live ? hooks_.live_edge(*node) : std::nullopt;
   if (!live || until) {
     Expected<std::shared_ptr<GridRunner::Job>> chunk = runner_.submitTransforms(
@@ -471,8 +412,6 @@ void TfRunner::collect(const std::string& key, GridRunner::TransformBatch batch)
     clearObjectTopics(store_, topicIdsOf(entry));
     entry.watermark.reset();
     entry.state = {};
-    entry.last_publish = {};
-    entry.unpublished_writes = false;
   }
   bool wrote_any = false;
   for (GridRunner::TransformBatch::Entry& item : batch.entries) {
@@ -528,6 +467,32 @@ void TfRunner::collect(const std::string& key, GridRunner::TransformBatch batch)
 
 void TfRunner::cancel(Entry& entry) {
   queue_.cancelChunk(runner_, entry.chunk);
+}
+
+void TfRunner::reset(Entry& entry) {
+  clearObjectTopics(store_, topicIdsOf(entry));
+  entry.watermark.reset();
+  entry.seen = {};
+  entry.state = {};
+  entry.last_publish = {};
+  entry.dirty = false;
+  entry.unpublished_writes = false;
+}
+
+void TfRunner::retire(const Entry& entry, std::vector<ObjectTopicId>& retired, std::unordered_set<DatasetId>& rebuilt) {
+  rebuilt.insert(entry.dataset);
+  for (const Output& output : entry.outputs) {
+    store_.removeTopic(output.topic);
+    retired.push_back(output.topic);
+  }
+}
+
+void TfRunner::rebuild(const std::unordered_set<DatasetId>& datasets) {
+  if (hooks_.transforms_rebuilt) {
+    for (const DatasetId dataset : datasets) {
+      hooks_.transforms_rebuilt(dataset);
+    }
+  }
 }
 
 }  // namespace PJ

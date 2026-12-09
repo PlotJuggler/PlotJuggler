@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
-// Pure, pj_tf-free validation and Euler-to-quaternion helpers for scripted FrameTransforms, shared by
-// pj_scripting_core (stateful filter/transform scripts) and pj_scripting (on-demand object builders).
+// Validation and Euler-to-quaternion helpers for scripted FrameTransforms, shared by the Luau and Python object
+// binders and the native builders.
 
 #include <cmath>
-#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,12 +13,11 @@
 #include "pj_base/builtin/frame_transforms.hpp"
 #include "pj_base/expected.hpp"
 #include "pj_base/types.hpp"
+#include "pj_tf/transform.h"
 
 namespace PJ::scripting::detail {
 
-/// Matches `pj::tf::kStaticTransformTimestamp` (`pj_tf/transform.h`): marks a timeless static transform
-/// (ROS `/tf_static` equivalent).
-inline constexpr Timestamp kStaticTransformTimestamp = std::numeric_limits<Timestamp>::min();
+using pj::tf::kStaticTransformTimestamp;
 
 /// Intrinsic Z-Y-X / extrinsic X-Y-Z (ROS `tf2::Quaternion::setRPY`, aerospace 3-2-1) Euler angles in radians.
 [[nodiscard]] inline Expected<sdk::Quaternion> quatFromRpy(

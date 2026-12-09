@@ -645,6 +645,8 @@ class SessionManager : public QObject {
   void announceRefill(PJ::DatasetId dataset_id);
   void openRefill(PJ::DatasetId dataset_id);
   void closeRefill(PJ::DatasetId dataset_id);
+  // publishDatasetTransforms (rebuild false) and rebuildDatasetTransforms (true).
+  void syncDatasetTransforms(DatasetId dataset_id, bool rebuild);
 
   // Datasets owning `topic_ids` (dataset 0 skipped). Take it before removing the topics, whose descriptors are needed.
   [[nodiscard]] std::unordered_set<DatasetId> datasetsOwningObjectTopics(
@@ -779,7 +781,6 @@ class SessionManager : public QObject {
   std::unordered_map<DatasetId, HeldTf> held_tf_;
   std::unordered_map<DatasetId, std::chrono::steady_clock::time_point> live_at_;
   // Built after object_store_ and data_engine_.
-  void syncDatasetTransforms(DatasetId dataset_id, bool rebuild);
   std::unique_ptr<BatchEngine> batch_engine_;
   // Records the stamps of `changed` and returns the names of the topics that moved since their last stamp.
   std::vector<std::string> stampMarkerInputs(const std::vector<TopicId>& changed);

@@ -181,7 +181,7 @@ class SeriesRunner {
   [[nodiscard]] bool queued(std::string_view key) const;
   /// Queues a wanted series that computes nothing for its next chunk, then `schedule`s.
   void pump(const std::string& key);
-  /// Submits the queued series' chunks, in turn, while fewer than `kMaxRunningChunks` run.
+  /// Runs the shared `MaterializeQueue`'s next turn.
   void schedule();
   /// Submits the next chunk of a wanted series that computes nothing; returns true iff a chunk started.
   bool submit(const std::string& key);

@@ -39,7 +39,6 @@ namespace PJ {
 class TfRunner {
  public:
   static constexpr std::size_t kInstantsPerChunk = 256;
-  static constexpr std::size_t kMaxRunningChunks = MaterializeQueue::kMaxRunningChunks;
   /// Minimum wall-clock gap between intermediate `transforms_published` notifications during multi-chunk replay;
   /// the first chunk and the final chunk always publish immediately.
   static constexpr std::chrono::milliseconds kPublishInterval{200};
@@ -58,10 +57,8 @@ class TfRunner {
     LiveEdge live_edge;                    ///< live-dataset cap (oldest newest sample across raw inputs)
   };
 
-  /// When `queue` is null, owns a private `MaterializeQueue` (standalone tests); `OnDemandService` passes one shared
-  /// with `SeriesRunner`.
-  TfRunner(
-      ObjectStore& store, const RecipeGraph& graph, GridRunner& runner, Hooks hooks, MaterializeQueue* queue = nullptr);
+  /// `queue` is shared with `SeriesRunner` (`OnDemandService` owns it).
+  TfRunner(ObjectStore& store, const RecipeGraph& graph, GridRunner& runner, Hooks hooks, MaterializeQueue& queue);
   ~TfRunner();
 
   TfRunner(const TfRunner&) = delete;
@@ -132,13 +129,17 @@ class TfRunner {
   bool submit(const std::string& key);
   void collect(const std::string& key, GridRunner::TransformBatch batch);
   void cancel(Entry& entry);
+  /// Empties `entry`'s topics and forgets its progress, so the next chunk replays from the start.
+  void reset(Entry& entry);
+  /// Removes `entry`'s topics from the store, appending them to `retired` and its dataset to `rebuilt`.
+  void retire(const Entry& entry, std::vector<ObjectTopicId>& retired, std::unordered_set<DatasetId>& rebuilt);
+  void rebuild(const std::unordered_set<DatasetId>& datasets);
   [[nodiscard]] static std::vector<ObjectTopicId> topicIdsOf(const Entry& entry);
 
   ObjectStore& store_;
   const RecipeGraph& graph_;
   GridRunner& runner_;
   Hooks hooks_;
-  std::unique_ptr<MaterializeQueue> owned_queue_;
   MaterializeQueue& queue_;
   MaterializeQueue::LaneId lane_ = 0;
   std::map<std::string, Entry, std::less<>> nodes_;

@@ -1015,6 +1015,29 @@ py::object sceneNew(PyObject* /*self*/, PyObject* args, PyObject* kwargs) {
           currentRun().generation, valueOf(Scene::create(frame_id, id, limits().budget, frame_locked != 0))});
 }
 
+/// Exact int64 timestamp from a Python `int` (not `bool`, with overflow check) or integral `float`, else nullopt. GIL
+/// held.
+std::optional<Timestamp> toExactTimestamp(PyObject* obj) {
+  if (obj == nullptr || PyBool_Check(obj) != 0) {
+    return std::nullopt;
+  }
+  if (PyLong_Check(obj) != 0) {
+    int overflow = 0;
+    const long long value = PyLong_AsLongLongAndOverflow(obj, &overflow);
+    if (overflow != 0) {
+      return std::nullopt;
+    }
+    return static_cast<Timestamp>(value);
+  }
+  if (PyFloat_Check(obj) != 0) {
+    const double ns = PyFloat_AS_DOUBLE(obj);
+    if (std::isfinite(ns) && std::abs(ns) < 9.2e18 && std::floor(ns) == ns) {
+      return static_cast<Timestamp>(ns);
+    }
+  }
+  return std::nullopt;
+}
+
 py::object tfNew(PyObject* /*self*/) {
   return newBoxed(
       g_tf_builder_type,
@@ -1495,27 +1518,6 @@ const sdk::BuiltinObject* toObject(PyObject* value) {
 
 std::shared_ptr<const void> anchorOf(PyObject* value) {
   return g_object_type != nullptr && Py_TYPE(value) == g_object_type ? unboxed<StructView>(value).keep : nullptr;
-}
-
-std::optional<Timestamp> toExactTimestamp(PyObject* obj) {
-  if (obj == nullptr || PyBool_Check(obj) != 0) {
-    return std::nullopt;
-  }
-  if (PyLong_Check(obj) != 0) {
-    int overflow = 0;
-    const long long value = PyLong_AsLongLongAndOverflow(obj, &overflow);
-    if (overflow != 0) {
-      return std::nullopt;
-    }
-    return static_cast<Timestamp>(value);
-  }
-  if (PyFloat_Check(obj) != 0) {
-    const double ns = PyFloat_AS_DOUBLE(obj);
-    if (std::isfinite(ns) && std::abs(ns) < 9.2e18 && std::floor(ns) == ns) {
-      return static_cast<Timestamp>(ns);
-    }
-  }
-  return std::nullopt;
 }
 
 }  // namespace PJ::scripting::detail
