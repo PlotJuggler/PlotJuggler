@@ -74,6 +74,10 @@ class PauseBuffer {
   // Drops what `dataset_id` holds here, its paused TF included. Idempotent.
   void removeDataset(DatasetId dataset_id);
 
+  // Clears `dataset_id`'s buffered scalar chunks and object entries in place, keeping its mirrored dataset and topic
+  // registrations in lockstep with the primary so resumed writes keep matching. Idempotent.
+  void clearDatasetData(DatasetId dataset_id);
+
   // Drops what the primary no longer has (see the class comment), except the datasets in `in_use` whose primary
   // dataset is gone: a stream still writing into one is stopped by its owner first, which then drops it.
   void dropOrphans(const std::vector<DatasetId>& in_use = {});

@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QFont>
 #include <QFontMetrics>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLayout>
 #include <QLayoutItem>
@@ -194,6 +195,10 @@ LeftPanel::LeftPanel(QWidget* parent) : QWidget(parent), ui_(new Ui::LeftPanel) 
   connect(ui_->buttonStreamingPause, &QPushButton::toggled, this, &LeftPanel::streamingPauseToggled);
   connect(
       ui_->buttonStreamingPause, &QPushButton::toggled, this, [this](bool) { applyPauseButtonState(currentTheme()); });
+  ui_->buttonStreamingClear->setToolTip(
+      tr("Clear streaming data points (%1)")
+          .arg(QKeySequence(kClearStreamingShortcut).toString(QKeySequence::NativeText)));
+  connect(ui_->buttonStreamingClear, &QPushButton::clicked, this, &LeftPanel::streamingClearRequested);
   connect(ui_->buttonStreamingRecord, &QPushButton::toggled, this, &LeftPanel::streamingRecordToggled);
   connect(ui_->buttonStreamingRecord, &QPushButton::toggled, this, [this](bool) {
     applyRecordButtonState(currentTheme());
@@ -290,6 +295,10 @@ void LeftPanel::setRecordingSupported(bool supported) {
 
 void LeftPanel::setStreamingPaused(bool paused) {
   ui_->buttonStreamingPause->setChecked(paused);
+}
+
+void LeftPanel::setStreamingActive(bool active) {
+  ui_->buttonStreamingClear->setEnabled(active);
 }
 
 void LeftPanel::setRecordingActive(bool active) {
@@ -403,6 +412,7 @@ void LeftPanel::applyIcons(QString theme) {
   ui_->buttonReloadData->setIcon(loadSvg(":/resources/svg/restore_page.svg", theme));
   ui_->buttonRecentFiles->setIcon(loadSvg(kRecentIconCollapsed, theme));
   ui_->buttonStreamingOptions->setIcon(loadSvg(":/resources/svg/add.svg", theme));
+  ui_->buttonStreamingClear->setIcon(loadSvg(":/resources/svg/clear.svg", theme));
   ui_->buttonCloudOpen->setIcon(loadSvg(":/resources/svg/add.svg", theme));
   applyPauseButtonState(theme);
   applyRecordButtonState(theme);

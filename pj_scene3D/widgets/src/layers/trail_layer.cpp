@@ -280,17 +280,43 @@ bool TrailLayer::attach(const PJ::SceneLayerContext& ctx) {
   stamps_.clear();
   points_.clear();
   ++build_revision_;
+  QObject::disconnect(dataset_replace_conn_);
+  dataset_replace_conn_ = {};
+  if (source_.kind == TrailSource::Kind::kPoseTopic) {
+    dataset_replace_conn_ =
+        connect(ctx_.session, &PJ::SessionManager::datasetAboutToBeReplaced, this, [this](PJ::DatasetId dataset_id) {
+          if (ctx_.session != nullptr &&
+              ctx_.session->objectStore().descriptor(source_.topic).dataset_id == dataset_id) {
+            clearTrail();
+          }
+        });
+  }
   // fixed_frame_ stays empty: the view's first syncFixedFrame() adopts it (authoritative) and triggers the first
   // rebuild.
   return true;
 }
 
 void TrailLayer::detach() {
+  QObject::disconnect(dataset_replace_conn_);
+  dataset_replace_conn_ = {};
   rebuild_worker_.invalidate();  // orphan any in-flight rebuild result
   stamps_.clear();
   points_.clear();
   ++build_revision_;
   setDataWarning({});
+}
+
+void TrailLayer::clearTrail() {
+  rebuild_worker_.invalidate();
+  stamps_.clear();
+  points_.clear();
+  last_seen_tf_revision_ = 0;
+  last_seen_tf_epoch_ = 0;
+  pose_seen_entry_count_ = 0;
+  last_pose_decode_failures_ = 0;
+  ++build_revision_;
+  setDataWarning({});
+  emit repaintRequested();
 }
 
 void TrailLayer::setTransformBuffer(std::shared_ptr<TransformBuffer> tf_buffer) {

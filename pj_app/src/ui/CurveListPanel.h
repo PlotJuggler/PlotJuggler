@@ -121,6 +121,13 @@ class CurveListPanel : public QWidget {
     source_path_resolver_ = std::move(resolver);
   }
 
+  // Whether `dataset_id` is an active streaming dataset: "Clear data points" is shown in the dataset context menu only
+  // when every targeted dataset satisfies this predicate. Without one it is never shown.
+  using DatasetStreamingPredicate = std::function<bool(DatasetId)>;
+  void setDatasetStreamingPredicate(DatasetStreamingPredicate predicate) {
+    dataset_streaming_predicate_ = std::move(predicate);
+  }
+
   void refreshValues(double tracker_time);
 
   /// Replaces the whole Custom Topics row set. The caller is the source of truth (MainWindow derives it from
@@ -176,6 +183,8 @@ class CurveListPanel : public QWidget {
   void mergeDatasetsRequested(const QList<DatasetId>& dataset_ids);
   // Run the datasets' marker rules now, whatever the batch mode and reload rate.
   void refreshDerivedRequested(const QList<DatasetId>& dataset_ids);
+  // Clear accumulated samples of the targeted active streaming datasets in place (no confirmation).
+  void clearDatasetDataRequested(const QList<DatasetId>& dataset_ids);
   void reloadDatasetRequested(DatasetId dataset_id);
   // Pick another file and replace this dataset's data with it, transactionally.
   void replaceDatasetRequested(DatasetId dataset_id);
@@ -248,6 +257,7 @@ class CurveListPanel : public QWidget {
   std::function<const QWidget*()> displayed_scope_;
   bool displayed_refresh_scheduled_ = false;
   DatasetSourcePathResolver source_path_resolver_;
+  DatasetStreamingPredicate dataset_streaming_predicate_;
   CurveTreeView* tree_view_ = nullptr;
   CurveTreeView* custom_view_ = nullptr;
   // What setCustomTopics last received, by catalog key; excluded from the Datasets tree.

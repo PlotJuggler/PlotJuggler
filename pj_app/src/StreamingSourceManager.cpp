@@ -146,6 +146,31 @@ bool StreamingSourceManager::hasActiveSession() const {
   return !sessions_.empty();
 }
 
+bool StreamingSourceManager::isDatasetStreaming(DatasetId dataset_id) const {
+  return sessions_.contains(dataset_id);
+}
+
+QList<DatasetId> StreamingSourceManager::activeStreamingDatasets() const {
+  QList<DatasetId> ids;
+  ids.reserve(static_cast<qsizetype>(sessions_.size()));
+  for (const auto& [dataset_id, _sess] : sessions_) {
+    ids.push_back(dataset_id);
+  }
+  std::sort(ids.begin(), ids.end());
+  return ids;
+}
+
+bool StreamingSourceManager::clearDatasetData(DatasetId dataset_id) {
+  if (!sessions_.contains(dataset_id)) {
+    return false;
+  }
+  // Empty the paused tail too (keeping mirrored dataset and topic registrations in lockstep), so resuming a stream
+  // cleared while paused does not replay pre-clear buffered samples back into the views.
+  pause_buffer_.clearDatasetData(dataset_id);
+  session_manager_.clearDatasetData(dataset_id);
+  return true;
+}
+
 DataEngine& StreamingSourceManager::secondaryEngineForTests() {
   return pause_buffer_.dataEngine();
 }

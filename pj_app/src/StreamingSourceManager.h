@@ -74,6 +74,17 @@ class StreamingSourceManager : public QObject {
 
   bool hasActiveSession() const;
 
+  // True when `dataset_id` has an active streaming session. GUI thread only.
+  [[nodiscard]] bool isDatasetStreaming(DatasetId dataset_id) const;
+
+  // Dataset ids of every live streaming session, in DatasetId order. GUI thread only.
+  [[nodiscard]] QList<DatasetId> activeStreamingDatasets() const;
+
+  // Clears `dataset_id`'s accumulated scalar samples, object entries, TF and paused tail in place while keeping the
+  // dataset, its topics, bindings and live stream running. Returns false when `dataset_id` is not actively streaming.
+  // GUI thread only.
+  bool clearDatasetData(DatasetId dataset_id);
+
   // Starts `source` with `expanded_config` (its saved template with deployment variables filled in) and no dialog:
   // the configuration is never read from or written to the remembered plugin settings, and a plugin that refuses it
   // fails the start instead of falling back to anything else. The plugin resolves by manifest id first, display name

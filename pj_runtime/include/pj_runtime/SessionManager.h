@@ -542,6 +542,14 @@ class SessionManager : public QObject {
   // processors stay bound to the erased topics, for a caller that restores them right after (a fan-out reload).
   bool removeDataset(DatasetId dataset_id, bool remove_dependent_processors = true);
 
+  // Empties `dataset_id`'s scalar chunks, object entries and TF in place, keeping the dataset, its topics, columns,
+  // schemas, parsers, catalog items and derived recipes so live streams and bound views keep running. Order: cancel
+  // in-flight derived runs, emit datasetAboutToBeReplaced synchronously for `dataset_id` (and any other dataset owning
+  // a dependent processor output), clear the stores and TF, reset stateful processors, re-run marker rules, drop the
+  // dataset's time-origin pin, publish empty TF and announce via notifyIngest(live=false) and datasetDataCleared.
+  // GUI thread. No-op for an unknown dataset.
+  void clearDatasetData(DatasetId dataset_id);
+
   // Every topic removeDataset() erases, retired ones included: a merge or a reload retires topics a processor may
   // still read, and listTopics() hides them. Empty for an unknown dataset.
   [[nodiscard]] std::vector<TopicId> datasetTopicIds(DatasetId dataset_id) const;
@@ -561,12 +569,15 @@ class SessionManager : public QObject {
   // stamped live (isLive) and before the on-demand recipes follow the live edge: a listener needing either defers.
   void dataPublished();
 
-  // Emitted before a reload swaps a dataset's chunks in place. Bound adapters drop cached chunk pointers
-  // synchronously; the DatasetId and TopicIds stay valid.
+  // Emitted before a reload swaps a dataset's chunks or clearDatasetData empties them in place. Bound adapters drop
+  // cached chunk pointers synchronously; the DatasetId and TopicIds stay valid.
   void datasetAboutToBeReplaced(PJ::DatasetId dataset_id);
 
   // removeDataset erased the dataset, after re-basing the time origin.
   void datasetRemoved(PJ::DatasetId dataset_id);
+
+  // clearDatasetData emptied `dataset_id`'s samples and object entries in place, keeping the dataset and its topics.
+  void datasetDataCleared(PJ::DatasetId dataset_id);
 
   // evictObjectTopics removed object topics from the store (a trash, a merge's folded sources, a refill's vanished
   // topics). GUI thread. The streaming pause buffer drops their paused twins on it.

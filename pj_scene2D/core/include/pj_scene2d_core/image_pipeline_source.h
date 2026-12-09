@@ -91,9 +91,9 @@ class ImagePipelineSource : public MediaSource {
 
  private:
   /// The frame of the entry at or before `ts_ns`: nullopt for no update (nothing there, already delivered, a
-  /// decode failure), a null frame to clear what is shown (an empty image, or a seek before the shown entry with
-  /// nothing there). Worker thread.
-  std::optional<DecodedFrame> decodeAt(int64_t ts_ns);
+  /// decode failure), a null frame to clear what is shown (an empty image, a seek before the shown entry with
+  /// nothing there, or a `force_redecode` after the topic was cleared). Worker thread.
+  std::optional<DecodedFrame> decodeAt(int64_t ts_ns, bool force_redecode = false);
 
   // Raw and Bayer encodings (including grayscale-PNG-wrapped raw buffers) are reinterpreted at the image's geometry;
   // everything else goes through the jpeg/png/auto cascade.

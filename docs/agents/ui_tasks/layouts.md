@@ -29,6 +29,7 @@ Right-click a dataset's top row in the Datasets panel:
 | "Reload" (one file-backed dataset) | re-reads the same file, keeps the workspace bound | `reload_file` |
 | "Replace" (one file-backed dataset) | "Replace Data" file dialog; loads another file into the same dataset | UI only |
 | "Refresh derived" | re-runs the dataset's marker rules (needed when Derived markers is Manual) | UI only |
+| "Clear data points" (active streaming datasets only) | empties accumulated samples, objects, TF and paused buffer immediately, keeping the stream connection, topics and plots | UI only |
 | "Remove" | asks "Are you sure you want to remove '...' and its data?", then about dependent derived series | `unload_file` |
 
 The Datasets options button (`buttonDatasetsMenu`) holds "Show Values" (a Value column with the value at the cursor),

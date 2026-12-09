@@ -114,6 +114,9 @@ class TrailLayer : public Scene3DLayer {
   // the dock's TF buffer, so a restored trail attaches buffer-less ("waiting for TF") and the dock pushes the buffer
   // here once the binding lands (and null when it resets).
   void setTransformBuffer(std::shared_ptr<TransformBuffer> tf_buffer);
+  // Drops cached polyline points, cancels any in-flight TF rebuild and resets incremental cursors so a cleared or
+  // replaced dataset does not keep rendering stale pre-clear geometry.
+  void clearTrail();
   void setPastColor(QColor color);
   void setFutureColor(QColor color);
   // Line width in px (a screen-space ribbon, so any width is honored exactly), clamped to [1, 8]; persisted per trail.
@@ -242,6 +245,7 @@ class TrailLayer : public Scene3DLayer {
   // Decode failures of the last pose rebuild: tells "no data yet" from "data arrived but undecodable" in the row
   // warning.
   std::size_t last_pose_decode_failures_ = 0;
+  QMetaObject::Connection dataset_replace_conn_;
 };
 
 }  // namespace pj::scene3d

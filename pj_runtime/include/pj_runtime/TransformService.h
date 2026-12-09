@@ -37,8 +37,9 @@ class SessionManager;
 // guarantees its readers: pj_scene3D/docs/ARCHITECTURE.md "TF buffer contract".
 //
 // THREADING: public methods run on the GUI thread. The registered ingest-tap
-// callback is the sole worker-thread entry point; its buffer routing uses a
-// private mutex, while TransformBuffer provides its own reader/writer lock.
+// callback is the sole worker-thread entry point; map lookup uses tap_mutex_
+// and per-dataset routing/lifecycle transitions serialize under each slot's
+// mutex, while TransformBuffer provides its own reader/writer lock.
 class TransformService : public QObject {
   Q_OBJECT
  public:
@@ -144,17 +145,6 @@ class TransformService : public QObject {
   void ingestTappedObject(
       PJ::ObjectTopicId topic_id, PJ::DatasetId dataset_id, PJ::Timestamp store_ts, PJ::sdk::PayloadView bytes);
 
-  // Returns the staging, paused or active target for the worker tap, creating a
-  // kKeepAll active buffer on first use. Thread-safe internal counterpart of
-  // the GUI-affine transformBuffer().
-  // `generation` is the slot's routing generation when the target was read: a write is final only if it is unchanged
-  // afterwards (see ingestTappedObject).
-  struct TapTarget {
-    std::shared_ptr<pj::tf::TransformBuffer> buffer;
-    uint64_t generation = 0;
-  };
-  [[nodiscard]] TapTarget transformBufferForTap(PJ::DatasetId dataset_id);
-
   // Drops only the drain cursor/classification state for one dataset.
   void resetDrainState(PJ::DatasetId dataset_id);
 
@@ -172,19 +162,31 @@ class TransformService : public QObject {
   };
 
   struct BufferSlot {
+    /// Serializes tap writes against lifecycle transitions (pause, resume, reload, invalidation) for this dataset.
+    /// Lock order: never acquire tap_mutex_ or parser locks while holding slot.mutex; TransformBuffer's internal lock
+    /// is strictly below slot.mutex.
+    std::mutex mutex;
     std::shared_ptr<pj::tf::TransformBuffer> active;
     std::shared_ptr<pj::tf::TransformBuffer> staging;
     std::shared_ptr<pj::tf::TransformBuffer> paused;  ///< the tap's target during a streaming pause
-    /// Bumped under tap_mutex_ whenever the tap's target or its state is replaced (pause, resume, drop, reload,
-    /// invalidation): a pointer compare alone misses a switch that returns to the same buffer.
-    uint64_t routing_generation = 0;
+    /// Bumped under slot.mutex by invalidateDataset/invalidateAll/explicit rebuild: an in-flight pre-clear tap that
+    /// captured an earlier generation before decoding aborts instead of writing pre-clear edges into the fresh buffer.
+    uint64_t invalidation_generation = 0;
     std::chrono::nanoseconds cache_window = std::chrono::nanoseconds::max();
     bool replacement_in_progress = false;
   };
 
-  // Returns the active buffer, creating it from the slot policy. Caller holds
-  // tap_mutex_.
+  // Look up (creating if absent) or find a dataset's slot under tap_mutex_. Entries are never erased while the
+  // service lives, so the returned reference/pointer stays valid after tap_mutex_ is released.
+  [[nodiscard]] BufferSlot& slotFor(PJ::DatasetId dataset_id);
+  [[nodiscard]] BufferSlot* findSlot(PJ::DatasetId dataset_id);
+
+  // Returns the active buffer, creating it from the slot policy. Caller holds slot.mutex.
   [[nodiscard]] std::shared_ptr<pj::tf::TransformBuffer> ensureActiveLocked(BufferSlot& slot);
+
+  // Returns the staging, paused or active target for the worker tap, creating a
+  // kKeepAll active buffer on first use. Caller holds slot.mutex.
+  [[nodiscard]] std::shared_ptr<pj::tf::TransformBuffer> activeTapTargetLocked(BufferSlot& slot);
 
   PJ::SessionManager& session_;
   mutable std::mutex tap_mutex_;

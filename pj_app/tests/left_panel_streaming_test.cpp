@@ -92,3 +92,22 @@ TEST(LeftPanelStreamingTest, RestoredBufferReachesTheStreams) {
   EXPECT_FALSE(panel.saveSourcesState(doc, /*stream_bound=*/false).hasAttribute(u"streaming_buffer"_s));
   EXPECT_EQ(panel.saveSourcesState(doc, /*stream_bound=*/true).attribute(u"streaming_buffer"_s), u"20"_s);
 }
+
+TEST(LeftPanelStreamingTest, ClearButtonFollowsStreamingActiveAndEmits) {
+  PJ::LeftPanel panel;
+  auto* clear = panel.findChild<QPushButton*>(u"buttonStreamingClear"_s);
+  ASSERT_NE(clear, nullptr);
+  EXPECT_FALSE(clear->isEnabled());
+
+  QSignalSpy spy(&panel, &PJ::LeftPanel::streamingClearRequested);
+  clear->click();
+  EXPECT_EQ(spy.count(), 0);
+
+  panel.setStreamingActive(true);
+  EXPECT_TRUE(clear->isEnabled());
+  clear->click();
+  EXPECT_EQ(spy.count(), 1);
+
+  panel.setStreamingActive(false);
+  EXPECT_FALSE(clear->isEnabled());
+}

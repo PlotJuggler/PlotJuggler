@@ -867,6 +867,12 @@ void CurveListPanel::onTreeContextMenu(const QPoint& pos) {
   // has no other way to run a stale rule.
   QPushButton* refresh_derived_button =
       add_item(u":/resources/svg/refresh.svg"_s, tr("Refresh derived"), false, /*enabled=*/true);
+  // Offered only for active streaming datasets (not file-backed or stopped datasets).
+  const bool all_streaming =
+      dataset_streaming_predicate_ != nullptr && std::ranges::all_of(dataset_ids, dataset_streaming_predicate_);
+  QPushButton* clear_data_button =
+      all_streaming ? add_item(u":/resources/svg/clear.svg"_s, tr("Clear data points"), false, /*enabled=*/true)
+                    : nullptr;
   QPushButton* remove_button =
       add_item(u":/resources/svg/trash.svg"_s, tr("Remove"), /*destructive=*/true, /*enabled=*/true);
 
@@ -884,6 +890,9 @@ void CurveListPanel::onTreeContextMenu(const QPoint& pos) {
   on_click(reload_button, [this, first]() { emit reloadDatasetRequested(first); });
   on_click(replace_button, [this, first]() { emit replaceDatasetRequested(first); });
   on_click(refresh_derived_button, [this, dataset_ids]() { emit refreshDerivedRequested(dataset_ids); });
+  if (clear_data_button != nullptr) {
+    on_click(clear_data_button, [this, dataset_ids]() { emit clearDatasetDataRequested(dataset_ids); });
+  }
   on_click(remove_button, [this, dataset_ids]() { emit removeDatasetsRequested(dataset_ids); });
 
   showOwnedMenu(menu, tree_view_->viewport()->mapToGlobal(pos));

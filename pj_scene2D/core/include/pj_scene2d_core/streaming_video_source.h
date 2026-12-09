@@ -43,6 +43,7 @@ class StreamingVideoSource : public MediaSource {
   StreamingVideoSource& operator=(StreamingVideoSource&&) = delete;
 
   void setTimestamp(int64_t ts_ns) override;
+  void invalidate() override;
   std::optional<MediaFrame> takeFrame() override;
 
   /// Fired on the worker thread after each deposit. Without it a stopped scrub stays on the previous frame: the one

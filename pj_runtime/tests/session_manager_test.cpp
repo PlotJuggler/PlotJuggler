@@ -41,6 +41,7 @@
 #include "pj_runtime/DerivedTopics.h"
 #include "pj_runtime/EnginePool.h"
 #include "pj_runtime/OnDemandService.h"
+#include "pj_runtime/PauseBuffer.h"
 #include "pj_runtime/ResultHistory.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/TransformService.h"
@@ -2609,6 +2610,244 @@ TEST(SessionManagerTest, TfSnapshotsAreThrottledWhileAStreamingDatasetIngests) {
   ASSERT_EQ(after.size(), 3u);
   EXPECT_NE(after[2].tf->revision(), after[0].tf->revision()) << "a fresh snapshot once the stream is quiet";
   fx.session->setTransformService(nullptr);
+}
+
+class RunningSumProcessor : public PJ::proc::DataProcessor {
+ public:
+  const char* id() const override {
+    return "test-running-sum";
+  }
+  const char* bracketLabel() const override {
+    return "Sum";
+  }
+  PJ::proc::TraitMask traits() const override {
+    return PJ::proc::kPreservesOrder;
+  }
+  bool isStreamSafe() const override {
+    return true;
+  }
+  void reset() override {
+    sum_ = 0.0;
+  }
+  std::optional<PJ::proc::Sample> calculateNextPoint(const PJ::proc::Sample& sample) override {
+    sum_ += std::get<double>(sample.value());
+    return PJ::proc::Sample::scalar(sample.raw_ts_ns, PJ::VarValue(sum_));
+  }
+
+ private:
+  double sum_ = 0.0;
+};
+
+TEST(SessionManagerTest, ClearDatasetDataEmptiesScalarsObjectsTfAndResetsStatefulFilters) {
+  PJ::SessionManager session;
+  PJ::TransformService transforms(session);
+  session.setTransformService(&transforms);
+  session.setUseTimeOffset(true);
+
+  const auto td_stream = session.dataEngine().createTimeDomain("stream");
+  const auto td_file = session.dataEngine().createTimeDomain("file");
+  ASSERT_TRUE(td_stream.has_value() && td_file.has_value());
+  const auto stream_ds = session.dataEngine().createDataset(
+      PJ::DatasetDescriptor{.source_name = "[stream] udp", .time_domain_id = *td_stream});
+  const auto file_ds =
+      session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "ref.mcap", .time_domain_id = *td_file});
+  ASSERT_TRUE(stream_ds.has_value() && file_ds.has_value());
+
+  auto writer = session.dataEngine().createWriter();
+  const auto stream_series = writer.registerScalarSeries(*stream_ds, "sig", PJ::NumericType::kFloat64);
+  const auto file_series = writer.registerScalarSeries(*file_ds, "sig", PJ::NumericType::kFloat64);
+  ASSERT_TRUE(stream_series.has_value() && file_series.has_value());
+
+  constexpr PJ::Timestamp kSec = 1'000'000'000LL;
+  writer.appendScalar(*stream_series, 10 * kSec, 2.0);
+  writer.appendScalar(*stream_series, 11 * kSec, 3.0);
+  writer.appendScalar(*file_series, 50 * kSec, 99.0);
+  (void)session.commitChunks(writer.flushAll());
+  session.refreshDatasetTimeReference(*stream_ds);
+  session.refreshDatasetTimeReference(*file_ds);
+  ASSERT_EQ(session.globalTimeReference(), 10 * kSec);
+
+  const auto obj_topic = session.objectStore().registerTopic(
+      PJ::ObjectTopicDescriptor{.dataset_id = *stream_ds, .topic_name = "/img", .metadata_json = "{}"});
+  ASSERT_TRUE(obj_topic.has_value());
+  ASSERT_TRUE(session.objectStore().pushOwned(*obj_topic, 10 * kSec, {1, 2, 3}).has_value());
+
+  pj::tf::StampedTransform tf;
+  tf.stamp = PJ::fromRaw(10 * kSec);
+  tf.parent_frame = "map";
+  tf.child_frame = "base_link";
+  tf.transform.t.x = 4.0;
+  ASSERT_TRUE(transforms.transformBuffer(*stream_ds)->setTransform(tf).has_value());
+
+  auto filter = session.dataProcessorService().applyFilter(
+      stream_series->topic_id, *stream_ds, std::make_unique<RunningSumProcessor>(), "sig[Sum]");
+  ASSERT_TRUE(filter.has_value());
+  ASSERT_EQ(session.createReader().getMetadata(filter->output_topic_id)->total_row_count, 2u);
+
+  QStringList signal_order;
+  QObject scope;
+  QObject::connect(&session, &PJ::SessionManager::datasetAboutToBeReplaced, &scope, [&](PJ::DatasetId id) {
+    EXPECT_EQ(id, *stream_ds);
+    // Must fire BEFORE chunks are freed so adapters drop cached pointers safely.
+    EXPECT_EQ(session.createReader().getMetadata(stream_series->topic_id)->total_row_count, 2u);
+    signal_order << u"aboutToBeReplaced"_s;
+  });
+  QObject::connect(&transforms, &PJ::TransformService::datasetTransformsReady, &scope, [&](PJ::DatasetId id) {
+    if (id == *stream_ds) {
+      signal_order << u"transformsReady"_s;
+    }
+  });
+  QObject::connect(
+      &session, &PJ::SessionManager::samplesIngested, &scope, [&](const QVector<PJ::TopicId>& ids, bool live) {
+        EXPECT_FALSE(live);
+        EXPECT_TRUE(ids.contains(stream_series->topic_id));
+        EXPECT_TRUE(ids.contains(filter->output_topic_id));
+        signal_order << u"samplesIngested"_s;
+      });
+  QObject::connect(&session, &PJ::SessionManager::datasetDataCleared, &scope, [&](PJ::DatasetId id) {
+    EXPECT_EQ(id, *stream_ds);
+    signal_order << u"datasetDataCleared"_s;
+  });
+
+  session.clearDatasetData(*stream_ds);
+
+  EXPECT_EQ(
+      signal_order,
+      (QStringList{u"aboutToBeReplaced"_s, u"transformsReady"_s, u"samplesIngested"_s, u"datasetDataCleared"_s}));
+  // Stream dataset and its topics survive with 0 rows/entries; file dataset is untouched.
+  EXPECT_NE(session.dataEngine().getDataset(*stream_ds), nullptr);
+  ASSERT_TRUE(session.createReader().getMetadata(stream_series->topic_id).has_value());
+  EXPECT_EQ(session.createReader().getMetadata(stream_series->topic_id)->total_row_count, 0u);
+  EXPECT_EQ(session.createReader().getMetadata(filter->output_topic_id)->total_row_count, 0u);
+  EXPECT_EQ(session.objectStore().entryCount(*obj_topic), 0u);
+  EXPECT_TRUE(transforms.transformBuffer(*stream_ds)->getAllFrames().empty());
+  EXPECT_EQ(session.createReader().getMetadata(file_series->topic_id)->total_row_count, 1u);
+  // Global time origin dropped the cleared stream's pin and re-based to the surviving file.
+  EXPECT_EQ(session.globalTimeReference(), 50 * kSec);
+
+  // New samples arriving after clear restart the stateful filter from 0 instead of pre-clear sum (5.0).
+  writer.appendScalar(*stream_series, 60 * kSec, 7.0);
+  writer.appendScalar(*stream_series, 61 * kSec, 8.0);
+  const auto committed = session.commitChunks(writer.flushAll());
+  (void)session.dataProcessorService().advanceOnCommit(committed);
+  auto out_series = session.createReader().series(filter->output_topic_id, 0);
+  ASSERT_TRUE(out_series.has_value());
+  std::vector<double> values;
+  out_series->samples(PJ::Range<PJ::Timestamp>{0, 100 * kSec}).forEach([&](const PJ::SeriesSample& s) {
+    values.push_back(s.value);
+  });
+  EXPECT_EQ(values, (std::vector<double>{7.0, 15.0}));
+  session.setTransformService(nullptr);
+}
+
+TEST(SessionManagerTest, ClearDatasetDataUnknownDatasetIsNoOp) {
+  PJ::SessionManager session;
+  QSignalSpy cleared(&session, &PJ::SessionManager::datasetDataCleared);
+  QSignalSpy replaced(&session, &PJ::SessionManager::datasetAboutToBeReplaced);
+  session.clearDatasetData(99999);
+  EXPECT_EQ(cleared.count(), 0);
+  EXPECT_EQ(replaced.count(), 0);
+}
+
+TEST(SessionManagerTest, PauseBufferClearDatasetDataDropsPausedTailKeepingMirror) {
+  PJ::SessionManager session;
+  PJ::PauseBuffer pause_buffer(session);
+  const auto td = session.dataEngine().createTimeDomain("stream");
+  ASSERT_TRUE(td.has_value());
+  const auto ds =
+      session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "[stream] udp", .time_domain_id = *td});
+  ASSERT_TRUE(ds.has_value());
+  ASSERT_TRUE(pause_buffer.mirrorDataset(*ds).has_value());
+
+  auto primary_writer = session.dataEngine().createWriter();
+  auto paused_writer = pause_buffer.dataEngine().createWriter();
+  const auto primary_sig = primary_writer.registerScalarSeries(*ds, "sig", PJ::NumericType::kFloat64);
+  ASSERT_TRUE(primary_sig.has_value());
+  const auto paused_topic =
+      pause_buffer.dataEngine().createTopic(*ds, PJ::TopicDescriptor{.name = "sig"}, primary_sig->topic_id);
+  ASSERT_TRUE(paused_topic.has_value());
+  ASSERT_TRUE(
+      pause_buffer.dataEngine().createTopicField(*paused_topic, "value", PJ::PrimitiveType::kFloat64, 0).has_value());
+
+  const auto primary_obj = session.objectStore().registerTopic(
+      PJ::ObjectTopicDescriptor{.dataset_id = *ds, .topic_name = "/cam", .metadata_json = "{}"});
+  ASSERT_TRUE(primary_obj.has_value());
+  const auto paused_obj = pause_buffer.objectStore().registerTopic(
+      PJ::ObjectTopicDescriptor{.dataset_id = *ds, .topic_name = "/cam", .metadata_json = "{}"}, *primary_obj);
+  ASSERT_TRUE(paused_obj.has_value());
+
+  ASSERT_TRUE(paused_writer.beginRow(*paused_topic, 100).has_value());
+  paused_writer.set(*paused_topic, 0, 1.0);
+  ASSERT_TRUE(paused_writer.finishRow(*paused_topic).has_value());
+  (void)pause_buffer.dataEngine().commitChunks(paused_writer.flushAll());
+  ASSERT_TRUE(pause_buffer.objectStore().pushOwned(*paused_obj, 100, {42}).has_value());
+
+  pause_buffer.clearDatasetData(*ds);
+  EXPECT_TRUE(pause_buffer.violations().isEmpty());
+  EXPECT_EQ(pause_buffer.dataEngine().createReader().getMetadata(*paused_topic)->total_row_count, 0u);
+  EXPECT_EQ(pause_buffer.objectStore().entryCount(*paused_obj), 0u);
+
+  // Subsequent paused writes still flush cleanly into the primary without re-mirroring.
+  ASSERT_TRUE(paused_writer.beginRow(*paused_topic, 200).has_value());
+  paused_writer.set(*paused_topic, 0, 2.0);
+  ASSERT_TRUE(paused_writer.finishRow(*paused_topic).has_value());
+  (void)pause_buffer.dataEngine().commitChunks(paused_writer.flushAll());
+  const PJ::PauseFlushResult flushed = pause_buffer.flushInto();
+  EXPECT_TRUE(flushed.error.isEmpty()) << flushed.error.toStdString();
+  EXPECT_EQ(session.createReader().getMetadata(primary_sig->topic_id)->total_row_count, 1u);
+}
+
+// A filter reading an OnDemandService scalar series topic in a cleared dataset must also reset its stateful operator
+// and clear its output (even if the output lives in another dataset).
+TEST(SessionManagerTest, ClearDatasetDataResetsProcessorChainedOnOnDemandSeries) {
+  OnDemandSession fx;
+  const auto other_ds = fx.session->dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "other"});
+  ASSERT_TRUE(other_ds.has_value());
+
+  PJ::RecipeGraph::Recipe recipe = cropRecipe();
+  recipe.outputs = {
+      PJ::scripting::OutputSpec{"val", PJ::scripting::OutputType::kNumber, PJ::sdk::BuiltinObjectType::kNone}};
+  fx.install(recipe);
+  const std::unordered_set<PJ::TopicId> od_topics = fx.service().series().topics(/*ephemeral_only=*/false);
+  ASSERT_EQ(od_topics.size(), 1u);
+  const PJ::TopicId od_topic = *od_topics.begin();
+
+  auto writer = fx.session->dataEngine().createWriter();
+  ASSERT_TRUE(writer.beginRow(od_topic, 10 * kOnDemandSec).has_value());
+  writer.set(od_topic, 0, 4.0);
+  ASSERT_TRUE(writer.finishRow(od_topic).has_value());
+  (void)fx.session->commitChunks(writer.flushAll());
+
+  // Cross-dataset filter reading the on-demand scalar topic and writing into `other_ds`.
+  auto filter = fx.session->dataProcessorService().applyFilter(
+      od_topic, *other_ds, std::make_unique<RunningSumProcessor>(), "od[Sum]");
+  ASSERT_TRUE(filter.has_value());
+  ASSERT_EQ(fx.session->createReader().getMetadata(filter->output_topic_id)->total_row_count, 1u);
+
+  QList<PJ::DatasetId> replaced_datasets;
+  QObject scope;
+  QObject::connect(fx.session.get(), &PJ::SessionManager::datasetAboutToBeReplaced, &scope, [&](PJ::DatasetId id) {
+    replaced_datasets.push_back(id);
+  });
+
+  fx.session->clearDatasetData(fx.ds);
+  EXPECT_TRUE(replaced_datasets.contains(fx.ds));
+  EXPECT_TRUE(replaced_datasets.contains(*other_ds)) << "cross-dataset output's dataset must be invalidated";
+  EXPECT_EQ(fx.session->createReader().getMetadata(filter->output_topic_id)->total_row_count, 0u);
+
+  // Subsequent sample restarts the running sum from 0 rather than pre-clear 4.0.
+  ASSERT_TRUE(writer.beginRow(od_topic, 20 * kOnDemandSec).has_value());
+  writer.set(od_topic, 0, 9.0);
+  ASSERT_TRUE(writer.finishRow(od_topic).has_value());
+  const auto committed = fx.session->commitChunks(writer.flushAll());
+  (void)fx.session->dataProcessorService().advanceOnCommit(committed);
+  auto out_series = fx.session->createReader().series(filter->output_topic_id, 0);
+  ASSERT_TRUE(out_series.has_value());
+  std::vector<double> values;
+  out_series->samples(PJ::Range<PJ::Timestamp>{0, 100 * kOnDemandSec}).forEach([&](const PJ::SeriesSample& s) {
+    values.push_back(s.value);
+  });
+  EXPECT_EQ(values, (std::vector<double>{9.0}));
 }
 
 }  // namespace

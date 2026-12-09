@@ -236,6 +236,12 @@ class DataProcessorService {
   [[nodiscard]] Expected<std::vector<TopicId>> rebindAndRecomputeForReplacedSources(
       const std::vector<TopicId>& replaced_inputs);
 
+  /// In-place data clear (keeping topics, columns and recipes): drops any pending work of processors transitively
+  /// depending on `cleared_sources`, resets their operator state and watermarks, and replays them over the emptied
+  /// inputs (clearing their outputs, including outputs in other datasets). Returns every affected output topic id.
+  /// GUI thread.
+  [[nodiscard]] std::vector<TopicId> resetProcessorsForClearedSources(const std::vector<TopicId>& cleared_sources);
+
   /// Every live filter, by output name: a layout saves them in this order, so save, load and save is a fixpoint.
   [[nodiscard]] std::vector<FilterRecipe> recipes() const;
 

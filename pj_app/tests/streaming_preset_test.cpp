@@ -1707,4 +1707,123 @@ TEST_F(DesktopStreamLayoutTest, AStreamThatFailsToStartIsReported) {
   EXPECT_TRUE(warnings.front().contains(u"'bad'"_s)) << warnings.front().toStdString();
 }
 
+std::optional<std::pair<PJ::Timestamp, PJ::Timestamp>> datasetTimeBounds(
+    const PJ::DataEngine& engine, PJ::DatasetId ds) {
+  const PJ::DataReader reader(engine);
+  std::optional<PJ::Timestamp> lo;
+  std::optional<PJ::Timestamp> hi;
+  for (const PJ::TopicId tid : engine.listTopics(ds)) {
+    if (const auto meta = reader.getMetadata(tid); meta.has_value() && meta->total_row_count > 0) {
+      lo = lo ? std::min(*lo, meta->time_range_min) : meta->time_range_min;
+      hi = hi ? std::max(*hi, meta->time_range_max) : meta->time_range_max;
+    }
+  }
+  if (!lo.has_value()) {
+    return std::nullopt;
+  }
+  return std::pair<PJ::Timestamp, PJ::Timestamp>{*lo, *hi};
+}
+
+// Clearing streaming data via the Stream bar button (and Ctrl+Shift+C) empties active streams in place without
+// disconnecting them, dropping bound plots, showing a confirmation dialog, or touching co-loaded files.
+TEST_F(DesktopStreamLayoutTest, ClearStreamingDataKeepsConnectionPlotsAndFiles) {
+  auto* clear_button = window_->findChild<QPushButton*>(u"buttonStreamingClear"_s);
+  ASSERT_NE(clear_button, nullptr);
+  EXPECT_FALSE(clear_button->isEnabled()) << "disabled before any stream starts";
+
+  QFile data(probe_dir_.filePath(u"ref.mock"_s));
+  ASSERT_TRUE(data.open(QIODevice::WriteOnly) && data.write("ref.mock") > 0);
+  data.close();
+
+  ASSERT_TRUE(openLayoutFile(streamLayout(
+      {{u"plot_file"_s, fileCurve(u"ref.mock"_s)}, {u"plot_stream"_s, streamCurve(u"live/data"_s, u"live"_s)}},
+      {{u"live"_s, uR"({"topic":"live/data"})"_s}}, {u"ref.mock"_s})));
+  ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::curveKeys(*window_).size() == 2; }));
+  EXPECT_TRUE(clear_button->isEnabled());
+
+  PJ::StreamingSourceManager& streams = PresetTestPeer::streams(*window_);
+  const PJ::DatasetId stream_ds = streamSessions().value(u"live"_s);
+  ASSERT_NE(stream_ds, 0U);
+  PJ::DataEngine& primary = PresetTestPeer::session(*window_).sessionManager().dataEngine();
+  PJ::DatasetId file_ds = 0;
+  for (const PJ::DatasetId id : primary.listDatasets()) {
+    if (id != stream_ds) {
+      file_ds = id;
+    }
+  }
+  ASSERT_NE(file_ds, 0U);
+  ASSERT_TRUE(
+      pumpUntil([&] { return datasetRowCount(primary, stream_ds) >= 2 && datasetRowCount(primary, file_ds) > 0; }));
+  const std::size_t file_rows_before = datasetRowCount(primary, file_ds);
+  const QStringList curves_before = PresetTestPeer::curveKeys(*window_);
+  const auto pre_clear_bounds = datasetTimeBounds(primary, stream_ds);
+  ASSERT_TRUE(pre_clear_bounds.has_value());
+
+  clear_button->click();
+  EXPECT_EQ(visibleDialogs(), 0) << "clearing active streaming data runs immediately without confirmation";
+  EXPECT_TRUE(streams.hasActiveSession()) << "stream stays connected";
+  EXPECT_EQ(datasetRowCount(primary, file_ds), file_rows_before) << "co-loaded file is untouched";
+  EXPECT_EQ(PresetTestPeer::curveKeys(*window_), curves_before) << "plots keep their bound curves";
+  if (const auto immediate_bounds = datasetTimeBounds(primary, stream_ds); immediate_bounds.has_value()) {
+    EXPECT_GT(immediate_bounds->first, pre_clear_bounds->second) << "pre-clear stream samples must be dropped";
+  }
+
+  // New samples continue flowing into the same live dataset and plot, all strictly newer than pre-clear samples.
+  ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(primary, stream_ds) > 0; }));
+  const auto post_clear_bounds = datasetTimeBounds(primary, stream_ds);
+  ASSERT_TRUE(post_clear_bounds.has_value());
+  EXPECT_GT(post_clear_bounds->first, pre_clear_bounds->second);
+  EXPECT_TRUE(streams.stopDatasetAndWait(stream_ds, u"test done"_s));
+  EXPECT_FALSE(clear_button->isEnabled()) << "disabled again once the last stream stops";
+}
+
+// Clearing while streaming is paused empties both the frozen primary view and the accumulated pause buffer (and resets
+// the playback range to [0, 0] while keeping live-follow armed) so resuming does not replay pre-clear buffered samples.
+TEST_F(DesktopStreamLayoutTest, ClearStreamingDataWhilePausedClearsPrimaryAndPauseBuffer) {
+  ASSERT_TRUE(openLayoutFile(streamLayout(
+      {{u"plot1"_s, streamCurve(u"live/data"_s, u"live"_s)}}, {{u"live"_s, uR"({"topic":"live/data"})"_s}})));
+  ASSERT_TRUE(pumpUntil([this] { return PresetTestPeer::curveKeys(*window_).size() == 1; }));
+
+  PJ::StreamingSourceManager& streams = PresetTestPeer::streams(*window_);
+  const PJ::DatasetId stream_ds = streamSessions().value(u"live"_s);
+  ASSERT_NE(stream_ds, 0U);
+  PJ::DataEngine& primary = PresetTestPeer::session(*window_).sessionManager().dataEngine();
+  PJ::DataEngine& paused = streams.secondaryEngineForTests();
+  auto& playback = PresetTestPeer::session(*window_).playbackEngine();
+  ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(primary, stream_ds) >= 2 && playback.rangeMax().value > 0.0; }));
+
+  auto* pause_button = window_->findChild<QPushButton*>(u"buttonStreamingPause"_s);
+  auto* clear_button = window_->findChild<QPushButton*>(u"buttonStreamingClear"_s);
+  ASSERT_NE(pause_button, nullptr);
+  ASSERT_NE(clear_button, nullptr);
+
+  pause_button->click();
+  ASSERT_TRUE(pause_button->isChecked());
+  ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(paused, stream_ds) > 0; }));
+
+  const auto paused_bounds_before = datasetTimeBounds(paused, stream_ds);
+  ASSERT_TRUE(paused_bounds_before.has_value());
+  ASSERT_GT(playback.rangeMax().value, 0.0);
+
+  clear_button->click();
+  EXPECT_EQ(datasetRowCount(primary, stream_ds), 0U) << "frozen primary view clears immediately";
+  EXPECT_DOUBLE_EQ(playback.rangeMin().value, 0.0) << "stale pre-clear range must reset while empty";
+  EXPECT_DOUBLE_EQ(playback.rangeMax().value, 0.0);
+  EXPECT_DOUBLE_EQ(playback.currentTime().value, 0.0);
+  EXPECT_TRUE(playback.isPlaying()) << "live-follow transport stays armed";
+  if (const auto paused_bounds_after = datasetTimeBounds(paused, stream_ds); paused_bounds_after.has_value()) {
+    EXPECT_GT(paused_bounds_after->first, paused_bounds_before->second) << "pre-clear paused rows were dropped";
+  }
+  EXPECT_TRUE(streams.pauseBufferViolations().isEmpty());
+
+  // Resuming stays clean, never replays pre-clear paused rows, and continues receiving new samples.
+  pause_button->click();
+  ASSERT_FALSE(pause_button->isChecked());
+  ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(primary, stream_ds) > 0; }));
+  const auto primary_bounds_after = datasetTimeBounds(primary, stream_ds);
+  ASSERT_TRUE(primary_bounds_after.has_value());
+  EXPECT_GT(primary_bounds_after->first, paused_bounds_before->second);
+  EXPECT_TRUE(streams.pauseBufferViolations().isEmpty());
+}
+
 }  // namespace
