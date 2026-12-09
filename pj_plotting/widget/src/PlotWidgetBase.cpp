@@ -579,6 +579,9 @@ Range<double> PlotWidgetBase::getVisualizationRangeX() const {
 }
 
 Range<double> PlotWidgetBase::getVisualizationRangeY(Range<double> range_x) const {
+  if (y_limits_.min.has_value() && y_limits_.max.has_value()) {
+    return Range<double>{.min = *y_limits_.min, .max = *y_limits_.max};
+  }
   double bottom = std::numeric_limits<double>::max();
   double top = std::numeric_limits<double>::lowest();
 
@@ -618,20 +621,32 @@ Range<double> PlotWidgetBase::getVisualizationRangeY(Range<double> range_x) cons
   }
   bottom -= margin;
   top += margin;
-  // A fixed edge wins; the data's other edge yields when it would cross it.
+  // A fixed edge wins. The free edge stays clear of it: on or past it (all the data beyond the fixed edge) the range
+  // would have zero height, which Qwt draws as an empty scale.
+  const auto clearance = [margin](double edge) { return std::max(margin, std::abs(edge) * 0.025); };
   if (y_limits_.min.has_value()) {
     bottom = *y_limits_.min;
-    top = std::max(top, bottom);
+    if (top <= bottom) {
+      top = bottom + clearance(bottom);
+    }
   }
   if (y_limits_.max.has_value()) {
     top = *y_limits_.max;
-    bottom = std::min(bottom, top);
+    if (bottom >= top) {
+      bottom = top - clearance(top);
+    }
   }
   return Range<double>{.min = bottom, .max = top};
 }
 
-void PlotWidgetBase::setYLimits(YLimits limits) {
+bool PlotWidgetBase::setYLimits(YLimits limits) {
+  const auto finite = [](const std::optional<double>& edge) { return !edge.has_value() || std::isfinite(*edge); };
+  if (!finite(limits.min) || !finite(limits.max) ||
+      (limits.min.has_value() && limits.max.has_value() && *limits.min >= *limits.max)) {
+    return false;
+  }
   y_limits_ = limits;
+  return true;
 }
 
 void PlotWidgetBase::setModeXY(bool enable) {

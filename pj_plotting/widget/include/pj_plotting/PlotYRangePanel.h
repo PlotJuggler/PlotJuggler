@@ -16,10 +16,12 @@ namespace PJ {
 
 class PlotWidget;
 
-// "Y Range" section of the plot side panel: a Max and a Min row, each a checkbox that fixes that edge of the bound
-// plot's Y axis (PlotWidgetBase::setYLimits) and the value it is fixed at. An unchecked row's field is disabled and
-// shows the axis edge as it is now. Bind with setPlot(plot) / setPlot(nullptr); every call re-reads the plot, so a
-// re-bind after a layout restore shows the restored limits.
+// "Y Range" section of the plot side panel: a Min and a Max row, each a checkbox that fixes that edge of the bound
+// plot's Y axis (PlotWidget::setYLimits) and the value it is fixed at. An unchecked row's field is disabled and follows
+// the axis edge, so ticking it fixes the edge in view. The header's "Default limits" button (PJ3's "Default
+// Limits") clears both. A toggle or a settled field edit is one undo step, through the
+// plot's undoableChange. Bind with setPlot(plot) / setPlot(nullptr); every call re-reads the plot, so a re-bind after
+// a layout restore shows the restored limits.
 class PlotYRangePanel : public QWidget {
   Q_OBJECT
  public:
@@ -31,18 +33,16 @@ class PlotYRangePanel : public QWidget {
  public slots:
   void onChromeMetricsChanged(const ChromeMetrics& metrics);
 
- signals:
-  // Once per settled edit (a checkbox toggle, a scrubber's editingFinished), not per drag tick: an undo step.
-  void limitsCommitted();
-
  private:
   // Shows the plot's limits, and the axis edges in the unfixed rows, without echoing back through apply().
   void syncFromPlot();
-  void apply();
+  // Sends the rows to the plot; true when it took new limits. A Min above Max is held back until `settled` (a drag
+  // released, a typed value committed, a toggle), then the two swap.
+  bool apply(bool settled);
 
   std::unique_ptr<Ui::PlotYRangePanel> ui_;
   QPointer<PlotWidget> plot_;
-  QMetaObject::Connection rect_connection_;
+  QMetaObject::Connection axis_connection_;
 };
 
 }  // namespace PJ

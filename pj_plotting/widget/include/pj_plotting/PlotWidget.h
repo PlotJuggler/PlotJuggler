@@ -68,6 +68,8 @@ class PlotWidget : public PlotWidgetBase {
 
   void setDataServices(SessionManager* session, CatalogModel* catalog);
   void setModeXY(bool enable) override;
+  /// Also re-fits Y to the accepted limits, except during a layout load (its saved viewport wins).
+  bool setYLimits(YLimits limits) override;
   // Opens this plot's non-modal statistics window, or raises the open one. The plot owns it: the window follows the
   // plot into another dock (layout restore, undo) and dies with it.
   void showStatsWindow();
@@ -253,6 +255,8 @@ class PlotWidget : public PlotWidgetBase {
   /// The time (x) axis' range changed, whatever moved it: a gesture, a linked or programmatic zoom, an autoscale.
   /// Unlike rectChanged, it does not drive the zoom link.
   void visibleXRangeChanged();
+  /// The Y axis' range changed, whatever moved it.
+  void visibleYRangeChanged();
   void undoableChange();
   void trackerMoved(QPointF point);
   /// A successful curve drop; was_empty identifies the first curves in this plot.

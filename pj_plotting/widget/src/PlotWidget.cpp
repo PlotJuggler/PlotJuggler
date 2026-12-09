@@ -285,6 +285,8 @@ PlotWidget::PlotWidget(SessionManager* session, CatalogModel* catalog, QWidget* 
   connect(
       qwtPlot()->axisWidget(QwtPlot::xBottom), &QwtScaleWidget::scaleDivChanged, this,
       &PlotWidget::visibleXRangeChanged);
+  connect(
+      qwtPlot()->axisWidget(QwtPlot::yLeft), &QwtScaleWidget::scaleDivChanged, this, &PlotWidget::visibleYRangeChanged);
   gesture_undo_debounce_.setSingleShot(true);
   gesture_undo_debounce_.setInterval(kGestureUndoDebounceMs);
   connect(&gesture_undo_debounce_, &QTimer::timeout, this, [this]() {
@@ -345,6 +347,16 @@ void PlotWidget::setDataServices(SessionManager* session, CatalogModel* catalog)
     markers_item_->setSession(session_);
   }
   reconnectDataSignals();
+}
+
+bool PlotWidget::setYLimits(YLimits limits) {
+  if (!PlotWidgetBase::setYLimits(limits)) {
+    return false;
+  }
+  if (!loading_state_) {
+    onZoomOutVerticalTriggered(/*emit_signal=*/false);
+  }
+  return true;
 }
 
 void PlotWidget::setModeXY(bool enable) {
@@ -979,13 +991,13 @@ QDomElement PlotWidget::xmlSaveState(QDomDocument& doc) const {
   }
   // <limitY>, PJ3's name and attributes, so a PJ3 layout keeps its limits; an absent attribute is an edge that follows
   // the data.
-  if (yLimits().min.has_value() || yLimits().max.has_value()) {
+  if (const YLimits& limits = yLimits(); limits.min.has_value() || limits.max.has_value()) {
     QDomElement limit_element = doc.createElement(u"limitY"_s);
-    if (yLimits().min.has_value()) {
-      limit_element.setAttribute(u"min"_s, QString::number(*yLimits().min, 'g', 17));
+    if (limits.min.has_value()) {
+      limit_element.setAttribute(u"min"_s, QString::number(*limits.min, 'g', 17));
     }
-    if (yLimits().max.has_value()) {
-      limit_element.setAttribute(u"max"_s, QString::number(*yLimits().max, 'g', 17));
+    if (limits.max.has_value()) {
+      limit_element.setAttribute(u"max"_s, QString::number(*limits.max, 'g', 17));
     }
     plot_element.appendChild(limit_element);
   }
@@ -1210,14 +1222,20 @@ bool PlotWidget::parseState(const QDomElement& plot_element, ParsedState& parsed
   }
 
   if (const QDomElement limit = plot_element.firstChildElement(u"limitY"_s); !limit.isNull()) {
-    // An absent, unparsable or non-finite edge follows the data.
+    // An absent or unparsable edge follows the data; an inverted pair loads as none.
     const auto edge = [&limit](const QString& attribute) -> std::optional<double> {
-      bool ok = false;
-      const double value = readReported(limit, {.attribute = attribute, .type = u"float"_s}).toDouble(&ok);
-      return ok && std::isfinite(value) ? std::optional<double>(value) : std::nullopt;
+      constexpr double kInf = std::numeric_limits<double>::infinity();
+      double value = std::numeric_limits<double>::quiet_NaN();
+      static_cast<void>(readXmlDouble(limit, attribute, std::nullopt, -kInf, kInf, value, XmlBadValue::kTolerate));
+      return std::isfinite(value) ? std::optional<double>(value) : std::nullopt;
     };
     parsed.y_limits.min = edge(u"min"_s);
     parsed.y_limits.max = edge(u"max"_s);
+    if (parsed.y_limits.min.has_value() && parsed.y_limits.max.has_value() &&
+        *parsed.y_limits.min >= *parsed.y_limits.max) {
+      XmlOptionsRecorder::noteRejection(limit, u"min"_s, u"expected below max"_s);
+      parsed.y_limits = {};
+    }
   }
 
   // Report-only: loadHiddenMarkerScopes parses them against the catalog.
@@ -1246,12 +1264,12 @@ bool PlotWidget::xmlLoadState(const QDomElement& plot_element, bool autozoom) {
   // setDefaultStyle restyles the plot and is inherited by curves added after the load.
   setDefaultStyle(parsed.style);
   setTrackerEnabled(parsed.tracker_enabled);
-  // Before the viewport restore below: a layout without <range> auto-fits, and the fit honours the limits.
-  setYLimits(parsed.y_limits);
   qwtPlot()->setTitle(parsed.title);
 
   const bool was_loading_state = loading_state_;
   loading_state_ = true;
+  // Before the viewport restore below: a layout without <range> auto-fits, and the fit honours the limits.
+  static_cast<void>(setYLimits(parsed.y_limits));
   // A wheel or pan armed just before the restore must not publish the restored state as a new undo step.
   gesture_undo_debounce_.stop();
   const bool intents_changing = !pending_curve_intents_.empty() || !parsed.pending_curves.empty();

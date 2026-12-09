@@ -90,14 +90,20 @@ range from the datastore (TECHNICAL_NOTES "Zoom-out extent reconcile key").
 
 ## Fixed Y edges
 
-`PlotWidgetBase::setYLimits` fixes the bottom, the top, or both edges of the Y axis for every auto-fit: a fixed edge
-replaces the data's edge in `getVisualizationRangeY`, so Zoom Out, the vertical auto-zoom and the zoom-out extent all
-honour it, and the other edge follows the data (pulled onto the fixed one when the data lies beyond it). Mouse zoom and
-pan stay free. The plot saves them as `<limitY min max>`, PJ3's element, with only the fixed edges; a `<plot>` without
-it loads with none, so undo to a snapshot taken before they were set clears them. `PlotYRangePanel`, under the
-`CurveEditor` in the shell's plot page, edits the focused plot's edges: a checkbox per edge, its field greyed and
-showing the axis edge while unchecked; a Min at or above Max is not applied. Each toggle or settled field edit is one
-undo step.
+`PlotWidget::setYLimits` fixes the bottom, the top, or both edges of the Y axis for every auto-fit: a fixed edge
+replaces the data's edge in `getVisualizationRangeY`, so Zoom Out, the vertical auto-zoom and the zoom-out extent (and
+with it the wheel-out clamp) all honour it. The other edge follows the data, kept a margin clear of the fixed one when
+the data lies beyond it, so the axis never collapses to zero height (Qwt draws an empty scale). Box zoom and pan stay
+free. A non-finite edge or Min at or above Max is refused. Accepting new limits re-fits Y at once, except during a
+layout load, whose saved viewport wins. The plot saves them as `<limitY min max>`, PJ3's element, with only the fixed
+edges; a `<plot>` without it loads with none (an undo to a snapshot from before they were set clears them), and an
+inverted pair loads as none and is a `widget_state` rejection. `PlotYRangePanel`, under the `CurveEditor` in the
+shell's plot page, edits the focused plot's edges: a checkbox per edge; an unchecked field is greyed and follows the
+axis through `visibleYRangeChanged`, so ticking it fixes the edge in view. A Min above Max swaps the two once the edit
+settles (PJ3's rule); a Min equal to Max is refused and the row reverts. The header's "Default limits" button clears
+both. Each toggle, settled field edit or reset emits the plot's `undoableChange`.
+
+Known gap: an XY plot keeping its aspect ratio widens Y past the fixed edges when the canvas shape asks for it.
 
 ## Markers on a plot
 

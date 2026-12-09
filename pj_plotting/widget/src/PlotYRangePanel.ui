@@ -11,31 +11,33 @@
    <item>
     <widget class="PJ::SectionHeaderBand" name="yRangeHeader">
      <property name="text"><string>Y Range</string></property>
+     <property name="trailingButtonName"><string>buttonYRangeDefault</string></property>
+     <property name="trailingButtonIcon"><string>:/resources/svg/zoom_vertical.svg</string></property>
     </widget>
    </item>
    <item>
     <widget class="QWidget" name="yRangeBody" native="true">
-     <layout class="QGridLayout" name="yRangeGrid">
-      <item row="0" column="0">
+     <layout class="QGridLayout" name="yRangeGrid" columnstretch="0,1">
+      <item row="1" column="0">
        <widget class="QCheckBox" name="checkYMax">
         <property name="text"><string>Max:</string></property>
         <property name="toolTip"><string>Fix the top of the Y axis; unchecked, it follows the data</string></property>
         <property name="focusPolicy"><enum>Qt::FocusPolicy::NoFocus</enum></property>
        </widget>
       </item>
-      <item row="0" column="1">
+      <item row="1" column="1">
        <widget class="PJ::DoubleScrubber" name="scrubYMax">
         <property name="enabled"><bool>false</bool></property>
        </widget>
       </item>
-      <item row="1" column="0">
+      <item row="0" column="0">
        <widget class="QCheckBox" name="checkYMin">
         <property name="text"><string>Min:</string></property>
         <property name="toolTip"><string>Fix the bottom of the Y axis; unchecked, it follows the data</string></property>
         <property name="focusPolicy"><enum>Qt::FocusPolicy::NoFocus</enum></property>
        </widget>
       </item>
-      <item row="1" column="1">
+      <item row="0" column="1">
        <widget class="PJ::DoubleScrubber" name="scrubYMin">
         <property name="enabled"><bool>false</bool></property>
        </widget>

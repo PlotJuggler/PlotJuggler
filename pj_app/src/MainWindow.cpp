@@ -2046,7 +2046,6 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   plot_y_range_panel_ = new PlotYRangePanel(plot_config_page_);
   plot_y_range_panel_->onChromeMetricsChanged(chrome_metrics_);
   connect(this, &MainWindow::chromeMetricsChanged, plot_y_range_panel_, &PlotYRangePanel::onChromeMetricsChanged);
-  connect(plot_y_range_panel_, &PlotYRangePanel::limitsCommitted, this, [this]() { onUndoableChange(); });
   plot_config_layout->addWidget(plot_y_range_panel_);
   // Equal to the editor's stretch: the curve list takes half the free height and Y Range sits right under it, as the
   // Scene3D page's sections do; with the editor hidden it anchors the strips at the top.
@@ -10161,15 +10160,17 @@ void MainWindow::onDockFocused(DockWidget* dock) {
   if (curve_editor_ != nullptr) {
     curve_editor_->setStateTransitions(strip_controller);  // null releases the binding
   }
-  // Everything in the plot page except the CurveEditor is a width or style section.
-  if (plot_config_page_ != nullptr && plot_config_page_->layout() != nullptr) {
-    QLayout* page_layout = plot_config_page_->layout();
+  // A strip shows only the CurveEditor: every other section of the plot page (width, style, Y Range) hides, and the
+  // trailing spacer, which halves the editor's height on a plot, yields it the whole page.
+  if (auto* page_layout =
+          plot_config_page_ != nullptr ? qobject_cast<QBoxLayout*>(plot_config_page_->layout()) : nullptr) {
     for (int index = 0; index < page_layout->count(); ++index) {
       QWidget* section = page_layout->itemAt(index)->widget();
       if (section != nullptr && section != curve_editor_) {
         section->setVisible(strip_controller == nullptr);
       }
     }
+    page_layout->setStretch(page_layout->count() - 1, strip_controller == nullptr ? 1 : 0);
   }
   // Before switching the stack, so the page is populated when it shows; nullptr unbinds.
 #ifdef PJ_WITH_SCENE2D
