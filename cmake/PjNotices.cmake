@@ -171,7 +171,12 @@ set(_PJ_QT_DESKTOP_NOTICE_PACKAGES
     Core Concurrent DBus Gui Network OpenGL OpenGLWidgets PrintSupport Widgets Xml XcbQpaPrivate WaylandClient
     BundledFreetype BundledHarfbuzz BundledLibjpeg BundledLibjpeg12bits BundledLibjpeg16bits BundledLibpng
     BundledPcre2 BundledZLIB
-    QXcbIntegrationPlugin QWaylandIntegrationPlugin QWindowsIntegrationPlugin QCocoaIntegrationPlugin
+    QXcbIntegrationPlugin QXcbEglIntegrationPlugin QXcbGlxIntegrationPlugin
+    QWaylandIntegrationPlugin QWaylandEglClientBufferPlugin QWaylandXdgShellIntegrationPlugin
+    QWaylandBradientDecorationPlugin QWaylandAdwaitaDecorationPlugin
+    QOffscreenIntegrationPlugin QGtk3ThemePlugin QXdgDesktopPortalThemePlugin
+    QComposePlatformInputContextPlugin QCupsPrinterSupportPlugin
+    QWindowsIntegrationPlugin QCocoaIntegrationPlugin
     QGifPlugin QICOPlugin QJpegPlugin QTlsBackendCertOnlyPlugin QTlsBackendOpenSSLPlugin QSchannelBackendPlugin
     QSecureTransportBackendPlugin
     Svg SvgWidgets QSvgPlugin QSvgIconPlugin
@@ -262,8 +267,12 @@ function(pj_desktop_write_notices output)
       "cost of physically performing the distribution. On Linux the request also covers the distribution libraries\n"
       "packaged with the program (share/doc/<package>/copyright).\n")
   if(EXISTS "${Qt6_DIR}/../../../sbom/qtbase-${Qt6_VERSION}.spdx.json")
+    set(_pj_qt_notice_modules qtbase qtsvg qttools)
+    if(EXISTS "${Qt6_DIR}/../../../sbom/qtwayland-${Qt6_VERSION}.spdx.json")
+      list(APPEND _pj_qt_notice_modules qtwayland)
+    endif()
     _pj_qt_notices("${output}" "LGPL-3.0-only (also offered under GPL-2.0-only, GPL-3.0-only or commercially)"
-        "${_PJ_QT_DESKTOP_NOTICE_PACKAGES}" qtbase qtsvg qttools)
+        "${_PJ_QT_DESKTOP_NOTICE_PACKAGES}" ${_pj_qt_notice_modules})
   else()
     # A Qt from a system or conda package (PJ_SYSTEM_* builds) carries no SBOM; that distribution ships its notices.
     message(STATUS "Third-party notices: this Qt kit has no SBOM; the Qt section names the licence only")

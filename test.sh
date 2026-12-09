@@ -98,7 +98,14 @@ export QT_IM_MODULE=""
 # Qt 6 also reads the plural list (a Wayland session sets "wayland;ibus"): its ibus entry would load
 # a D-Bus input plugin into every test process, whose unsynchronized libdbus state floods TSan.
 unset QT_IM_MODULES
-export QT_PLUGIN_PATH="${SCRIPT_DIR}/.qt/${PJ_QT_VERSION}/gcc_64/plugins"
+QT_KIT=gcc_64
+if [[ "$(uname -s)" == "Linux" ]]; then
+  case "$(uname -m)" in
+    x86_64) QT_KIT=gcc_64 ;;
+    aarch64|arm64) QT_KIT=gcc_arm64 ;;
+  esac
+fi
+export QT_PLUGIN_PATH="${SCRIPT_DIR}/.qt/${PJ_QT_VERSION}/${QT_KIT}/plugins"
 
 # GCC's ThreadSanitizer aborts with "unexpected memory mapping" before running any
 # test when the kernel's mmap randomisation is wider than its fixed shadow ranges

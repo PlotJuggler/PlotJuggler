@@ -1,0 +1,63 @@
+#!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
+set -e
+# Restrict Qt plugin loading to this kit; older host IBus plugins can crash Qt.
+unset QT_IM_MODULE
+export QT_PLUGIN_PATH="${SNAP}/usr/plugins"
+# Embedded CPython must find the bundled stdlib unless the caller already set PYTHONHOME.
+export PYTHONHOME="${PYTHONHOME:-${SNAP}/usr}"
+export XDG_DATA_DIRS="${SNAP}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+# core26 Glycin from the snap cannot rely on the host; Glycin treats Exec as an
+# absolute binary path. SNAP_USER_DATA is per user and revision, so write once
+# atomically per revision and never truncate live configs across concurrent runs.
+export GLYCIN_DATA_DIR="${SNAP_USER_DATA}/glycin"
+if [[ ! -f "${GLYCIN_DATA_DIR}/.ready" ]]; then
+  staging="${SNAP_USER_DATA}/glycin.tmp.$$"
+  rm -rf "${staging}"
+  mkdir -p "${staging}"
+  for config in "${SNAP}"/usr/share/glycin-loaders/*/conf.d/*.conf; do
+    [[ -f "${config}" ]] || continue
+    relative="${config#"${SNAP}/usr/share/"}"
+    target="${staging}/${relative}"
+    mkdir -p "${target%/*}"
+    sed "s|^Exec=/usr/libexec/glycin-loaders/|Exec=${SNAP}/usr/libexec/glycin-loaders/|" \
+      "${config}" > "${target}"
+  done
+  : > "${staging}/.ready"
+  if ! mv -T "${staging}" "${GLYCIN_DATA_DIR}" 2>/dev/null; then
+    # Another launch won the race, or a pre-existing directory lacked .ready.
+    if [[ ! -f "${GLYCIN_DATA_DIR}/.ready" ]]; then
+      cp -af "${staging}/." "${GLYCIN_DATA_DIR}/"
+    fi
+    rm -rf "${staging}"
+  fi
+fi
+
+# Bundled gRPC (e.g. Mosaico) compiles in a build-sandbox roots.pem path that
+# does not exist at runtime; point TLS clients at the host CA bundle.
+if [[ -z "${GRPC_DEFAULT_SSL_ROOTS_FILE_PATH:-}" ]]; then
+  for ca in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
+    if [[ -f "${ca}" ]]; then
+      export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH="${ca}"
+      break
+    fi
+  done
+fi
+
+# Classic ELF patching disables default library directories.
+# Preserve sourced ROS paths and append existing host graphics library dirs
+# (Debian multiarch first, then /usr/lib64:/lib64:/usr/lib for Fedora/RHEL/etc.)
+# without introducing an empty entry.
+case "${SNAP_ARCH}" in
+  amd64) arch_triplet=x86_64-linux-gnu ;;
+  arm64) arch_triplet=aarch64-linux-gnu ;;
+  *) echo "Unsupported architecture: ${SNAP_ARCH}" >&2; exit 1 ;;
+esac
+for libdir in "/usr/lib/${arch_triplet}" "/lib/${arch_triplet}" /usr/lib64 /lib64 /usr/lib; do
+  if [[ -d "${libdir}" ]]; then
+    LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}${libdir}"
+  fi
+done
+export LD_LIBRARY_PATH
+exec "${SNAP}/usr/bin/plotjuggler4" "${@}"

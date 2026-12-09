@@ -1,11 +1,12 @@
 # Packaging
 
 Run packaging commands from the repository root after building the application.
-The Nix flake is the exception: it builds and packages the app in one step.
+The Nix flake and Snapcraft build and package the app in one step.
 
 | Format | Guide | Command |
 | --- | --- | --- |
 | Nix (x86_64 Linux) | [Native Nix build](nix/README.md) | `nix build` |
+| Classic snap (amd64 and arm64 Linux) | [Snap packaging](snap/README.md) | `packaging/snap/build.sh` |
 | Linux AppImage | [AppImage and Docker builds](appimage/README.md) | `packaging/appimage/build_appimage.sh` |
 | Debian / Ubuntu | [Debian package](deb/README.md) | `packaging/deb/build_deb.sh` |
 | Windows installer | [Qt Installer Framework](installer/README.md) | `.\packaging\installer\build_windows_installer.ps1` |
@@ -15,6 +16,8 @@ The Nix flake is the exception: it builds and packages the app in one step.
 | Browser app (app.plotjuggler.io) | [Hosted browser app](web/README.md) | `node packaging/web/deploy.mjs --package <deployment>` |
 
 AppImages and `.deb` files are written into their respective packaging folders.
+Snaps are written to `packaging/snap/dist/`; their isolated build context lives
+outside the checkout in the user cache.
 The Debian builder consumes `build/AppDir`, produced by the AppImage builder.
 The Windows installer writes to `-OutDir` (the current directory by default).
 
@@ -48,6 +51,7 @@ carries the written source offer.
 | Debian | `/opt/plotjuggler4/share/doc/` (the AppImage's), and `/usr/share/doc/plotjuggler4/copyright` |
 | Windows installer and portable ZIP | `licenses/`, with the MPL-2.0 and LGPL-3.0 texts the installer pages show |
 | macOS | `PlotJuggler.app/Contents/Resources/` |
+| Snap | `usr/share/doc/plotjuggler/THIRD_PARTY_NOTICES.txt` and `copyright` |
 | Browser bundle (`PlotJuggler4-web-bundle.zip`) | the root, with the browser build's own notices and its source offer in `sources/` |
 
 The browser build writes its own notices (`cmake/PjWasmNotices.cmake`) and source offer
@@ -71,6 +75,7 @@ elsewhere. It needs a display and runs under POSIX `sh`, Git Bash included.
 | `scene3d_rhi_app_smoke` ctest (`pj_app`, QRhi build, Linux, label `qrhi-opengl`) | the build tree's `plotjuggler4` | every QRhi display lane |
 | `deb/smoke_test.sh` | the installed `.deb`, Xvfb and native Wayland/Weston + llvmpipe | the `.deb` Release attach |
 | `appimage/smoke_test.sh` | the AppImage, Xvfb and native Wayland/Weston in the same container | none: the AppImage is attached before the smoke job runs |
+| `snap/tests/smoke.sh` | the installed classic snap, Xvfb and native Wayland/Weston + llvmpipe | manual `Snap CI` (amd64 and arm64) before publishing |
 | `windows-release.yml` | the silently installed IFW package, `PATH` = System32, D3D11 on WARP | both Windows package uploads |
 | `macos-release.yml` | the app run from the mounted `.dmg`, Metal; also `--selftest-python` | the `.dmg` upload |
 | `windows-release.yml` | the extracted portable ZIP before installation, `PATH` = System32, D3D11 on WARP; also `--selftest-python` | both Windows package uploads |

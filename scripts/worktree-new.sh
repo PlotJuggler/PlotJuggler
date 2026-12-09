@@ -60,9 +60,16 @@ if git -C "$MAIN_REPO" show-ref --verify --quiet "refs/heads/$BRANCH"; then
   echo "worktree-new: branch '$BRANCH' already exists" >&2; exit 1
 fi
 
+QT_KIT=gcc_64
+if [[ "$(uname -s)" == "Linux" ]]; then
+  case "$(uname -m)" in
+    x86_64) QT_KIT=gcc_64 ;;
+    aarch64|arm64) QT_KIT=gcc_arm64 ;;
+  esac
+fi
 QT_SRC="$(readlink -f "$MAIN_REPO/.qt")"
-[[ -d "$QT_SRC/${PJ_QT_VERSION}/gcc_64" ]] ||
-  echo "worktree-new: WARNING: $QT_SRC/${PJ_QT_VERSION}/gcc_64 missing — run ./scripts/install_qt6.sh in the primary checkout" >&2
+[[ -d "$QT_SRC/${PJ_QT_VERSION}/${QT_KIT}" ]] ||
+  echo "worktree-new: WARNING: $QT_SRC/${PJ_QT_VERSION}/${QT_KIT} missing — run ./scripts/install_qt6.sh in the primary checkout" >&2
 
 echo "worktree-new: fetching origin..."
 git -C "$MAIN_REPO" fetch origin --quiet
