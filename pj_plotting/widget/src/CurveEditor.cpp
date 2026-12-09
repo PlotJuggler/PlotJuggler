@@ -9,6 +9,7 @@
 #include <QAbstractItemView>
 #include <QDropEvent>
 #include <QEvent>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -25,12 +26,14 @@
 #include <QWidgetAction>
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 
 #include "pj_plotting/PlotWidget.h"
 #include "pj_plotting/StateTransitionsController.h"
 #include "pj_widgets/ColorPickerPopup.h"
+#include "pj_widgets/CurveStylePickerPopup.h"
 #include "pj_widgets/ElidingLabel.h"
 #include "pj_widgets/FrameworkTokens.h"
 #include "pj_widgets/Search.h"
@@ -81,6 +84,38 @@ constexpr auto kVisibilityButtonProperty = "pj.curveEditor.visibilityButton";
 constexpr auto kMarkersButtonProperty = "pj.curveEditor.markersButton";
 constexpr auto kTrashButtonProperty = "pj.curveEditor.trashButton";
 constexpr auto kColorButtonProperty = "pj.curveEditor.colorButton";
+// The style button of a curve row; its value is the curve's key.
+constexpr auto kStyleButtonProperty = "pj.curveEditor.styleButton";
+// The style button's glyph is drawn this much smaller than the row, like the marker-scope glyph.
+constexpr int kStyleGlyphInset = 6;
+// A curve that follows the plot's style and width shows its style glyph at this opacity.
+constexpr qreal kFollowingOpacity = 0.45;
+
+// The curve styles and widths the style popup offers. The popup is plot-agnostic: an option's id is the enum value.
+struct StyleEntry {
+  PlotWidget::CurveStyle style;
+  const char* icon;
+  const char* label;
+};
+constexpr StyleEntry kStyleEntries[] = {
+    {PlotWidget::kLines, ":/resources/svg/style_lines.svg", QT_TR_NOOP("Lines")},
+    {PlotWidget::kDots, ":/resources/svg/style_dots.svg", QT_TR_NOOP("Dots")},
+    {PlotWidget::kLinesAndDots, ":/resources/svg/style_lines_and_dots.svg", QT_TR_NOOP("Lines and Dots")},
+    {PlotWidget::kSticks, ":/resources/svg/style_sticks.svg", QT_TR_NOOP("Sticks")},
+    {PlotWidget::kSteps, ":/resources/svg/style_steps.svg", QT_TR_NOOP("Steps (pre)")},
+    {PlotWidget::kStepsInverted, ":/resources/svg/style_steps_inverted.svg", QT_TR_NOOP("Steps (post)")},
+};
+struct WidthEntry {
+  LineWidth width;
+  const char* icon;
+  const char* label;
+};
+constexpr WidthEntry kWidthEntries[] = {
+    {LineWidth::kPoints10, ":/resources/svg/line_width_1_0.svg", QT_TR_NOOP("Line width 1.0")},
+    {LineWidth::kPoints15, ":/resources/svg/line_width_1_5.svg", QT_TR_NOOP("Line width 1.5")},
+    {LineWidth::kPoints20, ":/resources/svg/line_width_2_0.svg", QT_TR_NOOP("Line width 2.0")},
+    {LineWidth::kPoints30, ":/resources/svg/line_width_3_0.svg", QT_TR_NOOP("Line width 3.0")},
+};
 
 class CurveColorButton : public QPushButton {
  public:
@@ -130,16 +165,18 @@ SvgButton* makeMarkerScopeGlyph(const char* icon_path, int row_height) {
 // right edge whatever the width (never pushed out, no jitter while resizing) and the name fills, or vanishes from, the
 // gap between the left-anchored swatch and the right-anchored buttons.
 //
-// swatch, markers, eye and trash are each optional (null = absent): a curve row carries all four, a State Transitions
-// strip row omits swatch and markers, and a marker-scope footer row puts its scope glyph in the swatch slot and omits
-// eye and trash. resizeEvent anchors whichever of {trash, eye, markers} are present, right to left.
+// swatch, style, markers, eye and trash are each optional (null = absent): a curve row of a plot carries all five, a
+// State Transitions strip row omits swatch, style and markers, and a marker-scope footer row puts its scope glyph in
+// the swatch slot and omits style, eye and trash. The style button sits right of the swatch. resizeEvent anchors
+// whichever of {trash, eye, markers} are present, right to left.
 class CurveRowWidget : public QWidget {
  public:
   CurveRowWidget(
-      QWidget* swatch, ElidingLabel* name, QToolButton* markers, QToolButton* eye, QToolButton* trash, int row_height,
-      QWidget* parent)
+      QWidget* swatch, QWidget* style, ElidingLabel* name, QToolButton* markers, QToolButton* eye, QToolButton* trash,
+      int row_height, QWidget* parent)
       : QWidget(parent),
         swatch_(swatch),
+        style_(style),
         name_(name),
         markers_(markers),
         eye_(eye),
@@ -147,6 +184,9 @@ class CurveRowWidget : public QWidget {
         row_height_(row_height) {
     if (swatch_ != nullptr) {
       swatch_->setParent(this);
+    }
+    if (style_ != nullptr) {
+      style_->setParent(this);
     }
     name_->setParent(this);
     if (markers_ != nullptr) {
@@ -185,6 +225,9 @@ class CurveRowWidget : public QWidget {
     if (swatch_ != nullptr) {
       swatch_->setGeometry(kRowEdgeInset, 0, h, h);
     }
+    if (style_ != nullptr) {
+      style_->setGeometry(kRowEdgeInset + h + kRowSpacing, 0, h, h);
+    }
 
     // Right-anchor whichever of {trash, eye, markers} this row carries, skipping absent ones. name_right tracks the
     // left edge of the leftmost placed button, or the panel edge if none.
@@ -200,7 +243,8 @@ class CurveRowWidget : public QWidget {
 
     // The name lives between the swatch (when present) and the leftmost right-anchored button; if the gap is too small
     // to read it is hidden and the buttons stay put.
-    const int name_x = kRowEdgeInset + (swatch_ != nullptr ? h + kRowSpacing : 0);
+    const int name_x =
+        kRowEdgeInset + (swatch_ != nullptr ? h + kRowSpacing : 0) + (style_ != nullptr ? h + kRowSpacing : 0);
     const int name_width = name_right - name_x;
     if (name_width < 1) {
       if (name_->isVisible()) {
@@ -216,6 +260,7 @@ class CurveRowWidget : public QWidget {
 
  private:
   QWidget* swatch_;
+  QWidget* style_;
   ElidingLabel* name_;
   QToolButton* markers_;
   QToolButton* eye_;
@@ -324,6 +369,9 @@ void CurveEditor::setPlot(PlotWidget* plot) {
   if (curve_color_connection_) {
     QObject::disconnect(curve_color_connection_);
   }
+  if (curve_styles_connection_) {
+    QObject::disconnect(curve_styles_connection_);
+  }
   if (curve_visibility_connection_) {
     QObject::disconnect(curve_visibility_connection_);
   }
@@ -351,6 +399,8 @@ void CurveEditor::setPlot(PlotWidget* plot) {
     curve_list_connection_ = connect(plot_, &PlotWidgetBase::curveListChanged, this, &CurveEditor::refresh);
     curve_titles_connection_ = connect(plot_, &PlotWidgetBase::curveTitlesChanged, this, &CurveEditor::refresh);
     curve_color_connection_ = connect(plot_, &PlotWidget::curveColorChanged, this, &CurveEditor::onCurveColorChanged);
+    curve_styles_connection_ =
+        connect(plot_, &PlotWidgetBase::curveStylesChanged, this, &CurveEditor::refreshStyleButtons);
     curve_visibility_connection_ =
         connect(plot_, &PlotWidget::curveVisibilityChanged, this, &CurveEditor::onCurveVisibilityChanged);
     marker_scopes_connection_ = connect(plot_, &PlotWidget::datasetMarkerScopesChanged, this, &CurveEditor::refresh);
@@ -380,6 +430,7 @@ void CurveEditor::setStateTransitions(StateTransitionsController* controller) {
       QObject::disconnect(curve_list_connection_);
       QObject::disconnect(curve_titles_connection_);
       QObject::disconnect(curve_color_connection_);
+      QObject::disconnect(curve_styles_connection_);
       QObject::disconnect(curve_visibility_connection_);
       QObject::disconnect(marker_scopes_connection_);
       QObject::disconnect(marker_visibility_connection_);
@@ -472,6 +523,21 @@ void CurveEditor::appendRow(
     connect(swatch, &QPushButton::clicked, this, [this, curve_key, swatch]() { onSwatchClicked(curve_key, swatch); });
   }
 
+  // Right of the swatch: this curve's style glyph, which opens the style popup. Plot curves only (a strip series has no
+  // style); updateStyleButton gives it its glyph and fade.
+  SvgButton* style_button = nullptr;
+  if (swatch != nullptr && plot_ != nullptr) {
+    style_button = new SvgButton(QString());
+    style_button->setObjectName(u"curveStyleButton"_s);  // the QSS rule keeps it flat like the row's other buttons
+    style_button->setProperty(kStyleButtonProperty, curve_key);
+    style_button->setExtent(row_height_, std::max(kStyleGlyphInset, row_height_ - kStyleGlyphInset));
+    style_button->setToolTip(tr("Curve style and width"));
+    updateStyleButton(style_button, curve_key);
+    connect(style_button, &QToolButton::clicked, this, [this, curve_key, style_button]() {
+      onStyleButtonClicked(curve_key, style_button);
+    });
+  }
+
   // The curve-visibility eye gates the curve; the markers toggle gates its contribution to the plot-markers overlay
   // (CurveInfo::show_markers).
   auto* visibility = makeToggleButton(
@@ -516,7 +582,7 @@ void CurveEditor::appendRow(
   });
 
   auto* row_widget =
-      new CurveRowWidget(swatch, name_label, markers, visibility, trash, row_height_, /*parent=*/nullptr);
+      new CurveRowWidget(swatch, style_button, name_label, markers, visibility, trash, row_height_, /*parent=*/nullptr);
   ui_->listWidget->addItem(item);
   item->setSizeHint(QSize(0, row_height_));
   ui_->listWidget->setItemWidget(item, row_widget);
@@ -567,7 +633,8 @@ void CurveEditor::appendMarkerScopeRow(DatasetId dataset_id, MarkerScope scope, 
         }
       });
 
-  auto* row_widget = new CurveRowWidget(glyph, name_label, markers, nullptr, nullptr, row_height_, /*parent=*/nullptr);
+  auto* row_widget =
+      new CurveRowWidget(glyph, nullptr, name_label, markers, nullptr, nullptr, row_height_, /*parent=*/nullptr);
   row_widget->setObjectName(QString::fromLatin1(kMarkerScopeRowName));
   row_widget->setProperty(kMarkerScopeDatasetProperty, dataset_id);
   row_widget->setProperty(kMarkerScopeScopeProperty, static_cast<int>(scope));
@@ -617,6 +684,110 @@ void CurveEditor::forEachRow(const std::function<void(QWidget*)>& visit) const {
   for (QWidget* row : markerScopeRows()) {
     visit(row);
   }
+}
+
+void CurveEditor::ensureStylePicker() {
+  if (style_picker_ != nullptr) {
+    return;
+  }
+  style_picker_ = new CurveStylePickerPopup(this);
+  using Option = CurveStylePickerPopup::Option;
+  QList<Option> styles;
+  for (const StyleEntry& entry : kStyleEntries) {
+    styles.push_back(Option{static_cast<int>(entry.style), tr(entry.label), QString::fromLatin1(entry.icon)});
+  }
+  QList<Option> widths;
+  for (const WidthEntry& entry : kWidthEntries) {
+    widths.push_back(Option{static_cast<int>(entry.width), tr(entry.label), QString::fromLatin1(entry.icon)});
+  }
+  style_picker_->setStyleOptions(styles);
+  style_picker_->setWidthOptions(widths);
+  style_picker_->setResetText(tr("Reset Style"), tr("Use the plot's style and width for this curve"));
+  style_picker_->setChromeMetrics(chrome_metrics_);
+
+  // A choice equal to the plot's is stored as "follow the plot": it draws the same, and the saved layout stays bare.
+  connect(style_picker_, &CurveStylePickerPopup::styleChosen, this, [this](int id) {
+    if (plot_ != nullptr) {
+      const auto style = static_cast<PlotWidget::CurveStyle>(id);
+      plot_->setCurveStyle(active_style_curve_, style == plot_->curveStyle() ? std::nullopt : std::optional(style));
+    }
+    syncStylePopup();
+  });
+  connect(style_picker_, &CurveStylePickerPopup::widthChosen, this, [this](int id) {
+    if (plot_ != nullptr) {
+      const auto width = static_cast<LineWidth>(id);
+      plot_->setCurveLineWidth(active_style_curve_, width == plot_->lineWidth() ? std::nullopt : std::optional(width));
+    }
+    syncStylePopup();
+  });
+  connect(style_picker_, &CurveStylePickerPopup::resetRequested, this, [this]() {
+    if (plot_ != nullptr) {
+      plot_->setCurveStyle(active_style_curve_, std::nullopt);
+      plot_->setCurveLineWidth(active_style_curve_, std::nullopt);
+    }
+    syncStylePopup();
+  });
+}
+
+void CurveEditor::onStyleButtonClicked(const QString& curve_name, QWidget* anchor) {
+  if (plot_ == nullptr || plot_->curveFromTitle(curve_name) == nullptr) {
+    return;
+  }
+  ensureStylePicker();
+  active_style_curve_ = curve_name;
+  syncStylePopup();
+  style_picker_->move(anchor->mapToGlobal(QPoint(0, anchor->height())));
+  style_picker_->show();
+}
+
+void CurveEditor::syncStylePopup() {
+  if (style_picker_ == nullptr || plot_ == nullptr) {
+    return;
+  }
+  const auto* info = plot_->curveFromTitle(active_style_curve_);
+  if (info == nullptr) {
+    return;
+  }
+  style_picker_->setState(
+      static_cast<int>(info->style_override.value_or(plot_->curveStyle())),
+      static_cast<int>(info->width_override.value_or(plot_->lineWidth())),
+      info->style_override.has_value() || info->width_override.has_value());
+}
+
+void CurveEditor::updateStyleButton(SvgButton* button, const QString& curve_name) const {
+  const auto* info = plot_ != nullptr ? plot_->curveFromTitle(curve_name) : nullptr;
+  if (info == nullptr) {
+    return;
+  }
+  const PlotWidget::CurveStyle style = info->style_override.value_or(plot_->curveStyle());
+  for (const StyleEntry& entry : kStyleEntries) {
+    if (entry.style == style) {
+      button->setIconPath(QString::fromLatin1(entry.icon));
+    }
+  }
+  // The glyph is faded while the curve follows the plot, so the curves with a style of their own stand out.
+  auto* effect = qobject_cast<QGraphicsOpacityEffect*>(button->graphicsEffect());
+  if (effect == nullptr) {
+    effect = new QGraphicsOpacityEffect(button);
+    button->setGraphicsEffect(effect);
+  }
+  effect->setOpacity(info->style_override.has_value() || info->width_override.has_value() ? 1.0 : kFollowingOpacity);
+}
+
+void CurveEditor::refreshStyleButtons() {
+  if (plot_ == nullptr) {
+    return;
+  }
+  forEachRow([this](QWidget* row) {
+    for (auto* button : row->findChildren<SvgButton*>()) {
+      const QVariant key = button->property(kStyleButtonProperty);
+      if (!key.isValid()) {
+        continue;
+      }
+      updateStyleButton(button, key.toString());
+    }
+  });
+  syncStylePopup();
 }
 
 void CurveEditor::onSwatchClicked(const QString& curve_name, QPushButton* swatch) {
@@ -673,6 +844,10 @@ void CurveEditor::onCurveVisibilityChanged(const QString& curve_name, bool visib
 }
 
 void CurveEditor::clearActivePicker() {
+  active_style_curve_.clear();
+  if (style_picker_ != nullptr && style_picker_->isVisible()) {
+    style_picker_->hide();
+  }
   active_color_curve_.clear();
   if (color_picker_ != nullptr && color_picker_->isVisible()) {
     color_picker_->hide();
@@ -698,6 +873,10 @@ void CurveEditor::onMarkersToggled(const QString& curve_name, bool show) {
 }
 
 void CurveEditor::onChromeMetricsChanged(const ChromeMetrics& metrics) {
+  chrome_metrics_ = metrics;
+  if (style_picker_ != nullptr) {
+    style_picker_->setChromeMetrics(metrics);
+  }
   const int button_extent = metrics.icon_size + metrics.icon_padding;
   const int band_extent = button_extent + (2 * metrics.layout_padding);
   const QSize icon_sz(metrics.icon_size, metrics.icon_size);

@@ -16,6 +16,7 @@ add_library(pj_widgets STATIC
     src/ComboBoxGradientDelegate.cpp
     src/ConfigPanelHost.cpp
     src/CredentialsEditor.cpp
+    src/CurveStylePickerPopup.cpp
     src/CurveTreeView.cpp
     src/DateRangePicker.cpp
     src/Dialog.cpp
@@ -66,6 +67,7 @@ add_library(pj_widgets STATIC
     include/pj_widgets/ComboBoxGradientDelegate.h
     include/pj_widgets/ConfigPanelHost.h
     include/pj_widgets/CredentialsEditor.h
+    include/pj_widgets/CurveStylePickerPopup.h
     include/pj_widgets/CurveTreeView.h
     include/pj_widgets/DateRangePicker.h
     include/pj_widgets/Dialog.h

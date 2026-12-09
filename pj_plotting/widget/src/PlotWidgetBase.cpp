@@ -233,7 +233,6 @@ class PlotWidgetBase::QwtPlotPimpl : public QwtPlot {
   std::function<void(QEvent*)> event_callback;
   PlotWidgetBase* parent = nullptr;
   std::list<CurveInfo> curve_list;
-  std::optional<CurveStyle> overridden_curve_style;
   // The view last asked of the axes, before the keep-ratio fit widened it to the canvas shape.
   std::optional<QRectF> requested_view;
   CurveStyle default_curve_style = kLines;
@@ -399,7 +398,7 @@ PlotWidgetBase::CurveInfo* PlotWidgetBase::addCurve(
   curve->setPaintAttribute(QwtPlotCurve::FilterPointsAggressive, true);
   curve->setData(series);
   curve->setPen(color == Qt::transparent ? nextColor() : color);
-  setStyle(curve, curveStyle());
+  styleCurve(curve, curveStyle(), lineWidth());
   curve->setRenderHint(QwtPlotItem::RenderAntialiased, true);
   curve->attach(qwtPlot());
 
@@ -848,18 +847,6 @@ void PlotWidgetBase::setAcceptDrops(bool accept) {
   plot_->canvas()->setAcceptDrops(accept);
 }
 
-void PlotWidgetBase::overrideCurvesStyle(std::optional<CurveStyle> style) {
-  if (plot_->overridden_curve_style == style) {
-    return;
-  }
-  plot_->overridden_curve_style = style;
-  updateCurvesStyle();
-}
-
-std::optional<PlotWidgetBase::CurveStyle> PlotWidgetBase::overriddenCurvesStyle() const noexcept {
-  return plot_->overridden_curve_style;
-}
-
 void PlotWidgetBase::setDefaultStyle(CurveStyle default_style) {
   plot_->default_curve_style = default_style;
   updateCurvesStyle();
@@ -870,13 +857,14 @@ PlotWidgetBase::CurveStyle PlotWidgetBase::defaultCurveStyle() const noexcept {
 }
 
 PlotWidgetBase::CurveStyle PlotWidgetBase::curveStyle() const noexcept {
-  return plot_->overridden_curve_style.value_or(plot_->default_curve_style);
+  return plot_->default_curve_style;
 }
 
 void PlotWidgetBase::updateCurvesStyle() {
-  for (auto& info : plot_->curve_list) {
-    setStyle(info.curve, curveStyle());
+  for (const auto& info : plot_->curve_list) {
+    applyCurveStyle(info);
   }
+  emit curveStylesChanged();
   replot();
 }
 
@@ -917,13 +905,16 @@ void PlotWidgetBase::removeAllCurves() {
   replot();
 }
 
-void PlotWidgetBase::setStyle(QwtPlotCurve* curve, CurveStyle style) {
-  const double width = style == kDots ? dotWidthValue(lineWidth()) : lineWidthValue(lineWidth());
-  curve->setPen(curve->pen().color(), width);
-  applyStyleToCurve(curve, style);
+void PlotWidgetBase::styleCurve(QwtPlotCurve* curve, CurveStyle style, LineWidth width) {
+  curve->setPen(curve->pen().color(), style == kDots ? dotWidthValue(width) : lineWidthValue(width));
+  applyStyleToCurve(curve, style, width);
 }
 
-void PlotWidgetBase::applyStyleToCurve(QwtPlotCurve* curve, CurveStyle style) {
+void PlotWidgetBase::applyCurveStyle(const CurveInfo& info) {
+  styleCurve(info.curve, info.style_override.value_or(curveStyle()), info.width_override.value_or(lineWidth()));
+}
+
+void PlotWidgetBase::applyStyleToCurve(QwtPlotCurve* curve, CurveStyle style, LineWidth width) {
   // kLinesAndDots draws plain Lines plus dots at each sample: PlotCurve's batched drawDots pass on the QPainter
   // canvases, square dot geometry of the same width in PlotRhiCanvas.
   if (auto* plot_curve = dynamic_cast<PlotCurve*>(curve); plot_curve != nullptr) {
@@ -937,7 +928,7 @@ void PlotWidgetBase::applyStyleToCurve(QwtPlotCurve* curve, CurveStyle style) {
     case kLinesAndDots: {
       curve->setStyle(QwtPlotCurve::Lines);
       if (auto* plot_curve = dynamic_cast<PlotCurve*>(curve); plot_curve != nullptr) {
-        plot_curve->setDotWidth(dotWidthValue(lineWidth()));
+        plot_curve->setDotWidth(dotWidthValue(width));
       }
       curve->setSymbol(nullptr);
       break;

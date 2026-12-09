@@ -4558,7 +4558,8 @@ void MainWindow::applyDots(PlotWidget* plot) {
   if (plot == nullptr) {
     return;
   }
-  // Flips only Lines <-> Lines+Dots; another style chosen in the Curve Style panel stays.
+  // Flips only Lines <-> Lines+Dots; another style chosen in the Curve Style panel stays, and so does a curve's own
+  // style (setDefaultStyle keeps it).
   const auto from = dots_ ? PlotWidgetBase::kLines : PlotWidgetBase::kLinesAndDots;
   const auto to = dots_ ? PlotWidgetBase::kLinesAndDots : PlotWidgetBase::kLines;
   if (plot->defaultCurveStyle() == from) {

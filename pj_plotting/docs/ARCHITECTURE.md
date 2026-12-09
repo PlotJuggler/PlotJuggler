@@ -113,6 +113,28 @@ scope=all rule may publish under a series key (`markerTargetTopics`, the resolve
   the host puts "(not computed)" or "(computing N%)" after the legend title of each curve on such a topic
   (`PlotCurve::setLegendSuffix`, legend only: the title stays the curve's identity).
 
+### Curve style and width
+
+A plot has one style (`curveStyle()`, `PlotWidgetBase::CurveStyle`) and one line width (`lineWidth()`); a curve may
+carry its own of either (`CurveInfo::style_override`, `width_override`), and `nullopt` follows the plot.
+
+- `PlotWidgetBase::applyCurveStyle` is the one place that turns a curve's effective style and width into its pen and
+  Qwt style (`styleCurve`); `addCurve`, `updateCurvesStyle` and the per-curve setters all go through it.
+- `setDefaultStyle` / `setLineWidth` set the plot's values and restyle only the curves that follow them: MainWindow's
+  Dots toggle, its Curve Style / Curve Width strip and a layout load go through them, and keep every curve's own style
+  and width.
+- `PlotWidget::setCurveStyle` / `setCurveLineWidth` set one curve's override, each an undo step, and emit
+  `curveStylesChanged` (as do the plot-wide setters and a load that changes an override). The CurveEditor's style
+  button, right of a curve's swatch, shows the curve's effective style glyph (faded while it follows the plot) and
+  opens a `CurveStylePickerPopup` (`pj_widgets`, plot-agnostic: options are ids the editor maps to `CurveStyle` /
+  `LineWidth`); the editor stores a choice equal to the plot's as `nullopt` and re-reads the glyphs on
+  `curveStylesChanged`.
+- **Persistence.** The plot's values are the `<plot>` `style` and `line_width`; a curve's own are the `<curve>`
+  `style_override` and `width_override` (same tokens), written only when set. They are named apart from `style` /
+  `line_width` because `parseState` reads those on a `<curve>` as the fallback of an older layout that stored the
+  plot's value there. A `<curve>` without them returns the curve to the plot's values on load.
+- The QRhi canvas needs nothing extra: its content key already hashes each curve's pen, style and dot width.
+
 ### Marker-scope rows in the CurveEditor
 
 The `CurveEditor` keeps a pinned footer under the curve list (1-px separator, hidden when empty) with up to two

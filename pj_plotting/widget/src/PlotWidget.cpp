@@ -234,10 +234,20 @@ PlotWidget::ParsedCurve PlotWidget::parseCurveElement(const QDomElement& curve) 
                curve, {.attribute = attribute, .type = u"bool"_s, .values = kTrueFalse, .fallback = u"true"_s}) ==
            "true"_L1;
   };
+  // A curve's own style / width; absent (or not a token) follows the plot.
+  const QString style_override =
+      readReported(curve, {.attribute = u"style_override"_s, .type = u"enum"_s, .values = curveStyleTokens()});
+  const QString width_override =
+      readReported(curve, {.attribute = u"width_override"_s, .type = u"enum"_s, .values = lineWidthTokens()});
   return ParsedCurve{
       .color = QColor(readReported(curve, {.attribute = u"color"_s, .type = u"color"_s})),
       .visible = read_bool(u"visible"_s),
       .markers_visible = read_bool(u"markers_visible"_s),
+      .style_override = curveStyleTokens().contains(style_override)
+                            ? std::optional(curveStyleFromString(style_override))
+                            : std::nullopt,
+      .width_override = lineWidthTokens().contains(width_override) ? std::optional(lineWidthFromString(width_override))
+                                                                   : std::nullopt,
       .name = readXmlText(curve, u"name"_s),
       .curve_x = readXmlText(curve, u"curve_x"_s),
       .curve_y = readXmlText(curve, u"curve_y"_s),
@@ -931,8 +941,8 @@ QDomElement PlotWidget::xmlSaveState(QDomDocument& doc) const {
   plot_element.setAttribute(u"id"_s, state_id_);
   plot_element.setAttribute(u"mode"_s, isXYPlot() ? u"XYPlot"_s : u"TimeSeries"_s);
   plot_element.setAttribute(u"line_width"_s, lineWidthToString(lineWidth()));
-  // Style and width are plot-level (every curve shares them; only colour is per curve), so they are saved once on the
-  // <plot>, not per <curve>.
+  // The plot-level style and width; a curve with its own carries them as style_override / width_override on its
+  // <curve>. Named apart from style / line_width: a layout that stored those per <curve> is read through them.
   plot_element.setAttribute(u"style"_s, curveStyleToString(curveStyle()));
   plot_element.setAttribute(u"title"_s, qwtPlot()->title().text());
   plot_element.setAttribute(u"tracker_enabled"_s, tracker_enabled_ ? u"true"_s : u"false"_s);
@@ -1000,6 +1010,12 @@ QDomElement PlotWidget::xmlSaveState(QDomDocument& doc) const {
     curve_element.setAttribute(u"color"_s, info.curve->pen().color().name());
     curve_element.setAttribute(u"visible"_s, info.curve->isVisible() ? u"true"_s : u"false"_s);
     curve_element.setAttribute(u"markers_visible"_s, info.show_markers ? u"true"_s : u"false"_s);
+    if (info.style_override.has_value()) {
+      curve_element.setAttribute(u"style_override"_s, curveStyleToString(*info.style_override));
+    }
+    if (info.width_override.has_value()) {
+      curve_element.setAttribute(u"width_override"_s, lineWidthToString(*info.width_override));
+    }
     if (auto* xy_series = dynamic_cast<PointSeriesXY*>(info.curve->data())) {
       // An XY curve's title is the user alias (not derivable from x/y), so it is persisted.
       curve_element.setAttribute(u"name"_s, info.source_name);
@@ -1127,17 +1143,10 @@ bool PlotWidget::parseState(const QDomElement& plot_element, ParsedState& parsed
   // that stored the width per <curve> falls back to the first saved curve's pixel width. The per-curve legacy
   // attributes are read unreported: no saved state carries them, and advertising them would invite per-curve values
   // only the first curve's can set.
-  static const QStringList width_tokens = [] {
-    QStringList tokens;
-    for (int width = static_cast<int>(LineWidth::kPoints10); width <= static_cast<int>(LineWidth::kPoints30); ++width) {
-      tokens.push_back(lineWidthToString(static_cast<LineWidth>(width)));
-    }
-    return tokens;
-  }();
   const QString width = readReported(
       plot_element, {.attribute = u"line_width"_s,
                      .type = u"enum"_s,
-                     .values = width_tokens,
+                     .values = lineWidthTokens(),
                      .fallback = lineWidthToString(LineWidth::kPoints10)});
   const QDomElement first_curve = plot_element.firstChildElement(u"curve"_s);
   if ((width.isEmpty() || width == lineWidthToString(LineWidth::kPoints10)) &&
@@ -1148,16 +1157,10 @@ bool PlotWidget::parseState(const QDomElement& plot_element, ParsedState& parsed
   }
   // Style is plot-level and stored on the <plot>; a layout that stored it per <curve> falls back to the first saved
   // curve.
-  static const QStringList style_tokens = [] {
-    QStringList tokens;
-    for (int style = kLines; style <= kStepsInverted; ++style) {
-      tokens.push_back(curveStyleToString(static_cast<CurveStyle>(style)));
-    }
-    return tokens;
-  }();
   const QString legacy_style = first_curve.attribute(u"style"_s, curveStyleToString(kLines));
   QString style = readReported(
-      plot_element, {.attribute = u"style"_s, .type = u"enum"_s, .values = style_tokens, .fallback = legacy_style});
+      plot_element,
+      {.attribute = u"style"_s, .type = u"enum"_s, .values = curveStyleTokens(), .fallback = legacy_style});
   parsed.style = curveStyleFromString(style.isEmpty() ? legacy_style : style);
   // Raw: a layout load reads anything but "true" as false.
   parsed.tracker_enabled =
@@ -1389,10 +1392,18 @@ PlotWidget::CurveInfo* PlotWidget::applyParsedCurve(const ParsedCurve& parsed, b
       registry->setColor(loaded_curve->source_name, parsed.color.name());
     }
   }
-  // Style and width are plot-level (restored once in xmlLoadState); only colour and visibility are per curve.
+  // The plot's style and width are restored once in xmlLoadState; a curve's own override is applied here, and an
+  // absent one resets the curve to follow the plot.
   if (loaded_curve != nullptr) {
     loaded_curve->curve->setVisible(parsed.visible);
     loaded_curve->show_markers = parsed.markers_visible;
+    if (loaded_curve->style_override != parsed.style_override ||
+        loaded_curve->width_override != parsed.width_override) {
+      loaded_curve->style_override = parsed.style_override;
+      loaded_curve->width_override = parsed.width_override;
+      applyCurveStyle(*loaded_curve);
+      emit curveStylesChanged();
+    }
   }
   return loaded_curve;
 }
@@ -1484,24 +1495,28 @@ void PlotWidget::onChangeCurveColor(const QString& curve_name, QColor new_color)
   }
 }
 
-void PlotWidget::setCurveLineWidth(const QString& curve_name, double width) {
+void PlotWidget::setCurveLineWidth(const QString& curve_name, std::optional<LineWidth> width) {
   CurveInfo* info = curveFromTitle(curve_name);
-  if (info == nullptr || info->curve == nullptr) {
+  if (info == nullptr || info->curve == nullptr || info->width_override == width) {
     return;
   }
-  info->curve->setPen(info->curve->pen().color(), width);
+  info->width_override = width;
+  applyCurveStyle(*info);
+  emit curveStylesChanged();
   replot();
-  emit undoableChange();
+  if (!loading_state_) {
+    emit undoableChange();
+  }
 }
 
-void PlotWidget::setCurveStyle(const QString& curve_name, CurveStyle style) {
+void PlotWidget::setCurveStyle(const QString& curve_name, std::optional<CurveStyle> style) {
   CurveInfo* info = curveFromTitle(curve_name);
-  if (info == nullptr || info->curve == nullptr) {
+  if (info == nullptr || info->curve == nullptr || info->style_override == style) {
     return;
   }
-  // The style-to-Qwt mapping of PlotWidgetBase::setStyle() without the pen-width assignment, so a per-curve width set
-  // through setCurveLineWidth() survives a style toggle.
-  applyStyleToCurve(info->curve, style);
+  info->style_override = style;
+  applyCurveStyle(*info);
+  emit curveStylesChanged();
   replot();
   if (!loading_state_) {
     emit undoableChange();
@@ -2367,6 +2382,28 @@ LineWidth PlotWidget::lineWidthFromPixels(double pixels) {
     }
   }
   return static_cast<LineWidth>(best);
+}
+
+const QStringList& PlotWidget::lineWidthTokens() {
+  static const QStringList tokens = [] {
+    QStringList result;
+    for (int width = static_cast<int>(LineWidth::kPoints10); width <= static_cast<int>(LineWidth::kPoints30); ++width) {
+      result.push_back(lineWidthToString(static_cast<LineWidth>(width)));
+    }
+    return result;
+  }();
+  return tokens;
+}
+
+const QStringList& PlotWidget::curveStyleTokens() {
+  static const QStringList tokens = [] {
+    QStringList result;
+    for (int style = kLines; style <= kStepsInverted; ++style) {
+      result.push_back(curveStyleToString(static_cast<CurveStyle>(style)));
+    }
+    return result;
+  }();
+  return tokens;
 }
 
 QString PlotWidget::curveStyleToString(CurveStyle style) {

@@ -214,9 +214,10 @@ class PlotWidget : public PlotWidgetBase {
   void onZoomOutVerticalTriggered(bool emit_signal = true);
   void setTrackerPosition(double display_time_sec);
   void onChangeCurveColor(const QString& curve_name, QColor new_color);
-  // Per-curve mutators (the plot-wide ones are setLineWidth / overrideCurvesStyle).
-  void setCurveLineWidth(const QString& curve_name, double width);
-  void setCurveStyle(const QString& curve_name, CurveStyle style);
+  // Per-curve overrides of the plot-wide width and style (setLineWidth / setDefaultStyle); nullopt makes the curve
+  // follow the plot again. Each is an undo step, and is saved on the <curve>.
+  void setCurveLineWidth(const QString& curve_name, std::optional<LineWidth> width);
+  void setCurveStyle(const QString& curve_name, std::optional<CurveStyle> style);
   // No-op, with no replot or undo step, if the visibility does not change.
   void setCurveVisible(const QString& curve_name, bool visible) override;
   // Whether this curve contributes plot markers to the overlay (CurveInfo::show_markers); independent of
@@ -400,6 +401,9 @@ class PlotWidget : public PlotWidgetBase {
   [[nodiscard]] static LineWidth lineWidthFromPixels(double pixels);
   [[nodiscard]] static QString curveStyleToString(CurveStyle style);
   [[nodiscard]] static CurveStyle curveStyleFromString(QString value);
+  // Every saved token of a width / a style, for the reporting readers of the plot and of a curve.
+  [[nodiscard]] static const QStringList& lineWidthTokens();
+  [[nodiscard]] static const QStringList& curveStyleTokens();
 
   SessionManager* session_ = nullptr;
   CatalogModel* catalog_ = nullptr;
@@ -470,6 +474,8 @@ class PlotWidget : public PlotWidgetBase {
     QColor color;  // invalid: the plot picks one
     bool visible = true;
     bool markers_visible = true;
+    std::optional<CurveStyle> style_override;
+    std::optional<LineWidth> width_override;
     QString name;  // a time-series curve's session key; an XY curve's alias
     QString curve_x;
     QString curve_y;

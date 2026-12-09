@@ -52,6 +52,10 @@ class PlotWidgetBase : public QWidget {
     // marker scopes are separate, gated only by PlotWidget::setDatasetMarkerScopeVisible (the CurveEditor's
     // pseudo-rows), never by a curve's flag. Toggled per row in CurveEditor.
     bool show_markers = true;
+    // This curve's own style and width; nullopt follows the plot's (curveStyle() / lineWidth()). The plot-level
+    // setDefaultStyle / setLineWidth keep them.
+    std::optional<CurveStyle> style_override;
+    std::optional<LineWidth> width_override;
   };
 
   explicit PlotWidgetBase(QWidget* parent = nullptr);
@@ -136,17 +140,15 @@ class PlotWidgetBase : public QWidget {
   void setKeepRatioXY(bool active);
 
   void setAcceptDrops(bool accept);
-  void overrideCurvesStyle(std::optional<CurveStyle> style);
-  [[nodiscard]] std::optional<CurveStyle> overriddenCurvesStyle() const noexcept;
-  // Sets the plot-level curve style: restyles every curve and is what new curves inherit (addCurve() applies
-  // curveStyle()). Style belongs to the plot, not to a curve.
+  // Sets the plot-level curve style: restyles the curves that follow the plot, and is what new curves inherit
+  // (addCurve() applies curveStyle()). A curve's own style stays.
   void setDefaultStyle(CurveStyle default_style);
   [[nodiscard]] CurveStyle defaultCurveStyle() const noexcept;
   [[nodiscard]] CurveStyle curveStyle() const noexcept;
   void updateCurvesStyle();
 
-  // Sets the plot-level line width: re-pens every curve and is what new curves inherit. Width belongs to the plot, not
-  // to a curve.
+  // Sets the plot-level line width: re-pens the curves that follow the plot, and is what new curves inherit. A curve's
+  // own width stays.
   void setLineWidth(LineWidth width);
   [[nodiscard]] LineWidth lineWidth() const noexcept {
     return line_width_;
@@ -174,6 +176,9 @@ class PlotWidgetBase : public QWidget {
   // A curve's title changed while the curve list did not (a display qualifier came or went): views listing titles
   // re-read them. Not a user edit and not a data change, so no zoom, demand or undo follows.
   void curveTitlesChanged();
+  // A curve's effective style or width may have changed: the plot-wide setters, a curve's own override, a load. Views
+  // showing a curve's style re-read it. The curve list did not change, so no rebuild, zoom or undo follows.
+  void curveStylesChanged();
   void viewResized(const QRectF& rect);
   void dragEnterSignal(QDragEnterEvent* event);
   void dragLeaveSignal(QDragLeaveEvent* event);
@@ -186,10 +191,13 @@ class PlotWidgetBase : public QWidget {
   virtual void beforeCanvasReplot() {}
   class QwtPlotPimpl;
 
-  void setStyle(QwtPlotCurve* curve, CurveStyle style);
-  // Maps a CurveStyle onto the Qwt style/symbol/attribute triple without touching the pen, so a caller that manages pen
-  // width separately (per-curve width) can restyle a curve non-destructively.
-  void applyStyleToCurve(QwtPlotCurve* curve, CurveStyle style);
+  // Gives `curve` the pen width and Qwt style of `style` at `width`, keeping its colour.
+  void styleCurve(QwtPlotCurve* curve, CurveStyle style, LineWidth width);
+  // styleCurve with `info`'s own style and width where it has them, else the plot's.
+  void applyCurveStyle(const CurveInfo& info);
+  // Maps a CurveStyle onto the Qwt style/symbol/attribute triple without touching the pen; the dots of kLinesAndDots
+  // take `width`.
+  void applyStyleToCurve(QwtPlotCurve* curve, CurveStyle style, LineWidth width);
   QColor nextColor();
   // plot_xml::freePaletteIndex over this plot's curves: their own pens decide, so a colour restored from a layout or
   // picked by the user counts like an auto-assigned one. Each draw advances the caller's counter, so a session-wide

@@ -9,6 +9,7 @@
 #include <QPalette>
 #include <QPen>
 #include <QtGlobal>
+#include <optional>
 #include <string_view>
 
 #include "pj_datastore/writer.hpp"
@@ -47,9 +48,8 @@ QString keyForTopic(PJ::CatalogModel& catalog, PJ::TopicId topic_id) {
 
 }  // namespace
 
-// Style and width are plot-level properties: changing one restyles/re-pens every
-// existing curve AND is inherited by curves added afterwards. (Two curves in one
-// plot can never differ in style/width — only colour is per-curve.)
+// The plot's style and width: changing one restyles/re-pens every existing curve AND is inherited by curves added
+// afterwards. (A curve's own override is covered below.)
 TEST(PlotWidgetCurveStyle, StyleAndWidthAreInheritedByNewCurves) {
   PJ::SessionManager session;
   PJ::CatalogModel catalog(&session);
@@ -106,8 +106,7 @@ TEST(PlotWidgetCurveStyle, DotsUseDotWidth) {
   EXPECT_DOUBLE_EQ(info_a->curve->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints10));
 }
 
-// Style is a plot-level property, so it is serialized once on the <plot>, never
-// per <curve> (curves carry only colour + visibility).
+// The plot's style is serialized on the <plot>; a curve that follows the plot carries no style or width attribute.
 TEST(PlotWidgetCurveStyle, StyleIsSavedOnThePlotNotPerCurve) {
   PJ::SessionManager session;
   PJ::CatalogModel catalog(&session);
@@ -127,6 +126,108 @@ TEST(PlotWidgetCurveStyle, StyleIsSavedOnThePlotNotPerCurve) {
   ASSERT_FALSE(curve.isNull());
   EXPECT_FALSE(curve.hasAttribute(u"style"_s));
   EXPECT_FALSE(curve.hasAttribute(u"line_width"_s));
+  EXPECT_FALSE(curve.hasAttribute(u"style_override"_s));
+  EXPECT_FALSE(curve.hasAttribute(u"width_override"_s));
+}
+
+// A curve's own style and width differ from the plot's and from another curve's. The plot's default style and width
+// (MainWindow's Dots toggle and Curve Style / Width strip, a layout load) restyle only the curves that follow the plot.
+TEST(PlotWidgetCurveStyle, DefaultStyleChangeKeepsCurveOverride) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "drive.mcap"});
+  ASSERT_TRUE(dataset.has_value()) << dataset.error();
+  const QString key_a = keyForTopic(catalog, addScalarTopic(session, *dataset, "/imu/x"));
+  const QString key_b = keyForTopic(catalog, addScalarTopic(session, *dataset, "/imu/y"));
+  ASSERT_FALSE(key_a.isEmpty());
+  ASSERT_FALSE(key_b.isEmpty());
+
+  PJ::PlotWidget plot(&session, &catalog);
+  QwtPlotCurve* curve_a = plot.addCurve(key_a)->curve;
+  QwtPlotCurve* curve_b = plot.addCurve(key_b)->curve;
+
+  plot.setCurveStyle(key_a, PJ::PlotWidgetBase::kDots);
+  plot.setCurveLineWidth(key_a, PJ::LineWidth::kPoints30);
+  EXPECT_EQ(curve_a->style(), QwtPlotCurve::Dots);
+  EXPECT_DOUBLE_EQ(curve_a->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints30));
+  EXPECT_EQ(curve_b->style(), QwtPlotCurve::Lines);
+  EXPECT_DOUBLE_EQ(curve_b->pen().widthF(), PJ::lineWidthValue(PJ::LineWidth::kPoints10));
+
+  plot.setDefaultStyle(PJ::PlotWidgetBase::kSteps);
+  plot.setLineWidth(PJ::LineWidth::kPoints20);
+  EXPECT_EQ(curve_a->style(), QwtPlotCurve::Dots);
+  EXPECT_DOUBLE_EQ(curve_a->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints30));
+  EXPECT_EQ(curve_b->style(), QwtPlotCurve::Steps);
+  EXPECT_DOUBLE_EQ(curve_b->pen().widthF(), PJ::lineWidthValue(PJ::LineWidth::kPoints20));
+
+  QDomDocument doc;
+  const QDomElement curve = plot.xmlSaveState(doc).firstChildElement(u"curve"_s);
+  EXPECT_EQ(curve.attribute(u"style_override"_s), u"Dots"_s);
+  EXPECT_EQ(curve.attribute(u"width_override"_s), u"3.0"_s);
+}
+
+// Returning a curve to nullopt makes it follow the plot again, and an override equal to nothing is not saved.
+TEST(PlotWidgetCurveStyle, CurveOverrideIsSavedAndResetByNullopt) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "drive.mcap"});
+  ASSERT_TRUE(dataset.has_value()) << dataset.error();
+  const QString key_a = keyForTopic(catalog, addScalarTopic(session, *dataset, "/imu/x"));
+  const QString key_b = keyForTopic(catalog, addScalarTopic(session, *dataset, "/imu/y"));
+  ASSERT_FALSE(key_a.isEmpty());
+  ASSERT_FALSE(key_b.isEmpty());
+
+  PJ::PlotWidget plot(&session, &catalog);
+  QwtPlotCurve* curve_a = plot.addCurve(key_a)->curve;
+  ASSERT_NE(plot.addCurve(key_b), nullptr);
+  plot.setCurveStyle(key_a, PJ::PlotWidgetBase::kSticks);
+  plot.setCurveLineWidth(key_a, PJ::LineWidth::kPoints15);
+
+  QDomDocument doc;
+  const QDomElement saved = plot.xmlSaveState(doc);
+  const QDomElement first = saved.firstChildElement(u"curve"_s);
+  const QDomElement second = first.nextSiblingElement(u"curve"_s);
+  ASSERT_FALSE(second.isNull());
+  EXPECT_EQ(first.attribute(u"style_override"_s), u"Sticks"_s);
+  EXPECT_EQ(first.attribute(u"width_override"_s), u"1.5"_s);
+  EXPECT_FALSE(second.hasAttribute(u"style_override"_s));
+  EXPECT_FALSE(second.hasAttribute(u"width_override"_s));
+
+  plot.setCurveStyle(key_a, std::nullopt);
+  plot.setCurveLineWidth(key_a, std::nullopt);
+  EXPECT_EQ(curve_a->style(), QwtPlotCurve::Lines);
+  EXPECT_DOUBLE_EQ(curve_a->pen().widthF(), PJ::lineWidthValue(PJ::LineWidth::kPoints10));
+  QDomDocument doc_after;
+  EXPECT_FALSE(plot.xmlSaveState(doc_after).firstChildElement(u"curve"_s).hasAttribute(u"style_override"_s));
+}
+
+// Loading a <curve> applies its own style and width, and a <curve> without them returns the curve to the plot's.
+TEST(PlotWidgetCurveStyle, LoadedCurveElementAppliesAndResetsItsOverride) {
+  PJ::SessionManager session;
+  PJ::CatalogModel catalog(&session);
+  auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "drive.mcap"});
+  ASSERT_TRUE(dataset.has_value()) << dataset.error();
+  const QString key_a = keyForTopic(catalog, addScalarTopic(session, *dataset, "/imu/x"));
+  ASSERT_FALSE(key_a.isEmpty());
+
+  PJ::PlotWidget plot(&session, &catalog);
+  QDomDocument doc;
+  QDomElement element = doc.createElement(u"curve"_s);
+  element.setAttribute(u"name"_s, key_a);
+  element.setAttribute(u"style_override"_s, u"Dots"_s);
+  element.setAttribute(u"width_override"_s, u"3.0"_s);
+
+  auto* loaded = plot.applyCurveElement(element);
+  ASSERT_NE(loaded, nullptr);
+  EXPECT_EQ(loaded->curve->style(), QwtPlotCurve::Dots);
+  EXPECT_DOUBLE_EQ(loaded->curve->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints30));
+
+  element.removeAttribute(u"style_override"_s);
+  element.removeAttribute(u"width_override"_s);
+  loaded = plot.applyCurveElement(element);
+  ASSERT_NE(loaded, nullptr);
+  EXPECT_EQ(loaded->curve->style(), QwtPlotCurve::Lines);
+  EXPECT_DOUBLE_EQ(loaded->curve->pen().widthF(), PJ::lineWidthValue(PJ::LineWidth::kPoints10));
 }
 
 // XY (scatter) plots default to Dots, and a plot-level style/width change must not downgrade them to Lines: a

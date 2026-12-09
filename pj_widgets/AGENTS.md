@@ -58,6 +58,7 @@ Inputs and small controls:
 | `ToggleSwitch.h` | Sliding switch replacing `QCheckBox`; optional inline label. |
 | `CheckButton.h` | Checkable pill toggle with an inline label; colours are QSS `qproperty-*`. |
 | `ColorPickerPopup.h`, `ColorPickerWidget.h` | Colour popup and the one swatch control (never hand-roll per-layer swatches). `colorChanged()` fires on user picks only; `setColor()` is silent. |
+| `CurveStylePickerPopup.h` | Popup laid out like the plot-config page's Curve Width / Curve Style sections (header band over a flat strip of exclusive icon buttons, sized by `setChromeMetrics`) plus a reset button, over plain option ids the host maps; `setState` is silent. Buttons only: a menu or drop-down inside the `Qt::Popup` would close it. |
 | `IntScrubber.h`, `DoubleScrubber.h`, `ScrubberBase.h` | Drag-to-scrub numeric inputs; spin-box API, promote in `.ui`. `DoubleScrubber` never holds NaN or infinity: it ignores them and refuses typed `nan`/`inf`. |
 | `RangeSlider.h`, `RealSlider.h` | Two-handle range slider (plugin `.ui` by class name); floating-point `QSlider` with click-to-seek and handle dragging. |
 | `DualOptionsWidget.h` | Segmented control replacing an exclusive `QRadioButton` group; colours via `qproperty-*` QSS. |

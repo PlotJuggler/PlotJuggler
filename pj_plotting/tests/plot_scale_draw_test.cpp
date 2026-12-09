@@ -330,11 +330,11 @@ TEST_F(PlotScaleDrawTest, TrackerValueBoxFollowsACanvasResize) {
 TEST_F(PlotScaleDrawTest, LinesAndDotsMapsToLinesPlusBatchedDots) {
   TestPlot plot;
   PJ::PlotCurve curve(QStringLiteral("curve"));
-  plot.applyStyleToCurve(&curve, PJ::PlotWidgetBase::kLinesAndDots);
+  plot.applyStyleToCurve(&curve, PJ::PlotWidgetBase::kLinesAndDots, PJ::LineWidth::kPoints10);
   EXPECT_EQ(curve.style(), QwtPlotCurve::Lines);
   EXPECT_EQ(curve.symbol(), nullptr);
   EXPECT_GT(curve.dotWidth(), 0.0);
-  plot.applyStyleToCurve(&curve, PJ::PlotWidgetBase::kLines);
+  plot.applyStyleToCurve(&curve, PJ::PlotWidgetBase::kLines, PJ::LineWidth::kPoints10);
   EXPECT_EQ(curve.style(), QwtPlotCurve::Lines);
   EXPECT_EQ(curve.symbol(), nullptr);
   EXPECT_EQ(curve.dotWidth(), 0.0);

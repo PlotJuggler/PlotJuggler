@@ -24,19 +24,22 @@ class CurveEditor;
 namespace PJ {
 
 class ColorPickerPopup;
+class CurveStylePickerPopup;
 class PlotWidget;
+class SvgButton;
 class StateTransitionsController;
 
 // Side panel listing the curves of one PlotWidget. One row per curve: colour swatch (click for the picker) | name |
-// markers toggle | visibility eye | trash. Under the list a pinned footer (1-px separator above it) holds up to two
-// rows per dataset shown on the plot, one per marker scope (Dataset / Global) whose object topic exists: dataset glyph
-// | bold name | markers toggle, which shows or hides that scope's plot markers independently of any curve's toggle and
-// of the dataset's other scope; the footer is hidden when it has no rows. The header strip has a Datasets-style filter
-// and a kebab popup with "Clear all curves".
+// style glyph (click for the style popup) | name | markers toggle | visibility eye | trash. Under the list a pinned
+// footer (1-px separator above it) holds up to two rows per dataset shown on the plot, one per marker scope (Dataset /
+// Global) whose object topic exists: dataset glyph | bold name | markers toggle, which shows or hides that scope's plot
+// markers independently of any curve's toggle and of the dataset's other scope; the footer is hidden when it has no
+// rows. The header strip has a Datasets-style filter and a kebab popup with "Clear all curves".
 //
 // Bind with setPlot(plot) / setPlot(nullptr). The panel rebuilds its rows on the plot's curveListChanged() and
 // datasetMarkerScopesChanged(), re-checks one footer toggle on markerScopeVisibilityChanged(), and detects a destroyed
-// plot through a QObject::destroyed connection. Width and line style controls live in MainWindow's right-toolbar strip.
+// plot through a QObject::destroyed connection. The plot-wide width and line style controls live in MainWindow's
+// right-toolbar strip; a curve's own override is set from its row's style button.
 class CurveEditor : public QWidget {
   Q_OBJECT
  public:
@@ -66,6 +69,8 @@ class CurveEditor : public QWidget {
 
  private slots:
   void onFilterChanged(const QString& text);
+  // Re-reads every curve row's style glyph (and the open style popup) after a style or width changed.
+  void refreshStyleButtons();
 
  protected:
   // Watches the curves-filter QLineEdit so its FocusIn / FocusOut events swap label visibility (as the Datasets
@@ -105,6 +110,14 @@ class CurveEditor : public QWidget {
   void onSwatchClicked(const QString& curve_name, QPushButton* swatch);
   void onPickerColorChanged(QColor color);
   void onCurveColorChanged(const QString& curve_name, QColor color);
+  // Opens the style popup for `curve_name` under `anchor` (the row's style button).
+  void onStyleButtonClicked(const QString& curve_name, QWidget* anchor);
+  // Builds the style popup on first use and wires its choices to the plot.
+  void ensureStylePicker();
+  // Shows the active curve's own or inherited style and width in the open popup.
+  void syncStylePopup();
+  // Gives `button` the glyph of `curve_name`'s effective style, faded while the curve follows the plot.
+  void updateStyleButton(SvgButton* button, const QString& curve_name) const;
   // Re-checks the eye of `curve_name`'s row without a rebuild.
   void onCurveVisibilityChanged(const QString& curve_name, bool visible);
   void onVisibilityToggled(const QString& curve_name, bool visible);
@@ -124,9 +137,12 @@ class CurveEditor : public QWidget {
   // Row height in pixels for curve rows; tracks icon_size so larger icons do not clip (onChromeMetricsChanged). The
   // default matches MainWindow's first-launch icon size.
   int row_height_ = 20;
+  // The last chrome metrics received, for the style popup built after them.
+  ChromeMetrics chrome_metrics_;
   QMetaObject::Connection curve_list_connection_;
   QMetaObject::Connection curve_titles_connection_;
   QMetaObject::Connection curve_color_connection_;
+  QMetaObject::Connection curve_styles_connection_;
   QMetaObject::Connection curve_visibility_connection_;
   QMetaObject::Connection marker_scopes_connection_;
   QMetaObject::Connection marker_visibility_connection_;
@@ -136,6 +152,10 @@ class CurveEditor : public QWidget {
   ColorPickerPopup* color_picker_ = nullptr;
   // Which row's swatch the popup is editing; cleared when the row is destroyed (refresh, setPlot, plot teardown).
   QString active_color_curve_;
+  // Created on the first style-button click and reused; its connections are made once.
+  CurveStylePickerPopup* style_picker_ = nullptr;
+  // Which row's style button the popup is editing; cleared with active_color_curve_.
+  QString active_style_curve_;
 };
 
 }  // namespace PJ
