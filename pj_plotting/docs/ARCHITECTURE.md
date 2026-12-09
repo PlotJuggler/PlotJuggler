@@ -79,14 +79,25 @@ smaller window would round to equal edges and could not survive save and load. A
 `PlotWidgetBase::maxZoomRect()` is the extent Zoom Out frames, the magnifier's wheel-out clamp and what the shell's
 linked zoom-out folds into its union: the visible curves' data, fitted to the canvas shape on an XY plot keeping its
 ratio. No path announces a change to it. `zoomLimitInputs()` is a key of everything the extent reads (the XY and
-keep-ratio modes, the canvas size when the extent fits it, and per curve its identity, visibility and data bounding
-rect), and `reconcileZoomLimits()` recomputes the extent and the magnifier limits when the key moved since the last
+keep-ratio modes, the canvas size when the extent fits it, the fixed Y edges, and per curve its identity, visibility
+and data bounding rect), and `reconcileZoomLimits()` recomputes the extent and the magnifier limits when the key moved since the last
 recompute; a plot with no visible data leaves the wheel unbounded, its extent being a placeholder frame. It runs at
 every replot, before `beforeCanvasReplot`, and in `maxZoomRect()` itself, so a reader between a change and the next
 replot (a linked zoom-out over plots in other tabs) also sees current data. A curve added, removed, hidden or shown, new
 samples, a display-offset move, a layout load or undo, a keep-ratio toggle and a resize all reach it that way. The key
 reads `boundingRect()`, which the PJ adapters cache until their next commit; the recompute also reads each curve's Y
 range from the datastore (TECHNICAL_NOTES "Zoom-out extent reconcile key").
+
+## Fixed Y edges
+
+`PlotWidgetBase::setYLimits` fixes the bottom, the top, or both edges of the Y axis for every auto-fit: a fixed edge
+replaces the data's edge in `getVisualizationRangeY`, so Zoom Out, the vertical auto-zoom and the zoom-out extent all
+honour it, and the other edge follows the data (pulled onto the fixed one when the data lies beyond it). Mouse zoom and
+pan stay free. The plot saves them as `<limitY min max>`, PJ3's element, with only the fixed edges; a `<plot>` without
+it loads with none, so undo to a snapshot taken before they were set clears them. `PlotYRangePanel`, under the
+`CurveEditor` in the shell's plot page, edits the focused plot's edges: a checkbox per edge, its field greyed and
+showing the axis edge while unchecked; a Min at or above Max is not applied. Each toggle or settled field edit is one
+undo step.
 
 ## Markers on a plot
 

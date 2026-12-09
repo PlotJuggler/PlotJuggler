@@ -616,7 +616,22 @@ Range<double> PlotWidgetBase::getVisualizationRangeY(Range<double> range_x) cons
   if (margin == 0.0) {
     margin = 0.1;
   }
-  return Range<double>{.min = bottom - margin, .max = top + margin};
+  bottom -= margin;
+  top += margin;
+  // A fixed edge wins; the data's other edge yields when it would cross it.
+  if (y_limits_.min.has_value()) {
+    bottom = *y_limits_.min;
+    top = std::max(top, bottom);
+  }
+  if (y_limits_.max.has_value()) {
+    top = *y_limits_.max;
+    bottom = std::min(bottom, top);
+  }
+  return Range<double>{.min = bottom, .max = top};
+}
+
+void PlotWidgetBase::setYLimits(YLimits limits) {
+  y_limits_ = limits;
 }
 
 void PlotWidgetBase::setModeXY(bool enable) {
@@ -759,9 +774,12 @@ void PlotWidgetBase::reconcileZoomLimits() {
 
 std::vector<std::uint64_t> PlotWidgetBase::zoomLimitInputs() const {
   std::vector<std::uint64_t> inputs;
-  inputs.reserve(2 + (7 * curveList().size()));
+  inputs.reserve(4 + (7 * curveList().size()));
   const bool fit_canvas = isXYPlot() && keep_aspect_ratio_;
   inputs.push_back((isXYPlot() ? 1U : 0U) | (fit_canvas ? 2U : 0U));
+  for (const std::optional<double>& edge : {y_limits_.min, y_limits_.max}) {
+    inputs.push_back(edge.has_value() ? std::bit_cast<std::uint64_t>(*edge) : ~std::uint64_t{0});
+  }
   if (fit_canvas) {
     const QSize canvas = plot_->canvas()->contentsRect().size();
     inputs.push_back(

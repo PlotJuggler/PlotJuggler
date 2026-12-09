@@ -977,6 +977,18 @@ QDomElement PlotWidget::xmlSaveState(QDomDocument& doc) const {
     }
     plot_element.appendChild(range_element);
   }
+  // <limitY>, PJ3's name and attributes, so a PJ3 layout keeps its limits; an absent attribute is an edge that follows
+  // the data.
+  if (yLimits().min.has_value() || yLimits().max.has_value()) {
+    QDomElement limit_element = doc.createElement(u"limitY"_s);
+    if (yLimits().min.has_value()) {
+      limit_element.setAttribute(u"min"_s, QString::number(*yLimits().min, 'g', 17));
+    }
+    if (yLimits().max.has_value()) {
+      limit_element.setAttribute(u"max"_s, QString::number(*yLimits().max, 'g', 17));
+    }
+    plot_element.appendChild(limit_element);
+  }
 
   // A curve is identified by its stable topic + field path (PJ::LayoutXml), not the engine's opaque per-load catalog
   // key. On load (layout file or undo/redo snapshot) the path is re-resolved against the current dataset(s) to the
@@ -1197,6 +1209,17 @@ bool PlotWidget::parseState(const QDomElement& plot_element, ParsedState& parsed
     parsed.viewport = view;
   }
 
+  if (const QDomElement limit = plot_element.firstChildElement(u"limitY"_s); !limit.isNull()) {
+    // An absent, unparsable or non-finite edge follows the data.
+    const auto edge = [&limit](const QString& attribute) -> std::optional<double> {
+      bool ok = false;
+      const double value = readReported(limit, {.attribute = attribute, .type = u"float"_s}).toDouble(&ok);
+      return ok && std::isfinite(value) ? std::optional<double>(value) : std::nullopt;
+    };
+    parsed.y_limits.min = edge(u"min"_s);
+    parsed.y_limits.max = edge(u"max"_s);
+  }
+
   // Report-only: loadHiddenMarkerScopes parses them against the catalog.
   if (XmlOptionsRecorder::active()) {
     for (QDomElement marker_scope = plot_element.firstChildElement(u"marker_scope"_s); !marker_scope.isNull();
@@ -1223,6 +1246,8 @@ bool PlotWidget::xmlLoadState(const QDomElement& plot_element, bool autozoom) {
   // setDefaultStyle restyles the plot and is inherited by curves added after the load.
   setDefaultStyle(parsed.style);
   setTrackerEnabled(parsed.tracker_enabled);
+  // Before the viewport restore below: a layout without <range> auto-fits, and the fit honours the limits.
+  setYLimits(parsed.y_limits);
   qwtPlot()->setTitle(parsed.title);
 
   const bool was_loading_state = loading_state_;

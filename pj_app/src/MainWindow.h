@@ -83,6 +83,7 @@ struct CustomTopicDeleteRefusal;
 struct DerivedDiagnostic;
 struct DerivedSnapshot;
 class CurveEditor;
+class PlotYRangePanel;
 class DerivedObjects;
 class DiagnosticHistory;
 class DiagnosticsDialog;
@@ -1659,6 +1660,7 @@ class MainWindow : public QMainWindow {
   bool left_splitter_restored_ = false;
   bool bottom_panel_sized_ = false;
   CurveEditor* curve_editor_ = nullptr;
+  PlotYRangePanel* plot_y_range_panel_ = nullptr;
 
   // onDockFocused() picks the page.
   QStackedWidget* right_panel_stack_ = nullptr;

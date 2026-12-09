@@ -162,6 +162,7 @@
 #include "pj_plotting/DockWidget.h"
 #include "pj_plotting/FilterEditorPanel.h"
 #include "pj_plotting/PlotDocker.h"
+#include "pj_plotting/PlotYRangePanel.h"
 #include "pj_runtime/QtDiagnosticBridge.h"
 #ifdef PJ_TARGET_WASM
 #include "pj_plotting/PlotRhiCanvas.h"
@@ -2042,8 +2043,14 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
 
   curve_editor_ = new CurveEditor(plot_config_page_);
   plot_config_layout->addWidget(curve_editor_, /*stretch=*/1);
-  // Anchors the strips at the top while the editor is hidden; the editor's stretch wins while it is shown.
-  plot_config_layout->addStretch(0);
+  plot_y_range_panel_ = new PlotYRangePanel(plot_config_page_);
+  plot_y_range_panel_->onChromeMetricsChanged(chrome_metrics_);
+  connect(this, &MainWindow::chromeMetricsChanged, plot_y_range_panel_, &PlotYRangePanel::onChromeMetricsChanged);
+  connect(plot_y_range_panel_, &PlotYRangePanel::limitsCommitted, this, [this]() { onUndoableChange(); });
+  plot_config_layout->addWidget(plot_y_range_panel_);
+  // Equal to the editor's stretch: the curve list takes half the free height and Y Range sits right under it, as the
+  // Scene3D page's sections do; with the editor hidden it anchors the strips at the top.
+  plot_config_layout->addStretch(1);
   curve_editor_->onStylesheetChanged(theme_->currentTheme());
   curve_editor_->onChromeMetricsChanged(chrome_metrics_);
   connect(this, &MainWindow::stylesheetChanged, curve_editor_, &CurveEditor::onStylesheetChanged);
@@ -10073,6 +10080,9 @@ void MainWindow::bindEditorToPlot(PlotWidget* plot) {
     } else {
       curve_editor_->setPlot(plot);
     }
+  }
+  if (plot_y_range_panel_ != nullptr) {
+    plot_y_range_panel_->setPlot(plot);
   }
   const bool enable = plot != nullptr;
   // The group ids are the LineWidth index and the CurveStyle value; every bind resyncs them.

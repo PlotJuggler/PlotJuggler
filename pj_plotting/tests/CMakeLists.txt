@@ -48,6 +48,7 @@ pj_add_test_runner(pj_plotting_widget_tests
         plot_widget_range_offset_test.cpp
         plot_widget_max_zoom_offset_test.cpp
         plot_widget_flat_curve_range_test.cpp
+        plot_widget_y_limits_test.cpp
         plot_curve_nonfinite_test.cpp
         plot_widget_first_rows_fit_test.cpp
         plot_widget_pending_intents_test.cpp

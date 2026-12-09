@@ -490,6 +490,7 @@ class PlotWidget : public PlotWidgetBase {
     bool tracker_enabled = true;
     QString title;
     std::optional<SavedViewport> viewport;
+    YLimits y_limits;
     std::vector<ParsedCurve> curves;  // every <curve>, pending ones included, in document order
     std::vector<QDomDocument> pending_curves;
   };
