@@ -23,6 +23,7 @@
 #include "pj_runtime/DataSourceRuntimeHost.h"
 #include "pj_runtime/ExtensionCatalogService.h"
 #include "pj_runtime/ServiceRegistration.h"
+#include "pj_runtime/TsanAnnotations.h"
 #ifndef __EMSCRIPTEN__
 #include "pj_runtime/SourceCaptureService.h"
 #endif
@@ -219,31 +220,28 @@ uint64_t ToolboxRuntimeHost::claimIngestFinish(IngestProgress& progress) {
 
 void ToolboxRuntimeHost::postIngestFinished(
     DatasetId dataset_id, const std::shared_ptr<IngestProgress>& progress, uint64_t claimed_word) {
-  QMetaObject::invokeMethod(
-      &marshaller_,
-      [self = this, dataset_id, progress, claimed_word]() {
-        // Delivery consumes exactly the claimed word (same generation, same phase). A re-armed sequence changed the
-        // generation and the sweep zeroed the word, so either makes this CAS fail: a stale delivery can neither
-        // double-fire nor steal a newer sequence's terminal.
-        uint64_t expected = claimed_word;
-        const uint64_t idle = claimed_word & ~IngestProgress::kPhaseMask;
-        if (!progress->state.compare_exchange_strong(expected, idle)) {
-          return;
-        }
-        if (self->callbacks_.on_ingest_finished) {
-          self->callbacks_.on_ingest_finished(dataset_id);
-        }
-        // Deliberately NO map cleanup here: a re-created context for the same dataset holds this exact entry
-        // (onCreateParserIngest reuses the slot) and may still be idle-phase, indistinguishable from a dead slot.
-        // Erasing would untrack that live context: its release would find no entry, its finished would never queue, and
-        // the shell's keyed pairing would wedge. Entries are retained until host teardown.
-      },
-      // QueuedConnection, never Auto: release is a [thread-safe] slot, so this post may run ON the marshaller thread
-      // while the sequence's begin (queued by an off-thread progress_start) is still in flight. A direct delivery would
-      // emit finish BEFORE begin: the end lands on an absent key (endIngest's silent no-op) and the late begin
-      // re-inserts an entry nothing erases. Forced queuing keeps every terminal FIFO behind its own sequence's begin
-      // through marshaller_, since the begin is enqueued no later than the claim that produced this post.
-      Qt::QueuedConnection);
+  // Queued, never invokeAuto: release is a [thread-safe] slot, so this post may run ON the marshaller thread while the
+  // sequence's begin (queued by an off-thread progress_start) is still in flight. A direct delivery would emit finish
+  // BEFORE begin: the end lands on an absent key (endIngest's silent no-op) and the late begin re-inserts an entry
+  // nothing erases. Forced queuing keeps every terminal FIFO behind its own sequence's begin through marshaller_, since
+  // the begin is enqueued no later than the claim that produced this post.
+  tsan::invokeQueued(&marshaller_, [self = this, dataset_id, progress, claimed_word]() {
+    // Delivery consumes exactly the claimed word (same generation, same phase). A re-armed sequence changed the
+    // generation and the sweep zeroed the word, so either makes this CAS fail: a stale delivery can neither
+    // double-fire nor steal a newer sequence's terminal.
+    uint64_t expected = claimed_word;
+    const uint64_t idle = claimed_word & ~IngestProgress::kPhaseMask;
+    if (!progress->state.compare_exchange_strong(expected, idle)) {
+      return;
+    }
+    if (self->callbacks_.on_ingest_finished) {
+      self->callbacks_.on_ingest_finished(dataset_id);
+    }
+    // Deliberately NO map cleanup here: a re-created context for the same dataset holds this exact entry
+    // (onCreateParserIngest reuses the slot) and may still be idle-phase, indistinguishable from a dead slot.
+    // Erasing would untrack that live context: its release would find no entry, its finished would never queue, and
+    // the shell's keyed pairing would wedge. Entries are retained until host teardown.
+  });
 }
 
 bool ToolboxRuntimeHost::hasIngestForDataset(DatasetId dataset_id) const {
@@ -299,14 +297,11 @@ void ToolboxRuntimeHost::onReportMessage(
     std::string text = message.data != nullptr ? std::string(message.data, message.size) : std::string();
     // Marshal to the host thread (AutoConnection: direct when already there,
     // queued from a worker thread) so on_message can touch Qt UI safely.
-    QMetaObject::invokeMethod(
-        &self->marshaller_,
-        [self, level, text = std::move(text)]() mutable {
-          if (self->callbacks_.on_message) {
-            self->callbacks_.on_message(level, std::move(text));
-          }
-        },
-        Qt::AutoConnection);
+    tsan::invokeAuto(&self->marshaller_, [self, level, text = std::move(text)]() mutable {
+      if (self->callbacks_.on_message) {
+        self->callbacks_.on_message(level, std::move(text));
+      }
+    });
   } catch (...) {
     // noexcept C-ABI boundary: never let an exception escape into the plugin.
   }
@@ -322,36 +317,33 @@ void ToolboxRuntimeHost::onNotifyDataChanged(void* ctx) noexcept {
     // queued from a worker thread). Commit buffered writes so the freshly written
     // rows/objects are visible before the host rebuilds its catalog — flush and
     // rebuild then always run together on the GUI thread.
-    QMetaObject::invokeMethod(
-        &self->marshaller_,
-        [self]() {
-          try {
-            const std::vector<TopicId> written = self->write_host_.flushPending();
-            // Report the bulk-import datasets: created/released contexts are drained per notify, while a MID-IMPORT
-            // context (active progress sequence) re-reports on EVERY notify so the shell's playback focus follows the
-            // growing import instead of collapsing back to the union between ticks. Composed here (GUI thread) so the
-            // set and the callback observing it stay ordered.
-            std::vector<DatasetId> ingested;
-            {
-              std::lock_guard lock(self->parser_ingest_mu_);
-              self->flushed_topics_.insert(self->flushed_topics_.end(), written.begin(), written.end());
-              ingested.swap(self->pending_ingest_datasets_);
-              for (const auto& [id, progress] : self->ingest_progress_) {
-                const auto ds_id = static_cast<DatasetId>(id);
-                if ((progress->state.load() & IngestProgress::kPhaseMask) == IngestProgress::kPhaseActive &&
-                    std::find(ingested.begin(), ingested.end(), ds_id) == ingested.end()) {
-                  ingested.push_back(ds_id);
-                }
-              }
+    tsan::invokeAuto(&self->marshaller_, [self]() {
+      try {
+        const std::vector<TopicId> written = self->write_host_.flushPending();
+        // Report the bulk-import datasets: created/released contexts are drained per notify, while a MID-IMPORT
+        // context (active progress sequence) re-reports on EVERY notify so the shell's playback focus follows the
+        // growing import instead of collapsing back to the union between ticks. Composed here (GUI thread) so the
+        // set and the callback observing it stay ordered.
+        std::vector<DatasetId> ingested;
+        {
+          std::lock_guard lock(self->parser_ingest_mu_);
+          self->flushed_topics_.insert(self->flushed_topics_.end(), written.begin(), written.end());
+          ingested.swap(self->pending_ingest_datasets_);
+          for (const auto& [id, progress] : self->ingest_progress_) {
+            const auto ds_id = static_cast<DatasetId>(id);
+            if ((progress->state.load() & IngestProgress::kPhaseMask) == IngestProgress::kPhaseActive &&
+                std::find(ingested.begin(), ingested.end(), ds_id) == ingested.end()) {
+              ingested.push_back(ds_id);
             }
-            self->publishFlushedRows();
-            if (self->callbacks_.on_data_changed) {
-              self->callbacks_.on_data_changed(std::move(ingested));
-            }
-            self->publishWrittenTransforms();
-          } catch (...) {}
-        },
-        Qt::AutoConnection);
+          }
+        }
+        self->publishFlushedRows();
+        if (self->callbacks_.on_data_changed) {
+          self->callbacks_.on_data_changed(std::move(ingested));
+        }
+        self->publishWrittenTransforms();
+      } catch (...) {}
+    });
   } catch (...) {
     // noexcept C-ABI boundary.
   }
@@ -452,14 +444,11 @@ bool ToolboxRuntimeHost::onCreateParserIngest(
             armed =
                 ((prev & ~IngestProgress::kPhaseMask) + IngestProgress::kGenerationStep) | IngestProgress::kPhaseActive;
           } while (!progress->state.compare_exchange_weak(prev, armed, std::memory_order_acq_rel));
-          QMetaObject::invokeMethod(
-              &self->marshaller_,
-              [self, hook_ds, label = std::string(label), total, cancellable]() {
-                if (self->callbacks_.on_ingest_started) {
-                  self->callbacks_.on_ingest_started(hook_ds, label, total, cancellable);
-                }
-              },
-              Qt::AutoConnection);
+          tsan::invokeAuto(&self->marshaller_, [self, hook_ds, label = std::string(label), total, cancellable]() {
+            if (self->callbacks_.on_ingest_started) {
+              self->callbacks_.on_ingest_started(hook_ds, label, total, cancellable);
+            }
+          });
         } catch (...) {}
       };
       raw->on_progress_update = [self, hook_ds, progress, raw](uint64_t current) -> bool {
@@ -478,15 +467,12 @@ bool ToolboxRuntimeHost::onCreateParserIngest(
             std::lock_guard lock(self->parser_ingest_mu_);
             self->flushed_topics_.insert(self->flushed_topics_.end(), written.begin(), written.end());
           }
-          QMetaObject::invokeMethod(
-              &self->marshaller_,
-              [self, hook_ds, current, total = progress->total.load()]() {
-                if (self->callbacks_.on_ingest_progress) {
-                  self->callbacks_.on_ingest_progress(hook_ds, current, total);
-                }
-                self->publishFlushedRows();
-              },
-              Qt::AutoConnection);
+          tsan::invokeAuto(&self->marshaller_, [self, hook_ds, current, total = progress->total.load()]() {
+            if (self->callbacks_.on_ingest_progress) {
+              self->callbacks_.on_ingest_progress(hook_ds, current, total);
+            }
+            self->publishFlushedRows();
+          });
         } catch (...) {}
         return true;  // host-side stop travels via stop_requested_, checked before this hook
       };
@@ -581,7 +567,7 @@ bool ToolboxRuntimeHost::onReleaseParserIngest(void* ctx, uint32_t data_source_i
       }
     }
     if (claimed_word == 0) {
-      QMetaObject::invokeMethod(&self->marshaller_, [self]() { self->publishFlushedRows(); }, Qt::QueuedConnection);
+      tsan::invokeQueued(&self->marshaller_, [self]() { self->publishFlushedRows(); });
     }
     // Releasing without progress_finish must still pair the shell's
     // started/finished callbacks, or its progress UI never hides. Marshalled

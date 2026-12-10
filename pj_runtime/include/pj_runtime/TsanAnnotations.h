@@ -4,6 +4,7 @@
 
 #include <QMetaObject>
 #include <QObject>
+#include <QThread>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -121,6 +122,17 @@ void invokeQueued(QObject* receiver, F&& call) {
 #else
   QMetaObject::invokeMethod(receiver, std::forward<F>(call), Qt::QueuedConnection);
 #endif
+}
+
+/// QMetaObject::invokeMethod(receiver, call, Qt::AutoConnection) with invokeQueued's hand-off: runs `call` at once on
+/// the receiver's thread, and posts it through invokeQueued from any other.
+template <typename F>
+void invokeAuto(QObject* receiver, F&& call) {
+  if (receiver->thread() == QThread::currentThread()) {
+    std::forward<F>(call)();
+  } else {
+    invokeQueued(receiver, std::forward<F>(call));
+  }
 }
 
 }  // namespace PJ::tsan
