@@ -30,10 +30,11 @@ class PlotCurve : public QwtPlotCurve {
       int from, int to) const override;
 
  private:
-  // One run of finite samples, [from, to].
+  // One run of finite samples, [from, to]. `int_safe`: every sample maps inside the int range, so Qwt's int-rounding
+  // paths are defined.
   void drawFiniteRun(
       QPainter* painter, int style, const QwtScaleMap& x_map, const QwtScaleMap& y_map, const QRectF& canvas_rect,
-      int from, int to) const;
+      int from, int to, bool int_safe) const;
 
   double dot_width_ = 0.0;
   QString legend_suffix_;

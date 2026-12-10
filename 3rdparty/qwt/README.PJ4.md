@@ -39,6 +39,10 @@ application:
   `QwtPainter::drawPoints` pass (avoiding `QwtPlotCurve::drawDots`, which skips
   weeding under antialiasing; `PlotRhiCanvas` builds the same square dots as
   geometry).
+- Qwt 6.3 rounds mapped points to `int` in `FilterPointsAggressive` and in the
+  pixel-weeded points path, undefined past the `int` range (a sample far off a
+  deep zoom): `PlotCurve` takes Qwt's double-rounding paths for a curve that maps
+  there. Re-test on an upgrade with `PlotCurveFarSample`.
 
 To upgrade Qwt: bump the URL + SHA-256 (and, on a minor bump, the `"6.3."`
 `QWT_VERSION_STR` guard) in `3rdparty/qwt/CMakeLists.txt`, re-check the source

@@ -4,12 +4,37 @@
 #include <qwt_legend_data.h>
 #include <qwt_painter.h>
 #include <qwt_point_mapper.h>
+#include <qwt_scale_map.h>
 #include <qwt_text.h>
 
 #include <QPainter>
 #include <cmath>
+#include <limits>
 
 namespace PJ {
+
+namespace {
+
+// Whether every sample of `curve` maps inside the int range. Qwt rounds mapped points to int on an aligned (raster)
+// painter under FilterPointsAggressive and in the pixel-weeded points path, undefined past INT_MAX: a sample far off a
+// deep zoom maps there, and x86 saturates it to INT_MIN, bending the line into the view.
+bool mapsInsideIntRange(const QwtPlotCurve& curve, const QwtScaleMap& x_map, const QwtScaleMap& y_map) {
+  const QRectF bounds = curve.boundingRect();
+  if (!bounds.isValid()) {
+    return true;  // no finite sample: nothing is mapped
+  }
+  constexpr double kLimit = std::numeric_limits<int>::max() / 2.0;  // headroom for the pen and the canvas offset
+  for (const double pixel :
+       {x_map.transform(bounds.left()), x_map.transform(bounds.right()), y_map.transform(bounds.top()),
+        y_map.transform(bounds.bottom())}) {
+    if (!(std::abs(pixel) < kLimit)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
 
 PlotCurve::PlotCurve(const QString& title) : QwtPlotCurve(title) {}
 
@@ -50,6 +75,7 @@ void PlotCurve::drawCurve(
     int from, int to) const {
   // ponytail: one Qwt draw call per finite run, so a series alternating finite and NaN samples costs a call per sample;
   // batch the runs into one path if such data shows up on the raster canvas.
+  const bool int_safe = mapsInsideIntRange(*this, x_map, y_map);
   int run_begin = -1;
   for (int index = from; index <= to; ++index) {
     const QPointF point = sample(static_cast<size_t>(index));
@@ -58,19 +84,27 @@ void PlotCurve::drawCurve(
         run_begin = index;
       }
     } else if (run_begin >= 0) {
-      drawFiniteRun(painter, style, x_map, y_map, canvas_rect, run_begin, index - 1);
+      drawFiniteRun(painter, style, x_map, y_map, canvas_rect, run_begin, index - 1, int_safe);
       run_begin = -1;
     }
   }
   if (run_begin >= 0) {
-    drawFiniteRun(painter, style, x_map, y_map, canvas_rect, run_begin, to);
+    drawFiniteRun(painter, style, x_map, y_map, canvas_rect, run_begin, to, int_safe);
   }
 }
 
 void PlotCurve::drawFiniteRun(
     QPainter* painter, int style, const QwtScaleMap& x_map, const QwtScaleMap& y_map, const QRectF& canvas_rect,
-    int from, int to) const {
-  QwtPlotCurve::drawCurve(painter, style, x_map, y_map, canvas_rect, from, to);
+    int from, int to, bool int_safe) const {
+  if (int_safe || !testPaintAttribute(FilterPointsAggressive)) {
+    QwtPlotCurve::drawCurve(painter, style, x_map, y_map, canvas_rect, from, to);
+  } else {
+    // Without it Qwt maps the line through the double-rounding path; set back before the next paint reads it.
+    auto* self = const_cast<PlotCurve*>(this);
+    self->setPaintAttribute(FilterPointsAggressive, false);
+    QwtPlotCurve::drawCurve(painter, style, x_map, y_map, canvas_rect, from, to);
+    self->setPaintAttribute(FilterPointsAggressive, true);
+  }
   if (style != QwtPlotCurve::Lines || dot_width_ <= 0.0) {
     return;
   }
@@ -92,7 +126,8 @@ void PlotCurve::drawFiniteRun(
   QwtPointMapper mapper;
   mapper.setBoundingRect(canvas_rect);
   mapper.setFlag(QwtPointMapper::RoundPoints, true);
-  mapper.setFlag(QwtPointMapper::WeedOutPoints, true);
+  // The pixel-matrix weeding rounds to int; past the int range the points are clipped to the canvas unweeded.
+  mapper.setFlag(QwtPointMapper::WeedOutPoints, int_safe);
   const QPolygonF points = mapper.toPointsF(x_map, y_map, data(), from, to);
   QwtPainter::drawPoints(painter, points);
   painter->setPen(line_pen);
