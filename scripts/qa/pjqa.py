@@ -2,19 +2,20 @@
 # SPDX-License-Identifier: MPL-2.0
 """Drive an isolated PlotJuggler 4 for QA, through its MCP server's tools (the UI tools included).
 
-  pjqa.py [--home DIR] start [--xvfb [WxH] | --display :N|wayland] [--plugin-dir DIR] [-- APP_ARGS...]
+  pjqa.py [--home DIR] start [--xvfb [WxH] | --display :N|wayland] [--app CMD] [--plugin-dir DIR] [-- APP_ARGS...]
   pjqa.py [--home DIR] start --browser DEPLOY_DIR   the browser build: prints the page URL to open
   pjqa.py call TOOL ['{"json": "args"}']     prints the result text; exit 1 when the tool failed
   pjqa.py run SCRIPT                         replays a script (see below); exit 1 on the first failure
   pjqa.py stop
-  pjqa.py regress [--plugin-dir DIR] [SCRIPT_OR_DIR...]
+  pjqa.py regress [--xvfb [WxH]] [--app CMD] [--plugin-dir DIR | --bundled-plugins] [SCRIPT_OR_DIR...]
                                              each script in a fresh instance (default: scripts/qa/regressions/);
                                              a summary, exit 1 when any failed
 
 --home (or $PJQA_HOME) selects the instance; give every command the same one.
 
-The app runs from this checkout's run.sh with --mcp-ui-tools, offscreen (or under xvfb-run), under a
-private HOME, so it never touches the user's settings, windows or running instances. Linux only.
+The app runs from this checkout's run.sh (or --app CMD, e.g. `snap run plotjuggler4`) with --mcp-ui-tools,
+offscreen (or under xvfb-run), under a private HOME, so it never touches the user's settings, windows or running
+instances. Linux only.
 --display puts its windows on that display instead: an X display `:N` (a private GPU display, say), or
 `wayland` for the session's own compositor; a user's own display only when they asked. `-geometry`
 among the app arguments works on every platform; a Wayland compositor places the window itself.
@@ -129,7 +130,13 @@ def start(args):
         "QT_LOGGING_RULES": ";".join(filter(None, [os.environ.get("QT_LOGGING_RULES"), "pj.audit.critical=true"])),
     }
     env.pop("QT_MESSAGE_PATTERN", None)
-    command = [str(ROOT / "run.sh"), "--nosplash", "--mcp-ui-tools"]
+    if args.app:
+        launcher = shlex.split(args.app)
+        if not launcher:
+            sys.exit("pjqa: --app must not be empty")
+    else:
+        launcher = [str(ROOT / "run.sh")]
+    command = launcher + ["--nosplash", "--mcp-ui-tools"]
     if args.plugin_dir:
         command += ["--plugin-dir", str(Path(args.plugin_dir).resolve())]
     command += args.app_args
@@ -149,7 +156,9 @@ def start(args):
     for stale in instances.glob("*.json") if instances.is_dir() else []:
         stale.unlink()  # left by an instance that was killed; the new one writes its own
     with open(home / "app.log", "wb") as log:
-        app = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        app = subprocess.Popen(
+            command, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
+        )
     try:
         deadline = time.time() + 60
         while time.time() < deadline:
@@ -480,12 +489,20 @@ def regress(args):
     results = []
     for script in scripts:
         home = Path(tempfile.mkdtemp(prefix=f"pjqa-{script.stem}-"))
-        instance = argparse.Namespace(home=str(home), browser=None, xvfb=None, display=None, plugin_dir=plugin_dir, app_args=[])
+        instance = argparse.Namespace(
+            home=str(home),
+            browser=None,
+            app=args.app,
+            xvfb=args.xvfb,
+            display=None,
+            plugin_dir=plugin_dir,
+            app_args=[],
+        )
         print(f"== {script.name}")
         try:
-            if header(script, "needs") == "plugins" and not plugin_dir:
+            if header(script, "needs") == "plugins" and not (plugin_dir or args.bundled_plugins):
                 shutil.rmtree(home, ignore_errors=True)
-                results.append((script, "SKIP", "needs --plugin-dir"))
+                results.append((script, "SKIP", "needs --plugin-dir or --bundled-plugins"))
                 continue
             instance.app_args = shlex.split(header(script, "app") or "")
             start(instance)
@@ -557,7 +574,13 @@ def main():
         "(a user's own display only when they asked)",
     )
     p.add_argument("--plugin-dir", help="a folder of built plugins (data loaders, parsers)")
-    p.add_argument("--browser", metavar="DEPLOY_DIR", help="serve this packaged browser build instead")
+    target = p.add_mutually_exclusive_group()
+    target.add_argument(
+        "--app",
+        metavar="CMD",
+        help="run this app command instead of run.sh (e.g. 'snap run plotjuggler4')",
+    )
+    target.add_argument("--browser", metavar="DEPLOY_DIR", help="serve this packaged browser build instead")
     p.add_argument("app_args", nargs="*", help="after --: more app arguments, e.g. a file to open")
     p.set_defaults(func=start)
     p = commands.add_parser("call")
@@ -569,7 +592,26 @@ def main():
     p.set_defaults(func=run)
     commands.add_parser("stop").set_defaults(func=stop)
     p = commands.add_parser("regress")
-    p.add_argument("--plugin-dir", help="a folder of built plugins, for scripts marked `# needs: plugins`")
+    p.add_argument(
+        "--xvfb",
+        nargs="?",
+        const="1920x1080",
+        type=screen_size,
+        metavar="WxH",
+        help="run each script under Xvfb instead of offscreen (default 1920x1080)",
+    )
+    p.add_argument(
+        "--app",
+        metavar="CMD",
+        help="run this app command instead of run.sh (e.g. 'snap run plotjuggler4')",
+    )
+    plugins = p.add_mutually_exclusive_group()
+    plugins.add_argument("--plugin-dir", help="a folder of built plugins, for scripts marked `# needs: plugins`")
+    plugins.add_argument(
+        "--bundled-plugins",
+        action="store_true",
+        help="the app under test ships bundled plugins (run `# needs: plugins` scripts without --plugin-dir)",
+    )
     p.add_argument("targets", nargs="*", help="scripts or folders of scripts (default: scripts/qa/regressions)")
     p.set_defaults(func=regress)
     p = commands.add_parser("relay", help=argparse.SUPPRESS)  # started by `start --browser`
