@@ -234,6 +234,21 @@ constexpr auto kIfwUpdate = R"([26] Fetching latest update information...
 </updates>
 )";
 
+// Real `LC_ALL=C snap refresh --list` table shape with a pending plotjuggler4 refresh.
+constexpr auto kSnapRefreshAvailable = R"(Name          Version  Rev  Size   Publisher      Notes
+core24        20261106 2322 70.1MB canonical**    base
+plotjuggler4  4.3.0    42   180MB  facontidavide  classic
+)";
+
+constexpr auto kSnapRefreshBeta = R"(Name          Version           Rev  Size   Publisher      Notes
+plotjuggler4  4.2.1-gd008bc552  43   180MB  facontidavide  classic
+)";
+
+constexpr auto kSnapRefreshOtherOnly = R"(Name     Version  Rev   Size   Publisher    Notes
+core24   20261106 2322  70.1MB canonical**  base
+firefox  162.0-1  9322  301MB  mozilla**    -
+)";
+
 }  // namespace
 
 TEST(UpdateCheckerParseTest, AptPolicyWithRepository) {
@@ -260,6 +275,15 @@ TEST(UpdateCheckerParseTest, MaintenanceToolUpdate) {
   EXPECT_TRUE(
       PJ::parseMaintenanceToolUpdate(u"There are currently no updates available."_s, u"io.plotjuggler.application"_s)
           .isEmpty());
+}
+
+TEST(UpdateCheckerParseTest, SnapRefreshList) {
+  EXPECT_EQ(PJ::parseSnapRefreshList(QString::fromLatin1(kSnapRefreshAvailable), u"plotjuggler4"_s), u"4.3.0"_s);
+  EXPECT_EQ(PJ::parseSnapRefreshList(QString::fromLatin1(kSnapRefreshBeta), u"plotjuggler4"_s), u"4.2.1-gd008bc552"_s);
+  EXPECT_TRUE(PJ::parseSnapRefreshList(QString::fromLatin1(kSnapRefreshOtherOnly), u"plotjuggler4"_s).isEmpty());
+  EXPECT_TRUE(PJ::parseSnapRefreshList(u"All snaps up to date.\n"_s, u"plotjuggler4"_s).isEmpty());
+  EXPECT_TRUE(PJ::parseSnapRefreshList(u"plotjuggler4-dev 4.3.0 12 10MB pub -\n"_s, u"plotjuggler4"_s).isEmpty());
+  EXPECT_TRUE(PJ::parseSnapRefreshList(u"plotjuggler4: error contacting snapd\n"_s, u"plotjuggler4"_s).isEmpty());
 }
 
 #if QT_CONFIG(process) && !defined(Q_OS_WIN)
@@ -353,6 +377,59 @@ TEST(UpdateCheckerChannelTest, DebProbeThatCannotRunFails) {
   PJ::UpdateChecker checker;
   checker.setInstallation(u"deb"_s);
   checker.setAptCacheProgram(u"/nonexistent/apt-cache"_s);
+  EXPECT_TRUE(runCheck(checker).failed);
+}
+
+TEST(UpdateCheckerChannelTest, SnapWithRefreshOffersSnapRefresh) {
+  FakeProgram snap(kSnapRefreshAvailable);
+  PJ::UpdateChecker checker;
+  checker.setInstallation(u"snap"_s);
+  checker.setSnapProgram(snap.path());
+
+  const Outcome outcome = runCheck(checker);
+  ASSERT_TRUE(outcome.update.has_value());
+  EXPECT_EQ(outcome.update->route, PJ::UpdateRoute::SnapRefresh);
+  EXPECT_EQ(outcome.update->name, u"4.3.0"_s);
+  EXPECT_TRUE(outcome.update->html_url.endsWith(u"/releases/tag/4.3.0"_s));
+}
+
+TEST(UpdateCheckerChannelTest, SnapBetaSnapshotOmitsReleaseNotesUrl) {
+  FakeProgram snap(kSnapRefreshBeta);
+  PJ::UpdateChecker checker;
+  checker.setInstallation(u"snap"_s);
+  checker.setSnapProgram(snap.path());
+
+  const Outcome outcome = runCheck(checker);
+  ASSERT_TRUE(outcome.update.has_value());
+  EXPECT_EQ(outcome.update->route, PJ::UpdateRoute::SnapRefresh);
+  EXPECT_EQ(outcome.update->name, u"4.2.1-gd008bc552"_s);
+  EXPECT_TRUE(outcome.update->html_url.isEmpty());
+}
+
+TEST(UpdateCheckerChannelTest, SnapWithoutRefreshIsUpToDate) {
+  FakeProgram none("All snaps up to date.\n");
+  PJ::UpdateChecker checker;
+  checker.setInstallation(u"snap"_s);
+  checker.setSnapProgram(none.path());
+  EXPECT_TRUE(runCheck(checker).up_to_date);
+
+  FakeProgram other(kSnapRefreshOtherOnly);
+  checker.setSnapProgram(other.path());
+  EXPECT_TRUE(runCheck(checker).up_to_date);
+}
+
+TEST(UpdateCheckerChannelTest, SnapRefreshErrorFails) {
+  FakeProgram snap("error: cannot list updates\n", /*exit_code=*/1);
+  PJ::UpdateChecker checker;
+  checker.setInstallation(u"snap"_s);
+  checker.setSnapProgram(snap.path());
+  EXPECT_TRUE(runCheck(checker).failed);
+}
+
+TEST(UpdateCheckerChannelTest, SnapProbeThatCannotRunFails) {
+  PJ::UpdateChecker checker;
+  checker.setInstallation(u"snap"_s);
+  checker.setSnapProgram(u"/nonexistent/snap"_s);
   EXPECT_TRUE(runCheck(checker).failed);
 }
 

@@ -49,6 +49,13 @@ QString upstreamVersion(QString debian_version) {
   const qsizetype dash = debian_version.lastIndexOf(u'-');
   return dash > 0 ? debian_version.left(dash) : debian_version;
 }
+
+// True when a snap version looks like a tagged release (e.g. "4.3.0") rather
+// than a dev snapshot ("4.2.1-gd008bc552") that has no GitHub release tag.
+bool hasReleaseTagUrl(const QString& version) {
+  static const QRegularExpression kReleaseVersion(uR"(^[0-9]+\.[0-9]+\.[0-9]+$)"_s);
+  return kReleaseVersion.match(version).hasMatch();
+}
 }  // namespace
 
 AptPolicy parseAptPolicy(const QString& output) {
@@ -78,6 +85,24 @@ QString parseMaintenanceToolUpdate(const QString& output, const QString& compone
   return {};
 }
 
+QString parseSnapRefreshList(const QString& output, const QString& snap_name) {
+  static const QRegularExpression kWhitespace(uR"(\s+)"_s);
+  for (const QString& line : output.split(u'\n')) {
+    const QStringList fields = line.trimmed().split(kWhitespace, Qt::SkipEmptyParts);
+    if (fields.size() < 3 || fields[0] != snap_name) {
+      continue;
+    }
+    // `snap refresh --list` prints `Name Version Rev Size Publisher Notes`;
+    // requiring a positive integer Rev rejects error lines starting with the snap name.
+    bool rev_ok = false;
+    const int rev = fields[2].toInt(&rev_ok);
+    if (rev_ok && rev > 0) {
+      return fields[1];
+    }
+  }
+  return {};
+}
+
 UpdateChecker::UpdateChecker(QObject* parent)
     : QObject(parent), network_(new QNetworkAccessManager(this)), release_api_url_(kDefaultReleaseApiUrl) {}
 
@@ -101,6 +126,10 @@ void UpdateChecker::setInstallation(const QString& installation) {
 
 void UpdateChecker::setAptCacheProgram(const QString& program) {
   apt_cache_program_ = program;
+}
+
+void UpdateChecker::setSnapProgram(const QString& program) {
+  snap_program_ = program;
 }
 
 void UpdateChecker::setMaintenanceToolPath(const QString& path) {
@@ -141,6 +170,12 @@ void UpdateChecker::checkLatestRelease() {
         apt_cache_program_.isEmpty() ? u"apt-cache"_s : apt_cache_program_,
         {u"policy"_s, QString::fromLatin1(kPackageName)},
         [this](int, const QString& output) { handleAptPolicy(output); });
+    return;
+  }
+  if (installation_ == u"snap"_s) {
+    runProbe(
+        snap_program_.isEmpty() ? u"snap"_s : snap_program_, {u"refresh"_s, u"--list"_s},
+        [this](int exit_code, const QString& output) { handleSnapRefreshList(exit_code, output); });
     return;
   }
   if (installation_ == u"windows"_s && QFileInfo::exists(maintenanceToolPath())) {
@@ -275,6 +310,20 @@ void UpdateChecker::handleAptPolicy(const QString& output) {
   }
   const QString version = upstreamVersion(policy.candidate);
   emit updateAvailable(ReleaseInfo{version, QString::fromLatin1(kReleaseTagUrl).arg(version), UpdateRoute::AptUpgrade});
+}
+
+void UpdateChecker::handleSnapRefreshList(int exit_code, const QString& output) {
+  if (exit_code != 0) {
+    emit checkFailed(u"snap refresh --list exited %1"_s.arg(exit_code));
+    return;
+  }
+  const QString version = parseSnapRefreshList(output, QString::fromLatin1(kPackageName));
+  if (version.isEmpty()) {
+    emit upToDate();
+    return;
+  }
+  const QString html_url = hasReleaseTagUrl(version) ? QString::fromLatin1(kReleaseTagUrl).arg(version) : QString();
+  emit updateAvailable(ReleaseInfo{version, html_url, UpdateRoute::SnapRefresh});
 }
 
 void UpdateChecker::handleMaintenanceTool(int exit_code, const QString& output) {

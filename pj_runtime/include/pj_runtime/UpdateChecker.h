@@ -20,6 +20,7 @@ enum class UpdateRoute {
   Download,          // from the release page (AppImage, source, or a fallback)
   AptUpgrade,        // the apt repository already carries it: `apt upgrade`
   AptAddRepository,  // a .deb installed without the repository, which would carry it
+  SnapRefresh,       // the snap's tracked Store channel already carries it: `snap refresh`
   MaintenanceTool,   // the installed Windows maintenance tool already offers it
 };
 
@@ -46,10 +47,15 @@ AptPolicy parseAptPolicy(const QString& output);
 // or an empty string when it offers none.
 QString parseMaintenanceToolUpdate(const QString& output, const QString& component_id);
 
+// The candidate version `snap refresh --list` (under LC_ALL=C) offers for
+// `snap_name`, or an empty string when no refresh is listed for it.
+QString parseSnapRefreshList(const QString& output, const QString& snap_name);
+
 // One-shot "is there a newer release?" check, asked of whatever will deliver it.
 //
 // setInstallation() picks the source from the compile-time PJ_INSTALLATION stamp:
-// "deb" asks apt (the repository the package is upgraded from), "windows" asks
+// "deb" asks apt (the repository the package is upgraded from), "snap" asks
+// `snap refresh --list` (the snap's tracked Store channel), "windows" asks
 // the installed maintenance tool, anything else asks GitHub's `releases/latest`.
 // A channel reports only what its own updater can install, so the notification
 // never promises a version the user's update path does not have yet. A .deb
@@ -86,14 +92,15 @@ class UpdateChecker : public QObject {
   // last value passed to setReleaseApiUrl).
   QUrl releaseApiUrl() const;
 
-  // The PJ_INSTALLATION stamp ("deb", "windows", "appimage", "source"); empty
-  // or unknown asks GitHub.
+  // The PJ_INSTALLATION stamp ("deb", "snap", "windows", "appimage", "source");
+  // empty or unknown asks GitHub.
   void setInstallation(const QString& installation);
 
   // Overrides for the channel probes (tests point these at fixtures). Defaults:
-  // `apt-cache` on PATH, and maintenancetool.exe in the install root, the parent
-  // of the executable's directory.
+  // `apt-cache` and `snap` on PATH, and maintenancetool.exe in the install root,
+  // the parent of the executable's directory.
   void setAptCacheProgram(const QString& program);
+  void setSnapProgram(const QString& program);
   void setMaintenanceToolPath(const QString& path);
   QString maintenanceToolPath() const;
 
@@ -120,6 +127,7 @@ class UpdateChecker : public QObject {
   void runProbe(
       const QString& program, const QStringList& args, std::function<void(int exit_code, const QString& output)> done);
   void handleAptPolicy(const QString& output);
+  void handleSnapRefreshList(int exit_code, const QString& output);
   void handleMaintenanceTool(int exit_code, const QString& output);
 
   QNetworkAccessManager* network_ = nullptr;
@@ -129,6 +137,7 @@ class UpdateChecker : public QObject {
   QUrl release_api_url_;
   QString installation_;
   QString apt_cache_program_;
+  QString snap_program_;
   QString maintenance_tool_path_;
 };
 
