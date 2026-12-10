@@ -1316,6 +1316,65 @@ TEST_F(McpServerTest, ScriptedTfWorksThroughCreateDerivedObject) {
   EXPECT_FALSE(has_frame("camera"));
 }
 
+// A frame keeps its first parent: an object claiming it under another one is told which edge the tree drops.
+TEST_F(McpServerTest, CreateDerivedObjectReportsAReparentConflict) {
+  ASSERT_NE(loadMock(), 0);
+  const auto create = [&](const std::string& name, const std::string& parent) {
+    return result(call(
+        "create_derived_object",
+        {{"name", name},
+         {"inputs", {"mock/file_data/value"}},
+         {"outputs", {"tf:kFrameTransforms"}},
+         {"pin_at_s", 1.0},
+         {"body", "return { tf = pj.tf.new():add{parent='" + parent +
+                      "', child='camera', translation={0, 0, 0.5}, static=true}:finish() }"}}));
+  };
+  const auto [first, first_error] = create("mount_a", "base_a");
+  ASSERT_FALSE(first_error) << first;
+  ASSERT_EQ(json::parse(first, nullptr, false)["bundle"]["outputs"]["tf"]["summary"].count("reparent_conflicts"), 0U)
+      << first;
+  const auto camera_parent = [&] {
+    const auto [text, error] = result(call(
+        "evaluate", {{"inputs", {"mock/file_data/value"}},
+                     {"outputs", {"n:number"}},
+                     {"body", "return { n = #pj.tf.frames() }"},
+                     {"at_s", 1.0}}));
+    const json doc = json::parse(text, nullptr, false);
+    if (error || !doc.contains("bundles") || doc["bundles"].empty()) {
+      return false;
+    }
+    const json& n = doc["bundles"][0]["outputs"]["n"];
+    return (n.is_object() ? n.value("value", 0.0) : n.is_number() ? n.get<double>() : 0.0) >= 2.0;
+  };
+  ASSERT_TRUE(pumpUntil(camera_parent, 5000)) << "the first mount never reached the TF tree";
+
+  const auto [second, second_error] = create("mount_b", "base_b");
+  ASSERT_FALSE(second_error) << second;
+  const json reply = json::parse(second, nullptr, false);
+  const json conflicts = reply["bundle"]["outputs"]["tf"]["summary"].value("reparent_conflicts", json::array());
+  ASSERT_EQ(conflicts.size(), 1U) << second;
+  EXPECT_NE(conflicts[0].get<std::string>().find("'camera' already has parent 'base_a'"), std::string::npos) << second;
+}
+
+// A finding pinned where its inputs have no sample yet makes nothing: the reply says so instead of a bare "created".
+TEST_F(McpServerTest, CreateDerivedObjectPinnedBeforeTheInputsSaysWhyNothingWasMade) {
+  ASSERT_NE(loadMock(), 0);
+  const auto [text, error] = result(call(
+      "create_derived_object", {{"name", "early_mount"},
+                                {"inputs", {"mock/file_data/value"}},
+                                {"outputs", {"tf:kFrameTransforms"}},
+                                {"pin_at_s", -5.0},
+                                {"body",
+                                 "return { tf = pj.tf.new():add{parent='world', child='camera', "
+                                 "translation={0, 0, 0.5}, static=true}:finish() }"}}));
+  ASSERT_FALSE(error) << text;
+  const json reply = json::parse(text, nullptr, false);
+  ASSERT_TRUE(reply.is_object()) << text;
+  EXPECT_FALSE(reply.contains("bundle")) << text;
+  ASSERT_TRUE(reply.contains("bundle_unavailable")) << text;
+  EXPECT_NE(reply["bundle_unavailable"].get<std::string>().find("no input sample"), std::string::npos) << text;
+}
+
 // While a stream runs, a hold join waits for its quiet input, and the end of the stream writes the rows it held back;
 // an evaluate reads its result once, so it never waits.
 TEST_F(McpServerTest, AHoldJoinWaitsForAQuietStreamAndEvaluateDoesNot) {

@@ -17,11 +17,14 @@ MaterializeQueue::LaneId MaterializeQueue::registerLane(SubmitCallback submit, D
 void MaterializeQueue::enqueue(LaneId lane, const std::string& key) {
   if (!queued(lane, key)) {
     waiting_.push_back(Item{lane, key});
+    changed();
   }
 }
 
 void MaterializeQueue::erase(LaneId lane, std::string_view key) {
-  std::erase_if(waiting_, [lane, key](const Item& item) { return item.lane == lane && item.key == key; });
+  if (std::erase_if(waiting_, [lane, key](const Item& item) { return item.lane == lane && item.key == key; }) > 0) {
+    changed();
+  }
 }
 
 bool MaterializeQueue::queued(LaneId lane, std::string_view key) const {
@@ -41,6 +44,24 @@ void MaterializeQueue::schedule() {
       lane.on_drained();
     }
   }
+  changed();
+}
+
+void MaterializeQueue::setChangedSink(std::function<void()> sink) {
+  changed_sink_ = std::move(sink);
+}
+
+void MaterializeQueue::changed() {
+  if (!changed_sink_ || std::exchange(change_posted_, true)) {
+    return;
+  }
+  QMetaObject::invokeMethod(
+      &context_,
+      [this] {
+        change_posted_ = false;
+        changed_sink_();
+      },
+      Qt::QueuedConnection);
 }
 
 void MaterializeQueue::scheduleDeferred() {

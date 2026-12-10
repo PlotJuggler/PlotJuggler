@@ -254,7 +254,8 @@ SessionManager::SessionManager(QObject* parent)
   connect(batch_engine_.get(), &BatchEngine::markersPublished, this, &SessionManager::notifyMarkersChanged);
   // A changed transform output (edit, finished replay, removal) makes the marker rules reading it stale. A restore's
   // own changes name only the outputs it replaces, so they never touch a rule it keeps.
-  processor_service_->setSettledSink([this](bool settled) { emit derivedSettledChanged(settled); });
+  processor_service_->setSettledSink([this](bool /*settled*/) { notifyDerivedSettledIfChanged(); });
+  on_demand_->materializeQueue().setChangedSink([this] { notifyDerivedSettledIfChanged(); });
   processor_service_->setOutputsChangedSink([this](const std::vector<std::string>& names, DatasetId dataset) {
     if (batch_engine_ && batch_engine_->hasGenerators()) {
       (void)batch_engine_->recomputeForChangedInputs(names, dataset);
@@ -990,7 +991,15 @@ void SessionManager::syncDatasetTransforms(DatasetId dataset_id, bool rebuild) {
 }
 
 bool SessionManager::derivedSettled() const {
-  return processor_service_ == nullptr || !processor_service_->materializationPending();
+  return (processor_service_ == nullptr || !processor_service_->materializationPending()) &&
+         (on_demand_ == nullptr || on_demand_->materializeQueue().idle());
+}
+
+void SessionManager::notifyDerivedSettledIfChanged() {
+  const bool settled = derivedSettled();
+  if (std::exchange(derived_settled_, settled) != settled) {
+    emit derivedSettledChanged(settled);
+  }
 }
 
 void SessionManager::notifyIngest(QVector<TopicId> ids, bool live, std::optional<DatasetId> dataset) {

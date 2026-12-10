@@ -179,6 +179,9 @@ class OnDemandService {
   [[nodiscard]] const MaterializeQueue& materializeQueue() const {
     return materialize_queue_;
   }
+  [[nodiscard]] MaterializeQueue& materializeQueue() {
+    return materialize_queue_;
+  }
   /// The pool its runs share: what a consumer of `evaluations()` moves its own heavy GUI-thread work to.
   [[nodiscard]] EnginePool& pool() {
     return pool_;
@@ -205,8 +208,9 @@ class OnDemandService {
   [[nodiscard]] std::optional<Timestamp> laggingLiveEdge(const RecipeGraph::Node& node) const;
   /// One of the node's object outputs is displayed (the demand set), whether or not it is pinned.
   [[nodiscard]] bool displayed(const RecipeGraph::Node& node) const;
-  /// What `reader` computed no longer holds: the scheduler serves it again and its series, if it has one, replays.
-  void supersede(std::string_view reader);
+  /// What `readers` computed no longer holds: the scheduler serves them again, their series replay, and their TF
+  /// replays after one rebuild per dataset.
+  void supersede(const std::vector<std::string>& readers);
   /// Re-triggers downstream `SeriesRunner` / `TfRunner` nodes after a pinned finding publishes into `ResultHistory`.
   void onNodePublished(const std::string& key);
 

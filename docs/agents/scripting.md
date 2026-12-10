@@ -285,7 +285,7 @@ Crop, filter and transform copy whole records, so intensity, RGB, ring and other
 
 - `pj.tf.now`: the requested instant, a `pj.int64`. Reading it makes the result depend on the cursor time.
 - `pj.tf.lookup(target, source[, when])` → `{translation={x,y,z}, rotation={x,y,z,w}, target_frame}`, or
-  `nil, reason`. No `when`: at `pj.tf.now`. A time: at that time. An object: at that object's own stamp (where its
+  `nil, reason`; both are arrays read by position (`tf.translation[1]` is x). No `when`: at `pj.tf.now`. A time: at that time. An object: at that object's own stamp (where its
   frame was when it was measured). Lookups hold the newest transform at or before the time, without interpolation.
 - `pj.tf.frames()`: every frame name.
 
@@ -313,7 +313,7 @@ return {
     :finish(),
 }
 
--- Static mount (create_derived_object with pin_at_s = 0.0, inputs = ["/odom/x"], outputs = ["tf:kFrameTransforms"])
+-- Static mount (create_derived_object with pin_at_s at or after /odom/x's first sample, outputs = ["tf:kFrameTransforms"])
 return {
   tf = pj.tf.new()
     :add{ parent = "base_link", child = "lidar", translation = { 0.3, 0, 0.5 }, static = true }
@@ -335,7 +335,14 @@ Builders chain and end with `:finish()`, which returns the object. Colours are `
   `SceneEntities` snapshot. Each evaluation replaces the whole set, so an empty builder clears it.
 - `pj.tf.new()` with `:add{parent, child, translation?, rotation? | rpy?, static?, timestamp_ns?}`: a `FrameTransforms`
   object feeding the dataset's TF tree (`rpy` is intrinsic ZYX / extrinsic XYZ roll-pitch-yaw in radians; `static =
-  true` emits a timeless `/tf_static`-equivalent transform; omitted `timestamp_ns` uses the evaluated instant).
+  true` emits a timeless `/tf_static`-equivalent transform). `timestamp_ns` sets only the transform's header stamp;
+  omitted or 0, it is the evaluated instant. The tree stores the transform at the evaluated instant either way, and a
+  `pj.tf.lookup` or a 3D view at the cursor reads that instant.
+- A frame has one parent: an edge whose child already hangs from another parent, in the tree or earlier in the same
+  object, is dropped. The create or evaluate reply lists each dropped edge in the output summary's
+  `reparent_conflicts`.
+- A pinned TF computes once, at the pin: pin at or after its inputs' first sample (the reply's `bundle_unavailable`
+  says when nothing was computed there). Over a live stream a TF output keeps the stream's buffer window.
 - `pj.annotations.new{image_topic}` with `:points{points, type, thickness, outline_color, fill_color}` (`type`:
   `points`, `line_list`, `line_strip`, `line_loop`), `:circle{center, diameter, thickness, outline_color,
   fill_color}`, `:text{position, text, font_size, text_color}`: pixel-space overlays for the image on `image_topic`

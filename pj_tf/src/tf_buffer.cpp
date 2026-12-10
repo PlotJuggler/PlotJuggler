@@ -436,9 +436,12 @@ void TransformSnapshot::framesInto(std::vector<std::string>& out) const {
 
 std::optional<std::string> TransformBuffer::getParent(const std::string& child) const {
   std::shared_lock lock(parents_mutex_);
+  return current_->getParent(child);
+}
 
-  const auto it = current_->parents_.find(child);
-  if (it == current_->parents_.end()) {
+std::optional<std::string> TransformSnapshot::getParent(const std::string& child) const {
+  const auto it = parents_.find(child);
+  if (it == parents_.end()) {
     return std::nullopt;
   }
   return it->second.parent;

@@ -7,7 +7,9 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -15,6 +17,7 @@
 #include "pj_base/builtin/builtin_object_codec.hpp"
 #include "pj_datastore/saturating_time.hpp"
 #include "pj_scripting/object_summary.h"
+#include "pj_tf/tf_buffer.h"
 
 namespace PJ {
 namespace {
@@ -70,9 +73,32 @@ std::string typeName(const scripting::ScriptValue& value) {
   return "unknown";
 }
 
+/// The edges of `transforms` the TF tree drops because their child already has another parent, in `tree` or earlier in
+/// `transforms`: a frame keeps its first parent.
+nlohmann::json reparentConflicts(const sdk::FrameTransforms& transforms, const pj::tf::TransformSnapshot* tree) {
+  nlohmann::json conflicts = nlohmann::json::array();
+  std::map<std::string_view, std::string_view> parents;
+  for (const sdk::FrameTransform& transform : transforms.transforms) {
+    const auto [claimed, first] = parents.try_emplace(transform.child_frame_id, transform.parent_frame_id);
+    std::optional<std::string> kept;
+    if (!first && claimed->second != transform.parent_frame_id) {
+      kept = std::string(claimed->second);
+    } else if (tree != nullptr) {
+      kept = tree->getParent(transform.child_frame_id);
+    }
+    if (kept && *kept != transform.parent_frame_id) {
+      conflicts.push_back(
+          "'" + transform.child_frame_id + "' already has parent '" + *kept + "': the edge from '" +
+          transform.parent_frame_id + "' is dropped");
+    }
+  }
+  return conflicts;
+}
+
 /// A bundle's outputs: each one's status and its value, summary or reason. An object travels as its summary, never as
-/// bytes; JSON has no NaN, so a non-finite number is that output's error.
-std::map<std::string, sdk::EvaluationOutput> reportOutputs(const ScriptBundle& bundle) {
+/// bytes; JSON has no NaN, so a non-finite number is that output's error. `tree` is the dataset's TF at the run.
+std::map<std::string, sdk::EvaluationOutput> reportOutputs(
+    const ScriptBundle& bundle, const pj::tf::TransformSnapshot* tree) {
   std::map<std::string, sdk::EvaluationOutput> outputs;
   for (const scripting::NamedValue& output : bundle.outputs) {
     sdk::EvaluationOutput& entry = outputs[output.name];
@@ -88,6 +114,11 @@ std::map<std::string, sdk::EvaluationOutput> reportOutputs(const ScriptBundle& b
     } else if (const auto* object = std::get_if<sdk::BuiltinObject>(&output.value)) {
       entry.status = scripting::isEmptyObject(*object) ? OutputStatus::kEmpty : OutputStatus::kOk;
       entry.summary = scripting::summarizeObject(*object);
+      if (const auto* transforms = object->get<sdk::FrameTransforms>()) {
+        if (nlohmann::json conflicts = reparentConflicts(*transforms, tree); !conflicts.empty()) {
+          entry.summary["reparent_conflicts"] = std::move(conflicts);
+        }
+      }
     } else {
       entry.status = OutputStatus::kUnavailable;
       entry.reason = std::get<Unavailable>(output.value).reason;
@@ -850,7 +881,7 @@ void GridRunner::submitRun(const std::shared_ptr<Job>& job, InputStager::Staged 
         *store, job->staged, run, *running.node.compiled, running.node.recipe.params_json, running.node.recipe.outputs,
         job->options, token);
     if (target && job->ran.result && !token.cancelled()) {
-      job->report_outputs = reportOutputs(*job->ran.result);
+      job->report_outputs = reportOutputs(*job->ran.result, job->options.tf.get());
     }
     if (tf_target && job->ran.result && !token.cancelled()) {
       job->tf_run_payloads = serializeTransformOutputs(*job->ran.result, job->tf_columns);

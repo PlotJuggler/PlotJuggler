@@ -1058,6 +1058,10 @@ ToolResult createDerivedObject(const json& args, ToolContext& ctx) {
             const RenderedBundles rendered = renderBundles(current, source, polled.report, false);
             if (!rendered.bundles.empty()) {
               result["bundle"] = rendered.bundles.front();
+            } else {
+              result["bundle_unavailable"] =
+                  "no input sample at or before the evaluated instant, so nothing was computed there; a pin belongs at "
+                  "or after the inputs' first sample";
             }
           } else {
             // A node in error is a script that compiles but cannot run: remove it and fail so the model fixes it.

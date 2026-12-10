@@ -180,9 +180,7 @@ Expected<std::vector<ObjectTopicId>> OnDemandService::install(RecipeGraph::Recip
     history_.clear(reader);
   }
   scheduler_.supersede(key);
-  for (const std::string& reader : readers) {
-    supersede(reader);
-  }
+  supersede(readers);
   if (installed_) {
     installed_(key, restoring_ ? std::vector<ObjectTopicId>{} : *retired);
   }
@@ -200,9 +198,7 @@ std::vector<ObjectTopicId> OnDemandService::remove(std::string_view key) {
   std::vector<ObjectTopicId> retired = history_.forget(key);
   series_.remove(key);
   std::ranges::move(tf_runner_.remove(key), std::back_inserter(retired));
-  for (const std::string& reader : graph_.dependentsOf({std::string(key)})) {
-    supersede(reader);
-  }
+  supersede(graph_.dependentsOf({std::string(key)}));
   return retired;
 }
 
@@ -231,9 +227,7 @@ std::vector<ObjectTopicId> OnDemandService::sweepUnclaimed() {
   }
   series_.sweepParked();
   std::ranges::move(tf_runner_.sweepParked(), std::back_inserter(retired));
-  for (const std::string& reader : graph_.dependentsOf(unclaimed)) {
-    supersede(reader);
-  }
+  supersede(graph_.dependentsOf(unclaimed));
   return retired;
 }
 
@@ -276,15 +270,15 @@ void OnDemandService::rerun(const std::vector<std::string>& keys) {
   for (const std::string& key : affected) {
     history_.clear(key);
   }
-  for (const std::string& key : affected) {
-    supersede(key);
-  }
+  supersede(affected);
 }
 
-void OnDemandService::supersede(std::string_view reader) {
-  scheduler_.supersede(reader);
-  series_.invalidate(reader);
-  tf_runner_.invalidate(reader);
+void OnDemandService::supersede(const std::vector<std::string>& readers) {
+  for (const std::string& reader : readers) {
+    scheduler_.supersede(reader);
+    series_.invalidate(reader);
+  }
+  tf_runner_.invalidate(readers);
 }
 
 void OnDemandService::onNodePublished(const std::string& key) {
@@ -292,10 +286,11 @@ void OnDemandService::onNodePublished(const std::string& key) {
   if (node == nullptr || !node->recipe.pinned_t) {
     return;
   }
-  for (const std::string& reader : graph_.dependentsOf({key})) {
+  const std::vector<std::string> readers = graph_.dependentsOf({key});
+  for (const std::string& reader : readers) {
     series_.invalidate(reader);
-    tf_runner_.invalidate(reader);
   }
+  tf_runner_.invalidate(readers);
 }
 
 void OnDemandService::setDemand(DatasetId dataset, std::vector<std::string> topic_names) {

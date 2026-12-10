@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <QDomDocument>
+#include <QObject>
 #include <QTemporaryDir>
 #include <atomic>
 #include <cmath>
@@ -890,6 +891,87 @@ return { cloud = b:finish() }
   const auto pose = fx.lookup("world", "finding_bot", 5 * kSec);
   ASSERT_TRUE(pose.has_value()) << "downstream TF node must replay once upstream pinned finding publishes";
   EXPECT_DOUBLE_EQ(pose->t.x, 7.0);
+}
+
+// `wait_for until=derived_settled` and the load's progress read derivedSettled: a TF still materializing is not done.
+TEST(ScriptedTfTest, DerivedSettledWaitsForTheTfToMaterialize) {
+  test::FakeRun fake;
+  fake.real = true;
+  fake.gated = true;
+  test::ScopedRun scoped_run(fake);
+  ScriptedTfFixture fx(&fake);
+  std::vector<bool> emitted;
+  QObject receiver;
+  QObject::connect(&fx.manager, &SessionManager::derivedSettledChanged, &receiver, [&](bool settled) {
+    emitted.push_back(settled);
+  });
+  fx.addScalarSeries("x", {{1 * kSec, 1.0}, {2 * kSec, 2.0}});
+
+  auto recipe = makeTfRecipe(
+      "settled", "luau", {"x"},
+      "local inputs = ...\n"
+      "return { tf = pj.tf.new():add{parent = 'world', child = 'bot', translation = {inputs.x, 0, 0}}:finish() }");
+  const std::string key = recipe.key();
+  ASSERT_TRUE(fx.manager.onDemandService().install(std::move(recipe)).has_value());
+  test::pumpUntil([&] { return fake.started() >= 1; }, 5000);
+  ASSERT_GE(fake.started(), 1);
+  EXPECT_FALSE(fx.manager.derivedSettled()) << "a TF chunk is running";
+
+  fake.allow(1 << 20);
+  ASSERT_TRUE(fx.waitTfDone(key));
+  test::pumpUntil([&] { return !emitted.empty() && emitted.back(); }, 5000);
+  EXPECT_TRUE(fx.manager.derivedSettled());
+  ASSERT_FALSE(emitted.empty());
+  EXPECT_TRUE(emitted.back()) << "nothing announced that the TF finished";
+  EXPECT_FALSE(emitted.front()) << "nothing announced that the TF started";
+}
+
+// A rerun of several TF nodes over one dataset rebuilds its TF once, not once per node.
+TEST(ScriptedTfTest, RerunOfSeveralTfNodesRebuildsTheDatasetOnce) {
+  ScriptedTfFixture fx;
+  fx.addScalarSeries("x", {{1 * kSec, 1.0}});
+  std::vector<std::string> keys;
+  for (const char* child : {"a", "b", "c"}) {
+    auto recipe = makeTfRecipe(
+        std::string("node_") + child, "luau", {"x"},
+        std::string("local inputs = ...\nreturn { tf = pj.tf.new():add{parent = 'world', child = '") + child +
+            "', translation = {inputs.x, 0, 0}}:finish() }");
+    keys.push_back(recipe.key());
+    ASSERT_TRUE(fx.manager.onDemandService().install(std::move(recipe)).has_value());
+  }
+  for (const std::string& key : keys) {
+    ASSERT_TRUE(fx.waitTfDone(key));
+  }
+  int ready = 0;
+  QObject receiver;
+  QObject::connect(
+      fx.manager.transformService(), &TransformService::datasetTransformsReady, &receiver, [&](DatasetId) { ++ready; });
+
+  fx.manager.onDemandService().rerun(keys);
+
+  EXPECT_EQ(ready, 1) << "one rebuild per rerun node";
+}
+
+// A TF node removed while its dataset refills leaves the tree once the refill closes.
+TEST(ScriptedTfTest, ATfRemovedDuringARefillLeavesTheTreeWhenItCloses) {
+  ScriptedTfFixture fx;
+  fx.addScalarSeries("x", {{1 * kSec, 4.0}});
+  auto recipe = makeTfRecipe(
+      "drone", "luau", {"x"},
+      "local inputs = ...\n"
+      "return { tf = pj.tf.new():add{parent = 'world', child = 'drone', translation = {inputs.x, 0, 0}}:finish() }");
+  const std::string key = recipe.key();
+  ASSERT_TRUE(fx.manager.onDemandService().install(std::move(recipe)).has_value());
+  ASSERT_TRUE(fx.waitTfDone(key));
+  ASSERT_TRUE(fx.lookup("world", "drone", 1 * kSec).has_value());
+
+  {
+    RefillGuard refill = fx.manager.beginRefill(fx.ds);
+    ASSERT_FALSE(fx.manager.onDemandService().remove(key).empty());
+  }
+  test::pumpUntil([] { return false; }, 200);
+
+  EXPECT_FALSE(fx.lookup("world", "drone", 1 * kSec).has_value());
 }
 
 }  // namespace

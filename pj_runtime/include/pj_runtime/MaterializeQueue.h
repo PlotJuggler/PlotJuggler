@@ -62,6 +62,13 @@ class MaterializeQueue {
   [[nodiscard]] std::size_t activeChunks() const noexcept {
     return running_ + draining_;
   }
+  /// No chunk waits, runs or drains: every queued materialization is done.
+  [[nodiscard]] bool idle() const noexcept {
+    return waiting_.empty() && activeChunks() == 0;
+  }
+  /// `sink` runs on the event-loop turn after `idle()` may have changed, once per turn: a chunk that finishes and
+  /// re-queues its node within one call never reads as idle.
+  void setChangedSink(std::function<void()> sink);
 
  private:
   struct Item {
@@ -73,10 +80,14 @@ class MaterializeQueue {
     DrainedCallback on_drained;
   };
 
+  void changed();
+
   std::vector<Lane> lanes_;
   std::deque<Item> waiting_;
   std::size_t running_ = 0;
   std::size_t draining_ = 0;
+  std::function<void()> changed_sink_;
+  bool change_posted_ = false;
   /// Expires with the queue: a cancelled chunk's release arriving later does nothing.
   std::shared_ptr<const int> lifetime_ = std::make_shared<const int>(0);
   /// Receiver of posted `schedule()`s, declared last so it destroys first and drops pending posts.

@@ -184,6 +184,11 @@ Expected<std::vector<ObjectTopicId>> TfRunner::install(const RecipeGraph::Node& 
   }
   clearObjectTopics(store_, kept_topics);
 
+  if (const auto budget = retention_.find(node.dataset); budget != retention_.end()) {
+    for (const Output& output : outputs) {
+      store_.setRetentionBudget(output.topic, budget->second);
+    }
+  }
   Entry entry;
   entry.dataset = node.dataset;
   entry.pinned_t = node.recipe.pinned_t;
@@ -232,21 +237,24 @@ std::vector<ObjectTopicId> TfRunner::sweepParked() {
   return retired;
 }
 
-void TfRunner::invalidate(std::string_view key) {
-  const auto found = nodes_.find(key);
-  if (found == nodes_.end()) {
-    return;
+void TfRunner::invalidate(const std::vector<std::string>& keys) {
+  std::vector<std::string> invalidated;
+  std::unordered_set<DatasetId> rebuilt;
+  for (const std::string& key : keys) {
+    const auto found = nodes_.find(key);
+    if (found == nodes_.end()) {
+      continue;
+    }
+    queue_.erase(lane_, key);
+    cancel(found->second);
+    reset(found->second);
+    rebuilt.insert(found->second.dataset);
+    invalidated.push_back(key);
   }
-  const std::string key_copy = found->first;
-  Entry& entry = found->second;
-  const DatasetId dataset = entry.dataset;
-  queue_.erase(lane_, key);
-  cancel(entry);
-  reset(entry);
-  if (hooks_.transforms_rebuilt) {
-    hooks_.transforms_rebuilt(dataset);
+  rebuild(rebuilt);
+  for (const std::string& key : invalidated) {
+    pump(key);
   }
-  pump(key_copy);
 }
 
 void TfRunner::suspend(DatasetId dataset) {
@@ -289,6 +297,19 @@ void TfRunner::appendLive(DatasetId dataset) {
     }
   }
   queue_.schedule();
+}
+
+void TfRunner::setRetention(DatasetId dataset, RetentionBudget budget) {
+  retention_.insert_or_assign(dataset, budget);
+  for (const auto* held : {&nodes_, &parked_}) {
+    for (const auto& [key, entry] : *held) {
+      if (entry.dataset == dataset) {
+        for (const Output& output : entry.outputs) {
+          store_.setRetentionBudget(output.topic, budget);
+        }
+      }
+    }
+  }
 }
 
 void TfRunner::endLive(DatasetId dataset) {

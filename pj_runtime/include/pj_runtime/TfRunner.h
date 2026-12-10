@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -84,8 +85,8 @@ class TfRunner {
   /// Retires parked topics no `install` reclaimed and rebuilds affected datasets' TF. Returns retired topic ids.
   std::vector<ObjectTopicId> sweepParked();
 
-  /// Upstream or input meaning changed: empties the node's TF topics, rebuilds TF, and replays.
-  void invalidate(std::string_view key);
+  /// Upstream or input meaning changed: empties the nodes' TF topics, rebuilds each dataset's TF once, and replays.
+  void invalidate(const std::vector<std::string>& keys);
   /// Dataset storage about to change: cancels chunks, empties topics and rebuilds TF. Pair with `resume`.
   void suspend(DatasetId dataset);
   void resume(DatasetId dataset);
@@ -95,6 +96,9 @@ class TfRunner {
   void appendLive(DatasetId dataset);
   /// Live stream ended: materializes any tail past the live edge.
   void endLive(DatasetId dataset);
+  /// Bounds the TF topics of `dataset` to `budget`, as a stream bounds its own object topics; nodes installed later
+  /// get it too. Without it a streamed dataset's TF topics hold every instant since the stream began.
+  void setRetention(DatasetId dataset, RetentionBudget budget);
 
   [[nodiscard]] bool has(std::string_view key) const;
   [[nodiscard]] std::optional<State> state(std::string_view key) const;
@@ -146,6 +150,7 @@ class TfRunner {
   std::map<std::string, Entry, std::less<>> parked_;
   std::map<DatasetId, int> holds_;
   std::unordered_set<DatasetId> live_;
+  std::unordered_map<DatasetId, RetentionBudget> retention_;
 };
 
 }  // namespace PJ
