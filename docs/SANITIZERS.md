@@ -271,11 +271,11 @@ about it instead of suppressing: `FileLoader` and `EnginePool` use
 `PJ::tsan::release/acquire` (`pj_runtime/TsanAnnotations.h`) to pair the two sides
 (a worker's last access with the `QThread::wait()` return; a task's submission
 with its start on a `QThreadPool` thread), compiled only under TSan.
-Every post from a worker or plugin thread to the GUI thread (`StreamingSourceManager`, `FileLoader`,
-`ToolboxRuntimeHost`, `HeadlessDescriptorProviderSession`) goes through `PJ::tsan::invokeQueued`, or
-`PJ::tsan::invokeAuto` where a call already on the GUI thread runs at once; a plain `QMetaObject::invokeMethod`
-there is reported as a race on the call's functor, allocated by the poster and freed by the GUI thread. Each queued
-call gets a token of its own: one
+A post from a worker or plugin thread to the GUI thread goes through `PJ::tsan::invokeQueued`, or
+`PJ::tsan::invokeAuto` where a call already on the GUI thread runs at once (`StreamingSourceManager`, `FileLoader`,
+`ToolboxRuntimeHost`, `HeadlessDescriptorProviderSession`, the source-capture wiring, `SessionManager`'s
+complete-read barrier, the Scene2D frame worker's repaint request): a plain `QMetaObject::invokeMethod` there is reported as a race on the call's functor,
+allocated by the poster and freed by the GUI thread. Each queued call gets a token of its own: one
 token shared by every post would let a call that runs late inherit what the
 worker wrote after posting it, and hide a real race with those writes.
 `tsan_invoke_queued_selftest` (registered like `sanitizer_race_selftest` below,

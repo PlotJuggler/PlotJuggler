@@ -59,7 +59,7 @@ derived-data design (on-demand, batch and series engines, scheduling, TF) is in
   `weak_ptr::lock()` as a synchronization barrier against an in-place tap write that observed `use_count() == 1` —
   removing or reordering it introduces a data race.
 - **`ToolboxRuntimeHost::IngestProgress` ordering**: progress slots are retained until host teardown (reused via
-  generation-tagged CAS), and `postIngestFinished` must use `Qt::QueuedConnection` (never `AutoConnection`) so a
+  generation-tagged CAS), and `postIngestFinished` must post through `tsan::invokeQueued` (never `invokeAuto`) so a
   GUI-thread release cannot overtake an off-thread `progress_start`.
 - **`object_ops_catalog.hpp` mirrors `pj_scripting`'s object binder by hand** (no automated test pins it): adding,
   renaming or removing an object operation in `pj_scripting` without updating `object_ops_catalog.hpp` makes MCP

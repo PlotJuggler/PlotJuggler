@@ -41,6 +41,7 @@
 #include "pj_runtime/MarkerTopics.h"
 #include "pj_runtime/OnDemandService.h"
 #include "pj_runtime/TransformService.h"
+#include "pj_runtime/TsanAnnotations.h"
 #include "pj_scripting/filter_catalogue.h"
 #include "pj_scripting/script_engine.h"
 #include "pj_scripting/video_frame_source.h"
@@ -240,8 +241,7 @@ SessionManager::SessionManager(QObject* parent)
   // thread gets the transform's current rows (no blocking hop) and posts its series request.
   data_engine_.setCompleteReadBarrier([this, owner = QThread::currentThread()](TopicId topic) {
     if (QThread::currentThread() != owner) {
-      QMetaObject::invokeMethod(
-          this, [this, topic] { on_demand_->series().requestTopic(topic); }, Qt::QueuedConnection);
+      tsan::invokeQueued(this, [this, topic] { on_demand_->series().requestTopic(topic); });
       return;
     }
     processor_service_->finishPendingMaterialization(topic);

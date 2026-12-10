@@ -14,6 +14,7 @@
 
 #include "pj_base/time.hpp"
 #include "pj_runtime/SessionManager.h"
+#include "pj_runtime/TsanAnnotations.h"
 #include "pj_scene2d_core/media_source.h"
 using namespace Qt::StringLiterals;
 
@@ -185,14 +186,11 @@ std::function<void()> Scene2DLayer::makeQueuedRepaintCallback() {
     if (!qp) {
       return;
     }
-    QMetaObject::invokeMethod(
-        qp.data(),
-        [qp]() {
-          if (qp) {
-            emit qp->repaintRequested();
-          }
-        },
-        Qt::QueuedConnection);
+    tsan::invokeQueued(qp.data(), [qp]() {
+      if (qp) {
+        emit qp->repaintRequested();
+      }
+    });
   };
 }
 

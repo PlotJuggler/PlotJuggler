@@ -757,9 +757,8 @@ DataSourceRuntimeHost::MessageBoxHandler makePluginMessageBoxHandler(
     if (!gate->beginRequest(request)) {
       return -1;  // shutdown already in progress: never park on the semaphore
     }
-    const bool posted = QMetaObject::invokeMethod(
-        qApp,
-        [gate, request, message_parent, q_title, q_text, type, buttons, active_dialog]() {
+    const bool posted =
+        tsan::invokeQueued(qApp, [gate, request, message_parent, q_title, q_text, type, buttons, active_dialog]() {
           // May run after joinForShutdown and after the FileLoader died: capture shared state only.
           if (gate->isShutDown() || message_parent.isNull()) {
             request->finish(-1);
@@ -768,8 +767,7 @@ DataSourceRuntimeHost::MessageBoxHandler makePluginMessageBoxHandler(
           openPluginMessageBox(
               message_parent.data(), q_title, q_text, type, buttons, active_dialog,
               [request](int value) { request->finish(value); });
-        },
-        Qt::QueuedConnection);
+        });
     if (!posted) {
       gate->endRequest(request);
       return -1;
@@ -2583,8 +2581,7 @@ bool FileLoader::cancelLoad(quint64 ticket, bool keep_partial) {
 }
 
 void FileLoader::cancelLoadAsync(quint64 ticket, bool keep_partial) {
-  QMetaObject::invokeMethod(
-      this, [this, ticket, keep_partial]() { (void)cancelLoad(ticket, keep_partial); }, Qt::QueuedConnection);
+  tsan::invokeQueued(this, [this, ticket, keep_partial]() { (void)cancelLoad(ticket, keep_partial); });
 }
 
 void FileLoader::emitLoadFinished(

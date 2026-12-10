@@ -111,16 +111,17 @@ struct HandOff {
 };
 #endif
 
+/// Returns whether Qt accepted the post, as invokeMethod does.
 template <typename F>
-void invokeQueued(QObject* receiver, F&& call) {
+bool invokeQueued(QObject* receiver, F&& call) {
 #ifdef PJ_TSAN_ENABLED
   auto token = std::make_shared<char>();
   release(token.get());
   const IgnoreAccesses hand_off;
-  QMetaObject::invokeMethod(
+  return QMetaObject::invokeMethod(
       receiver, HandOff<std::decay_t<F>>(std::move(token), std::forward<F>(call)), Qt::QueuedConnection);
 #else
-  QMetaObject::invokeMethod(receiver, std::forward<F>(call), Qt::QueuedConnection);
+  return QMetaObject::invokeMethod(receiver, std::forward<F>(call), Qt::QueuedConnection);
 #endif
 }
 

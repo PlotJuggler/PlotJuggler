@@ -295,8 +295,7 @@ void ToolboxRuntimeHost::onReportMessage(
   }
   try {
     std::string text = message.data != nullptr ? std::string(message.data, message.size) : std::string();
-    // Marshal to the host thread (AutoConnection: direct when already there,
-    // queued from a worker thread) so on_message can touch Qt UI safely.
+    // Marshal to the host thread so on_message can touch Qt UI safely.
     tsan::invokeAuto(&self->marshaller_, [self, level, text = std::move(text)]() mutable {
       if (self->callbacks_.on_message) {
         self->callbacks_.on_message(level, std::move(text));
@@ -313,8 +312,7 @@ void ToolboxRuntimeHost::onNotifyDataChanged(void* ctx) noexcept {
     return;
   }
   try {
-    // Marshal to the host thread (AutoConnection: direct when already there,
-    // queued from a worker thread). Commit buffered writes so the freshly written
+    // Marshal to the host thread. Commit buffered writes so the freshly written
     // rows/objects are visible before the host rebuilds its catalog — flush and
     // rebuild then always run together on the GUI thread.
     tsan::invokeAuto(&self->marshaller_, [self]() {
