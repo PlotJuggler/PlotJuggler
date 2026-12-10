@@ -288,6 +288,8 @@ Crop, filter and transform copy whole records, so intensity, RGB, ring and other
   `nil, reason`; both are arrays read by position (`tf.translation[1]` is x). No `when`: at `pj.tf.now`. A time: at that time. An object: at that object's own stamp (where its
   frame was when it was measured). Lookups hold the newest transform at or before the time, without interpolation.
 - `pj.tf.frames()`: every frame name.
+- `pj.tf` exists in object recipes and in an `evaluate` with an object input, `at_s` or `window`; an `evaluate` over
+  number series alone, with neither, runs as a scalar filter, where `pj.tf` is nil.
 
 ```lua
 local cloud = inputs["/velodyne_points"]

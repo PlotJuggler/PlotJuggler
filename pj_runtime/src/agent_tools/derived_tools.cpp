@@ -1052,7 +1052,7 @@ ToolResult createDerivedObject(const json& args, ToolContext& ctx) {
 
     return submitAndPoll(
         ctx, eval_request, 1000, 1,
-        [result = std::move(result), name, source = *resolved.anchor_source](
+        [result = std::move(result), name, source = *resolved.anchor_source, pinned = pin_ns.has_value()](
             ToolContext& current, const SubmitAndPollResult& polled) mutable {
           if (polled.ok) {
             const RenderedBundles rendered = renderBundles(current, source, polled.report, false);
@@ -1060,8 +1060,10 @@ ToolResult createDerivedObject(const json& args, ToolContext& ctx) {
               result["bundle"] = rendered.bundles.front();
             } else {
               result["bundle_unavailable"] =
-                  "no input sample at or before the evaluated instant, so nothing was computed there; a pin belongs at "
-                  "or after the inputs' first sample";
+                  pinned ? "no input sample at or before the pin, so nothing was computed; pin at or after the inputs' "
+                           "first sample"
+                         : "no input sample at or before the playhead, so nothing was computed there yet; the object "
+                           "computes wherever its inputs have data";
             }
           } else {
             // A node in error is a script that compiles but cannot run: remove it and fail so the model fixes it.
