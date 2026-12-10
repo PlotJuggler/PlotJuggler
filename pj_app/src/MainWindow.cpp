@@ -3830,6 +3830,9 @@ void MainWindow::checkForUpdates(bool interactive) {
             message += u"<br>"_s + tr("Get it, and future releases, through apt:<br>"
                                       "<code>curl -fsSL https://apt.plotjuggler.io/pj4_install.sh | sudo sh</code>");
             break;
+          case UpdateRoute::SnapRefresh:
+            message += u"<br>"_s + tr("Update with <code>sudo snap refresh plotjuggler4</code>");
+            break;
           case UpdateRoute::MaintenanceTool:
             message += u"<br>"_s + tr("<a href=\"pj-update:maintenance-tool\">Update now</a> (PlotJuggler will close)");
             break;

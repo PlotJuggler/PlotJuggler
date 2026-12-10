@@ -1027,8 +1027,9 @@ of the module: its files keep their own SPDX and copyright lines.
 - `BrowserFetch.h` (browser only): downloads that bypass Qt's network backend
   ([TECHNICAL_NOTES.md](./TECHNICAL_NOTES.md) "Qt's browser network backend keeps every response body").
 - `UpdateChecker` asks the install's channel (`PJ_INSTALLATION`): `deb` runs
-  `apt-cache policy plotjuggler4`, `windows` runs `maintenancetool check-updates`, anything
-  else (and a fallback) asks GitHub's latest release; probes need `QT_CONFIG(process)`.
+  `apt-cache policy plotjuggler4`, `snap` runs `snap refresh --list`, `windows` runs
+  `maintenancetool check-updates`, anything else (and a fallback) asks GitHub's latest
+  release; probes need `QT_CONFIG(process)`.
   It emits at most one result signal and routes every failure to `checkFailed`, so the
   shell can stay silent at startup.
 - `TelemetryPing`: the payload is built in `TelemetryPing.cpp`; its privacy contract is

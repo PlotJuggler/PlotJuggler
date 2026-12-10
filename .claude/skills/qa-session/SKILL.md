@@ -33,6 +33,7 @@ scripts/qa/pjqa.py stop                             # always, at the end
   `--xvfb` (llvmpipe, software rendering).
 - `start --display :N` runs on an X display you started (a private GPU display), `--display wayland` natively on
   the session's compositor: windows appear there, so the user's own display only when they asked.
+- `--app CMD` on `start` or `regress` runs a packaged app instead of `run.sh` (for example `--app "snap run plotjuggler4"` or an AppImage). On `regress`, add `--bundled-plugins` so `# needs: plugins` scripts run against the package's bundled extensions without `--plugin-dir`, and `--xvfb` to exercise software QRhi rendering.
 - `--plugin-dir` names a folder of built plugins (CSV, MCAP, Parquet...); without it only built-in features load.
 - Arguments after `--` go to the app: `-d <file>` loads data, `-l <layout>` restores plots on it. A file given
   without `-d` opens its loader's dialog, as a user's double-click would.
@@ -180,7 +181,7 @@ scripts/qa/pjqa.py regress --plugin-dir <plugins>       # all of them: a PASS/FA
 scripts/qa/pjqa.py regress scripts/qa/regressions/smoke.pjqa
 ```
 
-- Without `--plugin-dir`, scripts marked `# needs: plugins` are skipped. The CSV loader of a release is enough for
+- Without `--plugin-dir` or `--bundled-plugins`, scripts marked `# needs: plugins` are skipped. The CSV loader of a release is enough for
   the signals fixture: `gh release download data_load_csv/v<version> -R PlotJuggler/pj-official-plugins` and unzip.
 - A failed script keeps its instance's home (`app.log`, screenshots); the table prints its path.
 - `pjqa.py start` returns before a `-d` / `-l` load finishes: open with an `until` on the state the script needs.
