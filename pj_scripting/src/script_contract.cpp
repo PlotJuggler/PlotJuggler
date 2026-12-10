@@ -66,6 +66,8 @@ std::string positionalName(const ScriptValue& value) {
         return "image";
       case sdk::BuiltinObjectType::kVoxelGrid:
         return "voxels";
+      case sdk::BuiltinObjectType::kFrameTransforms:
+        return "tf";
       default:
         return "object";
     }
@@ -269,8 +271,7 @@ bool isOverBudget(std::string_view message) {
 }
 
 bool producible(sdk::BuiltinObjectType type) {
-  return sdk::describe(type) != nullptr && type != sdk::BuiltinObjectType::kVideoFrame &&
-         type != sdk::BuiltinObjectType::kFrameTransforms;
+  return sdk::describe(type) != nullptr && type != sdk::BuiltinObjectType::kVideoFrame;
 }
 
 Expected<nlohmann::json> parseParams(std::string_view params_json) {

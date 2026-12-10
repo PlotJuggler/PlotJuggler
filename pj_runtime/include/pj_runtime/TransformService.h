@@ -89,7 +89,9 @@ class TransformService : public QObject {
   // state (keeping its identity), applies its cache window and emits datasetTransformsReady; call it after the stores'
   // flush and before the resume's ingest announcement, so the docks' live tick finds the merged tree.
   // dropPausedTransforms() discards a paused buffer, with the stream's paused rows. An invalidation keeps a paused
-  // dataset paused with an empty tail, which ingestFrameTransformsForDataset seeds from its rebuild. Only
+  // dataset paused with an empty tail, which ingestFrameTransformsForDataset seeds from its rebuild; that tail misses
+  // what the tap delivered before the invalidation, so the resume rebuilds such a dataset from the primary store, which
+  // the flush has just filled with the paused rows. Only
   // with the tap active: without it, TF comes from the primary store, which the pause already freezes. GUI thread.
   void pauseDataset(PJ::DatasetId dataset_id);
   void resumePausedDatasets();
@@ -129,6 +131,10 @@ class TransformService : public QObject {
   // than the brake rate, or wait for the ingest to end, rather than whenever the revision moves.
   [[nodiscard]] std::shared_ptr<const pj::tf::TransformSnapshot> snapshot(PJ::DatasetId dataset_id);
 
+  // Rebuilds `dataset_id`'s active buffer from its durable ObjectStore entries, dropping any removed or overwritten
+  // frames. GUI-thread only.
+  void rebuildFromStore(PJ::DatasetId dataset_id);
+
  signals:
   // Emitted after a progressive publication, completed load generation, or
   // explicit rebuild so docks refresh what they derived from the dataset's TF.
@@ -148,9 +154,6 @@ class TransformService : public QObject {
   // Drops only the drain cursor/classification state for one dataset.
   void resetDrainState(PJ::DatasetId dataset_id);
 
-  // Restores the active buffer from durable ObjectStore entries.
-  void rebuildFromStore(PJ::DatasetId dataset_id);
-
   // Per-topic ingest cursor: the SequentialUID of the last entry drained into the buffer. UIDs are stable across
   // front-eviction and per-topic SPARSE (allocation is process-global), so the next tick resumes strictly forward via
   // ObjectStore::drainNewSince(cursor), never by incrementing the value: a concurrent front-eviction cannot move a
@@ -169,6 +172,7 @@ class TransformService : public QObject {
     std::shared_ptr<pj::tf::TransformBuffer> active;
     std::shared_ptr<pj::tf::TransformBuffer> staging;
     std::shared_ptr<pj::tf::TransformBuffer> paused;  ///< the tap's target during a streaming pause
+    bool paused_reseeded = false;  ///< an invalidation re-seeded `paused`: the resume rebuilds instead of adopting it
     /// Bumped under slot.mutex by invalidateDataset/invalidateAll/explicit rebuild: an in-flight pre-clear tap that
     /// captured an earlier generation before decoding aborts instead of writing pre-clear edges into the fresh buffer.
     uint64_t invalidation_generation = 0;

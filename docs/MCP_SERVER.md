@@ -151,7 +151,8 @@ CSV ("Evidence"), with no package beyond numpy. `add_filter` takes its class fro
 store, the swap included), so an agent can tell a window that stopped drawing from one that plays; floating docks are
 windows of their own and are not counted, and what the compositor then shows is out of its sight. `get_status`'
 `derived_settled` is `SessionManager::derivedSettled`: false while filters and transforms still catch up with the
-rows a load wrote (a load's flush advances them in time slices), so their outputs lag their inputs.
+rows a load wrote (a load's flush advances them in time slices), or while an on-demand series or a scripted TF still
+materializes (`MaterializeQueue::idle`), so their outputs lag their inputs.
 
 ## Tokens and identity
 

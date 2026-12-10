@@ -21,6 +21,12 @@
 
 namespace PJ {
 
+/// True for a `kFrameTransforms` object output. `TfRunner` owns its topic and materializes its whole timeline;
+/// `ResultHistory` owns every other object output.
+[[nodiscard]] inline bool isFrameTransformsOutput(const scripting::OutputSpec& spec) noexcept {
+  return spec.type == scripting::OutputType::kObject && spec.object_type == sdk::BuiltinObjectType::kFrameTransforms;
+}
+
 /// The on-demand recipes and the DAG they form:
 /// validation, binding every input in one dataset, cycle rejection, ownership of previews,
 /// pinned findings, and the life-cycle protocol verbs a restore calls. Pure logic: no Qt, no store,

@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
-#include <QObject>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -20,6 +18,7 @@
 #include "pj_base/types.hpp"
 #include "pj_datastore/engine.hpp"
 #include "pj_runtime/GridRunner.h"
+#include "pj_runtime/MaterializeQueue.h"
 #include "pj_runtime/RecipeGraph.h"
 
 namespace PJ {
@@ -60,7 +59,7 @@ namespace PJ {
 class SeriesRunner {
  public:
   static constexpr std::size_t kInstantsPerChunk = 64;
-  static constexpr std::size_t kMaxRunningChunks = 1;
+  static constexpr std::size_t kMaxRunningChunks = MaterializeQueue::kMaxRunningChunks;
   /// The shortest time between two announcements of a replay's new rows; its last chunk always announces.
   static constexpr std::chrono::milliseconds kAnnounceInterval{66};
 
@@ -97,7 +96,10 @@ class SeriesRunner {
     LiveEdge live_edge;
   };
 
-  SeriesRunner(DataEngine& engine, const RecipeGraph& graph, GridRunner& runner, Hooks hooks);
+  /// When `queue` is null, owns a private `MaterializeQueue` (standalone tests); `OnDemandService` passes one shared
+  /// with `TfRunner` so both obey a single session-wide `kMaxRunningChunks` cap.
+  SeriesRunner(
+      DataEngine& engine, const RecipeGraph& graph, GridRunner& runner, Hooks hooks, MaterializeQueue* queue = nullptr);
   ~SeriesRunner();
 
   SeriesRunner(const SeriesRunner&) = delete;
@@ -179,10 +181,10 @@ class SeriesRunner {
   [[nodiscard]] bool queued(std::string_view key) const;
   /// Queues a wanted series that computes nothing for its next chunk, then `schedule`s.
   void pump(const std::string& key);
-  /// Submits the queued series' chunks, in turn, while fewer than `kMaxRunningChunks` run.
+  /// Runs the shared `MaterializeQueue`'s next turn.
   void schedule();
-  /// Submits the next chunk of a wanted series that computes nothing.
-  void submit(const std::string& key);
+  /// Submits the next chunk of a wanted series that computes nothing; returns true iff a chunk started.
+  bool submit(const std::string& key);
   /// Splits `series`, once per replay, at its dataset's visible start when that starts after its watermark (and, live,
   /// at or before `live_edge`): the watermark moves to the visible start, the backfill keeps the old one.
   void split(Series& series, std::optional<Timestamp> live_edge) const;
@@ -201,6 +203,9 @@ class SeriesRunner {
   const RecipeGraph& graph_;
   GridRunner& runner_;
   Hooks hooks_;
+  std::unique_ptr<MaterializeQueue> owned_queue_;
+  MaterializeQueue& queue_;
+  MaterializeQueue::LaneId lane_ = 0;
   std::map<std::string, Series, std::less<>> series_;
   std::map<std::string, Series, std::less<>> parked_;
   std::map<DatasetId, int> holds_;      ///< `suspend` minus `resume`, per dataset
@@ -208,14 +213,7 @@ class SeriesRunner {
   /// ponytail: one visible start per dataset, the last plot to move wins; per plot if two plots of one dataset
   /// disagree.
   std::map<DatasetId, Timestamp> visible_start_;
-  std::deque<std::string> waiting_;  ///< the series waiting their turn, each key once; checked again when it comes
-  /// Cancelled chunks whose run still holds its pool thread and its room: they count against `kMaxRunningChunks`.
-  std::size_t draining_ = 0;
   std::vector<std::string> gone_;  ///< the series removed since the last `notify`
-  /// Expires with the runner: a cancelled chunk's release arriving later does nothing.
-  std::shared_ptr<const int> lifetime_ = std::make_shared<const int>(0);
-  /// The receiver of the posted `schedule`s, declared last: destroyed first, it drops one still posted.
-  QObject context_;
 };
 
 }  // namespace PJ

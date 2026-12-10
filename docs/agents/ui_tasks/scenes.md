@@ -114,6 +114,7 @@ Per-layer settings, selected in the "Topics" list:
 
 - **Colour a cloud by a field:** "Color type:" → "Field: intensity" (or another field), a colormap in "Color config:",
   "Range:" auto or "Range Min:" / "Range Max:".
-- **MCP:** `create_derived_object` builds clouds, voxels and scene entities from scripts
-  ([scripting.md](../scripting.md)); layer settings through `widget_state` / `set_widget_state` on the dock. `evaluate` with cloud ops (`count`, `bounds`,
-  `crop_box`, ...) answers questions about a cloud without drawing it.
+- **MCP:** `create_derived_object` builds clouds, voxels, scene entities, and frame transforms (`kFrameTransforms` via
+  `pj.tf.new()`, feeding the dataset's live TF tree) from scripts ([scripting.md](../scripting.md)); layer settings
+  through `widget_state` / `set_widget_state` on the dock. `evaluate` with cloud ops (`count`, `bounds`, `crop_box`,
+  ...) answers questions about a cloud without drawing it.

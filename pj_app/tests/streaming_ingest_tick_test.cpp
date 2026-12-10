@@ -34,8 +34,10 @@
 #include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/DataSourceRuntimeHost.h"
 #include "pj_runtime/ExtensionCatalogService.h"
+#include "pj_runtime/OnDemandService.h"
 #include "pj_runtime/SeriesRunner.h"
 #include "pj_runtime/SessionManager.h"
+#include "pj_runtime/TfRunner.h"
 #include "pj_runtime/TopicDemandTracker.h"
 #include "support/gui_test_env.h"
 using namespace Qt::StringLiterals;
@@ -305,6 +307,37 @@ TEST_F(StreamingIngestTickTest, AResumeTrimsTheMergedRowsOfADatasetWhoseStreamHa
   ASSERT_TRUE(merged.has_value());
   EXPECT_EQ(merged->time_range_max, kTwoSecondsNs) << "the paused row did not merge";
   EXPECT_EQ(merged->total_row_count, 1U) << "the row older than the window outlived the resume";
+}
+
+// A scripted TF over a streamed input keeps only the stream's retention window, as the input does: its object topic
+// holds the whole timeline it materializes, so without the window it grows for as long as the stream runs.
+TEST_F(StreamingIngestTickTest, AScriptedTfOutputKeepsOnlyTheStreamWindow) {
+  manager_.onBufferChanged(1);
+  RecipeGraph::Recipe recipe;
+  recipe.owner_plugin = "test";
+  recipe.user_id = "mount";
+  recipe.language = "luau";
+  recipe.inputs = {"b"};
+  recipe.outputs = {{"tf", scripting::OutputType::kObject, sdk::BuiltinObjectType::kFrameTransforms}};
+  recipe.script =
+      "local inputs = ...\n"
+      "return { tf = pj.tf.new():add{parent = 'world', child = 'drone', translation = {inputs.b, 0, 0}}:finish() }";
+  const std::string key = recipe.key();
+  OnDemandService& on_demand = session_.sessionManager().onDemandService();
+  ASSERT_TRUE(on_demand.install(std::move(recipe)).has_value());
+
+  constexpr int64_t kStepNs = 100'000'000;  // 10 Hz over 6 s against a 1 s window
+  for (int step = 1; step <= 60; ++step) {
+    commitB(step * kStepNs, static_cast<double>(step));
+    manager_.ingestTickForTests(dataset_id_);
+    test::pumpUntil([&] { return on_demand.transforms().state(key).value_or(TfRunner::State{}).complete; }, 5000);
+  }
+
+  const std::vector<ObjectTopicId> topics = on_demand.topicsOf(key);
+  ASSERT_EQ(topics.size(), 1U);
+  ObjectStore& store = session_.sessionManager().objectStore();
+  ASSERT_GT(store.entryCount(topics.front()), 0U) << "the scripted TF materialized nothing";
+  EXPECT_LE(store.entryCount(topics.front()), 12U) << "entries older than the 1 s stream window outlived it";
 }
 
 // A real AppSession whose on-demand runs are `test::FakeRun`'s, with the dataset `log` (object topics `cloud` and

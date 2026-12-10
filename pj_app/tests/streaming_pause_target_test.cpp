@@ -26,7 +26,9 @@
 #include "pj_datastore/engine.hpp"
 #include "pj_datastore/object_store.hpp"
 #include "pj_datastore/reader.hpp"
+#include "pj_plugins/host/message_parser_handle.hpp"
 #include "pj_plugins/host/service_registry_builder.hpp"
+#include "pj_plugins/sdk/message_parser_plugin_base.hpp"
 #include "pj_runtime/AppSession.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/DataSourceRuntimeHost.h"
@@ -62,6 +64,24 @@ static auto* const kEnv = ::testing::AddGlobalTestEnvironment(new QtEnvironment)
   return meta.has_value() ? meta->total_row_count : 0;
 }
 
+// Decodes the canonical bytes of a FrameTransforms, as a stream's TF parser decodes its wire format.
+class CanonicalTfParser final : public MessageParserPluginBase {
+ public:
+  CanonicalTfParser() {
+    sdk::SchemaHandler handler;
+    handler.object_type = sdk::BuiltinObjectType::kFrameTransforms;
+    handler.parse_object = [](Timestamp, sdk::PayloadView payload) -> Expected<sdk::ObjectRecord> {
+      auto object = deserializeBuiltinObject(
+          sdk::BuiltinObjectType::kFrameTransforms, payload.bytes.data(), payload.bytes.size());
+      if (!object) {
+        return unexpected(object.error());
+      }
+      return sdk::ObjectRecord{.ts = std::nullopt, .object = std::move(*object)};
+    };
+    registerSchemaHandler("test/tf", std::move(handler));
+  }
+};
+
 // A stream's dataset, lockstep on both engines as startSession sets it up, its runtime host wired as startSession
 // wires it, a TF topic in it, and the session's TransformService, enabled as MainWindow enables it.
 struct PausedTfRig {
@@ -72,6 +92,7 @@ struct PausedTfRig {
       /*dialog_parent=*/nullptr};
   DatasetId dataset_id{0};
   ObjectTopicId tf_topic{};
+  std::string tf_metadata;
   std::unique_ptr<DataSourceRuntimeHost> host;
 
   void SetUp() {
@@ -94,14 +115,16 @@ struct PausedTfRig {
     const auto metadata =
         sdk::ObjectTopicMetadataBuilder().builtinObjectType(sdk::BuiltinObjectType::kFrameTransforms).build();
     ASSERT_TRUE(metadata.has_value());
+    tf_metadata = *metadata;
     const auto topic = session.sessionManager().objectStore().registerTopic(
         {.dataset_id = dataset_id, .topic_name = "/tf", .metadata_json = *metadata});
     ASSERT_TRUE(topic.has_value()) << topic.error();
     tf_topic = *topic;
   }
 
-  // One world<-base edge stamped `stamp`, at x = stamp, through the ingest tap as the host's push thread delivers it.
-  void pushTf(Timestamp stamp) {
+  // One world<-base edge stamped `stamp`, at x = stamp, through the ingest tap as the host's push thread delivers it;
+  // with `store`, also kept there under "/tf", as the host stores what it taps.
+  void pushTf(Timestamp stamp, ObjectStore* store = nullptr) {
     sdk::FrameTransforms message;
     message.transforms.push_back(
         {.timestamp_ns = stamp,
@@ -111,6 +134,12 @@ struct PausedTfRig {
          .rotation = {}});
     auto bytes = serializeBuiltinObject(sdk::BuiltinObject(message));
     ASSERT_TRUE(bytes.has_value()) << bytes.error();
+    if (store != nullptr) {
+      const auto topic =
+          store->findOrRegisterTopic({.dataset_id = dataset_id, .topic_name = "/tf", .metadata_json = tf_metadata});
+      ASSERT_TRUE(topic.has_value()) << topic.error();
+      ASSERT_TRUE(store->pushOwned(*topic, stamp, *bytes).has_value());
+    }
     ASSERT_TRUE(session.sessionManager().ingestTaps().invoke(
         sdk::BuiltinObjectType::kFrameTransforms, tf_topic, dataset_id, stamp,
         sdk::makePayloadView(std::move(*bytes))));
@@ -118,6 +147,16 @@ struct PausedTfRig {
 
   [[nodiscard]] std::shared_ptr<pj::tf::TransformBuffer> view() {
     return session.transformService()->transformBuffer(dataset_id);
+  }
+
+  // `/tf` decodes through a parser, as a stream's TF topic does: the drain leaves it to the tap.
+  void bindParser() {
+    auto parser = std::make_unique<MessageParserHandle>(MessageParserPluginBase::vtableWithCreate(
+        []() noexcept -> void* { return new CanonicalTfParser(); },
+        R"({"id":"test-tf","name":"Test TF","version":"1.0.0","encoding":["test"]})"));
+    ASSERT_TRUE(parser->valid());
+    ASSERT_TRUE(parser->bindSchema("test/tf", {}));
+    session.sessionManager().registerObjectTopicParser(tf_topic, std::move(parser));
   }
 
   void pause() {
@@ -222,18 +261,39 @@ TEST(StreamingPauseTargetTest, APausedStreamsTfFreezesUntilTheResume) {
 TEST(StreamingPauseTargetTest, RebuildingAPausedStreamsTfKeepsItFrozen) {
   PausedTfRig rig;
   rig.SetUp();
-  rig.pushTf(100);
+  rig.bindParser();
+  rig.pushTf(100, &rig.session.sessionManager().objectStore());
   rig.pause();
 
   rig.session.transformService()->invalidateDataset(rig.dataset_id);
   rig.session.transformService()->ingestFrameTransformsForDataset(rig.dataset_id);
   const auto view = rig.view();
   const uint64_t revision = view->revision();
-  rig.pushTf(300);
+  rig.pushTf(300, &rig.manager.secondaryStoreForTests());
   EXPECT_EQ(view->revision(), revision) << "the rebuild unfroze the paused view";
 
   rig.manager.onPauseToggled(false);
   EXPECT_TRUE(resolves(*view, 300)) << "the TF that arrived after the rebuild never reached the view";
+}
+
+// A rebuild during a pause (a scripted TF edited, removed or undone; a merge) does not lose the TF the stream sent
+// since the pause: the resume finds it in the store the pause buffer flushed into.
+TEST(StreamingPauseTargetTest, ARebuildDuringAPauseKeepsTheTfThePauseReceived) {
+  PausedTfRig rig;
+  rig.SetUp();
+  rig.bindParser();
+  rig.pushTf(100, &rig.session.sessionManager().objectStore());
+  rig.pause();
+  rig.pushTf(200, &rig.manager.secondaryStoreForTests());
+
+  rig.session.transformService()->rebuildFromStore(rig.dataset_id);
+  rig.manager.onPauseToggled(false);
+
+  const auto view = rig.view();
+  const auto at_200 = view->tryLookupTransform(
+      "world", "base", pj::tf::TimePoint{std::chrono::nanoseconds(200)}, pj::tf::Clock::kHeader);
+  ASSERT_TRUE(at_200.has_value());
+  EXPECT_DOUBLE_EQ(at_200->t.x, 200.0) << "the TF the stream sent during the pause, before the rebuild, was lost";
 }
 
 TEST(StreamingPauseTargetTest, SessionCreatedWhilePausedWritesToSecondary) {

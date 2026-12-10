@@ -27,4 +27,7 @@ void pushInt64(lua_State* L, std::int64_t value);
 /// The `pj.int64` at `idx`, or nullopt when that value is not one.
 [[nodiscard]] std::optional<std::int64_t> toInt64(lua_State* L, int idx);
 
+/// Exact int64 from a `pj.int64` userdata or an exact integral Lua number within int64 range, else nullopt.
+[[nodiscard]] std::optional<std::int64_t> toExactInt64(lua_State* L, int idx);
+
 }  // namespace PJ::scripting::detail

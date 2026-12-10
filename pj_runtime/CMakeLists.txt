@@ -29,10 +29,12 @@ add_library(pj_runtime STATIC
     src/GridRunner.cpp
     src/MarkerTopics.cpp
     src/MarkersRuntimeHost.cpp
+    src/MaterializeQueue.cpp
     src/NodeScheduler.cpp
     src/ObjectIngestTap.cpp
     src/OnDemandService.cpp
     src/SeriesRunner.cpp
+    src/TfRunner.cpp
     src/DiagnosticHistory.cpp
     src/ExtensionCatalogService.cpp
     src/HttpGet.cpp
@@ -89,7 +91,9 @@ add_library(pj_runtime STATIC
     include/pj_runtime/BatchEngine.h
     include/pj_runtime/EnginePool.h
     include/pj_runtime/GridRunner.h
+    include/pj_runtime/MaterializeQueue.h
     include/pj_runtime/SeriesRunner.h
+    include/pj_runtime/TfRunner.h
     include/pj_runtime/TsanAnnotations.h
     include/pj_runtime/MarkersRuntimeHost.h
     include/pj_runtime/NodeScheduler.h
@@ -269,6 +273,9 @@ if(PJ_BUILD_TESTS)
         tests/grid_runner_test.cpp
         # On-demand series: demand-gated replays into a DataEngine topic, live appends, the life cycle.
         tests/series_runner_test.cpp
+        # Scripted TF creation: on-demand kFrameTransforms (TfRunner) and pinned static TF findings.
+        tests/scripted_tf_test.cpp
+        tests/scripted_tf_bench_test.cpp
         # links the shared marker engine the service drives
         tests/markers_runtime_host_test.cpp
         tests/data_processors_kind_router_test.cpp

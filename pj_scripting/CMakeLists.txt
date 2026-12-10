@@ -175,6 +175,7 @@ set(PJ_SCRIPTING_SOURCES
   src/native/point_cloud_builder.cpp
   src/native/voxel_grid_ops.cpp
   src/native/scene_entities_ops.cpp
+  src/native/frame_transforms_ops.cpp
   src/native/image_annotations_ops.cpp
   src/native/image_ops.cpp
   src/native/depth_ops.cpp

@@ -7,12 +7,17 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
+#include <string_view>
 #include <utility>
 #include <variant>
 
 #include "OnDemandRun.h"
+#include "pj_base/builtin/builtin_object_codec.hpp"
+#include "pj_datastore/saturating_time.hpp"
 #include "pj_scripting/object_summary.h"
+#include "pj_tf/tf_buffer.h"
 
 namespace PJ {
 namespace {
@@ -68,9 +73,32 @@ std::string typeName(const scripting::ScriptValue& value) {
   return "unknown";
 }
 
+/// The edges of `transforms` the TF tree drops because their child already has another parent, in `tree` or earlier in
+/// `transforms`: a frame keeps its first parent.
+nlohmann::json reparentConflicts(const sdk::FrameTransforms& transforms, const pj::tf::TransformSnapshot* tree) {
+  nlohmann::json conflicts = nlohmann::json::array();
+  std::map<std::string_view, std::string_view> parents;
+  for (const sdk::FrameTransform& transform : transforms.transforms) {
+    const auto [claimed, first] = parents.try_emplace(transform.child_frame_id, transform.parent_frame_id);
+    std::optional<std::string> kept;
+    if (!first && claimed->second != transform.parent_frame_id) {
+      kept = std::string(claimed->second);
+    } else if (tree != nullptr) {
+      kept = tree->getParent(transform.child_frame_id);
+    }
+    if (kept && *kept != transform.parent_frame_id) {
+      conflicts.push_back(
+          "'" + transform.child_frame_id + "' already has parent '" + *kept + "': the edge from '" +
+          transform.parent_frame_id + "' is dropped");
+    }
+  }
+  return conflicts;
+}
+
 /// A bundle's outputs: each one's status and its value, summary or reason. An object travels as its summary, never as
-/// bytes; JSON has no NaN, so a non-finite number is that output's error.
-std::map<std::string, sdk::EvaluationOutput> reportOutputs(const ScriptBundle& bundle) {
+/// bytes; JSON has no NaN, so a non-finite number is that output's error. `tree` is the dataset's TF at the run.
+std::map<std::string, sdk::EvaluationOutput> reportOutputs(
+    const ScriptBundle& bundle, const pj::tf::TransformSnapshot* tree) {
   std::map<std::string, sdk::EvaluationOutput> outputs;
   for (const scripting::NamedValue& output : bundle.outputs) {
     sdk::EvaluationOutput& entry = outputs[output.name];
@@ -86,6 +114,11 @@ std::map<std::string, sdk::EvaluationOutput> reportOutputs(const ScriptBundle& b
     } else if (const auto* object = std::get_if<sdk::BuiltinObject>(&output.value)) {
       entry.status = scripting::isEmptyObject(*object) ? OutputStatus::kEmpty : OutputStatus::kOk;
       entry.summary = scripting::summarizeObject(*object);
+      if (const auto* transforms = object->get<sdk::FrameTransforms>()) {
+        if (nlohmann::json conflicts = reparentConflicts(*transforms, tree); !conflicts.empty()) {
+          entry.summary["reparent_conflicts"] = std::move(conflicts);
+        }
+      }
     } else {
       entry.status = OutputStatus::kUnavailable;
       entry.reason = std::get<Unavailable>(output.value).reason;
@@ -156,6 +189,7 @@ struct GridRunner::Result {
   std::vector<sdk::DataProcessorOutput> types;  ///< ... and their types, for a node that declares none
   std::vector<double> row;                      ///< a series chunk's node: its number outputs, in declaration order
   std::string gap;                              ///< ... or why it has no row
+  std::vector<std::optional<std::vector<uint8_t>>> tf_payloads;  ///< a TF chunk's serialized kFrameTransforms outputs
 };
 
 /// One evaluation. GUI thread, except the run fields, which the worker writes between a submission and its
@@ -193,6 +227,13 @@ struct GridRunner::Job {
   std::optional<Rows> rows;
   std::vector<std::size_t> columns;
   RowsDone rows_done;
+  /// A TF chunk (`submitTransforms`): what it wrote so far, the indices of the node's kFrameTransforms outputs, and
+  /// its callback. `scalar_batch` is true for a single-node scalar-only chunk that runs all instants in one task.
+  std::optional<TransformBatch> transforms;
+  std::vector<std::size_t> tf_columns;
+  TransformsDone transforms_done;
+  bool scalar_batch = false;
+  std::vector<std::optional<std::vector<uint8_t>>> tf_run_payloads;  ///< written by the worker for one TF run
   std::function<void()> released;  ///< `cancel`'s, called when the cancelled run's publication lets it go
 };
 
@@ -207,6 +248,7 @@ void release(GridRunner::Job& job) {
   job.staged = {};
   job.ran = {};
   job.report_outputs.clear();
+  job.tf_run_payloads.clear();
   job.options.tf.reset();
   job.options.native_budget.reset();
   job.room.reset();
@@ -269,7 +311,7 @@ std::optional<GridRunner::Result> fromHistory(
   }
   GridRunner::Result result;
   for (const OutputSpec& output : node.recipe.outputs) {
-    if (output.type != OutputType::kObject) {
+    if (output.type != OutputType::kObject || isFrameTransformsOutput(output)) {
       continue;
     }
     const std::optional<ResultHistory::OutputAt> at = history.resultAt(key, output.name, hit->stamp);
@@ -379,6 +421,31 @@ std::vector<Timestamp> findingStamps(const ResultHistory& history, const std::ve
   }
   std::ranges::sort(stamps);
   return stamps;
+}
+
+using TransformPayloads = std::vector<std::optional<std::vector<uint8_t>>>;
+
+/// One serialized blob per `tf_columns` output; nullopt for a missing, empty or unserializable one.
+TransformPayloads serializeTransformOutputs(const ScriptBundle& bundle, const std::vector<std::size_t>& tf_columns) {
+  TransformPayloads payloads(tf_columns.size());
+  for (std::size_t i = 0; i < tf_columns.size(); ++i) {
+    if (tf_columns[i] >= bundle.outputs.size()) {
+      continue;
+    }
+    const auto* obj = std::get_if<sdk::BuiltinObject>(&bundle.outputs[tf_columns[i]].value);
+    const auto* ft = obj != nullptr ? obj->get<sdk::FrameTransforms>() : nullptr;
+    if (ft == nullptr || ft->transforms.empty()) {
+      continue;
+    }
+    if (Expected<std::vector<uint8_t>> serialized = serializeBuiltinObject(*obj)) {
+      payloads[i] = std::move(*serialized);
+    }
+  }
+  return payloads;
+}
+
+bool anyPayload(const TransformPayloads& payloads) {
+  return std::ranges::any_of(payloads, [](const auto& payload) { return payload.has_value(); });
 }
 
 }  // namespace
@@ -493,6 +560,93 @@ Expected<std::shared_ptr<GridRunner::Job>> GridRunner::submit(
   return job;
 }
 
+namespace {
+
+struct ClockCut {
+  std::vector<Timestamp> grid;
+  SequentialUID seen;
+  uint64_t left = 0;
+  uint64_t before = 0;
+  bool has_more = false;
+  bool restarted = false;
+};
+
+/// Cuts up to `limit` clock instants in (`after`, `until`] from `topics` and `findings_at` (plus `raw.scalars` when
+/// `include_scalars` is true). Mints `seen` under the store's topic read locks, and replays from the start
+/// (`restarted = true`) when an object entry arrived after `prev_seen` before `after`.
+ClockCut cutClockWindow(
+    const ObjectStore& store, const GridRunner::ScalarChangeLookup& scalar_changes, DatasetId dataset,
+    const RawInputs& raw, const std::vector<ObjectTopicId>& topics, const std::vector<Timestamp>& findings_at,
+    std::optional<Timestamp> after, std::optional<Timestamp> until, SequentialUID prev_seen, std::size_t limit,
+    bool include_scalars) {
+  ClockCut result;
+  const auto cut = [&](std::optional<Timestamp> from) {
+    std::vector<std::vector<Timestamp>> scalar_lists;
+    bool scalar_has_more = false;
+    if (include_scalars && scalar_changes) {
+      const bool past_max = from && *from == std::numeric_limits<Timestamp>::max();
+      const Timestamp scalar_start = from ? saturatingAdd(*from, 1) : std::numeric_limits<Timestamp>::min();
+      const Timestamp scalar_end = until.value_or(std::numeric_limits<Timestamp>::max());
+      if (!past_max && scalar_start <= scalar_end) {
+        for (const auto& [name, alias] : raw.scalars) {
+          (void)alias;
+          GridRunner::ScalarChanges changes = scalar_changes(dataset, name, scalar_start, scalar_end, limit);
+          scalar_has_more = scalar_has_more || changes.over_limit;
+          if (!changes.instants.empty()) {
+            scalar_lists.push_back(std::move(changes.instants));
+          }
+        }
+      }
+    }
+    const std::vector<EntryTimestampsView> views = store.entryTimestamps(topics);
+    result.seen = SequentialUID::getNext();
+    std::vector<std::pair<const Timestamp*, const Timestamp*>> ranges;
+    uint64_t left = 0;
+    uint64_t before = 0;
+    const auto add = [&](const Timestamp* begin, const Timestamp* last) {
+      const Timestamp* first = from ? std::upper_bound(begin, last, *from) : begin;
+      last = until ? std::upper_bound(first, last, *until) : last;
+      left += static_cast<uint64_t>(last - first);
+      before += static_cast<uint64_t>(first - begin);
+      if (first < last) {
+        ranges.emplace_back(first, last);
+      }
+    };
+    for (const EntryTimestampsView& times : views) {
+      add(times.begin(), times.end());
+    }
+    add(findings_at.data(), findings_at.data() + findings_at.size());
+    for (const std::vector<Timestamp>& instants : scalar_lists) {
+      ranges.emplace_back(instants.data(), instants.data() + instants.size());
+    }
+    result.grid.clear();
+    const bool stopped_early = !mergeRanges(ranges, [&result, limit](Timestamp instant) {
+      if (result.grid.size() == limit) {
+        return false;
+      }
+      result.grid.push_back(instant);
+      return true;
+    });
+    result.left = left;
+    result.before = before;
+    result.has_more = scalar_has_more || stopped_early;
+  };
+  cut(after);
+  // Checked after the cut: an entry that missed the previous clock either shows here or has a uid past the new `seen`.
+  // Below the watermark only: a live clock ends at every input's newest entry, so an in-order arrival is never there.
+  const auto late = [&](ObjectTopicId topic) {
+    const std::optional<Timestamp> oldest = store.oldestArrivalAfter(topic, prev_seen);
+    return oldest && *oldest < *after;
+  };
+  if (after && prev_seen.valid() && std::ranges::any_of(topics, late)) {
+    result.restarted = true;
+    cut(std::nullopt);
+  }
+  return result;
+}
+
+}  // namespace
+
 Expected<std::shared_ptr<GridRunner::Job>> GridRunner::submitRows(
     RecipeGraph::Node node, std::optional<Timestamp> after, std::optional<Timestamp> until, SequentialUID seen,
     std::size_t limit, RowsDone done) {
@@ -511,46 +665,17 @@ Expected<std::shared_ptr<GridRunner::Job>> GridRunner::submitRows(
   std::shared_ptr<Job> job = std::move(*made);
   job->budget = clamp(Budget{.max_millis = kRowsMaxMillis});
   job->rows.emplace();
-  const std::vector<ObjectTopicId> topics = objectTopics(stager_, dataset, rawInputsOf(*job).objects);
+  const RawInputs raw = rawInputsOf(*job);
+  const std::vector<ObjectTopicId> topics = objectTopics(stager_, dataset, raw.objects);
   const std::vector<Timestamp> findings_at = findingStamps(history_, findings);
-  // The clock in (`from`, `until`], cut while every view holds its topic's read lock. `seen` is minted under those
-  // locks, so an entry with a greater uid is in no view.
-  const auto cut = [&](std::optional<Timestamp> from) {
-    const std::vector<EntryTimestampsView> views = store_.entryTimestamps(topics);
-    job->rows->seen = SequentialUID::getNext();
-    std::vector<std::pair<const Timestamp*, const Timestamp*>> ranges;
-    uint64_t left = 0;
-    uint64_t before = 0;
-    const auto add = [&](const Timestamp* begin, const Timestamp* last) {
-      const Timestamp* first = from ? std::upper_bound(begin, last, *from) : begin;
-      last = until ? std::upper_bound(first, last, *until) : last;
-      left += static_cast<uint64_t>(last - first);
-      before += static_cast<uint64_t>(first - begin);
-      ranges.emplace_back(first, last);
-    };
-    for (const EntryTimestampsView& times : views) {
-      add(times.begin(), times.end());
-    }
-    add(findings_at.data(), findings_at.data() + findings_at.size());
-    job->grid.clear();
-    mergeRanges(ranges, [&job, limit](Timestamp instant) {
-      job->grid.push_back(instant);
-      return job->grid.size() < limit;
-    });
-    job->rows->left = left;
-    job->rows->before = before;
-  };
-  cut(after);
-  // Checked after the cut: an entry that missed the previous clock either shows here or has a uid past the new `seen`.
-  // Below the watermark only: a live clock ends at every input's newest entry, so an in-order arrival is never there.
-  const auto late = [&](ObjectTopicId topic) {
-    const std::optional<Timestamp> oldest = store_.oldestArrivalAfter(topic, seen);
-    return oldest && *oldest < *after;
-  };
-  if (after && seen.valid() && std::ranges::any_of(topics, late)) {
-    job->rows->restarted = true;
-    cut(std::nullopt);
-  }
+  ClockCut cut = cutClockWindow(
+      store_, hooks_.scalar_changes, dataset, raw, topics, findings_at, after, until, seen, limit,
+      /*include_scalars=*/false);
+  job->grid = std::move(cut.grid);
+  job->rows->seen = cut.seen;
+  job->rows->left = cut.left;
+  job->rows->before = cut.before;
+  job->rows->restarted = cut.restarted;
   if (job->grid.empty() && !job->rows->restarted) {
     return std::shared_ptr<Job>{};
   }
@@ -558,6 +683,54 @@ Expected<std::shared_ptr<GridRunner::Job>> GridRunner::submitRows(
   job->rows->values.reserve(job->grid.size() * columns.size());
   job->columns = std::move(columns);
   job->rows_done = std::move(done);
+  waitForRoom(job);
+  return job;
+}
+
+Expected<std::shared_ptr<GridRunner::Job>> GridRunner::submitTransforms(
+    RecipeGraph::Node node, std::optional<Timestamp> after, std::optional<Timestamp> until, SequentialUID seen,
+    std::size_t limit, TransformsDone done) {
+  const DatasetId dataset = node.dataset;
+  const std::optional<Timestamp> pinned_t = node.recipe.pinned_t;
+  std::vector<std::size_t> tf_columns;
+  for (std::size_t index = 0; index < node.recipe.outputs.size(); ++index) {
+    if (isFrameTransformsOutput(node.recipe.outputs[index])) {
+      tf_columns.push_back(index);
+    }
+  }
+  if (tf_columns.empty() || limit == 0) {
+    return std::shared_ptr<Job>{};
+  }
+  std::vector<std::string> findings;
+  Expected<std::shared_ptr<Job>> made = chainJob(std::move(node), true, findings);
+  if (!made) {
+    return made;
+  }
+  std::shared_ptr<Job> job = std::move(*made);
+  job->budget = clamp(Budget{.max_millis = kRowsMaxMillis});
+  job->transforms.emplace();
+  const RawInputs raw = rawInputsOf(*job);
+  if (pinned_t.has_value()) {
+    job->grid = {*pinned_t};
+    job->transforms->seen = SequentialUID::getNext();
+  } else {
+    const std::vector<ObjectTopicId> topics = objectTopics(stager_, dataset, raw.objects);
+    const std::vector<Timestamp> findings_at = findingStamps(history_, findings);
+    ClockCut cut = cutClockWindow(
+        store_, hooks_.scalar_changes, dataset, raw, topics, findings_at, after, until, seen, limit,
+        /*include_scalars=*/true);
+    job->grid = std::move(cut.grid);
+    job->transforms->seen = cut.seen;
+    job->transforms->has_more = cut.has_more;
+    job->transforms->restarted = cut.restarted;
+    if (job->grid.empty() && !job->transforms->restarted) {
+      return std::shared_ptr<Job>{};
+    }
+  }
+  job->transforms->entries.reserve(job->grid.size());
+  job->tf_columns = std::move(tf_columns);
+  job->transforms_done = std::move(done);
+  job->scalar_batch = (job->chain.size() == 1 && raw.objects.empty() && findings.empty());
   waitForRoom(job);
   return job;
 }
@@ -587,12 +760,16 @@ void GridRunner::waitForRoom(const std::shared_ptr<Job>& job) {
         const DatasetId dataset = granted->chain.back().node.dataset;
         granted->options.tf = hooks_.tf ? hooks_.tf(dataset) : nullptr;
         granted->tf_revision = granted->options.tf != nullptr ? granted->options.tf->revision() : 0;
+        if (granted->transforms && granted->scalar_batch) {
+          submitScalarTransformBatch(granted);
+          return;
+        }
         advance(granted);
       });
 }
 
 bool GridRunner::restarts(const Job& job) {
-  return job.rows && job.rows->restarted;
+  return (job.rows && job.rows->restarted) || (job.transforms && job.transforms->restarted);
 }
 
 bool GridRunner::cancel(const std::shared_ptr<Job>& job, std::function<void()> released) {
@@ -602,6 +779,7 @@ bool GridRunner::cancel(const std::shared_ptr<Job>& job, std::function<void()> r
   job->finished = true;
   job->done = {};
   job->rows_done = {};
+  job->transforms_done = {};
   job->ticket = {};
   job->token.cancel();
   if (!job->running) {
@@ -646,7 +824,7 @@ void GridRunner::advance(const std::shared_ptr<Job>& job) {
       return named == outputs.end() ? nullptr : &named->second;
     };
     Expected<InputStager::Staged> staged = stager_.stage(step.node, t, job->epoch, overrides);
-    if (!staged && job->rows) {
+    if (!staged && (job->rows || job->transforms)) {
       skipInstant(*job, staged.error());
       continue;
     }
@@ -695,13 +873,18 @@ void GridRunner::submitRun(const std::shared_ptr<Job>& job, InputStager::Staged 
   job->running = true;
   EnginePool::Task task;
   task.compute = [store = &store_, run = hooks_.run, job,
-                  target = job->step + 1 == job->chain.size() && !job->rows](const EnginePool::CancelToken& token) {
+                  target = job->step + 1 == job->chain.size() && !job->rows && !job->transforms,
+                  tf_target = job->step + 1 == job->chain.size() &&
+                              job->transforms.has_value()](const EnginePool::CancelToken& token) {
     const Job::Step& running = job->chain[job->step];
     job->ran = runStaged(
         *store, job->staged, run, *running.node.compiled, running.node.recipe.params_json, running.node.recipe.outputs,
         job->options, token);
     if (target && job->ran.result && !token.cancelled()) {
-      job->report_outputs = reportOutputs(*job->ran.result);
+      job->report_outputs = reportOutputs(*job->ran.result, job->options.tf.get());
+    }
+    if (tf_target && job->ran.result && !token.cancelled()) {
+      job->tf_run_payloads = serializeTransformOutputs(*job->ran.result, job->tf_columns);
     }
   };
   task.publish = [this, alive = std::weak_ptr<const int>(lifetime_),
@@ -713,6 +896,111 @@ void GridRunner::submitRun(const std::shared_ptr<Job>& job, InputStager::Staged 
       return;
     }
     collect(job, outcome);
+  };
+  job->token = pool_.submit(std::move(task), laneOf(step.node));
+}
+
+void GridRunner::submitScalarTransformBatch(const std::shared_ptr<Job>& job) {
+  if (replaced(*job)) {
+    finish(job, Stop::kError, "on-demand: evaluation inputs were replaced");
+    return;
+  }
+  const Job::Step& step = job->chain.front();
+  struct StagedInstant {
+    Timestamp t = 0;
+    std::optional<InputStager::Staged> staged;
+  };
+  auto instants = std::make_shared<std::vector<StagedInstant>>();
+  instants->reserve(job->grid.size());
+  for (const Timestamp t : job->grid) {
+    Expected<InputStager::Staged> staged = stager_.stage(step.node, t, job->epoch, {});
+    instants->push_back(
+        StagedInstant{t, staged ? std::optional<InputStager::Staged>(std::move(*staged)) : std::nullopt});
+  }
+  job->running = true;
+
+  struct ScalarBatchOutcome {
+    std::vector<TransformBatch::Entry> entries;
+    std::optional<Timestamp> through;
+    bool stopped_early = false;
+  };
+  auto result = std::make_shared<ScalarBatchOutcome>();
+
+  EnginePool::Task task;
+  task.compute = [store = &store_, run = hooks_.run, job, instants, result](const EnginePool::CancelToken& token) {
+    const Job::Step& running = job->chain.front();
+    const auto batch_began = std::chrono::steady_clock::now();
+    result->entries.reserve(instants->size());
+    for (std::size_t idx = 0; idx < instants->size(); ++idx) {
+      if (token.cancelled()) {
+        return;
+      }
+      if (idx > 0) {
+        const auto elapsed =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - batch_began)
+                .count();
+        if (static_cast<uint64_t>(std::max<int64_t>(elapsed, 0)) >= job->budget.max_millis) {
+          result->stopped_early = true;
+          return;
+        }
+      }
+      const StagedInstant& item = (*instants)[idx];
+      if (!item.staged) {
+        result->through = item.t;
+        continue;
+      }
+      scripting::RunOptions opts = job->options;
+      opts.query_time = running.node.recipe.query_time ? item.t : item.staged->stamp;
+      opts.result_stamp = item.staged->stamp;
+      try {
+        StagedRun ran = runStaged(
+            *store, *item.staged, run, *running.node.compiled, running.node.recipe.params_json,
+            running.node.recipe.outputs, std::move(opts), token);
+        if (token.cancelled()) {
+          return;
+        }
+        if (ran.result) {
+          TransformBatch::Entry entry;
+          entry.stamp = item.staged->stamp;
+          entry.payloads = serializeTransformOutputs(*ran.result, job->tf_columns);
+          if (anyPayload(entry.payloads)) {
+            result->entries.push_back(std::move(entry));
+          }
+        }
+      } catch (...) {
+        // Per-instant exception isolation matches GridRunner::collect: skip the failing instant and advance through.
+      }
+      result->through = item.t;
+    }
+  };
+  task.publish = [this, alive = std::weak_ptr<const int>(lifetime_), guard = std::make_shared<DiscardGuard>(job),
+                  result](const EnginePool::Outcome& outcome) {
+    const std::shared_ptr<Job> job = std::exchange(guard->job, nullptr);
+    if (alive.expired()) {
+      job->running = false;
+      release(*job);
+      return;
+    }
+    job->running = false;
+    if (job->finished) {
+      release(*job);
+      if (const std::function<void()> released = std::exchange(job->released, {})) {
+        released();
+      }
+      return;
+    }
+    if (replaced(*job)) {
+      finish(job, Stop::kError, "on-demand: evaluation inputs were replaced");
+      return;
+    }
+    if (outcome.status == EnginePool::Outcome::Status::kFailed) {
+      finish(job, Stop::kError, outcome.error);
+      return;
+    }
+    job->transforms->entries = std::move(result->entries);
+    job->transforms->through = result->through;
+    job->transforms->has_more = job->transforms->has_more || result->stopped_early;
+    finish(job, result->stopped_early ? Stop::kBudgetTime : Stop::kComplete);
   };
   job->token = pool_.submit(std::move(task), laneOf(step.node));
 }
@@ -731,7 +1019,7 @@ void GridRunner::collect(const std::shared_ptr<Job>& job, const EnginePool::Outc
     finish(job, Stop::kError, "on-demand: evaluation inputs were replaced");
     return;
   }
-  if (job->rows && (outcome.status == EnginePool::Outcome::Status::kFailed || !ran.result)) {
+  if ((job->rows || job->transforms) && (outcome.status == EnginePool::Outcome::Status::kFailed || !ran.result)) {
     skipInstant(
         *job, outcome.status == EnginePool::Outcome::Status::kFailed ? outcome.error : ran.result.error().message);
     ran = {};
@@ -777,6 +1065,8 @@ void GridRunner::collect(const std::shared_ptr<Job>& job, const EnginePool::Outc
       }
       result.row.push_back(*number);
     }
+  } else if (job->step + 1 == job->chain.size() && job->transforms) {
+    result.tf_payloads = std::move(job->tf_run_payloads);
   } else if (job->step + 1 == job->chain.size()) {
     result.report = std::move(job->report_outputs);
     if (step.node.recipe.outputs.empty()) {
@@ -831,6 +1121,12 @@ bool GridRunner::proceed(const std::shared_ptr<Job>& job, const InputStager::Sta
     job->rows->times.push_back(job->grid[job->next]);
     job->rows->values.insert(job->rows->values.end(), result.row.begin(), result.row.end());
     job->rows->through = job->grid[job->next];
+  } else if (job->transforms) {
+    const Result& result = *job->chain.back().memo;
+    if (anyPayload(result.tf_payloads)) {
+      job->transforms->entries.push_back(TransformBatch::Entry{staged.stamp, result.tf_payloads});
+    }
+    job->transforms->through = job->grid[job->next];
   } else if (!addBundle(*job, staged, *job->chain.back().memo)) {
     finish(job, Stop::kBudgetReport);
     return false;
@@ -841,11 +1137,15 @@ bool GridRunner::proceed(const std::shared_ptr<Job>& job, const InputStager::Sta
 }
 
 void GridRunner::skipInstant(Job& job, std::string_view reason) {
-  Rows& rows = *job.rows;
-  if (rows.gaps++ == 0) {
-    rows.first_gap = utf8Prefix(std::string(reason), kMaxErrorBytes);
+  if (job.rows) {
+    Rows& rows = *job.rows;
+    if (rows.gaps++ == 0) {
+      rows.first_gap = utf8Prefix(std::string(reason), kMaxErrorBytes);
+    }
+    rows.through = job.grid[job.next];
+  } else if (job.transforms) {
+    job.transforms->through = job.grid[job.next];
   }
-  rows.through = job.grid[job.next];
   job.step = 0;
   ++job.next;
 }
@@ -889,6 +1189,17 @@ void GridRunner::finish(const std::shared_ptr<Job>& job, Stop stopped, std::stri
     }
     if (RowsDone done = std::exchange(job->rows_done, {})) {
       done(std::move(rows));
+    }
+    return;
+  }
+  if (job->transforms) {
+    TransformBatch batch = std::move(*job->transforms);
+    batch.has_more = batch.has_more || (!job->scalar_batch && job->next < job->grid.size());
+    if (stopped == Stop::kError) {
+      batch.error = utf8Prefix(std::move(error), kMaxErrorBytes);
+    }
+    if (TransformsDone done = std::exchange(job->transforms_done, {})) {
+      done(std::move(batch));
     }
     return;
   }

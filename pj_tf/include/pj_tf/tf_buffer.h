@@ -102,6 +102,9 @@ class TransformSnapshot {
 
   [[nodiscard]] std::vector<std::string> getAllFrames() const;
 
+  // The parent `child` hangs from in this state; nullopt for a root or an unknown frame.
+  [[nodiscard]] std::optional<std::string> getParent(const std::string& child) const;
+
   // The TransformBuffer::revision() of this state: equal revisions mean equal
   // lookups, across buffers and buffer replacements, so it serves as a cache key.
   [[nodiscard]] uint64_t revision() const noexcept {

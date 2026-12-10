@@ -4130,12 +4130,15 @@ TEST(ToolRegistry, MediaCatalogIncludesCallableOperationsAndFieldOnlyTypes) {
   using PJ::agent_tools::objectOperationsFor;
   using PJ::sdk::BuiltinObjectType;
   for (auto type :
-       {BuiltinObjectType::kPointCloud, BuiltinObjectType::kSceneEntities, BuiltinObjectType::kImage,
-        BuiltinObjectType::kDepthImage, BuiltinObjectType::kImageAnnotations, BuiltinObjectType::kVideoFrame}) {
+       {BuiltinObjectType::kPointCloud, BuiltinObjectType::kSceneEntities, BuiltinObjectType::kFrameTransforms,
+        BuiltinObjectType::kImage, BuiltinObjectType::kDepthImage, BuiltinObjectType::kImageAnnotations,
+        BuiltinObjectType::kVideoFrame}) {
     EXPECT_FALSE(objectOperationsFor(type).empty());
   }
   EXPECT_TRUE(objectOperationsFor(BuiltinObjectType::kCameraInfo).empty());
-  EXPECT_TRUE(objectOperationsFor(BuiltinObjectType::kFrameTransforms).empty());
+  const auto tf_ops = objectOperationsFor(BuiltinObjectType::kFrameTransforms);
+  EXPECT_TRUE(
+      std::any_of(tf_ops.begin(), tf_ops.end(), [](const auto& op) { return op.name.starts_with("pj.tf.new()"); }));
   const auto depth = objectOperationsFor(BuiltinObjectType::kImage);
   EXPECT_TRUE(
       std::any_of(depth.begin(), depth.end(), [](const auto& op) { return op.name.starts_with("to_point_cloud("); }));

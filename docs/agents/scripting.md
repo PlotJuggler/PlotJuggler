@@ -233,8 +233,10 @@ def evaluate(inputs, params):
 ### Inputs, outputs, time
 
 - **Outputs** are declared `"name:type"`: `number`, `string`, or a producible object type: `kPointCloud`,
-  `kSceneEntities`, `kImageAnnotations`, `kImage`, `kDepthImage`, `kCameraInfo`, `kVoxelGrid`. An occupancy grid, a
-  video frame and frame transforms cannot be outputs.
+  `kSceneEntities`, `kFrameTransforms`, `kImageAnnotations`, `kImage`, `kDepthImage`, `kCameraInfo`, `kVoxelGrid`. An
+  occupancy grid and a video frame cannot be outputs. A `kFrameTransforms` output materializes into the dataset's live
+  TF tree immediately on install (3D views and other scripts read it via `pj.tf.lookup`; binding another recipe's
+  `kFrameTransforms` output directly as an input is refused).
 - **Binding the return value:** a keyed table binds by name (an undeclared key or a missing output is an error), an
   array by position, a single value to a single output. Every value must have its declared type; `nil` counts as
   missing.
@@ -283,9 +285,11 @@ Crop, filter and transform copy whole records, so intensity, RGB, ring and other
 
 - `pj.tf.now`: the requested instant, a `pj.int64`. Reading it makes the result depend on the cursor time.
 - `pj.tf.lookup(target, source[, when])` → `{translation={x,y,z}, rotation={x,y,z,w}, target_frame}`, or
-  `nil, reason`. No `when`: at `pj.tf.now`. A time: at that time. An object: at that object's own stamp (where its
+  `nil, reason`; both are arrays read by position (`tf.translation[1]` is x). No `when`: at `pj.tf.now`. A time: at that time. An object: at that object's own stamp (where its
   frame was when it was measured). Lookups hold the newest transform at or before the time, without interpolation.
 - `pj.tf.frames()`: every frame name.
+- `pj.tf` exists in object recipes and in an `evaluate` with an object input, `at_s` or `window`; an `evaluate` over
+  number series alone, with neither, runs as a scalar filter, where `pj.tf` is nil.
 
 ```lua
 local cloud = inputs["/velodyne_points"]
@@ -294,14 +298,54 @@ if tf == nil then return { in_map = pj.unavailable(why) } end
 return { in_map = cloud:transform(tf) }
 ```
 
+**Synthesizing TF (`outputs: ["tf:kFrameTransforms"]`):** build dynamic trajectories across the timeline from scalar
+series (or object topics), or pin a recipe with `pin_at_s` and `static = true` for a timeless `/tf_static`-equivalent
+mount:
+
+```lua
+-- Dynamic trajectory: inputs = ["/odom/x", "/odom/y", "/odom/yaw"], outputs = ["tf:kFrameTransforms"]
+return {
+  tf = pj.tf.new()
+    :add{
+      parent = "map",
+      child = "base_link",
+      translation = { inputs["/odom/x"], inputs["/odom/y"], 0 },
+      rpy = { 0, 0, inputs["/odom/yaw"] },
+    }
+    :finish(),
+}
+
+-- Static mount (create_derived_object with pin_at_s at or after /odom/x's first sample, outputs = ["tf:kFrameTransforms"])
+return {
+  tf = pj.tf.new()
+    :add{ parent = "base_link", child = "lidar", translation = { 0.3, 0, 0.5 }, static = true }
+    :finish(),
+}
+```
+
+In Python (`Transform Editor` object scripts):
+`pj.tf.new().add(parent="map", child="base_link", translation=(x, y, 0.0), rpy=(0.0, 0.0, yaw)).finish()`.
+
 ### Builders
 
 Builders chain and end with `:finish()`, which returns the object. Colours are `{r, g, b[, a]}` in 0-255; vectors are
 `{x, y, z}` (Luau) or tuples (Python).
 
-- `pj.scene.new{frame_id, id}` with `:sphere{center, diameter, color}`, `:cube{center, size, color}`,
-  `:text{position, text, font_size, color, billboard}`, `:line_strip{points, thickness, color}`: a `SceneEntities`
-  snapshot. Each evaluation replaces the whole set, so an empty builder clears it.
+- `pj.scene.new{frame_id, id, frame_locked?}` with `:sphere{center, diameter, color?, rotation? | rpy?}`,
+  `:cube{center, size, color?, rotation? | rpy?}`, `:cylinder{center, diameter, height, top_scale?, color?, rotation? |
+  rpy?}`, `:text{position, text, font_size, color?, billboard?}`, `:line_strip{points, thickness, color?}`: a
+  `SceneEntities` snapshot. Each evaluation replaces the whole set, so an empty builder clears it.
+- `pj.tf.new()` with `:add{parent, child, translation?, rotation? | rpy?, static?, timestamp_ns?}`: a `FrameTransforms`
+  object feeding the dataset's TF tree (`rpy` is intrinsic ZYX / extrinsic XYZ roll-pitch-yaw in radians; `static =
+  true` emits a timeless `/tf_static`-equivalent transform). `timestamp_ns` sets only the transform's header stamp;
+  omitted or 0, it is the evaluated instant. The tree stores the transform at the evaluated instant either way, and a
+  `pj.tf.lookup` or a 3D view at the cursor reads that instant.
+- A frame has one parent: an edge whose child already hangs from another parent, in the tree or earlier in the same
+  object, is dropped. The create or evaluate reply lists each dropped edge in the output summary's
+  `reparent_conflicts`.
+- A pinned TF computes once, at the pin: pin at or after its inputs' first sample (the reply's `bundle_unavailable`
+  says when nothing was computed there). Over a live stream it waits until every input reaches the pin, and a TF
+  output keeps the stream's buffer window.
 - `pj.annotations.new{image_topic}` with `:points{points, type, thickness, outline_color, fill_color}` (`type`:
   `points`, `line_list`, `line_strip`, `line_loop`), `:circle{center, diameter, thickness, outline_color,
   fill_color}`, `:text{position, text, font_size, text_color}`: pixel-space overlays for the image on `image_topic`

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <limits>
 #include <string>
 
 #include "pj_base/time.hpp"
@@ -13,6 +14,11 @@ namespace pj::tf {
 
 // An absolute frame stamp; being a time_point, not a Duration, TimePoint + TimePoint does not compile.
 using TimePoint = PJ::Timepoint;
+
+// Sentinel timestamp for a timeless static transform (equivalent to ROS /tf_static): resolves at every lookup time in
+// both kHeader and kEntry clocks, never bounds latestCommonTime, never enters chainSampleTimes for finite query
+// windows, and is never evicted by a rolling cache window. Never do arithmetic on it (e.g. skip payload_stamp_shift).
+inline constexpr PJ::Timestamp kStaticTransformTimestamp = std::numeric_limits<PJ::Timestamp>::min();
 
 // A rigid SE(3) pose. `q` must be a unit quaternion: inverse() uses the conjugate and operator*/matrix() assume
 // |q| == 1, so a non-unit q silently gives wrong results. TransformBuffer normalizes on write; the constructor

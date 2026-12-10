@@ -1517,6 +1517,44 @@ TEST(TransformService, InvalidateDatasetDiscardsInFlightPreClearTap) {
   EXPECT_FALSE(resolves(*buffer, "f0", "f1", 100));
 }
 
+TEST(TransformServiceTest, StaticTransformSentinelResolvesBeforeEntryTimeAndIgnoresStampShift) {
+  PJ::SessionManager session;
+  PJ::ObjectStore& store = session.objectStore();
+  const auto source_topic =
+      store.registerTopic(PJ::ObjectTopicDescriptor{2, "/tf_static", std::string(kCanonicalTfMetadata)});
+  ASSERT_TRUE(source_topic.has_value());
+
+  PJ::sdk::FrameTransforms ft;
+  PJ::sdk::FrameTransform t;
+  t.timestamp_ns = pj::tf::kStaticTransformTimestamp;
+  t.parent_frame_id = "map";
+  t.child_frame_id = "sensor";
+  t.translation = {4.0, 5.0, 6.0};
+  t.rotation = {0.0, 0.0, 0.0, 1.0};
+  ft.transforms.push_back(t);
+
+  // Store timestamp is 1000 ns and merged into dataset 1 with +50'000 ns raw shift (payload_stamp_shift).
+  ASSERT_TRUE(store.pushOwned(*source_topic, 1000, PJ::serializeFrameTransforms(ft)).has_value());
+  ASSERT_TRUE(store.mergeDatasets(/*anchor_id=*/1, {PJ::DatasetMergeSource{.dataset_id = 2, .raw_shift_ns = 50'000}})
+                  .has_value());
+
+  TransformService service(session);
+  service.ingestFrameTransformsForDataset(1);
+
+  const auto buffer = service.transformBuffer(1);
+  ASSERT_NE(buffer, nullptr);
+  for (const pj::tf::Clock clock : {pj::tf::Clock::kHeader, pj::tf::Clock::kEntry}) {
+    for (const PJ::Timestamp query : {-500LL, 0LL, 500LL, 1000LL, 100'000LL}) {
+      const auto resolved =
+          buffer->tryLookupTransform("map", "sensor", pj::tf::TimePoint(pj::tf::Duration(query)), clock);
+      ASSERT_TRUE(resolved.has_value()) << "query=" << query;
+      EXPECT_DOUBLE_EQ(resolved->t.x, 4.0);
+      EXPECT_DOUBLE_EQ(resolved->t.y, 5.0);
+      EXPECT_DOUBLE_EQ(resolved->t.z, 6.0);
+    }
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {

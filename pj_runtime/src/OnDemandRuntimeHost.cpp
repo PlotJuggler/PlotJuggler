@@ -309,7 +309,7 @@ bool OnDemandRuntimeHost::onCreateV2(
       self.previews_.insert(key);
     }
     const RecipeGraph::Node& node = *self.service_.graph().find(key);
-    const std::vector<ObjectTopicId> topics = self.service_.history().topicsOf(key);
+    const std::vector<ObjectTopicId> topics = self.service_.topicsOf(key);
     self.create_topics_storage_.clear();
     std::size_t object = 0;
     for (const scripting::OutputSpec& output : node.recipe.outputs) {

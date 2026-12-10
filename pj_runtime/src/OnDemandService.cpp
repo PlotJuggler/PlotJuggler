@@ -29,6 +29,20 @@ NodeScheduler::Hooks withRun(NodeScheduler::Hooks hooks) {
   return hooks;
 }
 
+NodeScheduler::Hooks withPublishedDispatch(
+    NodeScheduler::Hooks hooks, std::function<void(const std::string&)> on_published) {
+  hooks = withRun(std::move(hooks));
+  auto user_published = std::move(hooks.published);
+  hooks.published = [user_published = std::move(user_published),
+                     on_published = std::move(on_published)](const std::string& key) {
+    if (user_published) {
+      user_published(key);
+    }
+    on_published(key);
+  };
+  return hooks;
+}
+
 /// Calls `visit` on `node` and on each upstream it reads, recursively, each once.
 template <typename Visit>
 void visitWithUpstreams(
@@ -62,6 +76,10 @@ GridRunner::Hooks evaluationHooks(const OnDemandService::Services& services) {
   return hooks;
 }
 
+bool hasNonTfOutput(const RecipeGraph::Node& node) {
+  return !std::ranges::all_of(node.recipe.outputs, isFrameTransformsOutput);
+}
+
 }  // namespace
 
 void OnDemandService::setRunForTest(NodeScheduler::RunFunction run) {
@@ -79,11 +97,19 @@ OnDemandService::OnDemandService(
       history_(store, services.limits),
       stager_(store, history_, std::move(services.scalars), std::move(services.parsers)),
       evaluations_(store, graph_, history_, stager_, pool, budget, evaluationHooks(services)),
-      scheduler_(store, graph_, history_, stager_, pool, budget, withRun(services.scheduling)),
+      scheduler_(
+          store, graph_, history_, stager_, pool, budget,
+          withPublishedDispatch(services.scheduling, [this](const std::string& key) { onNodePublished(key); })),
       series_(
           engine, graph_, evaluations_,
           {std::move(services.series_changed), std::move(services.series_state_changed),
-           [this](const RecipeGraph::Node& node) { return seriesLiveEdge(node); }}),
+           [this](const RecipeGraph::Node& node) { return laggingLiveEdge(node); }},
+          &materialize_queue_),
+      tf_runner_(
+          store, graph_, evaluations_,
+          {std::move(services.transforms_published), std::move(services.transforms_rebuilt),
+           [this](const RecipeGraph::Node& node) { return laggingLiveEdge(node); }},
+          materialize_queue_),
       installed_(std::move(services.installed)),
       epoch_(std::move(services.scheduling.epoch)),
       tf_revision_(std::move(services.scheduling.tf_revision)) {}
@@ -101,30 +127,60 @@ Expected<std::vector<ObjectTopicId>> OnDemandService::install(RecipeGraph::Recip
   if (previous && node.revision == previous->revision) {
     return std::vector<ObjectTopicId>{};
   }
-  Status series = series_.check(node);
+  Status precheck = series_.check(node);
+  if (precheck) {
+    precheck = tf_runner_.check(node, history_.topicsOf(key));
+  }
+  if (precheck) {
+    precheck = history_.check(node, tf_runner_.allTopicsOf(key));
+  }
+  std::vector<ObjectTopicId> pre_retired;
   Expected<std::vector<ObjectTopicId>> retired =
-      series ? history_.install(node) : Expected<std::vector<ObjectTopicId>>(unexpected(std::move(series.error())));
+      precheck ? [&]() {
+        pre_retired = tf_runner_.retireConflicting(node);
+        return history_.install(node);
+      }()
+               : Expected<std::vector<ObjectTopicId>>(unexpected(std::move(precheck.error())));
   if (!retired) {
     // The history kept the previous revision, so the graph does too and nothing is superseded. A writer racing the
     // history's name check is its one exception: the history then refuses to publish until the next install.
     std::string error = std::move(retired.error());
     if (previous) {
       graph_.reinstate(std::move(*previous));
+      if (!pre_retired.empty()) {
+        (void)tf_runner_.install(*graph_.find(key));
+      }
     } else {
       (void)remove(key);
     }
     return unexpected(std::move(error));
   }
-  const auto names = demand_.find(node.dataset);
-  series_.install(node, names != demand_.end() && names->second.contains(key));
+  std::ranges::move(pre_retired, std::back_inserter(*retired));
+  const auto is_demanded = [this, &key](DatasetId dataset) {
+    const auto names = demand_.find(dataset);
+    return names != demand_.end() && names->second.contains(key);
+  };
+  series_.install(node, is_demanded(node.dataset));
+  Expected<std::vector<ObjectTopicId>> tf_retired = tf_runner_.install(node);
+  if (!tf_retired) {
+    std::string error = std::move(tf_retired.error());
+    if (previous) {
+      graph_.reinstate(std::move(*previous));
+      const RecipeGraph::Node& restored = *graph_.find(key);
+      (void)history_.install(restored);
+      series_.install(restored, is_demanded(restored.dataset));
+    } else {
+      (void)remove(key);
+    }
+    return unexpected(std::move(error));
+  }
+  std::ranges::move(*tf_retired, std::back_inserter(*retired));
   const std::vector<std::string> readers = graph_.dependentsOf({key});
   for (const std::string& reader : readers) {
     history_.clear(reader);
   }
   scheduler_.supersede(key);
-  for (const std::string& reader : readers) {
-    supersede(reader);
-  }
+  supersede(readers);
   if (installed_) {
     installed_(key, restoring_ ? std::vector<ObjectTopicId>{} : *retired);
   }
@@ -141,9 +197,8 @@ std::vector<ObjectTopicId> OnDemandService::remove(std::string_view key) {
   }
   std::vector<ObjectTopicId> retired = history_.forget(key);
   series_.remove(key);
-  for (const std::string& reader : graph_.dependentsOf({std::string(key)})) {
-    supersede(reader);
-  }
+  std::ranges::move(tf_runner_.remove(key), std::back_inserter(retired));
+  supersede(graph_.dependentsOf({std::string(key)}));
   return retired;
 }
 
@@ -154,6 +209,7 @@ bool OnDemandService::clearExcept(RestoreIntent intent, const std::unordered_set
     scheduler_.forget(key);
     live_.erase(key);
     series_.park(key);
+    tf_runner_.park(key);
   }
   cleared_.insert(cleared_.end(), removed.begin(), removed.end());
   return !removed.empty();
@@ -170,10 +226,42 @@ std::vector<ObjectTopicId> OnDemandService::sweepUnclaimed() {
     }
   }
   series_.sweepParked();
-  for (const std::string& reader : graph_.dependentsOf(unclaimed)) {
-    supersede(reader);
-  }
+  std::ranges::move(tf_runner_.sweepParked(), std::back_inserter(retired));
+  supersede(graph_.dependentsOf(unclaimed));
   return retired;
+}
+
+std::vector<ObjectTopicId> OnDemandService::topicsOf(std::string_view key) const {
+  const RecipeGraph::Node* node = graph_.find(key);
+  if (node == nullptr) {
+    return {};
+  }
+  const std::vector<ObjectTopicId> ring = history_.topicsOf(key);
+  const std::vector<ObjectTopicId> tf = tf_runner_.topicsOf(key);
+  std::vector<ObjectTopicId> all;
+  all.reserve(ring.size() + tf.size());
+  std::size_t ring_idx = 0;
+  std::size_t tf_idx = 0;
+  for (const scripting::OutputSpec& output : node->recipe.outputs) {
+    if (output.type != scripting::OutputType::kObject) {
+      continue;
+    }
+    if (isFrameTransformsOutput(output)) {
+      if (tf_idx < tf.size()) {
+        all.push_back(tf[tf_idx++]);
+      }
+    } else if (ring_idx < ring.size()) {
+      all.push_back(ring[ring_idx++]);
+    }
+  }
+  return all;
+}
+
+std::optional<std::string> OnDemandService::keyOfTopic(ObjectTopicId topic) const {
+  if (std::optional<std::string> key = history_.keyOf(topic)) {
+    return key;
+  }
+  return tf_runner_.keyOf(topic);
 }
 
 void OnDemandService::rerun(const std::vector<std::string>& keys) {
@@ -182,14 +270,27 @@ void OnDemandService::rerun(const std::vector<std::string>& keys) {
   for (const std::string& key : affected) {
     history_.clear(key);
   }
-  for (const std::string& key : affected) {
-    supersede(key);
-  }
+  supersede(affected);
 }
 
-void OnDemandService::supersede(std::string_view reader) {
-  scheduler_.supersede(reader);
-  series_.invalidate(reader);
+void OnDemandService::supersede(const std::vector<std::string>& readers) {
+  for (const std::string& reader : readers) {
+    scheduler_.supersede(reader);
+    series_.invalidate(reader);
+  }
+  tf_runner_.invalidate(readers);
+}
+
+void OnDemandService::onNodePublished(const std::string& key) {
+  const RecipeGraph::Node* node = graph_.find(key);
+  if (node == nullptr || !node->recipe.pinned_t) {
+    return;
+  }
+  const std::vector<std::string> readers = graph_.dependentsOf({key});
+  for (const std::string& reader : readers) {
+    series_.invalidate(reader);
+  }
+  tf_runner_.invalidate(readers);
 }
 
 void OnDemandService::setDemand(DatasetId dataset, std::vector<std::string> topic_names) {
@@ -215,13 +316,18 @@ bool OnDemandService::displayed(const RecipeGraph::Node& node) const {
   }
   const std::string key = node.recipe.key();
   return std::ranges::any_of(node.recipe.outputs, [&](const scripting::OutputSpec& output) {
-    return output.type == scripting::OutputType::kObject && names->second.contains(key + "/" + output.name);
+    return output.type == scripting::OutputType::kObject && !isFrameTransformsOutput(output) &&
+           names->second.contains(key + "/" + output.name);
   });
 }
 
 void OnDemandService::requestAt(std::string_view key, Timestamp t) {
+  const RecipeGraph::Node* node = graph_.find(key);
+  if (node != nullptr && node->recipe.pinned_t && !hasNonTfOutput(*node)) {
+    return;  // pinned TF-only recipes are materialized by TfRunner
+  }
   scheduler_.requestAt(key, t);
-  if (const RecipeGraph::Node* node = graph_.find(key); node != nullptr && node->recipe.pinned_t) {
+  if (node != nullptr && node->recipe.pinned_t) {
     live_.insert_or_assign(std::string(key), liveRequestOf(*node, *node->recipe.pinned_t));
   }
 }
@@ -270,7 +376,7 @@ std::optional<Timestamp> OnDemandService::liveEdgeOf(std::string_view key) const
   return edge;
 }
 
-std::optional<Timestamp> OnDemandService::seriesLiveEdge(const RecipeGraph::Node& node) const {
+std::optional<Timestamp> OnDemandService::laggingLiveEdge(const RecipeGraph::Node& node) const {
   std::optional<Timestamp> edge = std::numeric_limits<Timestamp>::max();
   visitWithUpstreams(graph_, node, [&](const RecipeGraph::Node& current) {
     const std::optional<Timestamp> lagging = edge ? stager_.laggingInputStamp(current) : std::nullopt;
@@ -300,6 +406,9 @@ void OnDemandService::followLiveEdge(DatasetId dataset) {
       continue;  // a callback of an earlier request removed it
     }
     const RecipeGraph::Node& node = *found;
+    if (node.recipe.pinned_t && !hasNonTfOutput(node)) {
+      continue;  // pinned TF-only recipes are materialized by TfRunner
+    }
     const std::optional<Timestamp> t = node.recipe.pinned_t ? node.recipe.pinned_t
                                        : isDemanded(key)    ? liveEdgeOf(key)
                                                             : std::nullopt;
@@ -318,6 +427,7 @@ void OnDemandService::followLiveEdge(DatasetId dataset) {
     scheduler_.requestAt(key, *t);
   }
   series_.appendLive(dataset);
+  tf_runner_.appendLive(dataset);
 }
 
 void OnDemandService::restartLiveEdge(DatasetId dataset) {
@@ -331,7 +441,7 @@ std::vector<RecipeGraph::Binding> OnDemandService::displayedRawInputs(DatasetId 
   std::vector<RecipeGraph::Binding> inputs;
   for (const std::string& key : graph_.keysOf(dataset)) {
     const RecipeGraph::Node& root = *graph_.find(key);
-    if (!displayed(root) && !series_.isDemanded(key)) {
+    if (!displayed(root) && !series_.isDemanded(key) && !tf_runner_.has(key)) {
       continue;
     }
     visitWithUpstreams(graph_, root, [&inputs](const RecipeGraph::Node& node) {
@@ -349,11 +459,13 @@ void OnDemandService::suspend(DatasetId dataset) {
   history_.clearDataset(dataset);
   scheduler_.hold(dataset);
   series_.suspend(dataset);
+  tf_runner_.suspend(dataset);
 }
 
 void OnDemandService::resume(DatasetId dataset) {
   scheduler_.release(dataset);
   series_.resume(dataset);
+  tf_runner_.resume(dataset);
 }
 
 }  // namespace PJ

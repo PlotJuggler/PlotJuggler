@@ -364,8 +364,14 @@ class SessionManager : public QObject {
   /// wrote goes through here.
   void publishDatasetTransforms(DatasetId dataset_id);
 
-  /// No filter or transform has work left (`DataProcessorService::materializationPending`): every derived output is
-  /// current with its input. A load's terminal comes before it when the load leaves a backlog.
+  /// Clears and rebuilds `dataset_id`'s TF buffer from every surviving TF topic in the ObjectStore
+  /// (`TransformService::rebuildFromStore`), e.g. after a derived TF topic is edited, emptied or retired. No-op while
+  /// a refill is open, for a removed dataset, or without a TransformService.
+  void rebuildDatasetTransforms(DatasetId dataset_id);
+
+  /// No filter or transform has work left (`DataProcessorService::materializationPending`) and no on-demand series or
+  /// scripted TF chunk is queued or running (`MaterializeQueue::idle`): every derived output is current with its input.
+  /// A load's terminal comes before it when the load leaves a backlog.
   [[nodiscard]] bool derivedSettled() const;
 
   /// `dataset_id`'s stream ended: its on-demand series compute the tail past their live edge (`SeriesRunner::endLive`),
@@ -640,6 +646,10 @@ class SessionManager : public QObject {
   void announceRefill(PJ::DatasetId dataset_id);
   void openRefill(PJ::DatasetId dataset_id);
   void closeRefill(PJ::DatasetId dataset_id);
+  // publishDatasetTransforms (rebuild false) and rebuildDatasetTransforms (true).
+  void syncDatasetTransforms(DatasetId dataset_id, bool rebuild);
+  // Emits derivedSettledChanged when derivedSettled() differs from the last value emitted.
+  void notifyDerivedSettledIfChanged();
 
   // Datasets owning `topic_ids` (dataset 0 skipped). Take it before removing the topics, whose descriptors are needed.
   [[nodiscard]] std::unordered_set<DatasetId> datasetsOwningObjectTopics(
@@ -755,6 +765,7 @@ class SessionManager : public QObject {
   std::unique_ptr<EnginePool> engine_pool_;
   // After the pool and the budget: destroyed first, its scheduler cancelling the runs the pool then joins.
   std::unique_ptr<OnDemandService> on_demand_;
+  bool derived_settled_ = true;  // the last derivedSettledChanged value
   /// On the display axis: an offset change moves the raw instant the series receive.
   std::map<DatasetId, DisplaySeconds> series_visible_start_;
   void pushSeriesVisibleStarts();
