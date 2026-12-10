@@ -219,8 +219,12 @@ Expected<RecipeGraph::Node> RecipeGraph::bind(Recipe recipe) const {
       return reject("input '" + input + "' names another dataset than the one '" + *producer + "' runs on");
     }
     const std::string output = named.output_name.substr(producer->size() + 1);
+    const sdk::BuiltinObjectType upstream_type = objectOutput(upstream.recipe, output)->object_type;
+    if (upstream_type == sdk::BuiltinObjectType::kFrameTransforms) {
+      return reject("input '" + input + "' is a frame transform output; read transforms via pj.tf.lookup instead");
+    }
     bindings[i].upstream = *producer;
-    candidates[i] = {{upstream.dataset, objectOutput(upstream.recipe, output)->object_type, output}};
+    candidates[i] = {{upstream.dataset, upstream_type, output}};
   }
 
   // A recipe naming its dataset binds there only.

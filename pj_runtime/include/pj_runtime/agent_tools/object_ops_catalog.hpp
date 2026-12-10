@@ -5,7 +5,7 @@
 // type, advertised by describe_topic beside the type's field table. Mirrors by hand pj_scripting/src/object_binder.cpp
 // (the generic Luau <-> sdk::BuiltinObject binder that exposes these calls to a running script; the Python binder is
 // python_object_binder.cpp) so the agent never advertises a method a script cannot call. No test pins it: keep in sync
-// when the binders' operations change. A type with no entry (FrameTransforms, CameraInfo, any type without a field
+// when the binders' operations change. A type with no entry (CameraInfo, any type without a field
 // table) exposes its field table only.
 
 #include <pj_base/builtin/builtin_object.hpp>
@@ -40,8 +40,10 @@ struct ObjectOperation {
       };
     case BuiltinObjectType::kSceneEntities:
       return {
-          {"pj.scene.new{frame_id=, id=}:sphere{center={x,y,z},diameter=,color={r,g,b,a}?}"
-           ":cube{center={x,y,z},size={x,y,z},color={r,g,b,a}?}"
+          {"pj.scene.new{frame_id=, id=, "
+           "frame_locked=?}:sphere{center={x,y,z},diameter=,color={r,g,b,a}?,rotation={x,y,z,w}?|rpy={r,p,y}?}"
+           ":cube{center={x,y,z},size={x,y,z},color={r,g,b,a}?,rotation={x,y,z,w}?|rpy={r,p,y}?}"
+           ":cylinder{center={x,y,z},diameter=,height=,top_scale=?,color={r,g,b,a}?,rotation={x,y,z,w}?|rpy={r,p,y}?}"
            ":line_strip{points={{x,y,z},...},thickness=,color={r,g,b,a}?}:finish()",
            "builder: chain shape calls off pj.scene.new(...), then :finish() to materialize a SceneEntities object"},
       };
@@ -80,6 +82,11 @@ struct ObjectOperation {
            "build a text overlay; nontransparent background_color is unsupported"},
           {"count()", "total number of points over all point annotations (no copy)"}};
     case BuiltinObjectType::kFrameTransforms:
+      return {
+          {"pj.tf.new():add{parent=, child=, translation={x,y,z}?, rotation={x,y,z,w}?|rpy={r,p,y}?, static=bool?, "
+           "timestamp_ns=int?}:finish()",
+           "builder: emit dynamic or static (static=true, /tf_static) transforms into the dataset's TF tree"},
+      };
     case BuiltinObjectType::kNone:
     case BuiltinObjectType::kOccupancyGrid:
     case BuiltinObjectType::kCompressedPointCloud:

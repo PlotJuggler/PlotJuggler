@@ -35,8 +35,10 @@
 #include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/DataSourceRuntimeHost.h"
 #include "pj_runtime/ExtensionCatalogService.h"
+#include "pj_runtime/OnDemandService.h"
 #include "pj_runtime/QSettingsBackend.h"
 #include "pj_runtime/SessionManager.h"
+#include "pj_runtime/TfRunner.h"
 #include "pj_runtime/TopicDemandTracker.h"
 #include "pj_runtime/TsanAnnotations.h"
 #include "pj_runtime/UsageCounters.h"
@@ -819,6 +821,9 @@ void StreamingSourceManager::onIngestTick(DatasetId dataset_id) {
   if (session_it != sessions_.end()) {
     session_it->second->runtime_host->setObjectRetentionBudget(window_ns, kStreamingObjectMemoryBudget);
   }
+  // Scripted TF topics keep their whole timeline; on a stream that is the window. Recipe result rings bound themselves.
+  session_manager_.onDemandService().transforms().setRetention(
+      dataset_id, RetentionBudget{.time_window_ns = window_ns, .max_memory_bytes = kStreamingObjectMemoryBudget});
   const auto topic_ids = session_manager_.createReader().listTopics(dataset_id);
   // Eager filters run BEFORE the trim: a stateful node must consume every sample before it ages out of the window.
   // On the GUI thread, serialized with the Filter Editor's apply/update. Every topic of the dataset, not only the

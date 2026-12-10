@@ -106,6 +106,10 @@ class ResultHistory {
   explicit ResultHistory(ObjectStore& store) : ResultHistory(store, Limits{}) {}
   ResultHistory(ObjectStore& store, Limits limits);
 
+  /// Pre-flight check that every ring-managed object output can be registered without colliding with a topic of
+  /// another kind (ignoring topics already owned by this node or listed in `sibling_topics`, which the caller retires
+  /// before `install`).
+  [[nodiscard]] Status check(const RecipeGraph::Node& node, Span<const ObjectTopicId> sibling_topics = {}) const;
   /// Registers `<key>/<output>` for each object output in the node's dataset (`derivedTopicMetadata`; a
   /// topic of that name and kind is reused). A new revision drops the previous revision's results: an
   /// output it keeps (same name, type and dataset) keeps its topic id, one it drops, renames or retypes has

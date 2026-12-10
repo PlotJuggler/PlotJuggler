@@ -905,8 +905,9 @@ retention (`MainWindow` calls `setLiveCacheWindow`).
   (O(1), copied on the first write), so the TF every dock holds stays as the pause found it, and retention trims only
   the paused buffer. The resume (`resumePausedDatasets`, after the stores' flush and before the live announcement)
   makes the active buffer adopt the paused state and applies the window; a stopped or removed stream's paused TF is
-  dropped with its paused rows (`dropPausedTransforms`); a merge's rebuild of a paused anchor keeps it paused and
-  re-seeds the tail from the rebuilt tree. Every target switch bumps the slot's routing generation under the tap's
+  dropped with its paused rows (`dropPausedTransforms`); a rebuild of a paused dataset (a merge, a scripted TF edit)
+  keeps it paused and re-seeds the tail from the rebuilt tree, and the resume then rebuilds from the store the flush
+  filled, since the re-seeded tail lost what the tap delivered before the rebuild. Every target switch bumps the slot's routing generation under the tap's
   mutex, and a tap write is written again into the current target until the generation holds still (a repeat is a
   skipped repeat), so no adopt loses it.
 - `ingestFrameTransformsForDataset` is the explicit full-store rebuild, used for dataset merge (merged entries carry
@@ -978,9 +979,8 @@ layer's config widget. The look knobs (tonemap, exposure, saturation, SSAO, EDL)
   for a static transform and would step.
 - A SceneEntities mesh model is placed at the cursor, not at its entity's stamp like the entity's primitives: with TF
   faster than the entities, a model and a primitive of one entity drift apart in a world-fixed frame.
-- A merge that rebuilds a dataset's TF (`ingestFrameTransformsForDataset`) loses the TF its stream's tap delivered and
-  the drain cannot re-read: with the stream paused, everything it sent since the pause, a once-published static
-  frame included; running, a sample tapped while the rebuild clears the buffer.
+- A rebuild of a running stream's TF (`ingestFrameTransformsForDataset`) loses a sample tapped while it clears the
+  buffer.
 - Movable URDF joints are not articulated from `JointState`; `axis`, `limit` and `mimic` are not parsed.
 - A share the user chose but that is reached through `UrlFetcher` is refused: a robot URL source `file://nas/r.urdf`,
   a SceneEntities `package://` model under a search root on a share.

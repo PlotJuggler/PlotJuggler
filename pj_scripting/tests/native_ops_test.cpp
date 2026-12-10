@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "native/frame_transforms_ops.h"
 #include "native/image_annotations_ops.h"
 #include "native/point_cloud_builder.h"
 #include "native/point_cloud_ops.h"
@@ -30,6 +31,7 @@
 #include "pj_base/buffer_anchor.hpp"
 #include "pj_base/sdk/platform.hpp"
 #include "pj_scripting/memory_budget.h"
+#include "pj_tf/transform.h"
 
 namespace PJ::scripting::native {
 namespace {
@@ -1696,6 +1698,78 @@ TEST(VoxelGridOps, DimensionsAreCappedBeforeAllocation) {
   EXPECT_GE(budget->used(), std::size_t{256} * 256 * 4);
   grid.reset();
   EXPECT_EQ(budget->used(), 0u);
+}
+
+TEST(FrameTransformsOps, BuildsNormalizedDynamicAndStaticTransforms) {
+  auto budget = std::make_shared<MemoryBudget>(std::size_t{1} << 20);
+  auto builder = FrameTransformsBuilder::create(budget);
+  ASSERT_TRUE(builder) << builder.error();
+
+  ASSERT_TRUE(builder->add("world", "base", sdk::Vector3{1.0, 2.0, 3.0}, sdk::Quaternion{0.0, 0.0, 0.0, 2.0}, 12345));
+  ASSERT_TRUE(builder->add(
+      "base", "lidar", sdk::Vector3{0.1, 0.0, 0.5}, sdk::Quaternion{0.0, 0.0, 0.0, 1.0},
+      pj::tf::kStaticTransformTimestamp));
+
+  std::optional<Charged<sdk::FrameTransforms>> out;
+  out.emplace(std::move(*builder).finish());
+  ASSERT_EQ(out->value.transforms.size(), 2u);
+  EXPECT_EQ(out->value.transforms[0].parent_frame_id, "world");
+  EXPECT_EQ(out->value.transforms[0].child_frame_id, "base");
+  EXPECT_DOUBLE_EQ(out->value.transforms[0].translation.x, 1.0);
+  EXPECT_DOUBLE_EQ(out->value.transforms[0].rotation.w, 1.0);
+  EXPECT_EQ(out->value.transforms[0].timestamp_ns, 12345);
+  EXPECT_EQ(out->value.transforms[1].parent_frame_id, "base");
+  EXPECT_EQ(out->value.transforms[1].child_frame_id, "lidar");
+  EXPECT_EQ(out->value.transforms[1].timestamp_ns, pj::tf::kStaticTransformTimestamp);
+  EXPECT_GT(budget->used(), 0u);
+  out.reset();
+  EXPECT_EQ(budget->used(), 0u);
+}
+
+TEST(FrameTransformsOps, RejectsInvalidFieldsAndEnforcesBudget) {
+  auto builder = FrameTransformsBuilder::create(nullptr);
+  ASSERT_TRUE(builder);
+  const sdk::Vector3 zero_v{0.0, 0.0, 0.0};
+  const sdk::Quaternion ident{0.0, 0.0, 0.0, 1.0};
+  EXPECT_FALSE(builder->add("", "child", zero_v, ident, 0));
+  EXPECT_FALSE(builder->add("parent", "", zero_v, ident, 0));
+  EXPECT_FALSE(builder->add("same", "same", zero_v, ident, 0));
+  EXPECT_FALSE(builder->add("a", "b", sdk::Vector3{std::nan(""), 0, 0}, ident, 0));
+  EXPECT_FALSE(builder->add("a", "b", zero_v, sdk::Quaternion{0, 0, 0, 0}, 0));
+  EXPECT_FALSE(builder->add("a", "b", zero_v, sdk::Quaternion{0, 0, std::nan(""), 1}, 0));
+
+  auto tiny_budget = std::make_shared<MemoryBudget>(sizeof(sdk::FrameTransforms));
+  auto tight = FrameTransformsBuilder::create(tiny_budget);
+  ASSERT_TRUE(tight);
+  EXPECT_FALSE(tight->add("parent_frame", "child_frame", zero_v, ident, 0));
+}
+
+TEST(SceneEntitiesOps, SupportsFrameLockedCylinderAndRotation) {
+  auto builder = SceneEntityBuilder::create("base_link", "drone", nullptr, /*frame_locked=*/true);
+  ASSERT_TRUE(builder) << builder.error();
+  const sdk::Quaternion q{0.0, 0.0, 0.0, 2.0};
+  const sdk::ColorRGBA col{50, 100, 150, 255};
+  ASSERT_TRUE(builder->addCylinder(sdk::Vector3{1, 2, 3}, 0.5, 1.2, col, 0.8, q));
+  ASSERT_TRUE(builder->addSphere(sdk::Vector3{0, 0, 0}, 0.2, col, q));
+  ASSERT_TRUE(builder->addCube(sdk::Vector3{0, 0, 1}, sdk::Vector3{1, 1, 1}, col, q));
+  EXPECT_FALSE(builder->addCylinder(sdk::Vector3{0, 0, 0}, 0.0, 1.0, col));
+  EXPECT_FALSE(builder->addCylinder(sdk::Vector3{0, 0, 0}, 1.0, -1.0, col));
+  EXPECT_FALSE(builder->addCylinder(sdk::Vector3{0, 0, 0}, 1.0, 1.0, col, -0.1));
+
+  const sdk::SceneEntities entities = std::move(*builder).finish().value;
+  ASSERT_EQ(entities.entities.size(), 1u);
+  const sdk::SceneEntity& entity = entities.entities[0];
+  EXPECT_TRUE(entity.frame_locked);
+  ASSERT_EQ(entity.cylinders.size(), 1u);
+  EXPECT_DOUBLE_EQ(entity.cylinders[0].size.x, 0.5);
+  EXPECT_DOUBLE_EQ(entity.cylinders[0].size.y, 0.5);
+  EXPECT_DOUBLE_EQ(entity.cylinders[0].size.z, 1.2);
+  EXPECT_DOUBLE_EQ(entity.cylinders[0].top_scale, 0.8);
+  EXPECT_DOUBLE_EQ(entity.cylinders[0].pose.orientation.w, 1.0);
+  ASSERT_EQ(entity.spheres.size(), 1u);
+  EXPECT_DOUBLE_EQ(entity.spheres[0].pose.orientation.w, 1.0);
+  ASSERT_EQ(entity.cubes.size(), 1u);
+  EXPECT_DOUBLE_EQ(entity.cubes[0].pose.orientation.w, 1.0);
 }
 
 }  // namespace

@@ -18,10 +18,12 @@
 #include "pj_runtime/GridRunner.h"
 #include "pj_runtime/InFlightBudget.h"
 #include "pj_runtime/InputStager.h"
+#include "pj_runtime/MaterializeQueue.h"
 #include "pj_runtime/NodeScheduler.h"
 #include "pj_runtime/RecipeGraph.h"
 #include "pj_runtime/ResultHistory.h"
 #include "pj_runtime/SeriesRunner.h"
+#include "pj_runtime/TfRunner.h"
 
 namespace PJ {
 
@@ -49,6 +51,8 @@ class OnDemandService {
     InstalledCallback installed;
     SeriesRunner::TopicsChanged series_changed;       ///< rows written to, or a series topic emptied or retired
     SeriesRunner::StateChanged series_state_changed;  ///< a series' state changed (its progress included)
+    TfRunner::DatasetCallback transforms_published;   ///< derived TF entries written -> publishDatasetTransforms
+    TfRunner::DatasetCallback transforms_rebuilt;     ///< derived TF topics cleared/retired -> rebuildDatasetTransforms
   };
 
   /// Test seam: the run of every service built afterwards whose `Services` names none; empty restores
@@ -97,10 +101,11 @@ class OnDemandService {
   [[nodiscard]] std::optional<NodeScheduler::NodeState> state(std::string_view key) const {
     return scheduler_.state(key);
   }
-  /// The node whose output `topic` is; nullopt for any other topic.
-  [[nodiscard]] std::optional<std::string> keyOfTopic(ObjectTopicId topic) const {
-    return history_.keyOf(topic);
-  }
+  /// All object output topics of `key` in declaration order (ring-managed outputs from `history()` and
+  /// `kFrameTransforms` outputs from `transforms()`). Empty for an unknown key.
+  [[nodiscard]] std::vector<ObjectTopicId> topicsOf(std::string_view key) const;
+  /// The node whose output `topic` is (ring-managed or `kFrameTransforms`); nullopt for any other topic.
+  [[nodiscard]] std::optional<std::string> keyOfTopic(ObjectTopicId topic) const;
   /// `state` of the node whose output `topic` is.
   [[nodiscard]] std::optional<NodeScheduler::NodeState> stateOfTopic(ObjectTopicId topic) const {
     const std::optional<std::string> key = keyOfTopic(topic);
@@ -163,6 +168,20 @@ class OnDemandService {
   [[nodiscard]] const SeriesRunner& series() const {
     return series_;
   }
+  /// The background materializer for all `kFrameTransforms` outputs (pinned and unpinned).
+  [[nodiscard]] TfRunner& transforms() {
+    return tf_runner_;
+  }
+  [[nodiscard]] const TfRunner& transforms() const {
+    return tf_runner_;
+  }
+  /// The shared FIFO gate enforcing `kMaxRunningChunks` across `series()` and `transforms()`.
+  [[nodiscard]] const MaterializeQueue& materializeQueue() const {
+    return materialize_queue_;
+  }
+  [[nodiscard]] MaterializeQueue& materializeQueue() {
+    return materialize_queue_;
+  }
   /// The pool its runs share: what a consumer of `evaluations()` moves its own heavy GUI-thread work to.
   [[nodiscard]] EnginePool& pool() {
     return pool_;
@@ -184,20 +203,26 @@ class OnDemandService {
 
   /// What a request of `node` at `t` would read now.
   [[nodiscard]] LiveRequest liveRequestOf(const RecipeGraph::Node& node, Timestamp t) const;
-  /// `SeriesRunner::LiveEdge`: the oldest of the newest samples of the raw inputs of `node` and of its upstreams.
-  [[nodiscard]] std::optional<Timestamp> seriesLiveEdge(const RecipeGraph::Node& node) const;
+  /// `SeriesRunner::LiveEdge` / `TfRunner::LiveEdge`: oldest of the newest samples of the raw inputs of `node` and
+  /// of its upstreams.
+  [[nodiscard]] std::optional<Timestamp> laggingLiveEdge(const RecipeGraph::Node& node) const;
   /// One of the node's object outputs is displayed (the demand set), whether or not it is pinned.
   [[nodiscard]] bool displayed(const RecipeGraph::Node& node) const;
-  /// What `reader` computed no longer holds: the scheduler serves it again and its series, if it has one, replays.
-  void supersede(std::string_view reader);
+  /// What `readers` computed no longer holds: the scheduler serves them again, their series replay, and their TF
+  /// replays after one rebuild per dataset.
+  void supersede(const std::vector<std::string>& readers);
+  /// Re-triggers downstream `SeriesRunner` / `TfRunner` nodes after a pinned finding publishes into `ResultHistory`.
+  void onNodePublished(const std::string& key);
 
   EnginePool& pool_;
   RecipeGraph graph_;
   ResultHistory history_;
   InputStager stager_;
-  GridRunner evaluations_;   ///< after the components it reads
-  NodeScheduler scheduler_;  ///< after the graph, the history and the stager: cancels its runs while they are alive
-  SeriesRunner series_;      ///< after the evaluations it submits its chunks to
+  GridRunner evaluations_;              ///< after the components it reads
+  NodeScheduler scheduler_;             ///< after the graph, history and stager: cancels runs while alive
+  MaterializeQueue materialize_queue_;  ///< before series_ and tf_runner_: outlives their lanes
+  SeriesRunner series_;                 ///< after evaluations_ and materialize_queue_
+  TfRunner tf_runner_;                  ///< after evaluations_ and materialize_queue_
   InstalledCallback installed_;
   NodeScheduler::EpochProvider epoch_;             ///< the scheduler's: `followLiveEdge` stages under it
   NodeScheduler::TfRevisionProvider tf_revision_;  ///< the scheduler's; empty: 0

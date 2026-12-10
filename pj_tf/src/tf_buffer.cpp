@@ -165,11 +165,19 @@ bool TransformBuffer::evictEdgeLocked(EdgeHistory& history) const {
   // before a cutoff holds the value valid there, and with repeats skipped it may be far older. The entry cutoff
   // keeps the cursor's live window (the store retains by entry time); the header cutoff keeps recent objects' own
   // stamps resolvable.
-  if (samples.empty() || cache_window_ >= kKeepAll) {
+  if (samples.size() <= 1 || cache_window_ >= kKeepAll) {
     return false;
   }
-  const auto header_cutoff = history.newest_stamp - cache_window_;
-  const auto entry_cutoff = history.newest_entry - cache_window_;
+  const auto saturating_sub = [](TimePoint t, Duration d) {
+    const int64_t raw = t.time_since_epoch().count();
+    const int64_t delta = d.count();
+    if (delta > 0 && raw < std::numeric_limits<int64_t>::min() + delta) {
+      return TimePoint::min();
+    }
+    return t - d;
+  };
+  const auto header_cutoff = saturating_sub(history.newest_stamp, cache_window_);
+  const auto entry_cutoff = saturating_sub(history.newest_entry, cache_window_);
   bool evicted = false;
   while (samples.size() > 1 && samples[1].stamp <= header_cutoff && samples[1].entry <= entry_cutoff) {
     samples.pop_front();
@@ -195,6 +203,10 @@ std::optional<Transform> TransformSnapshot::sampleAt(
   }
   // key(held) <= time < key(*hi), so the span is positive.
   const auto from = EdgeHistory::key(held, clock);
+  // A static-sentinel sample holds until the first finite sample: subtracting TimePoint::min() overflows int64_t.
+  if (from == TimePoint::min()) {
+    return held.value;
+  }
   const auto to = EdgeHistory::key(*hi, clock);
   // Samples that arrived out of stamp order share one entry key, and a lookup at that key reads the last of them:
   // that one is the value to move towards, or the pose would step when the key is reached.
@@ -424,9 +436,12 @@ void TransformSnapshot::framesInto(std::vector<std::string>& out) const {
 
 std::optional<std::string> TransformBuffer::getParent(const std::string& child) const {
   std::shared_lock lock(parents_mutex_);
+  return current_->getParent(child);
+}
 
-  const auto it = current_->parents_.find(child);
-  if (it == current_->parents_.end()) {
+std::optional<std::string> TransformSnapshot::getParent(const std::string& child) const {
+  const auto it = parents_.find(child);
+  if (it == parents_.end()) {
     return std::nullopt;
   }
   return it->second.parent;

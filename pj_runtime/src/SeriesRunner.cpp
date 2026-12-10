@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "pj_runtime/SeriesRunner.h"
 
-#include <QMetaObject>
 #include <algorithm>
 #include <limits>
 #include <utility>
@@ -40,8 +39,16 @@ std::string schemaName(std::string_view key, const std::vector<std::string>& col
 
 }  // namespace
 
-SeriesRunner::SeriesRunner(DataEngine& engine, const RecipeGraph& graph, GridRunner& runner, Hooks hooks)
-    : engine_(engine), graph_(graph), runner_(runner), hooks_(std::move(hooks)) {}
+SeriesRunner::SeriesRunner(
+    DataEngine& engine, const RecipeGraph& graph, GridRunner& runner, Hooks hooks, MaterializeQueue* queue)
+    : engine_(engine),
+      graph_(graph),
+      runner_(runner),
+      hooks_(std::move(hooks)),
+      owned_queue_(queue == nullptr ? std::make_unique<MaterializeQueue>() : nullptr),
+      queue_(queue != nullptr ? *queue : *owned_queue_) {
+  lane_ = queue_.registerLane([this](const std::string& key) { return submit(key); }, [this] { notify(); });
+}
 
 SeriesRunner::~SeriesRunner() {
   for (auto& [key, series] : series_) {
@@ -131,6 +138,7 @@ void SeriesRunner::install(const RecipeGraph::Node& node, bool demanded) {
 }
 
 void SeriesRunner::remove(std::string_view key) {
+  queue_.erase(lane_, key);
   for (auto* held : {&series_, &parked_}) {
     if (const auto found = held->find(key); found != held->end()) {
       cancel(found->second);
@@ -146,6 +154,7 @@ void SeriesRunner::remove(std::string_view key) {
 }
 
 void SeriesRunner::park(std::string_view key) {
+  queue_.erase(lane_, key);
   if (const auto found = series_.find(key); found != series_.end()) {
     cancel(found->second);
     gone_.push_back(found->first);
@@ -296,40 +305,31 @@ bool SeriesRunner::computing(std::string_view key, const Series& series) const {
 }
 
 bool SeriesRunner::queued(std::string_view key) const {
-  return std::ranges::find(waiting_, key) != waiting_.end();
+  return queue_.queued(lane_, key);
 }
 
 void SeriesRunner::pump(const std::string& key) {
   const auto found = series_.find(key);
   if (found != series_.end() && found->second.chunk == nullptr && found->second.state.topic != 0 &&
-      wanted(found->second) && !queued(key)) {
-    waiting_.push_back(key);
+      wanted(found->second)) {
+    queue_.enqueue(lane_, key);
   }
   schedule();
 }
 
 void SeriesRunner::schedule() {
-  const auto running = [this] {
-    return draining_ + static_cast<std::size_t>(std::ranges::count_if(
-                           series_, [](const auto& entry) { return entry.second.chunk != nullptr; }));
-  };
-  while (!waiting_.empty() && running() < kMaxRunningChunks) {
-    const std::string key = std::move(waiting_.front());
-    waiting_.pop_front();
-    submit(key);
-  }
-  notify();
+  queue_.schedule();
 }
 
-void SeriesRunner::submit(const std::string& key) {
+bool SeriesRunner::submit(const std::string& key) {
   const auto found = series_.find(key);
   const RecipeGraph::Node* node = graph_.find(key);
   if (found == series_.end() || node == nullptr) {
-    return;
+    return false;
   }
   Series& series = found->second;
   if (series.chunk != nullptr || series.state.topic == 0 || !wanted(series)) {
-    return;
+    return false;
   }
   // Live, the clock ends where every input has arrived: an input lagging the others then lands after the watermark.
   const bool live = live_.contains(series.dataset) && hooks_.live_edge;
@@ -350,13 +350,13 @@ void SeriesRunner::submit(const std::string& key) {
       if (!chunk) {
         series.state.first_error = std::move(chunk.error());  // an upstream removed: its reinstall invalidates this one
         series.requested = false;
-        return;
+        return false;
       }
       series.chunk = std::move(*chunk);
       if (series.chunk != nullptr) {
         // A complete series stays so through a live append, not through a restart from the first instant.
         series.state.complete = series.state.complete && !GridRunner::restarts(*series.chunk);
-        return;
+        return true;
       }
       if (backfill) {
         if (series.watermark == series.backfill->end) {
@@ -371,6 +371,7 @@ void SeriesRunner::submit(const std::string& key) {
   series.state.complete = true;
   series.requested = false;  // the request is served: everything up to the end of the clock is computed
   series.state.total = series.state.done;
+  return false;
 }
 
 void SeriesRunner::split(Series& series, std::optional<Timestamp> live_edge) const {
@@ -389,8 +390,7 @@ void SeriesRunner::split(Series& series, std::optional<Timestamp> live_edge) con
 }
 
 void SeriesRunner::collect(const std::string& key, bool backfill, GridRunner::Rows rows) {
-  // A chunk whose every instant is a gap ends inside the budget's drain, which would grant the next chunk at once.
-  QMetaObject::invokeMethod(&context_, [this] { schedule(); }, Qt::QueuedConnection);
+  queue_.onChunkFinished();
   const auto found = series_.find(key);
   if (found == series_.end()) {
     return;
@@ -444,8 +444,8 @@ void SeriesRunner::collect(const std::string& key, bool backfill, GridRunner::Ro
     series.seen = rows.seen;
   }
   const bool again = wanted(series);
-  if (again && !queued(key)) {
-    waiting_.push_back(key);  // to the back: the other series' turns come first
+  if (again) {
+    queue_.enqueue(lane_, key);  // to the back: the other runners' turns come first
   }
   const auto now = std::chrono::steady_clock::now();
   if (hooks_.topics_changed && (rows.left == 0 || !again || now - series.announced >= kAnnounceInterval)) {
@@ -476,14 +476,7 @@ void SeriesRunner::reset(Series& series) {
 }
 
 void SeriesRunner::cancel(Series& series) {
-  const bool draining = runner_.cancel(series.chunk, [this, alive = std::weak_ptr<const int>(lifetime_)] {
-    if (!alive.expired()) {
-      --draining_;
-      schedule();
-    }
-  });
-  draining_ += draining ? 1 : 0;
-  series.chunk = nullptr;
+  queue_.cancelChunk(runner_, series.chunk);
 }
 
 void SeriesRunner::notify() {

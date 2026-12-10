@@ -155,10 +155,37 @@ void forEachTaken(Map& map, const EvictionRange<Map, Owner>& range, Visit&& visi
   }
 }
 
+bool isRingObjectOutput(const scripting::OutputSpec& spec) noexcept {
+  return spec.type == OutputType::kObject && !isFrameTransformsOutput(spec);
+}
+
 }  // namespace
 
 ResultHistory::ResultHistory(ObjectStore& store, Limits limits) : store_(store), limits_(limits) {
   limits_.window = std::max<Timestamp>(0, limits_.window);
+}
+
+Status ResultHistory::check(const RecipeGraph::Node& graph_node, Span<const ObjectTopicId> sibling_topics) const {
+  const std::string key = graph_node.recipe.key();
+  const auto found = nodes_.find(key);
+  std::vector<ObjectTopicId> own_topics(sibling_topics.begin(), sibling_topics.end());
+  if (found != nodes_.end() && found->second.dataset == graph_node.dataset) {
+    for (const Output& old : found->second.outputs) {
+      own_topics.push_back(old.topic);
+    }
+  }
+  for (const scripting::OutputSpec& spec : graph_node.recipe.outputs) {
+    if (!isRingObjectOutput(spec)) {
+      continue;
+    }
+    const std::string name = key + "/" + spec.name;
+    const std::optional<ObjectTopicId> taken = store_.findTopic(graph_node.dataset, name);
+    if (taken && std::ranges::find(own_topics, *taken) == own_topics.end() &&
+        store_.descriptor(*taken).metadata_json != derivedTopicMetadata(spec.object_type)) {
+      return unexpected("on-demand: cannot register '" + name + "': a topic of another kind holds the name");
+    }
+  }
+  return okStatus();
 }
 
 Expected<std::vector<ObjectTopicId>> ResultHistory::install(const RecipeGraph::Node& graph_node) {
@@ -174,7 +201,7 @@ Expected<std::vector<ObjectTopicId>> ResultHistory::install(const RecipeGraph::N
   std::vector<Output> outputs;
   const auto& specs = graph_node.recipe.outputs;
   for (size_t index = 0; index < specs.size(); ++index) {
-    if (specs[index].type != OutputType::kObject) {
+    if (!isRingObjectOutput(specs[index])) {
       continue;
     }
     Output output{specs[index].name, specs[index].object_type, {}, index, {}};
@@ -717,7 +744,7 @@ ResultPayloads ResultHistory::serializeOutputs(
     Span<const scripting::OutputSpec> outputs, const scripting::ScriptBundle& bundle) {
   ResultPayloads payloads;
   for (size_t index = 0; index < outputs.size(); ++index) {
-    if (outputs[index].type != OutputType::kObject) {
+    if (!isRingObjectOutput(outputs[index])) {
       continue;
     }
     const auto* object =

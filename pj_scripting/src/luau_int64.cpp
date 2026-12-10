@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "luau_int64.h"
 
+#include <cmath>
 #include <limits>
 #include <string>
 
@@ -78,6 +79,19 @@ void pushInt64(lua_State* L, std::int64_t value) {
 std::optional<std::int64_t> toInt64(lua_State* L, int idx) {
   const auto* value = static_cast<const std::int64_t*>(lua_touserdatatagged(L, idx, kInt64UserdataTag));
   return value != nullptr ? std::optional<std::int64_t>(*value) : std::nullopt;
+}
+
+std::optional<std::int64_t> toExactInt64(lua_State* L, int idx) {
+  if (const std::optional<std::int64_t> exact = toInt64(L, idx)) {
+    return exact;
+  }
+  if (lua_type(L, idx) == LUA_TNUMBER) {
+    const double ns = lua_tonumber(L, idx);
+    if (std::isfinite(ns) && std::abs(ns) < 9.2e18 && std::floor(ns) == ns) {
+      return static_cast<std::int64_t>(ns);
+    }
+  }
+  return std::nullopt;
 }
 
 }  // namespace PJ::scripting::detail

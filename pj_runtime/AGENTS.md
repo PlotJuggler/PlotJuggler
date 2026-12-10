@@ -158,7 +158,7 @@ Data processors and derived data:
 - `EnginePool.h`, `InFlightBudget.h`: the bounded worker pool (shared and Python lanes) and the shared in-flight memory
   budget with one FIFO line.
 - `OnDemandService.h` (facade) over `RecipeGraph.h`, `ResultHistory.h`, `InputStager.h`, `NodeScheduler.h`,
-  `GridRunner.h`, `SeriesRunner.h`: the on-demand engine.
+  `GridRunner.h`, `MaterializeQueue.h`, `SeriesRunner.h`, `TfRunner.h`: the on-demand engine.
 - `MarkersRuntimeHost.h`, `DataProcessorsRuntimeHost.h`, `OnDemandRuntimeHost.h`, `DataProcessorsKindRouter.h`,
   `DerivedRuntimeHosts.h`: the per-plugin `pj.data_processors.v1` bridges, the kind router and their owner; the
   router reports a plugin's change to a history-owned node (`on_history_change`), which the shell records as an undo

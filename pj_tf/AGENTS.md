@@ -37,7 +37,8 @@ buffer is used and which consumer reads which clock:
 
 - `tf_buffer.h`: `TransformBuffer`, `TransformSnapshot`, the error enums, `Clock`, `frameNameLess` (the one
   user-facing frame ordering).
-- `transform.h`: `Transform`, `StampedTransform`, `TimePoint`.
+- `transform.h`: `Transform`, `StampedTransform`, `TimePoint`, `kStaticTransformTimestamp` (sentinel stamp for timeless
+  `/tf_static`-equivalent edges resolving at every time in both clocks and never shifted on merge).
 
 ## Tests
 

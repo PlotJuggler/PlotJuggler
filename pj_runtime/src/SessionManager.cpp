@@ -191,12 +191,15 @@ SessionManager::SessionManager(QObject* parent)
           changes.first = first->timestamp;
         }
         for (SeriesCursor cursor = values->samples(Range<Timestamp>{start, end}); cursor.valid(); cursor.advance()) {
+          const Timestamp ts = cursor.current().timestamp;
+          if (!changes.instants.empty() && changes.instants.back() == ts) {
+            continue;
+          }
           if (changes.instants.size() == limit) {
             changes.over_limit = true;
-            changes.instants.clear();
             break;
           }
-          changes.instants.push_back(cursor.current().timestamp);
+          changes.instants.push_back(ts);
         }
         return changes;
       };
@@ -210,10 +213,10 @@ SessionManager::SessionManager(QObject* parent)
     return epoch != epochs_.end() ? epoch->second : uint64_t{0};
   };
   on_demand.scheduling.published = [this](const std::string& key) {
-    emit derivedEntriesPublished(QString::fromStdString(key), on_demand_->history().topicsOf(key));
+    emit derivedEntriesPublished(QString::fromStdString(key), on_demand_->topicsOf(key));
   };
   on_demand.scheduling.state_changed = [this](const std::string& key) {
-    emit derivedStateChanged(QString::fromStdString(key), on_demand_->history().topicsOf(key));
+    emit derivedStateChanged(QString::fromStdString(key), on_demand_->topicsOf(key));
   };
   on_demand.installed = [this](const std::string& key, const std::vector<ObjectTopicId>& retired) {
     if (!retired.empty()) {
@@ -228,6 +231,8 @@ SessionManager::SessionManager(QObject* parent)
   on_demand.series_state_changed = [this](const std::string& key) {
     emit seriesStateChanged(QString::fromStdString(key));
   };
+  on_demand.transforms_published = [this](DatasetId dataset) { publishDatasetTransforms(dataset); };
+  on_demand.transforms_rebuilt = [this](DatasetId dataset) { rebuildDatasetTransforms(dataset); };
   on_demand_ = std::make_unique<OnDemandService>(
       object_store_, data_engine_, *engine_pool_, *in_flight_budget_, std::move(on_demand));
   // A whole-series read (a plugin's `read_series_arrow`, a marker rule's input) on the GUI thread finishes a
@@ -249,7 +254,8 @@ SessionManager::SessionManager(QObject* parent)
   connect(batch_engine_.get(), &BatchEngine::markersPublished, this, &SessionManager::notifyMarkersChanged);
   // A changed transform output (edit, finished replay, removal) makes the marker rules reading it stale. A restore's
   // own changes name only the outputs it replaces, so they never touch a rule it keeps.
-  processor_service_->setSettledSink([this](bool settled) { emit derivedSettledChanged(settled); });
+  processor_service_->setSettledSink([this](bool /*settled*/) { notifyDerivedSettledIfChanged(); });
+  on_demand_->materializeQueue().setChangedSink([this] { notifyDerivedSettledIfChanged(); });
   processor_service_->setOutputsChangedSink([this](const std::vector<std::string>& names, DatasetId dataset) {
     if (batch_engine_ && batch_engine_->hasGenerators()) {
       (void)batch_engine_->recomputeForChangedInputs(names, dataset);
@@ -957,6 +963,14 @@ void SessionManager::publishDatasetRows(DatasetId dataset_id) {
 }
 
 void SessionManager::publishDatasetTransforms(DatasetId dataset_id) {
+  syncDatasetTransforms(dataset_id, /*rebuild=*/false);
+}
+
+void SessionManager::rebuildDatasetTransforms(DatasetId dataset_id) {
+  syncDatasetTransforms(dataset_id, /*rebuild=*/true);
+}
+
+void SessionManager::syncDatasetTransforms(DatasetId dataset_id, bool rebuild) {
   if (transform_service_ == nullptr || refillOpen(dataset_id)) {
     return;
   }
@@ -966,11 +980,26 @@ void SessionManager::publishDatasetTransforms(DatasetId dataset_id) {
       return;
     }
   }
-  transform_service_->publishTransforms(dataset_id);
+  if (rebuild || !tfIngesting(dataset_id)) {
+    held_tf_.erase(dataset_id);
+  }
+  if (rebuild) {
+    transform_service_->rebuildFromStore(dataset_id);
+  } else {
+    transform_service_->publishTransforms(dataset_id);
+  }
 }
 
 bool SessionManager::derivedSettled() const {
-  return processor_service_ == nullptr || !processor_service_->materializationPending();
+  return (processor_service_ == nullptr || !processor_service_->materializationPending()) &&
+         (on_demand_ == nullptr || on_demand_->materializeQueue().idle());
+}
+
+void SessionManager::notifyDerivedSettledIfChanged() {
+  const bool settled = derivedSettled();
+  if (std::exchange(derived_settled_, settled) != settled) {
+    emit derivedSettledChanged(settled);
+  }
 }
 
 void SessionManager::notifyIngest(QVector<TopicId> ids, bool live, std::optional<DatasetId> dataset) {
@@ -1006,6 +1035,7 @@ void SessionManager::notifyStreamEnded(DatasetId dataset_id) {
   // on-demand series take their last pass, so they read those rows too.
   const std::vector<TopicId> outputs = processor_service_->setDatasetLive(dataset_id, /*live=*/false);
   on_demand_->series().endLive(dataset_id);
+  on_demand_->transforms().endLive(dataset_id);
   if (!outputs.empty()) {
     recomputeMarkersForChanged(outputs, /*scope=*/0);  // an output may belong to another dataset
     notifyIngest(QVector<TopicId>(outputs.begin(), outputs.end()), /*live=*/false);

@@ -1599,7 +1599,7 @@ def evaluate(inputs, params):
             "points": closed(cloud.xyz_points()), "decoded": closed(inputs["image"].decode()[0]),
             "scene": closed(pj.scene.new(frame_id="m", id="e")),
             "annotations": closed(pj.annotations.new(image_topic="/cam")), "scene_new": closed(pj.scene),
-            "annotations_new": closed(pj.annotations), "tf": closed(pj.tf),
+            "annotations_new": closed(pj.annotations), "tf": closed(pj.tf), "tf_builder": closed(pj.tf.new()),
             "cloud": closed(pj.cloud.new(preset="xyz", frame_id="m")), "cloud_new": closed(pj.cloud),
             "voxels": closed(pj.voxels.new(frame_id="m", origin=(0, 0, 0), cell_size=1, dims=(1, 1, 1))),
             "voxels_new": closed(pj.voxels)}
@@ -1607,8 +1607,8 @@ def evaluate(inputs, params):
       {objectInput("cloud", makeCloud({{0, 0, 0, 0}})), imageInput("image", "/cam", 0)},
       specs(
           {"object:string", "struct:string", "list:string", "points:string", "decoded:string", "scene:string",
-           "annotations:string", "scene_new:string", "annotations_new:string", "tf:string", "cloud:string",
-           "cloud_new:string", "voxels:string", "voxels_new:string"}),
+           "annotations:string", "scene_new:string", "annotations_new:string", "tf:string", "tf_builder:string",
+           "cloud:string", "cloud_new:string", "voxels:string", "voxels_new:string"}),
       "{}", withGradient());
   EXPECT_EQ(
       textOf(result, "object"),
@@ -1618,11 +1618,12 @@ def evaluate(inputs, params):
   EXPECT_EQ(textOf(result, "list"), "");
   EXPECT_EQ(textOf(result, "points"), "");
   EXPECT_EQ(textOf(result, "decoded"), "channels,crop,height,pixel,stats,threshold,to_gray,width");
-  EXPECT_EQ(textOf(result, "scene"), "cube,finish,line_strip,sphere,text");
+  EXPECT_EQ(textOf(result, "scene"), "cube,cylinder,finish,line_strip,sphere,text");
   EXPECT_EQ(textOf(result, "annotations"), "circle,finish,points,text");
   EXPECT_EQ(textOf(result, "scene_new"), "new");
   EXPECT_EQ(textOf(result, "annotations_new"), "new");
-  EXPECT_EQ(textOf(result, "tf"), "frames,lookup,now");
+  EXPECT_EQ(textOf(result, "tf"), "frames,lookup,new,now");
+  EXPECT_EQ(textOf(result, "tf_builder"), "add,finish");
   EXPECT_EQ(textOf(result, "cloud"), "add,add_points,finish");
   EXPECT_EQ(textOf(result, "cloud_new"), "new");
   EXPECT_EQ(textOf(result, "voxels"), "finish,set");
@@ -2587,6 +2588,92 @@ TEST(PythonObjectScriptBench, ListElementStepCost) {
     std::sort(nanos.begin(), nanos.end());
     std::printf("[PythonObjectScriptBench] %-40s %6.1f ns per element\n", name, nanos[2] / kElements);
   }
+}
+
+TEST(PythonObjectScript, TfBuilderCreatesDynamicStaticRpyAndExplicitStamp) {
+  RunOptions options;
+  options.result_stamp = 7'000'000'000LL;
+  auto result = runSource(
+      R"PY(
+import math
+def evaluate(inputs, params):
+    tf = (
+        pj.tf.new()
+        .add(parent="world", child="base", translation=(1, 2, 3), rpy=(0, 0, math.pi / 2))
+        .add(parent="base", child="lidar", translation=(0, 0, 0.5), static=True)
+        .add(parent="base", child="imu", rotation=(0, 0, 0, 2), timestamp_ns=123456)
+        .finish()
+    )
+    return {"tf": tf}
+)PY",
+      {}, specs({"tf:kFrameTransforms"}), "{}", options);
+  ASSERT_TRUE(result.has_value()) << result.error().message;
+  const auto* tf = objectOf<sdk::FrameTransforms>(*result, "tf");
+  ASSERT_NE(tf, nullptr);
+  ASSERT_EQ(tf->transforms.size(), 3u);
+  EXPECT_EQ(tf->transforms[0].parent_frame_id, "world");
+  EXPECT_EQ(tf->transforms[0].child_frame_id, "base");
+  EXPECT_DOUBLE_EQ(tf->transforms[0].translation.x, 1.0);
+  EXPECT_NEAR(tf->transforms[0].rotation.z, std::sqrt(0.5), 1e-9);
+  EXPECT_NEAR(tf->transforms[0].rotation.w, std::sqrt(0.5), 1e-9);
+  EXPECT_EQ(tf->transforms[0].timestamp_ns, 7'000'000'000LL);
+  EXPECT_EQ(tf->transforms[1].timestamp_ns, pj::tf::kStaticTransformTimestamp);
+  EXPECT_DOUBLE_EQ(tf->transforms[2].rotation.w, 1.0);
+  EXPECT_EQ(tf->transforms[2].timestamp_ns, 123456);
+}
+
+TEST(PythonObjectScript, TfBuilderRejectsInvalidArgs) {
+  const std::vector<std::pair<const char*, const char*>> cases = {
+      {"def evaluate(inputs, params):\n    return {'tf': pj.tf.new().add(parent='', child='b').finish()}\n",
+       "must not be empty"},
+      {"def evaluate(inputs, params):\n    return {'tf': pj.tf.new().add(parent='a', child='a').finish()}\n", "differ"},
+      {"def evaluate(inputs, params):\n"
+       "    return {'tf': pj.tf.new().add(parent='a', child='b', rotation=(0,0,0,1), rpy=(0,0,0)).finish()}\n",
+       "not both"},
+      {"def evaluate(inputs, params):\n"
+       "    return {'tf': pj.tf.new().add(parent='a', child='b', static=True, timestamp_ns=10).finish()}\n",
+       "cannot"},
+      {"def evaluate(inputs, params):\n"
+       "    return {'tf': pj.tf.new().add(parent='a', child='b', rotation=(0,0,0,0)).finish()}\n",
+       "non-zero"},
+  };
+  for (const auto& [code, fragment] : cases) {
+    auto res = runSource(code, {}, specs({"tf:kFrameTransforms"}));
+    ASSERT_FALSE(res.has_value()) << code;
+    EXPECT_NE(res.error().message.find(fragment), std::string::npos) << code << " -> " << res.error().message;
+  }
+}
+
+TEST(PythonObjectScript, SceneBuilderSupportsFrameLockedCylinderAndRpy) {
+  auto result = runSource(
+      R"PY(
+import math
+def evaluate(inputs, params):
+    scene = (
+        pj.scene.new(frame_id="base_link", id="vehicle", frame_locked=True)
+        .cylinder(center=(0, 0, 0.5), diameter=0.4, height=1.0, top_scale=0.5, rpy=(0, 0, math.pi / 2))
+        .cube(center=(1, 0, 0), size=(0.2, 0.2, 0.2), rpy=(math.pi / 2, 0, 0))
+        .sphere(center=(0, 1, 0), diameter=0.3, rotation=(0, 0, 0, 2))
+        .finish()
+    )
+    return {"scene": scene}
+)PY",
+      {}, specs({"scene:kSceneEntities"}));
+  ASSERT_TRUE(result.has_value()) << result.error().message;
+  const auto* scene = objectOf<sdk::SceneEntities>(*result, "scene");
+  ASSERT_NE(scene, nullptr);
+  ASSERT_EQ(scene->entities.size(), 1u);
+  const auto& e = scene->entities[0];
+  EXPECT_TRUE(e.frame_locked);
+  ASSERT_EQ(e.cylinders.size(), 1u);
+  EXPECT_DOUBLE_EQ(e.cylinders[0].size.x, 0.4);
+  EXPECT_DOUBLE_EQ(e.cylinders[0].size.z, 1.0);
+  EXPECT_DOUBLE_EQ(e.cylinders[0].top_scale, 0.5);
+  EXPECT_NEAR(e.cylinders[0].pose.orientation.z, std::sqrt(0.5), 1e-9);
+  ASSERT_EQ(e.cubes.size(), 1u);
+  EXPECT_NEAR(e.cubes[0].pose.orientation.x, std::sqrt(0.5), 1e-9);
+  ASSERT_EQ(e.spheres.size(), 1u);
+  EXPECT_DOUBLE_EQ(e.spheres[0].pose.orientation.w, 1.0);
 }
 
 }  // namespace

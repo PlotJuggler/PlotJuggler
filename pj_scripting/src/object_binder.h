@@ -42,6 +42,9 @@ void setRunMedia(lua_State* L, ScriptMedia& media);
 /// the table on top of the stack.
 void installBuilders(lua_State* L);
 
+/// Sets `new` (`pj.tf.new()`) on the `pj.tf` table on top of the stack.
+void installTfBuilder(lua_State* L);
+
 /// Pushes `object` as a read-only script object (it shares the value); `canEnterScript(object)` must hold.
 /// `charge` is what a builder paid for `object`'s native memory: the box, and every view read through it,
 /// shares it, so it counts against the evaluation's budget until the script has dropped them all (or its run ends).

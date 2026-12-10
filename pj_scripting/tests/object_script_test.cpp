@@ -211,7 +211,8 @@ TEST(ObjectScript, ParseOutputSpecAcceptsAndRejects) {
 // An output may only name a type a script can produce: one with a field table.
 TEST(ObjectScript, UnproducibleOutputTypeIsRejected) {
   for (const char* producible :
-       {"a:kPointCloud", "a:kSceneEntities", "a:kImageAnnotations", "a:kImage", "a:kDepthImage", "a:kCameraInfo"}) {
+       {"a:kPointCloud", "a:kSceneEntities", "a:kFrameTransforms", "a:kImageAnnotations", "a:kImage", "a:kDepthImage",
+        "a:kCameraInfo"}) {
     EXPECT_TRUE(parseOutputSpec(producible).has_value()) << producible;
   }
   for (const char* unproducible : {"grid:kOccupancyGrid", "mesh:kMesh3D", "z:kCompressedPointCloud"}) {
@@ -220,7 +221,7 @@ TEST(ObjectScript, UnproducibleOutputTypeIsRejected) {
     EXPECT_TRUE(contains(spec.error(), "cannot produce")) << spec.error();
   }
   // An inferred output follows the same rule.
-  auto inferred = run("local inputs = ...\nreturn inputs.tf", {object("tf", sdk::FrameTransforms{})});
+  auto inferred = run("local inputs = ...\nreturn inputs.video", {object("video", sdk::VideoFrame{})});
   ASSERT_FALSE(inferred.has_value());
   EXPECT_TRUE(contains(inferred.error(), "cannot produce")) << inferred.error();
 }
@@ -2362,6 +2363,94 @@ return inputs.cloud:count()
   inputs.reset();
   EXPECT_EQ(cloud.anchor.use_count(), before);
   EXPECT_EQ(options.native_budget->used(), 0u);
+}
+
+TEST(ObjectScript, TfBuilderCreatesDynamicStaticRpyAndExplicitStamp) {
+  RunOptions options;
+  options.result_stamp = 7'000'000'000LL;
+  auto result = run(
+      R"LUAU(
+local pi = math.pi
+return {
+  tf = pj.tf.new()
+    :add{parent = "world", child = "base", translation = {1, 2, 3}, rpy = {0, 0, pi / 2}}
+    :add{parent = "base", child = "lidar", translation = {0, 0, 0.5}, static = true}
+    :add{parent = "base", child = "imu", rotation = {0, 0, 0, 2}, timestamp_ns = 123456}
+    :finish()
+}
+)LUAU",
+      {}, specs({"tf:kFrameTransforms"}), "{}", options);
+  ASSERT_TRUE(result.has_value()) << result.error();
+  const auto* tf = objectOf<sdk::FrameTransforms>(*result, "tf");
+  ASSERT_NE(tf, nullptr);
+  ASSERT_EQ(tf->transforms.size(), 3u);
+
+  // Dynamic entry with unset timestamp_ns gets stamped with result_stamp.
+  EXPECT_EQ(tf->transforms[0].parent_frame_id, "world");
+  EXPECT_EQ(tf->transforms[0].child_frame_id, "base");
+  EXPECT_DOUBLE_EQ(tf->transforms[0].translation.x, 1.0);
+  EXPECT_DOUBLE_EQ(tf->transforms[0].translation.y, 2.0);
+  EXPECT_DOUBLE_EQ(tf->transforms[0].translation.z, 3.0);
+  EXPECT_NEAR(tf->transforms[0].rotation.z, std::sqrt(0.5), 1e-9);
+  EXPECT_NEAR(tf->transforms[0].rotation.w, std::sqrt(0.5), 1e-9);
+  EXPECT_EQ(tf->transforms[0].timestamp_ns, 7'000'000'000LL);
+
+  // Static entry keeps kStaticTransformTimestamp sentinel.
+  EXPECT_EQ(tf->transforms[1].parent_frame_id, "base");
+  EXPECT_EQ(tf->transforms[1].child_frame_id, "lidar");
+  EXPECT_EQ(tf->transforms[1].timestamp_ns, pj::tf::kStaticTransformTimestamp);
+
+  // Explicit timestamp_ns is preserved and non-unit quaternion is normalized.
+  EXPECT_EQ(tf->transforms[2].parent_frame_id, "base");
+  EXPECT_EQ(tf->transforms[2].child_frame_id, "imu");
+  EXPECT_DOUBLE_EQ(tf->transforms[2].rotation.w, 1.0);
+  EXPECT_EQ(tf->transforms[2].timestamp_ns, 123456);
+}
+
+TEST(ObjectScript, TfBuilderRejectsInvalidArgs) {
+  const std::vector<std::pair<const char*, const char*>> cases = {
+      {R"(return { tf = pj.tf.new():add{parent = "", child = "b"}:finish() })", "must not be empty"},
+      {R"(return { tf = pj.tf.new():add{parent = "a", child = "a"}:finish() })", "differ"},
+      {R"(return { tf = pj.tf.new():add{parent = "a", child = "b", rotation = {0,0,0,1}, rpy = {0,0,0}}:finish() })",
+       "not both"},
+      {R"(return { tf = pj.tf.new():add{parent = "a", child = "b", static = true, timestamp_ns = 10}:finish() })",
+       "cannot"},
+      {R"(return { tf = pj.tf.new():add{parent = "a", child = "b", rotation = {0,0,0,0}}:finish() })", "non-zero"},
+  };
+  for (const auto& [code, fragment] : cases) {
+    auto res = run(code, {}, specs({"tf:kFrameTransforms"}));
+    ASSERT_FALSE(res.has_value()) << code;
+    EXPECT_TRUE(contains(res.error(), fragment)) << code << " -> " << res.error().message;
+  }
+}
+
+TEST(ObjectScript, SceneBuilderSupportsFrameLockedCylinderAndRpy) {
+  auto result = run(
+      R"LUAU(
+return {
+  scene = pj.scene.new{frame_id = "base_link", id = "vehicle", frame_locked = true}
+    :cylinder{center = {0, 0, 0.5}, diameter = 0.4, height = 1.0, top_scale = 0.5, rpy = {0, 0, math.pi / 2}}
+    :cube{center = {1, 0, 0}, size = {0.2, 0.2, 0.2}, rpy = {math.pi / 2, 0, 0}}
+    :sphere{center = {0, 1, 0}, diameter = 0.3, rotation = {0, 0, 0, 2}}
+    :finish()
+}
+)LUAU",
+      {}, specs({"scene:kSceneEntities"}));
+  ASSERT_TRUE(result.has_value()) << result.error();
+  const auto* scene = objectOf<sdk::SceneEntities>(*result, "scene");
+  ASSERT_NE(scene, nullptr);
+  ASSERT_EQ(scene->entities.size(), 1u);
+  const auto& e = scene->entities[0];
+  EXPECT_TRUE(e.frame_locked);
+  ASSERT_EQ(e.cylinders.size(), 1u);
+  EXPECT_DOUBLE_EQ(e.cylinders[0].size.x, 0.4);
+  EXPECT_DOUBLE_EQ(e.cylinders[0].size.z, 1.0);
+  EXPECT_DOUBLE_EQ(e.cylinders[0].top_scale, 0.5);
+  EXPECT_NEAR(e.cylinders[0].pose.orientation.z, std::sqrt(0.5), 1e-9);
+  ASSERT_EQ(e.cubes.size(), 1u);
+  EXPECT_NEAR(e.cubes[0].pose.orientation.x, std::sqrt(0.5), 1e-9);
+  ASSERT_EQ(e.spheres.size(), 1u);
+  EXPECT_DOUBLE_EQ(e.spheres[0].pose.orientation.w, 1.0);
 }
 
 }  // namespace PJ::scripting

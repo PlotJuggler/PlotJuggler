@@ -251,13 +251,14 @@ class FakeRun {
   /// What its SceneEntities outputs hold at a query time; empty: no entity.
   std::function<std::vector<sdk::SceneEntity>(Timestamp)> entities;
   std::string text = "ok";  ///< its string outputs' value
-  bool real = false;        ///< runs the script for real (`scripting::runOnDemand`), recording nothing
+  bool real = false;        ///< runs the script for real (`scripting::runOnDemand`), recording nothing; still gated
 
   NodeScheduler::RunFunction function() {
     return
         [this](
             const scripting::CompiledOnDemandScript& script, Span<const scripting::NamedValue> inputs,
             std::string_view params, Span<const scripting::OutputSpec> outputs, const scripting::RunOptions& options) {
+          enter(options);
           return real ? scripting::runOnDemand(script, inputs, params, outputs, options)
                       : run(inputs, params, outputs, options);
         };
@@ -293,20 +294,22 @@ class FakeRun {
   }
 
  private:
+  /// Counts a run as started and, when `gated`, holds it for a permit, whether it then computes `real`ly or not.
+  void enter(const scripting::RunOptions& options) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    ++started_;
+    started_query_times_.push_back(options.query_time);
+    cv_.notify_all();
+    // A test that forgets to let a run through fails instead of hanging.
+    if (gated && cv_.wait_for(lock, std::chrono::seconds(5), [this] { return permits_ > 0; })) {
+      --permits_;
+    }
+  }
+
   Expected<scripting::ScriptBundle, scripting::ScriptError> run(
       Span<const scripting::NamedValue> inputs, std::string_view params, Span<const scripting::OutputSpec> outputs,
       const scripting::RunOptions& options) {
     const bool slow = params.find("slow") != std::string_view::npos;
-    {
-      std::unique_lock<std::mutex> lock(mutex_);
-      ++started_;
-      started_query_times_.push_back(options.query_time);
-      cv_.notify_all();
-      // A test that forgets to let a run through fails instead of hanging.
-      if (gated && cv_.wait_for(lock, std::chrono::seconds(5), [this] { return permits_ > 0; })) {
-        --permits_;
-      }
-    }
     const auto cancelled = [&options] { return options.cancelled && options.cancelled(); };
     for (const auto until = std::chrono::steady_clock::now() + (slow ? slow_delay : delay);
          std::chrono::steady_clock::now() < until && !cancelled();) {
@@ -381,9 +384,10 @@ class FakeRun {
 
 /// Sets the run of every on-demand service built while it lives (`OnDemandService::setRunForTest`).
 struct ScopedRun {
-  explicit ScopedRun(FakeRun& fake) {
-    OnDemandService::setRunForTest(fake.function());
+  explicit ScopedRun(NodeScheduler::RunFunction run) {
+    OnDemandService::setRunForTest(std::move(run));
   }
+  explicit ScopedRun(FakeRun& fake) : ScopedRun(fake.function()) {}
   ~ScopedRun() {
     OnDemandService::setRunForTest({});
   }
