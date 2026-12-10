@@ -4,6 +4,7 @@
 
 #include <QMetaObject>
 #include <QObject>
+#include <QThread>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -110,17 +111,29 @@ struct HandOff {
 };
 #endif
 
+/// Returns whether Qt accepted the post, as invokeMethod does.
 template <typename F>
-void invokeQueued(QObject* receiver, F&& call) {
+bool invokeQueued(QObject* receiver, F&& call) {
 #ifdef PJ_TSAN_ENABLED
   auto token = std::make_shared<char>();
   release(token.get());
   const IgnoreAccesses hand_off;
-  QMetaObject::invokeMethod(
+  return QMetaObject::invokeMethod(
       receiver, HandOff<std::decay_t<F>>(std::move(token), std::forward<F>(call)), Qt::QueuedConnection);
 #else
-  QMetaObject::invokeMethod(receiver, std::forward<F>(call), Qt::QueuedConnection);
+  return QMetaObject::invokeMethod(receiver, std::forward<F>(call), Qt::QueuedConnection);
 #endif
+}
+
+/// QMetaObject::invokeMethod(receiver, call, Qt::AutoConnection) with invokeQueued's hand-off: runs `call` at once on
+/// the receiver's thread, and posts it through invokeQueued from any other.
+template <typename F>
+void invokeAuto(QObject* receiver, F&& call) {
+  if (receiver->thread() == QThread::currentThread()) {
+    std::forward<F>(call)();
+  } else {
+    invokeQueued(receiver, std::forward<F>(call));
+  }
 }
 
 }  // namespace PJ::tsan

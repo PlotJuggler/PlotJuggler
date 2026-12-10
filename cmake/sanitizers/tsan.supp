@@ -119,16 +119,6 @@ race:QtConcurrent::StoredFunctionCall<pj::scene3d::TrailLayer::startRebuild
 race:QtConcurrent::StoredFunctionCall<pj::scene3d::LatestWinsWorker
 race:QFutureInterface<pj::scene3d::LatestWinsWorker
 race:QtConcurrent::StoredFunctionCall<PJ::DownloadManager::onReplyFinished
-# Queued lambdas posted from provider, ingest or plugin worker threads: their
-# captures, first read on the GUI thread.
-race:QtPrivate::QCallableObject<PJ::HeadlessDescriptorProviderSession::startImport
-race:QtPrivate::QCallableObject<PJ::ToolboxRuntimeHost::onCreateParserIngest
-race:QtPrivate::QCallableObject<PJ::ToolboxRuntimeHost::postIngestFinished
-race:QtPrivate::QCallableObject<PJ::ToolboxRuntimeHost::onNotifyDataChanged
-race:QtPrivate::QCallableObject<PJ::wireSourceCapture
-# The plugin message-box request, posted by the ingest worker, which then blocks
-# until the GUI thread answers it. The * spans "(anonymous namespace)::".
-race:QtPrivate::QCallableObject<PJ::*makePluginMessageBoxHandler
 # A finished-slot object the GUI thread ran, freed later by Qt's network thread.
 race:QtPrivate::QCallableObject<PJ::*attachFinished
 # Qt's own teardown of a disconnected slot functor, on whichever thread cleans the
@@ -144,11 +134,6 @@ race:QtPrivate::QCallableObject<PJ::*attachFinished
 # destruction: destroying a functor runs its captures' destructors, application code,
 # so a race in freeing a captured object (a shared_ptr's last owner, say) goes unseen.
 race:QObjectPrivate::ConnectionData::deleteOrphaned
-# Queued from a worker, audited 2026-11-16: the scene 2D frame worker's repaint
-# request (captures a QPointer to the layer). The report is the GUI thread reading
-# a capture the worker copied into the queued call; the worker does not touch it
-# after the post.
-race:QtPrivate::QCallableObject<PJ::Scene2DLayer::makeQueuedRepaintCallback
 
 # Test plugin libraries are dlclosed between tests and reloaded at the same
 # address. TSan keeps the unloaded library's access history, so the next load's

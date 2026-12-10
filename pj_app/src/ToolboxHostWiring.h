@@ -23,6 +23,7 @@
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/ToolboxRuntimeHost.h"
 #include "pj_runtime/TransformService.h"
+#include "pj_runtime/TsanAnnotations.h"
 #ifndef __EMSCRIPTEN__
 #include "pj_runtime/SourceCaptureService.h"
 #endif
@@ -101,7 +102,7 @@ inline void wireSourceCapture(
                                   const std::string& /*refusal_reason*/, const std::filesystem::path& artifact_path) {
     // Runs on a plugin worker thread; the record and source registries are GUI-thread only.
     const QString artifact = published ? QString::fromStdU16String(artifact_path.u16string()) : QString{};
-    QMetaObject::invokeMethod(
+    tsan::invokeQueued(
         &session,
         [&session, dataset, artifact, provider = QString::fromStdString(provider_id),
          identity = QString::fromStdString(source_identity), descriptor = QString::fromStdString(descriptor_json)]() {
@@ -118,8 +119,7 @@ inline void wireSourceCapture(
             session.setDatasetSourcePath(dataset, artifact);
             session.recordLoadedSource(artifact, /*prefix=*/{});
           }
-        },
-        Qt::QueuedConnection);
+        });
   };
 #endif
 }

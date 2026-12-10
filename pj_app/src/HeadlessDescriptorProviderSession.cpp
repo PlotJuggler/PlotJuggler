@@ -23,6 +23,7 @@
 #include "pj_runtime/ExtensionCatalogService.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/ToolboxRuntimeHost.h"
+#include "pj_runtime/TsanAnnotations.h"
 
 namespace PJ {
 
@@ -182,20 +183,17 @@ Expected<HeadlessDescriptorProviderSession::JobId> HeadlessDescriptorProviderSes
     if (!cb) {
       return;
     }
-    QMetaObject::invokeMethod(this, [cb, dataset]() { cb(dataset); }, Qt::QueuedConnection);
+    tsan::invokeQueued(this, [cb, dataset]() { cb(dataset); });
   };
   auto queued_terminal = [this, job_id, cb = std::move(on_terminal)](
                              DescriptorImportOutcome outcome, std::string message) {
-    QMetaObject::invokeMethod(
-        this,
-        [this, job_id, cb, outcome, message = std::move(message)]() {
-          // Conclude before the owner callback, which may call startImport again.
-          concludeJob(job_id);
-          if (cb) {
-            cb(outcome, message);
-          }
-        },
-        Qt::QueuedConnection);
+    tsan::invokeQueued(this, [this, job_id, cb, outcome, message = std::move(message)]() {
+      // Conclude before the owner callback, which may call startImport again.
+      concludeJob(job_id);
+      if (cb) {
+        cb(outcome, message);
+      }
+    });
   };
 
   auto job = view_.startImport(request, std::move(queued_dataset), std::move(queued_terminal));
