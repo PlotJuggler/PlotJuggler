@@ -344,7 +344,8 @@ Builders chain and end with `:finish()`, which returns the object. Colours are `
   object, is dropped. The create or evaluate reply lists each dropped edge in the output summary's
   `reparent_conflicts`.
 - A pinned TF computes once, at the pin: pin at or after its inputs' first sample (the reply's `bundle_unavailable`
-  says when nothing was computed there). Over a live stream a TF output keeps the stream's buffer window.
+  says when nothing was computed there). Over a live stream it waits until every input reaches the pin, and a TF
+  output keeps the stream's buffer window.
 - `pj.annotations.new{image_topic}` with `:points{points, type, thickness, outline_color, fill_color}` (`type`:
   `points`, `line_list`, `line_strip`, `line_loop`), `:circle{center, diameter, thickness, outline_color,
   fill_color}`, `:text{position, text, font_size, text_color}`: pixel-space overlays for the image on `image_topic`

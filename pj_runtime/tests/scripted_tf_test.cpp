@@ -974,5 +974,31 @@ TEST(ScriptedTfTest, ATfRemovedDuringARefillLeavesTheTreeWhenItCloses) {
   EXPECT_FALSE(fx.lookup("world", "drone", 1 * kSec).has_value());
 }
 
+// A pinned TF on a live stream whose inputs have not reached the pin waits for them, so it holds the inputs at the pin
+// rather than the samples that came first.
+TEST(ScriptedTfTest, APinnedTfOnALiveStreamEvaluatesOnceItsInputsReachThePin) {
+  ScriptedTfFixture fx;
+  const TopicId anchor = fx.addScalarSeries("anchor", {{1 * kSec, 1.0}});
+  fx.manager.onDemandService().transforms().appendLive(fx.ds);
+
+  auto recipe = makeTfRecipe(
+      "live_mount", "luau", {"anchor"},
+      "local inputs = ...\n"
+      "return { tf = pj.tf.new():add{parent = 'base_link', child = 'camera', translation = {inputs.anchor, 0, 0}, "
+      "static = true}:finish() }",
+      /*pinned_t=*/5 * kSec);
+  ASSERT_TRUE(fx.manager.onDemandService().install(std::move(recipe)).has_value());
+  test::pumpUntil([] { return false; }, 100);
+
+  fx.appendScalar(anchor, {{5 * kSec, 42.0}});
+  fx.manager.onDemandService().transforms().appendLive(fx.ds);
+  const auto at_pin = [&] {
+    const auto camera = fx.lookup("base_link", "camera", 5 * kSec);
+    return camera.has_value() && camera->t.x == 42.0;
+  };
+  test::pumpUntil(at_pin, 5000);
+  EXPECT_TRUE(at_pin()) << "the mount must hold the input at the pin, not the first sample";
+}
+
 }  // namespace
 }  // namespace PJ

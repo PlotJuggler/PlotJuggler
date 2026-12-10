@@ -89,7 +89,9 @@ class TransformService : public QObject {
   // state (keeping its identity), applies its cache window and emits datasetTransformsReady; call it after the stores'
   // flush and before the resume's ingest announcement, so the docks' live tick finds the merged tree.
   // dropPausedTransforms() discards a paused buffer, with the stream's paused rows. An invalidation keeps a paused
-  // dataset paused with an empty tail, which ingestFrameTransformsForDataset seeds from its rebuild. Only
+  // dataset paused with an empty tail, which ingestFrameTransformsForDataset seeds from its rebuild; that tail misses
+  // what the tap delivered before the invalidation, so the resume rebuilds such a dataset from the primary store, which
+  // the flush has just filled with the paused rows. Only
   // with the tap active: without it, TF comes from the primary store, which the pause already freezes. GUI thread.
   void pauseDataset(PJ::DatasetId dataset_id);
   void resumePausedDatasets();
@@ -170,6 +172,7 @@ class TransformService : public QObject {
     std::shared_ptr<pj::tf::TransformBuffer> active;
     std::shared_ptr<pj::tf::TransformBuffer> staging;
     std::shared_ptr<pj::tf::TransformBuffer> paused;  ///< the tap's target during a streaming pause
+    bool paused_reseeded = false;  ///< an invalidation re-seeded `paused`: the resume rebuilds instead of adopting it
     /// Bumped under slot.mutex by invalidateDataset/invalidateAll/explicit rebuild: an in-flight pre-clear tap that
     /// captured an earlier generation before decoding aborts instead of writing pre-clear edges into the fresh buffer.
     uint64_t invalidation_generation = 0;

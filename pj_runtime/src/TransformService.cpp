@@ -210,6 +210,7 @@ void TransformService::resumePausedDatasets() {
     std::chrono::nanoseconds window;
   };
   std::vector<Resumed> resumed;
+  std::vector<PJ::DatasetId> rebuilt;
   for (const auto& [dataset_id, slot] : buffer_slots) {
     // Under slot->mutex, so the routing switch and the adopt are one atomic step for the dataset's tap.
     std::lock_guard lock(slot->mutex);
@@ -217,7 +218,11 @@ void TransformService::resumePausedDatasets() {
       continue;
     }
     const std::shared_ptr<TransformBuffer> active = ensureActiveLocked(*slot);
-    active->adoptStateOf(*slot->paused);
+    if (std::exchange(slot->paused_reseeded, false)) {
+      rebuilt.push_back(dataset_id);
+    } else {
+      active->adoptStateOf(*slot->paused);
+    }
     slot->paused.reset();
     resumed.push_back({dataset_id, active, slot->cache_window});
   }
@@ -225,7 +230,11 @@ void TransformService::resumePausedDatasets() {
   // tap writer waits on the slot.
   for (const Resumed& dataset : resumed) {
     dataset.active->setCacheWindow(dataset.window);
-    emit datasetTransformsReady(dataset.dataset_id);
+    if (std::ranges::find(rebuilt, dataset.dataset_id) != rebuilt.end()) {
+      rebuildFromStore(dataset.dataset_id);  // emits datasetTransformsReady
+    } else {
+      emit datasetTransformsReady(dataset.dataset_id);
+    }
   }
 }
 
@@ -237,6 +246,7 @@ void TransformService::dropPausedTransforms(PJ::DatasetId dataset_id) {
   }
   std::lock_guard lock(slot->mutex);
   slot->paused.reset();
+  slot->paused_reseeded = false;
 }
 
 void TransformService::resetDrainState(PJ::DatasetId dataset_id) {
@@ -282,6 +292,7 @@ void TransformService::invalidateDataset(PJ::DatasetId dataset_id) {
   // ingestFrameTransformsForDataset seeds it from the rebuilt tree.
   if (slot->paused != nullptr) {
     slot->paused = std::make_shared<TransformBuffer>(slot->cache_window);
+    slot->paused_reseeded = true;
   }
   slot->replacement_in_progress = false;
   ++slot->invalidation_generation;
@@ -338,6 +349,7 @@ void TransformService::invalidateAll() {
     }
     slot->staging.reset();
     slot->paused.reset();
+    slot->paused_reseeded = false;
     slot->replacement_in_progress = false;
     ++slot->invalidation_generation;
   }
@@ -420,7 +432,7 @@ void TransformService::ingestFrameTransformsForDataset(PJ::DatasetId dataset_id)
     std::lock_guard lock(slot.mutex);
     if (slot.paused != nullptr) {
       // The rebuild wrote the active buffer; a paused dataset's tail continues from it. The TF tapped since the pause
-      // began is lost: it sits in the paused store, which the drain never reads (pj_scene3D ARCHITECTURE "Known gaps").
+      // began sits in the paused store, which the drain never reads: the resume rebuilds it (`paused_reseeded`).
       slot.paused->adoptStateOf(*ensureActiveLocked(slot));
     }
   }

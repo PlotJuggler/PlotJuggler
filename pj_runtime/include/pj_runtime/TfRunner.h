@@ -92,9 +92,9 @@ class TfRunner {
   void resume(DatasetId dataset);
 
   /// Live stream tick: continues each unpinned TF node of `dataset` up to its live edge, and retries pinned TF nodes
-  /// whose inputs had not yet produced an entry.
+  /// with no entry yet; a pinned node evaluates once its live edge reaches the pin.
   void appendLive(DatasetId dataset);
-  /// Live stream ended: materializes any tail past the live edge.
+  /// Live stream ended: materializes any tail past the live edge, and pinned nodes the edge never reached.
   void endLive(DatasetId dataset);
   /// Bounds the TF topics of `dataset` to `budget`, as a stream bounds its own object topics; nodes installed later
   /// get it too. Without it a streamed dataset's TF topics hold every instant since the stream began.

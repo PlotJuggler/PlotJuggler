@@ -390,10 +390,11 @@ bool TfRunner::submit(const std::string& key) {
   if (entry.chunk != nullptr || !wanted(entry)) {
     return false;
   }
-  // A pinned node evaluates its one instant whatever the live edge; submitTransforms ignores the window for it.
-  const bool live = !entry.pinned_t && live_.contains(entry.dataset) && hooks_.live_edge;
+  const bool live = live_.contains(entry.dataset) && hooks_.live_edge;
   const std::optional<Timestamp> until = live ? hooks_.live_edge(*node) : std::nullopt;
-  if (!live || until) {
+  // Live, a pinned node waits until every input reaches the pin: evaluated earlier, it would hold the samples that came
+  // first, and nothing evaluates it again. submitTransforms ignores the window for it.
+  if (!live || (until && (!entry.pinned_t || *until >= *entry.pinned_t))) {
     Expected<std::shared_ptr<GridRunner::Job>> chunk = runner_.submitTransforms(
         *node, entry.watermark, until, entry.seen, kInstantsPerChunk,
         [this, key](GridRunner::TransformBatch batch) { collect(key, std::move(batch)); });
