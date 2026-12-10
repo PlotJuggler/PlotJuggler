@@ -154,6 +154,14 @@
       "verified": "2026-10-21 in-app on release-4.1 e275111c: the + tab button and the hover toolbar; the XY right-drag not automated. 2026-11-09 in-app (Xvfb) on feat/duplicate-tab: Duplicate tab, its undo and redo. Show Data Statistics... is a prototype, not run in-app"
     },
     {
+      "id": "plot_y_range",
+      "name": "Fixed Y range",
+      "summary": "Fix a plot's Y minimum, maximum or both. A fixed edge holds through every zoom out and auto-fit; an unfixed one follows the data. A Min typed above Max swaps the two. Default limits makes both follow the data again. Saved with the layout, PlotJuggler 3 layouts included; each change is one undo step.",
+      "entry_point": "focus a plot, toggle the right panel: Y Range > Min: / Max: (checkbox and value); the button on the Y Range header: Default limits",
+      "evidence": "pj_plotting/widget/src/PlotYRangePanel.ui#Y Range; pj_plotting/widget/src/PlotYRangePanel.cpp#Default limits; pj_plotting/widget/src/PlotWidget.cpp#limitY",
+      "verified": "2026-12-09 in-app on feat/plot-y-limits: Max 0.5 caps the plot, Min 2 over Max 0.5 swaps, the header button restores the data range"
+    },
+    {
       "id": "preferences",
       "name": "Preferences",
       "summary": "Settings for the appearance, plotting, the 2D and 3D scenes, extra plugin folders and the Marketplace registry, and recording.",

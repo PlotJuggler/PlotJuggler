@@ -27,7 +27,7 @@ pj_plotting  ──►  pj_plotting_core  ──►  pj_runtime + pj_datastore +
   path-offset annotator), `PlotRhiCanvas` (private implementation in `widget/src/PlotRhi*`, shaders in
   `widget/shaders/`). Docking: `PlotDocker`, `TabbedPlotWidget`, `DockWidget`, `DockToolbar`, `PlotFocusOverlay`,
   `CustomWidgetSupport`. Panels: `CurveEditor`, `XYCurveDialog`, `FilterEditorPanel`, `ParameterForm`,
-  `PlotStatsPanel`, `StateTransitionsController`, `StateTransitionsDockWidget`.
+  `PlotStatsPanel`, `PlotYRangePanel` (the plot page's Y Range rows), `StateTransitionsController`, `StateTransitionsDockWidget`.
 - `tests/` (gtest runners and the QRhi render harness), `benchmarks/` (`PJ_BUILD_DEMOS`).
 
 Derived series reach this module as ordinary datastore topics through the catalog

@@ -52,7 +52,6 @@
 
 class QAction;
 class QLabel;
-class QButtonGroup;
 class QCloseEvent;
 class QDragEnterEvent;
 class QDragMoveEvent;
@@ -82,7 +81,8 @@ struct CatalogItem;
 struct CustomTopicDeleteRefusal;
 struct DerivedDiagnostic;
 struct DerivedSnapshot;
-class CurveEditor;
+class PlotConfigPanel;
+class StateTransitionsConfigPanel;
 class DerivedObjects;
 class DiagnosticHistory;
 class DiagnosticsDialog;
@@ -145,6 +145,7 @@ class MainWindow : public QMainWindow {
   friend class MainWindowViewportReframeTestPeer;
   friend class MainWindowPluginViewsTestPeer;
   friend class MainWindowHistoryTestPeer;
+  friend class RightPanelPagesTestPeer;
   friend class MainWindowPanelGeometryTestPeer;
   friend class MainWindowLayoutImportTestPeer;
   friend class MainWindowMarkerGeneratorTestPeer;
@@ -801,13 +802,6 @@ class MainWindow : public QMainWindow {
   // The Source Timeline's align actions, under the global toolbar; shown only while the strip is open
   // (applyBottomPanelConstraints).
   void buildTimelineAlignRail();
-  // The Curve Width and Curve Style strips above the CurveEditor.
-  void buildLocalToolbar();
-
-  // To every curve of the editor's bound plot; no-op when unbound.
-  void applyActivePlotWidth(double width);
-  void applyActivePlotStyle(int style);
-
   /// The source qualifiers only let a source-replacement snapshot map a reminted DatasetId; history replay
   /// requires the raw id to be live.
   struct TimelineTrackState {
@@ -1184,8 +1178,8 @@ class MainWindow : public QMainWindow {
   // open/closed state is not saved.
   [[nodiscard]] QDomElement saveRightPanelState(QDomDocument& doc) const;
 
-  // Missing or mismatched values are ignored. Never writes QSettings: a layout must not change the user's
-  // defaults.
+  // Missing values and unknown styles are ignored; a width snaps to the nearest Curve Width step. Never writes
+  // QSettings: a layout must not change the user's defaults.
   void restoreRightPanelState(const QDomElement& element);
 
   // <chrome_state main_splitter_sizes left_panel_visible/>. Only the left panel's open/closed state is saved; the
@@ -1290,8 +1284,6 @@ class MainWindow : public QMainWindow {
 
   void updateUndoRedoActions();
 
-  // Also enables the width and style buttons, which need a bound plot.
-  void bindEditorToPlot(PlotWidget* plot);
   [[nodiscard]] PlotWidget* firstPlotOfActiveTab() const;
   // The active tab's focused dock, else its first: refreshes the right panel on events without ADS focus (tab
   // switch, data clear) without mirroring a dock of a hidden tab.
@@ -1597,12 +1589,6 @@ class MainWindow : public QMainWindow {
   std::vector<QMetaObject::Connection> layout_batch_ingest_conns_;
   DatasetId layout_batch_strip_dataset_ = 0;
   QMenu* installed_extensions_menu_ = nullptr;
-  // The parents findChild queries for the exclusive width and style buttons.
-  QWidget* curve_width_header_ = nullptr;
-  QWidget* curve_style_header_ = nullptr;
-  // Exclusivity only; the groups own no widgets.
-  QButtonGroup* style_button_group_ = nullptr;
-  QButtonGroup* width_button_group_ = nullptr;
 
   // Re-tinted by applyIcons().
   QAction* action_load_layout_ = nullptr;
@@ -1658,11 +1644,11 @@ class MainWindow : public QMainWindow {
   // Later shows must not clobber a user or layout adjustment.
   bool left_splitter_restored_ = false;
   bool bottom_panel_sized_ = false;
-  CurveEditor* curve_editor_ = nullptr;
 
   // onDockFocused() picks the page.
   QStackedWidget* right_panel_stack_ = nullptr;
-  QWidget* plot_config_page_ = nullptr;
+  PlotConfigPanel* plot_config_panel_ = nullptr;
+  StateTransitionsConfigPanel* state_transitions_config_panel_ = nullptr;
 #ifdef PJ_WITH_SCENE2D
   QWidget* scene2d_config_page_ = nullptr;
 #endif

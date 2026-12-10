@@ -79,14 +79,31 @@ smaller window would round to equal edges and could not survive save and load. A
 `PlotWidgetBase::maxZoomRect()` is the extent Zoom Out frames, the magnifier's wheel-out clamp and what the shell's
 linked zoom-out folds into its union: the visible curves' data, fitted to the canvas shape on an XY plot keeping its
 ratio. No path announces a change to it. `zoomLimitInputs()` is a key of everything the extent reads (the XY and
-keep-ratio modes, the canvas size when the extent fits it, and per curve its identity, visibility and data bounding
-rect), and `reconcileZoomLimits()` recomputes the extent and the magnifier limits when the key moved since the last
+keep-ratio modes, the canvas size when the extent fits it, the fixed Y edges, and per curve its identity, visibility
+and data bounding rect), and `reconcileZoomLimits()` recomputes the extent and the magnifier limits when the key moved since the last
 recompute; a plot with no visible data leaves the wheel unbounded, its extent being a placeholder frame. It runs at
 every replot, before `beforeCanvasReplot`, and in `maxZoomRect()` itself, so a reader between a change and the next
 replot (a linked zoom-out over plots in other tabs) also sees current data. A curve added, removed, hidden or shown, new
 samples, a display-offset move, a layout load or undo, a keep-ratio toggle and a resize all reach it that way. The key
 reads `boundingRect()`, which the PJ adapters cache until their next commit; the recompute also reads each curve's Y
 range from the datastore (TECHNICAL_NOTES "Zoom-out extent reconcile key").
+
+## Fixed Y edges
+
+`PlotWidget::setYLimits` fixes the bottom, the top, or both edges of the Y axis for every auto-fit: a fixed edge
+replaces the data's edge in `getVisualizationRangeY`, so Zoom Out, the vertical auto-zoom and the zoom-out extent (and
+with it the wheel-out clamp) all honour it. The other edge follows the data, kept a margin clear of the fixed one when
+the data lies beyond it, so the axis never collapses to zero height (Qwt draws an empty scale). Box zoom and pan stay
+free. A non-finite edge or Min at or above Max is refused. Accepting new limits re-fits Y at once, except during a
+layout load, whose saved viewport wins. The plot saves them as `<limitY min max>`, PJ3's element, with only the fixed
+edges; a `<plot>` without it loads with none (an undo to a snapshot from before they were set clears them), and an
+inverted pair loads as none and is a `widget_state` rejection. `PlotYRangePanel`, under the `CurveEditor` on the shell's
+`PlotConfigPanel` page, edits the focused plot's edges: a checkbox per edge; an unchecked field is greyed and follows
+the axis through `visibleYRangeChanged`, so ticking it fixes the edge in view. A Min above Max swaps the two once the
+edit settles (PJ3's rule); a Min equal to Max is refused and the row reverts. The header's "Default limits" button
+clears both. Each toggle, settled field edit or reset emits the plot's `undoableChange`.
+
+Known gap: an XY plot keeping its aspect ratio widens Y past the fixed edges when the canvas shape asks for it.
 
 ## Markers on a plot
 

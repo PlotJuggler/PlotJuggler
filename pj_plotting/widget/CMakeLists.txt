@@ -32,6 +32,8 @@ add_library(pj_plotting STATIC
     src/PlotSampleReducer.cpp
     src/PlotStatsPanel.cpp
     src/PlotStatsPanel.ui
+    src/PlotYRangePanel.cpp
+    src/PlotYRangePanel.ui
     src/PlotScaleDraw.cpp
     src/PlotWidget.cpp
     src/PlotWidgetBase.cpp
@@ -62,6 +64,7 @@ add_library(pj_plotting STATIC
     include/pj_plotting/PlotSampleReducer.h
     include/pj_plotting/PlotScaleDraw.h
     include/pj_plotting/PlotStatsPanel.h
+    include/pj_plotting/PlotYRangePanel.h
     include/pj_plotting/PlotWidget.h
     include/pj_plotting/PlotWidgetBase.h
     include/pj_plotting/PlotZoomer.h

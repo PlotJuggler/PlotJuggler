@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>PlotYRangePanel</class>
+ <widget class="QWidget" name="PlotYRangePanel">
+  <layout class="QVBoxLayout" name="rootLayout">
+   <property name="spacing"><number>0</number></property>
+   <property name="leftMargin"><number>0</number></property>
+   <property name="topMargin"><number>0</number></property>
+   <property name="rightMargin"><number>0</number></property>
+   <property name="bottomMargin"><number>0</number></property>
+   <item>
+    <widget class="PJ::SectionHeaderBand" name="yRangeHeader">
+     <property name="text"><string>Y Range</string></property>
+     <property name="trailingButtonName"><string>buttonYRangeDefault</string></property>
+     <property name="trailingButtonIcon"><string>:/resources/svg/zoom_vertical.svg</string></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QWidget" name="yRangeBody" native="true">
+     <layout class="QGridLayout" name="yRangeGrid" columnstretch="0,1">
+      <item row="1" column="0">
+       <widget class="QCheckBox" name="checkYMax">
+        <property name="text"><string>Max:</string></property>
+        <property name="toolTip"><string>Fix the top of the Y axis; unchecked, it follows the data</string></property>
+        <property name="focusPolicy"><enum>Qt::FocusPolicy::NoFocus</enum></property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="PJ::DoubleScrubber" name="scrubYMax">
+        <property name="enabled"><bool>false</bool></property>
+       </widget>
+      </item>
+      <item row="0" column="0">
+       <widget class="QCheckBox" name="checkYMin">
+        <property name="text"><string>Min:</string></property>
+        <property name="toolTip"><string>Fix the bottom of the Y axis; unchecked, it follows the data</string></property>
+        <property name="focusPolicy"><enum>Qt::FocusPolicy::NoFocus</enum></property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="PJ::DoubleScrubber" name="scrubYMin">
+        <property name="enabled"><bool>false</bool></property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>PJ::SectionHeaderBand</class>
+   <extends>QWidget</extends>
+   <header>pj_widgets/SectionHeaderBand.h</header>
+  </customwidget>
+  <customwidget>
+   <class>PJ::DoubleScrubber</class>
+   <extends>QWidget</extends>
+   <header>pj_widgets/DoubleScrubber.h</header>
+  </customwidget>
+ </customwidgets>
+</ui>

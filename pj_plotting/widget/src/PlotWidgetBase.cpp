@@ -579,6 +579,9 @@ Range<double> PlotWidgetBase::getVisualizationRangeX() const {
 }
 
 Range<double> PlotWidgetBase::getVisualizationRangeY(Range<double> range_x) const {
+  if (y_limits_.min.has_value() && y_limits_.max.has_value()) {
+    return Range<double>{.min = *y_limits_.min, .max = *y_limits_.max};
+  }
   double bottom = std::numeric_limits<double>::max();
   double top = std::numeric_limits<double>::lowest();
 
@@ -616,7 +619,34 @@ Range<double> PlotWidgetBase::getVisualizationRangeY(Range<double> range_x) cons
   if (margin == 0.0) {
     margin = 0.1;
   }
-  return Range<double>{.min = bottom - margin, .max = top + margin};
+  bottom -= margin;
+  top += margin;
+  // A fixed edge wins. The free edge stays clear of it: on or past it (all the data beyond the fixed edge) the range
+  // would have zero height, which Qwt draws as an empty scale.
+  const auto clearance = [margin](double edge) { return std::max(margin, std::abs(edge) * 0.025); };
+  if (y_limits_.min.has_value()) {
+    bottom = *y_limits_.min;
+    if (top <= bottom) {
+      top = bottom + clearance(bottom);
+    }
+  }
+  if (y_limits_.max.has_value()) {
+    top = *y_limits_.max;
+    if (bottom >= top) {
+      bottom = top - clearance(top);
+    }
+  }
+  return Range<double>{.min = bottom, .max = top};
+}
+
+bool PlotWidgetBase::setYLimits(YLimits limits) {
+  const auto finite = [](const std::optional<double>& edge) { return !edge.has_value() || std::isfinite(*edge); };
+  if (!finite(limits.min) || !finite(limits.max) ||
+      (limits.min.has_value() && limits.max.has_value() && *limits.min >= *limits.max)) {
+    return false;
+  }
+  y_limits_ = limits;
+  return true;
 }
 
 void PlotWidgetBase::setModeXY(bool enable) {
@@ -759,9 +789,12 @@ void PlotWidgetBase::reconcileZoomLimits() {
 
 std::vector<std::uint64_t> PlotWidgetBase::zoomLimitInputs() const {
   std::vector<std::uint64_t> inputs;
-  inputs.reserve(2 + (7 * curveList().size()));
+  inputs.reserve(4 + (7 * curveList().size()));
   const bool fit_canvas = isXYPlot() && keep_aspect_ratio_;
   inputs.push_back((isXYPlot() ? 1U : 0U) | (fit_canvas ? 2U : 0U));
+  for (const std::optional<double>& edge : {y_limits_.min, y_limits_.max}) {
+    inputs.push_back(edge.has_value() ? std::bit_cast<std::uint64_t>(*edge) : ~std::uint64_t{0});
+  }
   if (fit_canvas) {
     const QSize canvas = plot_->canvas()->contentsRect().size();
     inputs.push_back(

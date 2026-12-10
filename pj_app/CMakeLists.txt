@@ -134,6 +134,12 @@ add_library(pj_app_shell OBJECT
     src/ui/McpJobsDialog.cpp
     src/ui/McpJobsDialog.h
     src/ui/McpJobsDialog.ui
+    src/ui/PlotConfigPanel.cpp
+    src/ui/PlotConfigPanel.h
+    src/ui/PlotConfigPanel.ui
+    src/ui/StateTransitionsConfigPanel.cpp
+    src/ui/StateTransitionsConfigPanel.h
+    src/ui/StateTransitionsConfigPanel.ui
     src/ui/TimelineWidget.cpp
     src/ui/TimelineWidget.h
     src/ui/TimelineWidget.ui
@@ -722,6 +728,10 @@ if(PJ_BUILD_TESTS)
     # "Remove all Datasets" is a restart: a drop waiting for the removed data does not bind to the next data.
     list(APPEND PJ_APP_GUI_TEST_SOURCES
         tests/main_window_remove_all_test.cpp)
+
+    # The plot and State Transitions right-panel pages: which page a dock shows, what it binds, width/style as edits.
+    list(APPEND PJ_APP_GUI_TEST_SOURCES
+        tests/right_panel_pages_test.cpp)
 
     # The 2D scene panel's layer rows carry each layer's warning from the start.
     list(APPEND PJ_APP_GUI_TEST_SOURCES

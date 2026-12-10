@@ -9,7 +9,6 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
-#include <QButtonGroup>
 #include <QByteArray>
 #include <QCloseEvent>
 #include <QColor>
@@ -51,7 +50,6 @@
 #include <QSettings>
 #include <QShortcut>
 #include <QShowEvent>
-#include <QSignalBlocker>
 #include <QSize>
 #include <QSizePolicy>
 #include <QSplitter>
@@ -157,7 +155,6 @@
 #include "pj_runtime/ServiceRegistration.h"
 #endif
 #include "pj_marketplace/registry_manager.hpp"
-#include "pj_plotting/CurveEditor.h"
 #include "pj_plotting/CurveTracker.h"
 #include "pj_plotting/DockWidget.h"
 #include "pj_plotting/FilterEditorPanel.h"
@@ -232,7 +229,6 @@
 #include "pj_widgets/CoalescingTrigger.h"
 #include "pj_widgets/Dialog.h"
 #include "pj_widgets/FileDialog.h"
-#include "pj_widgets/FlowLayout.h"
 #include "pj_widgets/FrameworkTokens.h"
 #include "pj_widgets/GraphicsApi.h"
 #include "pj_widgets/IngestProgressWidget.h"
@@ -258,12 +254,14 @@
 #include "ui/LeftPanel.h"
 #include "ui/LoaderChoiceDialog.h"
 #include "ui/McpJobsDialog.h"
+#include "ui/PlotConfigPanel.h"
 #ifdef PJ_WITH_SCENE2D
 #include "ui/Scene2DConfigPanel.h"
 #endif
 #ifdef PJ_WITH_SCENE3D
 #include "ui/Scene3DConfigPanel.h"
 #endif
+#include "ui/StateTransitionsConfigPanel.h"
 #include "ui/TimelineWidget.h"
 #include "ui_MainWindow.h"
 #include "ui_ToolboxBanner.h"
@@ -470,18 +468,6 @@ uint32_t embeddedAttachedId(const QObject& view, const QByteArray& key) {
   return view.property(key.constData()).value<uint32_t>();
 }
 
-// Passive resync with the group's signals blocked: the Curve Width/Style groups' click handlers would refresh the
-// open preview panels.
-void checkGroupButton(QButtonGroup* group, int id) {
-  if (group == nullptr) {
-    return;
-  }
-  if (auto* btn = group->button(id)) {
-    const QSignalBlocker blocker(group);
-    btn->setChecked(true);
-  }
-}
-
 // Relative when the data lives at or beneath `layout_dir`, else absolute: a ../.. path would break when the layout
 // file moves. `startsWith("..")` alone would misclassify names like "..foo". Both sides are canonical, the form the
 // session stores source paths in, so a layout reached through a symlinked folder (macOS /var -> /private/var) still
@@ -638,14 +624,6 @@ QString presetStagingRoot() {
   return QDir::tempPath() + u"/pj_uploads"_s;
 #endif
 }
-
-// Layouts persist the width value, not the button, and map it back on load.
-inline constexpr std::array<std::pair<const char*, double>, 4> kWidthButtonSpecs{{
-    {"globalWidth1_0", 1.0},
-    {"globalWidth1_5", 1.5},
-    {"globalWidth2_0", 2.0},
-    {"globalWidth3_0", 3.0},
-}};
 
 // The on-demand node whose object output the catalog item `catalog_key` is; null otherwise.
 const RecipeGraph::Node* onDemandNodeOfCatalogKey(AppSession& session, const QString& catalog_key) {
@@ -1979,13 +1957,32 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   right_panel_stack_ = new QStackedWidget(ui_->localToolbarWidget);
   outer_layout->addWidget(right_panel_stack_, /*stretch=*/1);
 
-  plot_config_page_ = new QWidget(right_panel_stack_);
-  auto* plot_config_layout = new QVBoxLayout(plot_config_page_);
-  plot_config_layout->setSpacing(PJ::theme::space(theme::Space::None));
-  plot_config_layout->setContentsMargins(
-      PJ::theme::space(theme::Space::None), PJ::theme::space(theme::Space::None), PJ::theme::space(theme::Space::None),
-      PJ::theme::space(theme::Space::None));
-  right_panel_stack_->addWidget(plot_config_page_);
+  // Before any page connects its own chromeMetricsChanged slot, so a page's own sizing wins over this one.
+  connect(this, &MainWindow::chromeMetricsChanged, ui_->localToolbarWidget, [this](const ChromeMetrics& metrics) {
+    const int button_extent = metrics.icon_size + metrics.icon_padding;
+    for (auto* btn : ui_->localToolbarWidget->findChildren<QToolButton*>()) {
+      btn->setIconSize(QSize(metrics.icon_size, metrics.icon_size));
+      btn->setFixedSize(button_extent, button_extent);
+    }
+  });
+  plot_config_panel_ = new PlotConfigPanel(right_panel_stack_);
+  plot_config_panel_->onStylesheetChanged(theme_->currentTheme());
+  connect(this, &MainWindow::stylesheetChanged, plot_config_panel_, &PlotConfigPanel::onStylesheetChanged);
+  connect(this, &MainWindow::chromeMetricsChanged, plot_config_panel_, &PlotConfigPanel::onChromeMetricsChanged);
+  connect(plot_config_panel_, &PlotConfigPanel::curveDefaultsChosen, this, [this] {
+    syncFilterEditorPreviewDisplay();
+    syncPanelPreviewDisplay();
+  });
+  right_panel_stack_->addWidget(plot_config_panel_);
+  state_transitions_config_panel_ = new StateTransitionsConfigPanel(right_panel_stack_);
+  state_transitions_config_panel_->onStylesheetChanged(theme_->currentTheme());
+  connect(
+      this, &MainWindow::stylesheetChanged, state_transitions_config_panel_,
+      &StateTransitionsConfigPanel::onStylesheetChanged);
+  connect(
+      this, &MainWindow::chromeMetricsChanged, state_transitions_config_panel_,
+      &StateTransitionsConfigPanel::onChromeMetricsChanged);
+  right_panel_stack_->addWidget(state_transitions_config_panel_);
 
   auto make_placeholder = [this](const QString& text) {
     auto* page = new QWidget(right_panel_stack_);
@@ -2033,21 +2030,11 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   custom_widgets_->onStylesheetChanged(theme_->currentTheme());
   connect(this, &MainWindow::stylesheetChanged, custom_widgets_, &CustomWidgetController::onStylesheetChanged);
   connect(this, &MainWindow::chromeMetricsChanged, custom_widgets_, &CustomWidgetController::onChromeMetricsChanged);
-  right_panel_stack_->setCurrentWidget(plot_config_page_);
-
-  buildLocalToolbar();
+  right_panel_stack_->setCurrentWidget(plot_config_panel_);
 
   // After the build* calls, which connect their own listeners: everything built with .ui defaults re-renders.
   emit chromeMetricsChanged(chrome_metrics_);
 
-  curve_editor_ = new CurveEditor(plot_config_page_);
-  plot_config_layout->addWidget(curve_editor_, /*stretch=*/1);
-  // Anchors the strips at the top while the editor is hidden; the editor's stretch wins while it is shown.
-  plot_config_layout->addStretch(0);
-  curve_editor_->onStylesheetChanged(theme_->currentTheme());
-  curve_editor_->onChromeMetricsChanged(chrome_metrics_);
-  connect(this, &MainWindow::stylesheetChanged, curve_editor_, &CurveEditor::onStylesheetChanged);
-  connect(this, &MainWindow::chromeMetricsChanged, curve_editor_, &CurveEditor::onChromeMetricsChanged);
   connect(ui_->tabbedPlotWidget, &TabbedPlotWidget::currentTabChanged, this, [this](PlotDocker* /*docker*/) {
     // A tab switch emits no ADS focus.
     onDockFocused(activeFocusedDock());
@@ -2056,7 +2043,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
       broadcastTrackerTimeToVisible(toAxisDouble(session_->playbackEngine().currentTime()));
     }
   });
-  bindEditorToPlot(firstPlotOfActiveTab());
+  plot_config_panel_->bindPlot(firstPlotOfActiveTab());
 
   pushInitialUndoState();
   updateUndoRedoActions();
@@ -4268,7 +4255,10 @@ void MainWindow::onPlotTabAdded(PlotDocker* docker) {
       onPlotAdded(dock->plotWidget());
     }
   }
-  bindEditorToPlot(firstPlotOfActiveTab());
+  // The constructor reaches here through wireExistingPlots before the right-panel pages exist.
+  if (plot_config_panel_ != nullptr) {
+    plot_config_panel_->bindPlot(firstPlotOfActiveTab());
+  }
 }
 
 void MainWindow::onPlotAdded(PlotWidget* plot) {
@@ -4294,8 +4284,8 @@ void MainWindow::onPlotAdded(PlotWidget* plot) {
   connect(plot, &PlotWidget::markerTargetsChanged, this, &MainWindow::onPlotMarkerTargetsChanged, Qt::UniqueConnection);
   reportMarkerStatus(plot);
   pushSeriesStatus(plot);
-  if (curve_editor_ != nullptr && curve_editor_->plot() == nullptr) {
-    bindEditorToPlot(plot);
+  if (plot_config_panel_ != nullptr && plot_config_panel_->plot() == nullptr) {
+    plot_config_panel_->bindPlot(plot);
   }
 }
 
@@ -9630,19 +9620,11 @@ QDomElement MainWindow::saveRightPanelState(QDomDocument& doc) const {
   QDomElement element = doc.createElement(u"right_panel_state"_s);
 
   // The value, not the button index, which depends on declaration order.
-  if (width_button_group_ != nullptr) {
-    const int id = width_button_group_->checkedId();
-    if (id >= 0 && id < static_cast<int>(kWidthButtonSpecs.size())) {
-      element.setAttribute(u"width"_s, QString::number(kWidthButtonSpecs[id].second, 'g'));
-    }
+  if (const auto width = plot_config_panel_->checkedLineWidth()) {
+    element.setAttribute(u"width"_s, PlotWidget::lineWidthToString(*width));
   }
-
-  // The button id is the CurveStyle value.
-  if (style_button_group_ != nullptr) {
-    const int id = style_button_group_->checkedId();
-    if (id >= 0) {
-      element.setAttribute(u"style"_s, QString::number(id));
-    }
+  if (const auto style = plot_config_panel_->checkedCurveStyle()) {
+    element.setAttribute(u"style"_s, QString::number(*style));
   }
 
   if (ui_->rightToolbarSplitter != nullptr) {
@@ -9727,25 +9709,20 @@ void MainWindow::restoreRightPanelState(const QDomElement& element) {
     return;
   }
 
-  // checkGroupButton blocks the group's signals: a passive resync must not refresh the previews.
-  if (element.hasAttribute(u"width"_s) && width_button_group_ != nullptr) {
+  // Passive: a restore must not refresh the previews.
+  if (element.hasAttribute(u"width"_s)) {
     bool ok = false;
     const double wanted = element.attribute(u"width"_s).toDouble(&ok);
     if (ok) {
-      for (int i = 0; i < static_cast<int>(kWidthButtonSpecs.size()); ++i) {
-        if (qFuzzyCompare(kWidthButtonSpecs[i].second, wanted)) {
-          checkGroupButton(width_button_group_, i);
-          break;
-        }
-      }
+      plot_config_panel_->showLineWidth(PlotWidget::lineWidthFromPixels(wanted));
     }
   }
-
-  if (element.hasAttribute(u"style"_s) && style_button_group_ != nullptr) {
+  if (element.hasAttribute(u"style"_s)) {
     bool ok = false;
     const int wanted = element.attribute(u"style"_s).toInt(&ok);
-    if (ok) {
-      checkGroupButton(style_button_group_, wanted);
+    // Range-checked before the cast: a CurveStyle outside its enumerators is undefined behaviour.
+    if (ok && wanted >= PlotWidgetBase::kLines && wanted <= PlotWidgetBase::kStepsInverted) {
+      plot_config_panel_->showCurveStyle(static_cast<PlotWidgetBase::CurveStyle>(wanted));
     }
   }
 
@@ -10064,36 +10041,6 @@ void MainWindow::updateUndoRedoActions() {
   }
 }
 
-void MainWindow::bindEditorToPlot(PlotWidget* plot) {
-  if (curve_editor_ != nullptr) {
-    // A restore keeps a plot and re-binds it: setPlot ignores the plot it already holds, so refresh the rows, which the
-    // restore may have changed without a curve-list signal (colour, visibility, markers).
-    if (plot != nullptr && curve_editor_->plot() == plot) {
-      curve_editor_->refresh();
-    } else {
-      curve_editor_->setPlot(plot);
-    }
-  }
-  const bool enable = plot != nullptr;
-  // The group ids are the LineWidth index and the CurveStyle value; every bind resyncs them.
-  if (width_button_group_ != nullptr) {
-    for (auto* btn : width_button_group_->buttons()) {
-      btn->setEnabled(enable);
-    }
-    if (plot != nullptr) {
-      checkGroupButton(width_button_group_, static_cast<int>(plot->lineWidth()));
-    }
-  }
-  if (style_button_group_ != nullptr) {
-    for (auto* btn : style_button_group_->buttons()) {
-      btn->setEnabled(enable);
-    }
-    if (plot != nullptr) {
-      checkGroupButton(style_button_group_, static_cast<int>(plot->defaultCurveStyle()));
-    }
-  }
-}
-
 PlotWidget* MainWindow::firstPlotOfActiveTab() const {
   auto* docker = ui_->tabbedPlotWidget->currentTab();
   auto* dock = (docker != nullptr && docker->plotCount() > 0) ? docker->plotAt(0) : nullptr;
@@ -10112,7 +10059,9 @@ DockWidget* MainWindow::activeFocusedDock() const {
 }
 
 void MainWindow::onDockFocused(DockWidget* dock) {
-  bindEditorToPlot(dock != nullptr ? dock->plotWidget() : nullptr);
+  if (plot_config_panel_ != nullptr) {
+    plot_config_panel_->bindPlot(dock != nullptr ? dock->plotWidget() : nullptr);
+  }
   ui_->curveListPanel->scheduleDisplayedKeysRefresh();
 
   // Placeholder docks and unknown widget kinds get the empty page.
@@ -10123,10 +10072,10 @@ void MainWindow::onDockFocused(DockWidget* dock) {
 #ifdef PJ_WITH_SCENE2D
   SceneDockWidget* scene2d_dock = nullptr;
 #endif
-  StateTransitionsController* strip_controller = nullptr;
+  StateTransitionsDockWidget* strip_dock = nullptr;
   if (dock != nullptr) {
     if (dock->plotWidget() != nullptr) {
-      target = plot_config_page_;
+      target = plot_config_panel_;
     } else if (dock->objectWidget() != nullptr) {
       QWidget* obj = dock->objectWidget()->widget();
 #ifdef PJ_WITH_SCENE2D
@@ -10142,26 +10091,15 @@ void MainWindow::onDockFocused(DockWidget* dock) {
       } else
 #endif
           if (auto* strip = qobject_cast<StateTransitionsDockWidget*>(obj); strip != nullptr) {
-        // The strip reuses the plot page's curves table; width and style are hidden below.
-        target = plot_config_page_;
-        strip_controller = strip->controller();
-      }
-    }
-  }
-  if (curve_editor_ != nullptr) {
-    curve_editor_->setStateTransitions(strip_controller);  // null releases the binding
-  }
-  // Everything in the plot page except the CurveEditor is a width or style section.
-  if (plot_config_page_ != nullptr && plot_config_page_->layout() != nullptr) {
-    QLayout* page_layout = plot_config_page_->layout();
-    for (int index = 0; index < page_layout->count(); ++index) {
-      QWidget* section = page_layout->itemAt(index)->widget();
-      if (section != nullptr && section != curve_editor_) {
-        section->setVisible(strip_controller == nullptr);
+        target = state_transitions_config_panel_;
+        strip_dock = strip;
       }
     }
   }
   // Before switching the stack, so the page is populated when it shows; nullptr unbinds.
+  if (state_transitions_config_panel_ != nullptr) {
+    state_transitions_config_panel_->bindDock(strip_dock);
+  }
 #ifdef PJ_WITH_SCENE2D
   if (scene2d_config_panel_ != nullptr) {
     scene2d_config_panel_->bindDock(scene2d_dock);
@@ -10401,180 +10339,6 @@ void MainWindow::buildTimelineAlignRail() {
       btn->setFixedSize(button_extent, button_extent);
     }
   });
-}
-
-void MainWindow::buildLocalToolbar() {
-  // The plot-config page: Curve Width and Curve Style sections; the caller adds the CurveEditor.
-  auto* outer = qobject_cast<QVBoxLayout*>(plot_config_page_->layout());
-  if (outer == nullptr) {
-    return;
-  }
-
-  struct ToolSpec {
-    const char* object_name;
-    const char* icon_path;
-    const char* tooltip;
-    std::function<void()> on_click;
-  };
-  const auto on_width = [this](double w) { return [this, w]() { applyActivePlotWidth(w); }; };
-  const auto on_style = [this](int s) { return [this, s]() { applyActivePlotStyle(s); }; };
-
-  auto build_section = [this, outer](
-                           const QString& heading, const QString& header_object_name,
-                           const std::vector<ToolSpec>& specs) -> QWidget* {
-    // The objectName is a widget-tree selector.
-    auto* header = new SectionHeaderBand(heading, plot_config_page_);
-    header->setObjectName(header_object_name);
-    header->onChromeMetricsChanged(chrome_metrics_);
-    connect(this, &MainWindow::chromeMetricsChanged, header, &SectionHeaderBand::onChromeMetricsChanged);
-    outer->addWidget(header);
-
-    // Height-for-width lets the strip grow when it wraps; without it the parent asks for one row and the wrapped
-    // rows are clipped.
-    auto* strip = new QWidget(plot_config_page_);
-    QSizePolicy strip_policy(QSizePolicy::Preferred, QSizePolicy::Minimum);
-    strip_policy.setHeightForWidth(true);
-    strip->setSizePolicy(strip_policy);
-    auto* flow = new FlowLayout(
-        strip, /*margin=*/PJ::theme::space(theme::Space::None),
-        /*h_spacing=*/PJ::theme::space(theme::Space::None),
-        /*v_spacing=*/PJ::theme::space(theme::Space::None));
-    for (const auto& spec : specs) {
-      auto* btn = new SvgButton(strip);
-      btn->setObjectName(QString::fromLatin1(spec.object_name));
-      btn->setIconPath(QString::fromLatin1(spec.icon_path));
-      btn->setExtent(chrome_metrics_.icon_size + chrome_metrics_.icon_padding, chrome_metrics_.icon_size);
-      btn->setToolTip(tr(spec.tooltip));
-      connect(btn, &QToolButton::clicked, this, spec.on_click);
-      flow->addWidget(btn);
-    }
-    outer->addWidget(strip);
-    return header;
-  };
-
-  curve_width_header_ = build_section(
-      tr("Curve Width"), u"widgetLabelCurveWidth"_s,
-      {
-          {"globalWidth1_0", ":/resources/svg/line_width_1_0.svg", "Line width 1.0", on_width(1.0)},
-          {"globalWidth1_5", ":/resources/svg/line_width_1_5.svg", "Line width 1.5", on_width(1.5)},
-          {"globalWidth2_0", ":/resources/svg/line_width_2_0.svg", "Line width 2.0", on_width(2.0)},
-          {"globalWidth3_0", ":/resources/svg/line_width_3_0.svg", "Line width 3.0", on_width(3.0)},
-      });
-
-  // The id is the LineWidth index; bindEditorToPlot resyncs the checked button to the active plot.
-  width_button_group_ = new QButtonGroup(this);
-  width_button_group_->setExclusive(true);
-  const int initial_width_id = 0;
-  for (int i = 0; i < static_cast<int>(kWidthButtonSpecs.size()); ++i) {
-    auto* btn =
-        curve_width_header_->parentWidget()->findChild<QToolButton*>(QString::fromLatin1(kWidthButtonSpecs[i].first));
-    if (btn == nullptr) {
-      continue;
-    }
-    btn->setCheckable(true);
-    btn->setChecked(i == initial_width_id);
-    width_button_group_->addButton(btn, i);
-  }
-  // The per-button slot already applied it to the active plot.
-  connect(width_button_group_, &QButtonGroup::idClicked, this, [this](int /*width_id*/) {
-    syncFilterEditorPreviewDisplay();
-    syncPanelPreviewDisplay();
-  });
-
-  curve_style_header_ = build_section(
-      tr("Curve Style"), u"widgetLabelCurveStyle"_s,
-      {
-          {"globalStyleLines", ":/resources/svg/style_lines.svg", "Lines",
-           on_style(static_cast<int>(PlotWidgetBase::kLines))},
-          {"globalStyleDots", ":/resources/svg/style_dots.svg", "Dots",
-           on_style(static_cast<int>(PlotWidgetBase::kDots))},
-          {"globalStyleLinesAndDots", ":/resources/svg/style_lines_and_dots.svg", "Lines and Dots",
-           on_style(static_cast<int>(PlotWidgetBase::kLinesAndDots))},
-          {"globalStyleSticks", ":/resources/svg/style_sticks.svg", "Sticks",
-           on_style(static_cast<int>(PlotWidgetBase::kSticks))},
-          {"globalStyleSteps", ":/resources/svg/style_steps.svg", "Steps (pre)",
-           on_style(static_cast<int>(PlotWidgetBase::kSteps))},
-          {"globalStyleStepsInverted", ":/resources/svg/style_steps_inverted.svg", "Steps (post)",
-           on_style(static_cast<int>(PlotWidgetBase::kStepsInverted))},
-      });
-
-  // The id is the CurveStyle value; bindEditorToPlot resyncs the checked button to the active plot.
-  style_button_group_ = new QButtonGroup(this);
-  style_button_group_->setExclusive(true);
-  const int initial_style = static_cast<int>(PlotWidgetBase::kLines);
-  const std::array<std::pair<const char*, int>, 6> style_button_specs{{
-      {"globalStyleLines", static_cast<int>(PlotWidgetBase::kLines)},
-      {"globalStyleDots", static_cast<int>(PlotWidgetBase::kDots)},
-      {"globalStyleLinesAndDots", static_cast<int>(PlotWidgetBase::kLinesAndDots)},
-      {"globalStyleSticks", static_cast<int>(PlotWidgetBase::kSticks)},
-      {"globalStyleSteps", static_cast<int>(PlotWidgetBase::kSteps)},
-      {"globalStyleStepsInverted", static_cast<int>(PlotWidgetBase::kStepsInverted)},
-  }};
-  for (const auto& [object_name, style_value] : style_button_specs) {
-    auto* btn = curve_style_header_->parentWidget()->findChild<QToolButton*>(QString::fromLatin1(object_name));
-    if (btn == nullptr) {
-      continue;
-    }
-    btn->setCheckable(true);
-    btn->setChecked(style_value == initial_style);
-    style_button_group_->addButton(btn, style_value);
-  }
-  // The per-button slot already applied it to the active plot.
-  connect(style_button_group_, &QButtonGroup::idClicked, this, [this](int /*style_value*/) {
-    syncFilterEditorPreviewDisplay();
-    syncPanelPreviewDisplay();
-  });
-
-  connect(this, &MainWindow::chromeMetricsChanged, ui_->localToolbarWidget, [this](const ChromeMetrics& metrics) {
-    const int button_extent = metrics.icon_size + metrics.icon_padding;
-    const int band_extent = button_extent + (2 * metrics.layout_padding);
-    for (auto* btn : ui_->localToolbarWidget->findChildren<QToolButton*>()) {
-      btn->setIconSize(QSize(metrics.icon_size, metrics.icon_size));
-      btn->setFixedSize(button_extent, button_extent);
-    }
-    const QMargins band_margins(
-        metrics.layout_padding, metrics.layout_padding, metrics.layout_padding, metrics.layout_padding);
-    if (curve_width_header_ != nullptr) {
-      curve_width_header_->setFixedHeight(band_extent);
-      if (auto* layout = curve_width_header_->layout()) {
-        layout->setContentsMargins(band_margins);
-        layout->setSpacing(metrics.layout_spacing);
-      }
-    }
-    if (curve_style_header_ != nullptr) {
-      curve_style_header_->setFixedHeight(band_extent);
-      if (auto* layout = curve_style_header_->layout()) {
-        layout->setContentsMargins(band_margins);
-        layout->setSpacing(metrics.layout_spacing);
-      }
-    }
-    // The outer layout keeps zero margins: the bands already pad, and padding both would double it.
-  });
-}
-
-void MainWindow::applyActivePlotWidth(double width) {
-  PlotWidget* plot = curve_editor_ != nullptr ? curve_editor_->plot() : nullptr;
-  if (plot == nullptr) {
-    return;
-  }
-  // Plot-level: later curves inherit it. The kWidthButtonSpecs index is the LineWidth value.
-  for (int i = 0; i < static_cast<int>(kWidthButtonSpecs.size()); ++i) {
-    if (qFuzzyCompare(kWidthButtonSpecs[i].second, width)) {
-      plot->setLineWidth(static_cast<LineWidth>(i));
-      onUndoableChange();
-      break;
-    }
-  }
-}
-
-void MainWindow::applyActivePlotStyle(int style) {
-  PlotWidget* plot = curve_editor_ != nullptr ? curve_editor_->plot() : nullptr;
-  if (plot == nullptr) {
-    return;
-  }
-  // Plot-level: later curves inherit it.
-  plot->setDefaultStyle(static_cast<PlotWidgetBase::CurveStyle>(style));
-  onUndoableChange();
 }
 
 MainWindow::WrappedToolboxPanel MainWindow::wrapToolboxPanel(

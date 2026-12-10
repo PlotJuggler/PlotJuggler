@@ -68,6 +68,8 @@ class PlotWidget : public PlotWidgetBase {
 
   void setDataServices(SessionManager* session, CatalogModel* catalog);
   void setModeXY(bool enable) override;
+  /// Also re-fits Y to the accepted limits, except during a layout load (its saved viewport wins).
+  bool setYLimits(YLimits limits) override;
   // Opens this plot's non-modal statistics window, or raises the open one. The plot owns it: the window follows the
   // plot into another dock (layout restore, undo) and dies with it.
   void showStatsWindow();
@@ -208,6 +210,11 @@ class PlotWidget : public PlotWidgetBase {
   /// or a plugin's plot in its own tab. Any other `zoomOut` call re-arms the announcement.
   void zoomOutUnlinked();
 
+  // The persisted Curve Width: "1.0", "1.5", "2.0", "3.0".
+  [[nodiscard]] static QString lineWidthToString(LineWidth width);
+  // Maps a raw pen-width in pixels (a per-curve width in older layouts) to the closest LineWidth, accepting both the
+  // raw {1.0, 1.5, 2.0, 3.0} and the lineWidthValue()-scaled forms.
+  [[nodiscard]] static LineWidth lineWidthFromPixels(double pixels);
  public slots:
   void zoomOut(bool emit_signal = true);
   void onZoomOutHorizontalTriggered(bool emit_signal = true);
@@ -253,6 +260,8 @@ class PlotWidget : public PlotWidgetBase {
   /// The time (x) axis' range changed, whatever moved it: a gesture, a linked or programmatic zoom, an autoscale.
   /// Unlike rectChanged, it does not drive the zoom link.
   void visibleXRangeChanged();
+  /// The Y axis' range changed, whatever moved it.
+  void visibleYRangeChanged();
   void undoableChange();
   void trackerMoved(QPointF point);
   /// A successful curve drop; was_empty identifies the first curves in this plot.
@@ -393,11 +402,7 @@ class PlotWidget : public PlotWidgetBase {
   [[nodiscard]] bool allCurvesDroppable(const QStringList& curves) const;
   // True iff `name` is a scalar-shaped (kNone) advertised placeholder, a droppable name allCurvesKnown would reject.
   [[nodiscard]] bool isPlaceholderCurveName(const QString& name) const;
-  [[nodiscard]] static QString lineWidthToString(LineWidth width);
   [[nodiscard]] static LineWidth lineWidthFromString(QString value);
-  // Maps a raw pen-width in pixels (a per-curve width in older layouts) to the closest LineWidth, accepting both the
-  // raw {1.0, 1.5, 2.0, 3.0} and the lineWidthValue()-scaled forms.
-  [[nodiscard]] static LineWidth lineWidthFromPixels(double pixels);
   [[nodiscard]] static QString curveStyleToString(CurveStyle style);
   [[nodiscard]] static CurveStyle curveStyleFromString(QString value);
 
@@ -490,6 +495,7 @@ class PlotWidget : public PlotWidgetBase {
     bool tracker_enabled = true;
     QString title;
     std::optional<SavedViewport> viewport;
+    YLimits y_limits;
     std::vector<ParsedCurve> curves;  // every <curve>, pending ones included, in document order
     std::vector<QDomDocument> pending_curves;
   };

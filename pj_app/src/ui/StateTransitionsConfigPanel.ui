@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>StateTransitionsConfigPanel</class>
+ <widget class="QWidget" name="StateTransitionsConfigPanel">
+  <layout class="QVBoxLayout" name="rootLayout">
+   <property name="spacing"><number>0</number></property>
+   <property name="leftMargin"><number>0</number></property>
+   <property name="topMargin"><number>0</number></property>
+   <property name="rightMargin"><number>0</number></property>
+   <property name="bottomMargin"><number>0</number></property>
+   <item>
+    <widget class="PJ::CurveEditor" name="curveEditor"/>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>PJ::CurveEditor</class>
+   <extends>QWidget</extends>
+   <header>pj_plotting/CurveEditor.h</header>
+  </customwidget>
+ </customwidgets>
+</ui>

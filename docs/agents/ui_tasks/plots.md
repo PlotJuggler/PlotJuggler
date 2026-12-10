@@ -78,10 +78,13 @@ top to bottom:
   "Clear all curves".
 - **Marker rows** at the foot (`markerScopesFooter`): "Dataset markers" and "Global markers", each with a show/hide
   toggle for this plot.
+- **"Y Range":** "Min:" (`checkYMin`, field `scrubYMin`) and "Max:" (`checkYMax`, `scrubYMax`). A ticked edge stays
+  fixed through every zoom out and auto-fit of this plot; an unticked one follows the data. "Default limits"
+  (`buttonYRangeDefault`, on the section header) clears both. Saved in the layout.
 - **Legend:** clicking a legend entry hides or shows that curve; Ctrl + wheel over the legend changes its font size.
 - **Remove every curve:** right-click the plot → "Remove ALL curves".
-- **MCP:** `plot_tab` `"add"`/`"remove"` on the agent's tab; `set_widget_state` changes the curves, colours and style of
-  any plot.
+- **MCP:** `plot_tab` `"add"`/`"remove"` on the agent's tab; `set_widget_state` changes the curves, colours, style and
+  `<limitY min max>` of any plot.
 - **Gotchas:** curves cannot be renamed in the list. Width and style apply to the whole plot; only colour is per curve.
 
 ## Global plot options (right toolbar)

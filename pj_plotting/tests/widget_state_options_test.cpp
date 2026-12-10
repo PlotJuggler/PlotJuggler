@@ -69,6 +69,7 @@ QDomElement savedTimeSeriesPlot(Session& s, QDomDocument& doc) {
   PJ::PlotWidget plot(&s.session, &s.catalog);
   EXPECT_NE(plot.addCurve(s.key_a), nullptr);
   EXPECT_NE(plot.addCurve(s.key_b), nullptr);
+  EXPECT_TRUE(plot.setYLimits({.min = -10.0, .max = 10.0}));  // saves <limitY>, so its attributes are checked too
   plot.setZoomRectangle(QRectF(0.0, -5.0, 1.0, 10.0), /*emit_signal=*/false);
   plot.setDatasetMarkerScopeVisible(s.dataset, PJ::MarkerScope::kDataset, false);
   const QDomElement saved = plot.xmlSaveState(doc);
