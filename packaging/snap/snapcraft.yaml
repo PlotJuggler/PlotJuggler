@@ -50,12 +50,13 @@ parts:
       - python3-venv
       - ca-certificates
       - binutils
-      # Generate the MIME database used by GTK/Glycin in the staged payload.
+      # Generate the MIME database used by Qt's file type lookup.
       - shared-mime-info
       # Runtime game data for the separately built raster helper.
       - doom-wad-shareware
       # System targets imported by the downloaded Qt kit and QRhi compilation.
       - libegl-dev
+      - libfontconfig1
       - libfreetype6
       - libgl-dev
       - libglib2.0-0t64
@@ -68,20 +69,28 @@ parts:
       # Desktop integration for the downloaded Qt kit. APT supplies dependencies.
       - ca-certificates
       - libfontconfig1
-      - libgtk-3-0t64
+      # core26 libfreetype.so.6 dlopens libharfbuzz.so.0 at runtime; stage it to avoid host glibc skew.
+      - libharfbuzz0b
       - libcups2t64
-      # GTK's pixbuf stack uses external Glycin helpers, not Qt image plugins.
-      - glycin-loaders
       - shared-mime-info
-      # Required by the bundled SVG loader; Noble only provides libxml2.so.2.
-      - libxml2-16
       # XCB support libraries not supplied by core26.
       - libxcb-cursor0
       - libxcb-icccm4
       - libxcb-keysyms1
       - libxcb-shape0
       - libxkbcommon-x11-0
-      # FFmpeg VAAPI runtime libraries preserved past gpu-2604 cleanup.
+      # Qt Wayland plugin runtime libraries not supplied by core26.
+      - libwayland-cursor0
+      - libwayland-egl1
+      # Keep graphics userspace compatible with the base, not the host distro.
+      - libegl1
+      - libegl-mesa0
+      - libgl1
+      - libglx-mesa0
+      - libopengl0
+      - libgles2
+      - libgl1-mesa-dri
+      - libgbm1
       - libva2
       - libva-drm2
     override-pull: |
@@ -125,22 +134,3 @@ parts:
         --sdk-version "${sdk_version}"
     stage:
       - usr/lib/plotjuggler/plugins
-
-  gpu-2604:
-    after: [plotjuggler]
-    source: https://github.com/canonical/gpu-snap.git
-    source-commit: 7c4091ddcea8f969b98a752c48841af9b0a659d8
-    plugin: dump
-    override-prime: |
-      craftctl default
-      # Keep bundled SVG/VAAPI libraries and their notices.
-      sed \
-        -e '\|/libxml2\.so\.16|d' \
-        -e '\|^usr/share/doc/libxml2-16/|d' \
-        -e '\|/libva.*\.so\.2|d' \
-        -e '\|^usr/share/doc/libva|d' \
-        "${CRAFT_PART_SRC}/lists/mesa-2604.${CRAFT_ARCH_BUILD_FOR}.list" \
-        > "${CRAFT_PART_SRC}/lists/plotjuggler-gpu.${CRAFT_ARCH_BUILD_FOR}.list"
-      "${CRAFT_PART_SRC}/bin/gpu-2604-cleanup" plotjuggler-gpu
-    prime:
-      - '-*'

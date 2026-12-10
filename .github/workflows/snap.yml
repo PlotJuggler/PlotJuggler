@@ -60,11 +60,11 @@ jobs:
         run: packaging/snap/build.sh
 
       - name: Install host graphics for smoke test
-        # Classic uses host Mesa.
+        # Host Mesa supports the headless compositor; the app bundles its own.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xvfb xauth weston libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libopengl0
+            xvfb xauth weston libgl1-mesa-dri libegl-mesa0
 
       - name: Install snap
         run: sudo snap install --dangerous --classic packaging/snap/dist/*.snap
