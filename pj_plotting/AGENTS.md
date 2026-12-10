@@ -40,8 +40,9 @@ Derived series reach this module as ordinary datastore topics through the catalo
   seconds adapter over Qwt's millisecond `QwtDateScaleEngine`, through `PlotWidgetBase::setTimeLabelFormat`) and the
   "Lines and Dots" style (`PlotCurve::drawCurve`: Lines plus one batched, pixel-weeded `QwtPointMapper` +
   `QwtPainter::drawPoints` pass, avoiding `QwtPlotCurve::drawDots` which skips weeding under antialiasing;
-  `PlotRhiCanvas` reads `PlotCurve::dotWidth()` and draws the same dots as geometry). A patch under `3rdparty/qwt/src`
-  breaks the pinned-release build.
+  `PlotRhiCanvas` reads `PlotCurve::dotWidth()` and draws the same dots as geometry), and a run mapped past the int
+  range drawn without Qwt's int rounding (undefined there). A patch under `3rdparty/qwt/src` breaks the
+  pinned-release build.
 - **Curve adapters never decimate.** Point reduction happens at paint time (Qwt's weeding, `PlotCurve::drawCurve`, the
   canvas reducer); decimating in an adapter breaks zoom.
 - **A series the canvas should cache is a `RevisionedSeries` and calls `bumpContentRevision()` on every change** to
