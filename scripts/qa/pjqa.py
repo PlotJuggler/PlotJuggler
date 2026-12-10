@@ -7,7 +7,7 @@
   pjqa.py call TOOL ['{"json": "args"}']     prints the result text; exit 1 when the tool failed
   pjqa.py run SCRIPT                         replays a script (see below); exit 1 on the first failure
   pjqa.py stop
-  pjqa.py regress [--xvfb [WxH]] [--app CMD] [--plugin-dir DIR | --bundled-plugins] [SCRIPT_OR_DIR...]
+  pjqa.py regress [--xvfb] [--app CMD] [--plugin-dir DIR | --bundled-plugins] [SCRIPT_OR_DIR...]
                                              each script in a fresh instance (default: scripts/qa/regressions/);
                                              a summary, exit 1 when any failed
 
@@ -37,7 +37,7 @@ refs change from one run to the next.
 
 For `regress`, a script names how its instance starts in header comments: `# app: ARGS` (the app
 arguments, paths relative to the checkout) and `# needs: plugins` when it loads data through a plugin
-(skipped without --plugin-dir). In a step, `$CHECKOUT` stands for the checkout's absolute path (open_file
+(skipped without --plugin-dir or --bundled-plugins). In a step, `$CHECKOUT` stands for the checkout's absolute path (open_file
 takes only absolute paths). A failed script keeps its instance's home (app.log, screenshots).
 
 The desktop app runs with the runtime audits on (PJ_AUDIT=1): `run` and `regress` also fail a script when the
@@ -130,13 +130,7 @@ def start(args):
         "QT_LOGGING_RULES": ";".join(filter(None, [os.environ.get("QT_LOGGING_RULES"), "pj.audit.critical=true"])),
     }
     env.pop("QT_MESSAGE_PATTERN", None)
-    if args.app:
-        launcher = shlex.split(args.app)
-        if not launcher:
-            sys.exit("pjqa: --app must not be empty")
-    else:
-        launcher = [str(ROOT / "run.sh")]
-    command = launcher + ["--nosplash", "--mcp-ui-tools"]
+    command = (args.app or [str(ROOT / "run.sh")]) + ["--nosplash", "--mcp-ui-tools"]
     if args.plugin_dir:
         command += ["--plugin-dir", str(Path(args.plugin_dir).resolve())]
     command += args.app_args
@@ -194,6 +188,18 @@ def screen_size(value):
     if re.fullmatch(r"[1-9][0-9]*x[1-9][0-9]*", value):
         return value
     raise argparse.ArgumentTypeError("expected WIDTHxHEIGHT, e.g. 2560x1440")
+
+
+def app_command(value):
+    try:
+        parts = shlex.split(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+    if not parts:
+        raise argparse.ArgumentTypeError("must not be empty")
+    if os.sep in parts[0] or (os.altsep and os.altsep in parts[0]):
+        parts[0] = str(Path(parts[0]).resolve())
+    return parts
 
 
 def display_value(value):
@@ -493,7 +499,7 @@ def regress(args):
             home=str(home),
             browser=None,
             app=args.app,
-            xvfb=args.xvfb,
+            xvfb="1920x1080" if args.xvfb else None,
             display=None,
             plugin_dir=plugin_dir,
             app_args=[],
@@ -577,6 +583,7 @@ def main():
     target = p.add_mutually_exclusive_group()
     target.add_argument(
         "--app",
+        type=app_command,
         metavar="CMD",
         help="run this app command instead of run.sh (e.g. 'snap run plotjuggler4')",
     )
@@ -594,14 +601,12 @@ def main():
     p = commands.add_parser("regress")
     p.add_argument(
         "--xvfb",
-        nargs="?",
-        const="1920x1080",
-        type=screen_size,
-        metavar="WxH",
-        help="run each script under Xvfb instead of offscreen (default 1920x1080)",
+        action="store_true",
+        help="run each script under Xvfb (1920x1080) instead of offscreen",
     )
     p.add_argument(
         "--app",
+        type=app_command,
         metavar="CMD",
         help="run this app command instead of run.sh (e.g. 'snap run plotjuggler4')",
     )

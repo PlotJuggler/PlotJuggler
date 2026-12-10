@@ -25,8 +25,9 @@ enum class UpdateRoute {
 };
 
 // A newer release. `name` is the human title (the tag name when GitHub's `name`
-// field is empty, the upstream version on the apt and maintenance-tool routes);
-// `html_url` is the release page.
+// field is empty, the upstream or candidate version on the apt, snap, and
+// maintenance-tool routes); `html_url` is the release page, or empty when the
+// candidate version has no GitHub release tag (e.g. a snap dev/beta snapshot).
 struct ReleaseInfo {
   QString name;
   QString html_url;

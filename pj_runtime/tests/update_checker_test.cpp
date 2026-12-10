@@ -190,7 +190,7 @@ TEST(UpdateCheckerTest, DefaultUrlTargetsPublicRepo) {
   EXPECT_EQ(url.find("/PlotJuggler/PJ4/"), std::string::npos) << url;
 }
 
-// Channel routing: deb asks apt, windows asks the maintenance tool.
+// Channel routing: deb asks apt, snap asks snapd, windows asks the maintenance tool.
 
 namespace {
 
@@ -290,7 +290,7 @@ TEST(UpdateCheckerParseTest, SnapRefreshList) {
 
 namespace {
 
-// A stand-in for apt-cache or the maintenance tool: prints `output`, exits
+// A stand-in for apt-cache, snap, or the maintenance tool: prints `output`, exits
 // with `exit_code`.
 class FakeProgram {
  public:

@@ -696,7 +696,7 @@ int main(int argc, char* argv[]) {
   // environment guards exclude it: Emscripten's getenv() never sees the host's `CI`, so every headless-browser
   // suite would count as real users.
 #ifndef PJ_TARGET_WASM
-  // Picks the update channel (apt, the Windows maintenance tool, GitHub).
+  // Picks the update channel (apt, snap, the Windows maintenance tool, GitHub).
   window.setInstallation(QStringLiteral(PJ_INSTALLATION_STRING));
   // Deferred: QNetworkAccessManager needs the running event loop.
   if (!parser.isSet(screenshot_option) &&
