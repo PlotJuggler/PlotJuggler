@@ -1399,7 +1399,7 @@ TEST(TransformSnapshotBench, SnapshotAndCopyOnWriteCost) {
 
 TEST(TransformBufferStatic, StaticSentinelResolvesAtEveryTimeAndSurvivesRollingWindow) {
   TransformBuffer buffer(5s);
-  const TimePoint kStatic(Duration(pj::tf::kStaticTransformTimestamp));
+  const TimePoint kStatic{Duration{pj::tf::kStaticTransformTimestamp}};
   const auto static_tf = makeTranslation(1.0, 2.0, 3.0);
 
   ASSERT_TRUE(buffer.setTransform(makeStamped("map", "sensor", kStatic, static_tf), kStatic).has_value());
@@ -1438,7 +1438,7 @@ TEST(TransformBufferStatic, StaticSentinelResolvesAtEveryTimeAndSurvivesRollingW
 
 TEST(TransformBufferStatic, InterpolatingAcrossStaticSentinelHoldsStaticValueWithoutOverflow) {
   TransformBuffer buffer(TransformBuffer::kKeepAll);
-  const TimePoint kStatic(Duration(pj::tf::kStaticTransformTimestamp));
+  const TimePoint kStatic{Duration{pj::tf::kStaticTransformTimestamp}};
   ASSERT_TRUE(
       buffer.setTransform(makeStamped("map", "base", kStatic, makeTranslation(1.0, 2.0, 3.0)), kStatic).has_value());
   ASSERT_TRUE(
