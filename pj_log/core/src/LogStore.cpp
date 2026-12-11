@@ -281,7 +281,7 @@ CompiledFilter::CompiledFilter(const LogFilter& filter, const LogStore& store)
   std::sort(hidden_wires_.begin(), hidden_wires_.end());
 }
 
-bool CompiledFilter::idPasses(std::vector<char>& passes, uint32_t id, const std::string& needle) const {
+bool CompiledFilter::idPasses(std::vector<int8_t>& passes, uint32_t id, const std::string& needle) const {
   if (needle.empty()) {
     return true;
   }

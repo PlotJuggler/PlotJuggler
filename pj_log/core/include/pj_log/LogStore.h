@@ -194,16 +194,16 @@ class CompiledFilter {
   size_t collect(size_t from, size_t to, size_t budget_rows, std::vector<uint32_t>& out) const;
 
  private:
-  [[nodiscard]] bool idPasses(std::vector<char>& passes, uint32_t id, const std::string& needle) const;
+  [[nodiscard]] bool idPasses(std::vector<int8_t>& passes, uint32_t id, const std::string& needle) const;
 
   const LogStore& store_;
   std::array<bool, 6> levels_;
   std::string source_needle_;    ///< lower-cased
   std::string category_needle_;  ///< lower-cased
   std::string needle_;           ///< lower-cased
-  /// By panel string id, filled on first use: -1 not evaluated yet.
-  mutable std::vector<char> source_passes_;
-  mutable std::vector<char> category_passes_;
+  /// By panel string id, filled on first use: -1 not evaluated yet (signed: `char` is unsigned on Linux arm64).
+  mutable std::vector<int8_t> source_passes_;
+  mutable std::vector<int8_t> category_passes_;
   std::vector<uint32_t> hidden_wires_;
 };
 
