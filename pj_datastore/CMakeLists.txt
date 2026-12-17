@@ -92,6 +92,7 @@ if(PJ_BUILD_TESTS)
     tests/engine_integration_test.cpp
     tests/out_of_order_ingest_test.cpp
     tests/incremental_engine_test.cpp
+    tests/mimo_hold_join_test.cpp
     tests/array_expansion_test.cpp
     tests/regression_test.cpp
     tests/sequential_uid_test.cpp

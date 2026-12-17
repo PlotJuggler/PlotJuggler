@@ -5,6 +5,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -68,9 +69,9 @@ class IMIMOTransform {
   /// addMimoTransform().
   virtual std::vector<StorageKind> outputKinds(PJ::Span<const StorageKind> input_kinds) const = 0;
 
-  /// Called only when every input has a sample at exactly `time`; `inputs[i]` is input topic i. Fill `output`
-  /// (pre-sized, `output[k]` is output k) and return true to emit; all outputs share `out_time`, which must never go
-  /// below an earlier emitted one.
+  /// Called at each timestamp the node's MimoJoin selects, in ascending order; `inputs[i]` is input topic i. Fill
+  /// `output` (pre-sized, `output[k]` is output k) and return true to emit; all outputs share `out_time`, which must
+  /// never go below an earlier emitted one.
   virtual bool calculate(
       PJ::Timestamp time, PJ::Span<const VarValue> inputs, PJ::Timestamp& out_time, std::vector<VarValue>& output) = 0;
 
@@ -83,6 +84,23 @@ class IMIMOTransform {
     static const std::string kNone;
     return kNone;
   }
+};
+
+/// How a MIMO node pairs the samples of its inputs.
+struct MimoJoin {
+  enum class Mode : uint8_t {
+    /// A row only where every input has a sample at exactly the same timestamp.
+    kExact,
+    /// A row at each sample of `clock_input`; every other input gives its latest sample at or before that time. No row
+    /// before every input has had a sample. Rows are emitted only up to the oldest of the held inputs' newest
+    /// samples, so a held input that arrives in time order never changes a row already written.
+    kHold,
+  };
+  Mode mode = Mode::kExact;
+  /// kHold: the input whose timestamps the node emits at.
+  std::size_t clock_input = 0;
+  /// kHold: a held sample older than this (ns) before the clock time drops the row; empty holds forever.
+  std::optional<PJ::Timestamp> max_age;
 };
 
 /// The derived-series DAG over a DataEngine: nodes run transforms on committed input and commit their output topics.
@@ -110,15 +128,15 @@ class IncrementalEngine {
       std::unique_ptr<ISISOTransform> op, std::size_t input_column_index = 0);
 
   // ---- MIMO -----------------------------------------------------------------
-  /// Emits a row only when all inputs share a timestamp. `input_columns` picks each input's leaf column (as in
-  /// addSisoTransform()); empty means column 0 everywhere, otherwise one entry per input, so one multi-column topic
-  /// (a quaternion's x/y/z/w) can feed several inputs. With `output_topic_group` empty, each output name is its own
-  /// scalar topic; otherwise there is one topic of that name whose column k is named `output_topic_names[k]`, and
-  /// outputTopics() returns that one id.
+  /// Emits rows where `join` pairs the inputs (default: only where all inputs share a timestamp). `input_columns` picks
+  /// each input's leaf column (as in addSisoTransform()); empty means column 0 everywhere, otherwise one entry per
+  /// input, so one multi-column topic (a quaternion's x/y/z/w) can feed several inputs. With `output_topic_group`
+  /// empty, each output name is its own scalar topic; otherwise there is one topic of that name whose column k is named
+  /// `output_topic_names[k]`, and outputTopics() returns that one id.
   [[nodiscard]] PJ::Expected<PJ::NodeId> addMimoTransform(
       std::vector<PJ::TopicId> input_topic_ids, std::vector<std::string> output_topic_names,
       PJ::DatasetId output_dataset_id, std::unique_ptr<IMIMOTransform> op, std::vector<std::size_t> input_columns = {},
-      std::string output_topic_group = {});
+      std::string output_topic_group = {}, MimoJoin join = {});
 
   // ---- Node management -----------------------------------------------------
   PJ::Status removeNode(PJ::NodeId id);

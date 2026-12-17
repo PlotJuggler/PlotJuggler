@@ -200,8 +200,8 @@ between.
 ## Derived series (IncrementalEngine)
 
 `IncrementalEngine` runs a graph of transforms over engine topics and writes their outputs as engine topics. A SISO
-node maps one single-column input to one output; a MIMO node maps N single-column inputs to M outputs and fires only
-where every input has a sample at exactly the same timestamp. Nodes run in topological order; a cycle is refused when
+node maps one single-column input to one output; a MIMO node maps N single-column inputs to M outputs and fires where
+its `MimoJoin` pairs them (see "MIMO joins"). Nodes run in topological order; a cycle is refused when
 the node is added. Each output column takes the kind its operator reports when the node is added (`outputKind(s)`),
 numbers or text (`kString`); a value of the other family is coerced (a string into a number column writes 0, a number
 into a text column leaves the cell empty).
@@ -228,10 +228,20 @@ into a text column leaves the cell empty).
   bindings does the same. A failed node runs again only when new input arrives.
 - **Retention gaps.** A node has a gap when retention dropped, or cut into, an input chunk newer than the newest chunk
   the node consumed, or hid rows that chunk gained before the node read them. Detection compares chunk ids, not
-  timestamps, because feed timestamps advance only on non-null rows and exact joins, so an all-null or sparse input
+  timestamps, because feed timestamps advance only on non-null rows and joined timestamps, so an all-null or sparse input
   would look permanently behind. A MIMO node compares each input
   with the newest chunk it consumed from that input. The node then replays what is retained and records the gap (a
   bounded recent list, `gaps()`); `pj_runtime` shows it in the transform's configuration.
+- **MIMO joins.** `MimoJoin::kExact` (the default) fires only where every input has a sample at exactly the same
+  timestamp, which fields of one message always share and different messages rarely do. `MimoJoin::kHold` fires at
+  each sample of one clock input and gives every other input its latest non-null sample at or before that time: no row
+  before every input has had a sample, a null cell carries the previous value, and an optional `max_age` drops a row
+  whose held sample is too old. The node keeps each held sample (decoded, owning its string) between runs, since the
+  gather reads only rows newer than the watermark, and clears them wherever the watermark resets. It emits clock
+  samples only up to the settled edge, the oldest of the held inputs' newest samples, and leaves later ones for the
+  next run: a held input that arrives in time order then never lands behind a written row, so a lagging input appends
+  instead of replaying the node on every tick. A held input that stops publishing (a latched value) holds the edge, and
+  the rows past it, until its next sample.
 - **Time-sliced replay.** `materializeStep()` advances one node for about a given wall-time budget and commits what it
   produced. A node left part-way is deferred: the scheduling passes skip it until a step finishes it or a remove,
   replace, recompute or failure ends the replay. A SISO node over time-ordered input resumes mid-chunk and produces the
