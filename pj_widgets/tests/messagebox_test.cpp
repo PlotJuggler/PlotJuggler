@@ -4,7 +4,8 @@
 // Display contract for PJ::MessageBox: a button label that is wider than the
 // dialog's bounded width must wrap to multiple lines rather than clip, while a
 // short label is left untouched. The dialog must always respect its maximum
-// width, and a multi-line word-wrapped body must not clip.
+// width, and a multi-line word-wrapped body must not clip. A box opened while a
+// modal dialog is on screen stacks over that dialog, so it can be answered.
 
 #include "pj_widgets/MessageBox.h"
 
@@ -12,12 +13,14 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QDialog>
 #include <QFontMetrics>
 #include <QLabel>
 #include <QList>
 #include <QPoint>
 #include <QPushButton>
 #include <QTimer>
+#include <QWidget>
 #include <algorithm>
 
 #include "pj_widgets/FrameworkTokens.h"
@@ -231,6 +234,33 @@ TEST(MessageBoxTest, ButtonSpacingIsConstantAcrossDialogs) {
   EXPECT_EQ(two_gaps.front(), kExpectedGap);
 
   qApp->setStyleSheet(prev);
+}
+
+TEST(MessageBoxTest, StackingParentIsTheModalDialogOnScreen) {
+  QWidget window;
+  window.show();
+  EXPECT_EQ(PJ::MessageBox::stackingParent(&window), &window);
+
+  QDialog welcome(&window);
+  welcome.setWindowModality(Qt::ApplicationModal);
+  welcome.show();
+  QCoreApplication::processEvents();
+  ASSERT_EQ(QApplication::activeModalWidget(), &welcome);
+  EXPECT_EQ(PJ::MessageBox::stackingParent(&window), &welcome);
+
+  // Parented to the welcome dialog, the box is the modal on top and the one that takes the input.
+  PJ::MessageBox box(PJ::MessageBox::stackingParent(&window));
+  box.setWindowModality(Qt::ApplicationModal);
+  box.addButton(u"OK"_s, PJ::MessageBox::kPrimaryRole);
+  box.show();
+  QCoreApplication::processEvents();
+  EXPECT_EQ(box.parentWidget(), &welcome);
+  EXPECT_EQ(QApplication::activeModalWidget(), &box);
+
+  box.close();
+  welcome.hide();
+  QCoreApplication::processEvents();
+  EXPECT_EQ(PJ::MessageBox::stackingParent(&window), &window);
 }
 
 }  // namespace

@@ -541,7 +541,8 @@ constexpr int kLayoutSpacingDefault = 2;
 // markup must be shown, never rendered.
 void showBrowserLayoutWarning(QWidget* parent, const QString& title, const QString& text) {
   // The browser main thread cannot enter MessageBox::warning's nested exec().
-  auto* dialog = new MessageBox(parent);
+  // Over the welcome dialog when it is open: a failed preset load reports here while it shows Retry.
+  auto* dialog = new MessageBox(MessageBox::stackingParent(parent));
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowModality(Qt::ApplicationModal);
   dialog->setTitle(title);
