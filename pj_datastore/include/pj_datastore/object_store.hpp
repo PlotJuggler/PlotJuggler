@@ -96,6 +96,7 @@ struct ResolvedObjectEntry {
 /// Per-topic retention, applied after every insert. Each limit is off at 0.
 struct RetentionBudget {
   int64_t time_window_ns = 0;
+  /// The newest entry (a log topic's newest chunk) stays even when it alone is larger.
   size_t max_memory_bytes = 0;
   /// Keep at most this many newest entries.
   size_t max_entries = 0;

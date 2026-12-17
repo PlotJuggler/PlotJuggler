@@ -1514,8 +1514,9 @@ void ObjectStore::applyRetention(ObjectSeries& series, Timestamp newest_ts, Grav
           series, countBefore(log.timestamps(), saturatingSub(newest_ts, series.budget.time_window_ns)), graveyard);
     }
     // Byte budget: the oldest chunk at a time (a sealed chunk's bytes are freed only with its last row), so the series
-    // may sit up to one chunk over it.
-    while (series.budget.max_memory_bytes > 0 && !log.empty() && series.memory_bytes > series.budget.max_memory_bytes) {
+    // may sit up to one chunk over it. The newest chunk stays.
+    while (series.budget.max_memory_bytes > 0 && log.frontChunkRows() < log.size() &&
+           series.memory_bytes > series.budget.max_memory_bytes) {
       evictFront(series, log.frontChunkRows(), graveyard);
     }
     if (series.budget.max_entries > 0 && log.size() > series.budget.max_entries) {
@@ -1530,8 +1531,8 @@ void ObjectStore::applyRetention(ObjectSeries& series, Timestamp newest_ts, Grav
   }
   if (series.budget.max_memory_bytes > 0) {
     size_t count = 0;
-    for (size_t bytes = series.memory_bytes; count < series.ordered.size() && bytes > series.budget.max_memory_bytes;
-         ++count) {
+    for (size_t bytes = series.memory_bytes;
+         count + 1 < series.ordered.size() && bytes > series.budget.max_memory_bytes; ++count) {
       bytes -= chargedBytes(series.ordered.entryAt(count));
     }
     evictFront(series, count, graveyard);

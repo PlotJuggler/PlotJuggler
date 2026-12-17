@@ -1227,6 +1227,18 @@ TEST(ObjectStoreTest, TrimToMemoryBudgetDropsTheOldestAcrossTopicsAndDatasets) {
   }
 }
 
+// One entry larger than the byte budget stays until the next one replaces it: a topic never empties itself.
+TEST(ObjectStoreTest, MemoryRetentionKeepsTheNewestEntry) {
+  ObjectStore store;
+  auto id = registerTestTopic(store);
+  store.setRetentionBudget(id, {.time_window_ns = 0, .max_memory_bytes = 100});
+  ASSERT_TRUE(store.pushOwned(id, 1, makePayload(200)).has_value());
+  EXPECT_EQ(store.timeRange(id), (std::pair<Timestamp, Timestamp>{1, 1}));
+  ASSERT_TRUE(store.pushOwned(id, 2, makePayload(300)).has_value());
+  EXPECT_EQ(store.timeRange(id), (std::pair<Timestamp, Timestamp>{2, 2}));
+  EXPECT_EQ(store.memoryUsage(id), 300U);
+}
+
 TEST(ObjectStoreTest, DefaultBudgetNoEviction) {
   ObjectStore store;
   auto id = registerTestTopic(store);

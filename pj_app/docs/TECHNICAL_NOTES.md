@@ -136,6 +136,6 @@ observed, under which conditions, what the code does about it and when to measur
   reasoning, not measured.
 - `StreamingSourceManager::kDefaultObjectMemoryMiB` (the default of the "Streaming memory" preference: all live streams
   together, oldest objects dropped first) is 1 GiB on the desktop and a quarter in the browser; reasoning, not
-  measured. 1 GiB holds about 170 raw 1080p frames at 6 MB. One
-  shared budget, because a cap per topic starves the one large topic while the small ones leave theirs unused. Re-test
-  when users report evicted frames or a machine short of memory.
+  measured. 1 GiB holds about 170 raw 1080p frames at 6 MB. One shared budget, because a cap per topic starves the one
+  large topic while the small ones leave theirs unused. Re-test when users report evicted frames or a machine short of
+  memory.

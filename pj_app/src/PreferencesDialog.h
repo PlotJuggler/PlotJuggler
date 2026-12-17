@@ -51,7 +51,7 @@ class PreferencesDialog : public Dialog {
   // Emitted on OK after a changed "Interpolate transforms" choice is applied
   // (Scene3DDockWidget::setInterpolateTransforms).
   void transformInterpolationChanged();
-  // Emitted on OK after a changed "Streaming memory" is written (StreamingSourceManager::saveObjectMemoryMiB).
+  // Emitted on OK after "Streaming memory" is written (StreamingSourceManager::saveObjectMemoryMiB).
   void streamingMemoryChanged(int mib);
 
  private:

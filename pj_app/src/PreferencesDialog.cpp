@@ -556,11 +556,8 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
     emit derivedBatchSettingsChanged();
     settings.setValue(MainWindow::kClockUtcKey, ui_->clockTimeZone->selectedIndex() == 1);
     emit timeLabelSettingsChanged();
-    if (const int mib = ui_->scrubberStreamingMemoryMiB->value();
-        mib != StreamingSourceManager::loadObjectMemoryMiB()) {
-      StreamingSourceManager::saveObjectMemoryMiB(mib);
-      emit streamingMemoryChanged(mib);
-    }
+    StreamingSourceManager::saveObjectMemoryMiB(ui_->scrubberStreamingMemoryMiB->value());
+    emit streamingMemoryChanged(ui_->scrubberStreamingMemoryMiB->value());
     if (precision_changed) {
       emit valuePrecisionChanged();
     }

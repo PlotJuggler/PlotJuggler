@@ -165,7 +165,7 @@ class StreamingSourceManager : public QObject {
   static constexpr int kMaxObjectMemoryMiB = 16384;
   static constexpr int kDefaultObjectMemoryMiB = 1024;
 #endif
-  // The stored value, held to the range above.
+  // The stored value, held to the range above; the default when it is not a number.
   [[nodiscard]] static int loadObjectMemoryMiB();
   static void saveObjectMemoryMiB(int mib);
 

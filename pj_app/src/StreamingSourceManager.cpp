@@ -809,8 +809,9 @@ void StreamingSourceManager::workerLoop(StreamingSession& session) {
 }
 
 int StreamingSourceManager::loadObjectMemoryMiB() {
-  const int stored = QSettings().value(kObjectMemoryKey, kDefaultObjectMemoryMiB).toInt();
-  return std::clamp(stored, kMinObjectMemoryMiB, kMaxObjectMemoryMiB);
+  bool is_number = false;
+  const int stored = QSettings().value(kObjectMemoryKey, kDefaultObjectMemoryMiB).toInt(&is_number);
+  return is_number ? std::clamp(stored, kMinObjectMemoryMiB, kMaxObjectMemoryMiB) : kDefaultObjectMemoryMiB;
 }
 
 void StreamingSourceManager::saveObjectMemoryMiB(int mib) {
@@ -840,7 +841,8 @@ void StreamingSourceManager::onIngestTick(DatasetId dataset_id) {
   if (session_it != sessions_.end()) {
     session_it->second->runtime_host->setObjectRetentionBudget(window_ns, object_memory_budget_);
   }
-  // Scripted TF topics keep their whole timeline; on a stream that is the window. Recipe result rings bound themselves.
+  // Scripted TF topics keep their whole timeline; on a stream that is the window, within the shared budget. Recipe
+  // result rings bound themselves.
   session_manager_.onDemandService().transforms().setRetention(
       dataset_id, RetentionBudget{.time_window_ns = window_ns, .max_memory_bytes = object_memory_budget_});
   const auto topic_ids = session_manager_.createReader().listTopics(dataset_id);

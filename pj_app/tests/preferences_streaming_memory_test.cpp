@@ -49,6 +49,12 @@ TEST(PreferencesStreamingMemoryTest, OkAppliesItToTheRunningManagerAndTheNextLau
 
     editStreamingMemory(window, 1024, 2048, /*accept=*/true);
     EXPECT_EQ(manager->objectMemoryBudgetForTests(), size_t{2} << 30);
+
+    // The value another instance stored is the one shown, and OK applies it here too.
+    QSettings().setValue(QLatin1StringView(kKey), 512);
+    editStreamingMemory(window, 512, 512, /*accept=*/true);
+    EXPECT_EQ(manager->objectMemoryBudgetForTests(), size_t{512} << 20);
+    QSettings().setValue(QLatin1StringView(kKey), 2048);
   }
   {
     PJ::MainWindow window(extensions_dir.path());
@@ -57,6 +63,8 @@ TEST(PreferencesStreamingMemoryTest, OkAppliesItToTheRunningManagerAndTheNextLau
 
   QSettings().setValue(QLatin1StringView(kKey), 0);
   EXPECT_EQ(PJ::StreamingSourceManager::loadObjectMemoryMiB(), PJ::StreamingSourceManager::kMinObjectMemoryMiB);
+  QSettings().setValue(QLatin1StringView(kKey), u"plenty"_s);
+  EXPECT_EQ(PJ::StreamingSourceManager::loadObjectMemoryMiB(), PJ::StreamingSourceManager::kDefaultObjectMemoryMiB);
   QSettings().remove(QLatin1StringView(kKey));
 }
 
