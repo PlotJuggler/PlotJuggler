@@ -518,7 +518,30 @@
            </property>
           </widget>
          </item>
-         <item row="11" column="0" colspan="2">
+         <item row="11" column="0">
+          <widget class="QLabel" name="labelStreamingMemory">
+           <property name="toolTip">
+            <string>Memory that the images, point clouds and other objects of all live streams may use together. Past it, the oldest are dropped first, even inside the streaming buffer length. While streaming is paused, the data that keeps arriving may use as much again. Applies at once to running streams.</string>
+           </property>
+           <property name="text">
+            <string>Streaming memory for images and clouds (MiB):</string>
+           </property>
+          </widget>
+         </item>
+         <item row="11" column="1">
+          <widget class="PJ::IntScrubber" name="scrubberStreamingMemoryMiB" native="true">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="toolTip">
+            <string>Memory that the images, point clouds and other objects of all live streams may use together. Past it, the oldest are dropped first, even inside the streaming buffer length. While streaming is paused, the data that keeps arriving may use as much again. Applies at once to running streams.</string>
+           </property>
+          </widget>
+         </item>
+         <item row="12" column="0" colspan="2">
           <spacer name="appearanceVerticalSpacer">
            <property name="orientation">
             <enum>Qt::Orientation::Vertical</enum>

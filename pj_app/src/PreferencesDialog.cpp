@@ -35,6 +35,7 @@
 #include "MainWindow.h"
 #include "PreferencesNavRow.h"
 #include "Splashscreen.h"
+#include "StreamingSourceManager.h"
 #include "Theme.h"
 #include "pj_runtime/BatchEngine.h"
 #include "pj_runtime/HttpGet.h"
@@ -213,6 +214,10 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
   ui_->derivedBatchMode->setOptions(tr("Automatic"), tr("Manual"));
   ui_->clockTimeZone->setOptions(tr("local"), tr("UTC"));
   ui_->scrubberDerivedReloadHz->setRange(BatchEngine::kMinReloadHz, BatchEngine::kMaxReloadHz);
+  ui_->scrubberStreamingMemoryMiB->setRange(
+      StreamingSourceManager::kMinObjectMemoryMiB, StreamingSourceManager::kMaxObjectMemoryMiB);
+  ui_->scrubberStreamingMemoryMiB->setSingleStep(64);
+  ui_->scrubberStreamingMemoryMiB->setValue(StreamingSourceManager::loadObjectMemoryMiB());
   {
     QSettings settings;
     ui_->scrubberFloatPrecision->setValue(valuePrecision());
@@ -551,6 +556,11 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
     emit derivedBatchSettingsChanged();
     settings.setValue(MainWindow::kClockUtcKey, ui_->clockTimeZone->selectedIndex() == 1);
     emit timeLabelSettingsChanged();
+    if (const int mib = ui_->scrubberStreamingMemoryMiB->value();
+        mib != StreamingSourceManager::loadObjectMemoryMiB()) {
+      StreamingSourceManager::saveObjectMemoryMiB(mib);
+      emit streamingMemoryChanged(mib);
+    }
     if (precision_changed) {
       emit valuePrecisionChanged();
     }

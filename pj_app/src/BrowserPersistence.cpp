@@ -27,6 +27,7 @@
 
 #include "LoadInput.h"
 #include "SecretKeys.h"
+#include "StreamingSourceManager.h"
 #include "pj_runtime/PluginSettingsKeys.h"
 
 #if defined(PJ_TARGET_WASM) && defined(PJ_WASM_ENABLE_INGRESS_PROBE)
@@ -115,6 +116,9 @@ constexpr std::array kPreferenceRules{
     PreferenceRule{"MainWindow.legendStatus", ValueKind::kInt, 0, 4},
     PreferenceRule{"MainWindow.panelBottomExpandedHeight", ValueKind::kInt, 0, 16384},
     PreferenceRule{"MainWindow.streamingBufferValue", ValueKind::kInt, 1, 999},
+    PreferenceRule{
+        "Preferences::streaming_object_memory_mib", ValueKind::kInt, StreamingSourceManager::kMinObjectMemoryMiB,
+        StreamingSourceManager::kMaxObjectMemoryMiB},
     PreferenceRule{"MainWindow.streamingSource", ValueKind::kShortIdentifier},
     PreferenceRule{"MainWindow.cloudSource", ValueKind::kShortIdentifier},
     PreferenceRule{"CurveListPanel/show_topics", ValueKind::kBool},

@@ -53,12 +53,9 @@ Q_LOGGING_CATEGORY(lcStream, "pj.app.streamingmanager")
 // 20 Hz: perceived latency against per-poll host overhead (reasoning, not measured).
 constexpr int kPollPeriodMs = 50;
 
-// ObjectStore memory ceiling per object topic. Finite so the paused tail buffer stays bounded: at the cap, FIFO
-// retention drops the oldest entries.
-constexpr size_t kStreamingObjectMemoryBudget = 64U * 1024U * 1024U;
-
 constexpr const char* kPluginConfigKeyPrefix = "PluginConfig/";
 constexpr const char* kStreamingBufferKey = "MainWindow.streamingBufferValue";
+constexpr const char* kObjectMemoryKey = "Preferences::streaming_object_memory_mib";
 
 QString pluginConfigKey(const std::string& plugin_id) {
   return QString::fromLatin1(kPluginConfigKeyPrefix) + QString::fromStdString(plugin_id);
@@ -105,6 +102,7 @@ StreamingSourceManager::StreamingSourceManager(
       topic_demand_tracker_(topic_demand_tracker),
       dialog_parent_(dialog_parent),
       browser_file_store_(std::make_shared<BrowserFileStore>()),
+      object_memory_budget_(static_cast<size_t>(loadObjectMemoryMiB()) << 20),
       pause_buffer_(session) {
   retention_seconds_ = QSettings().value(kStreamingBufferKey, retention_seconds_).toInt();
   connect(
@@ -369,6 +367,7 @@ void StreamingSourceManager::onPauseToggled(bool paused) {
       session_manager_.dataEngine().enforceRetention(window_ns, dataset.dataset_id);
     }
   }
+  trimObjectsToBudget(flushed.datasets);
   // A live ingest, as a running stream's tick: follow-live consumers (plot auto-fit, Scene2D latest frame, the 3D
   // view's TF drain, on-demand recipes and series) land on the merged live edge. A stream that ended during the pause
   // then ends again: its end ran before these rows reached the primary, and an on-demand series computes its tail only
@@ -809,21 +808,41 @@ void StreamingSourceManager::workerLoop(StreamingSession& session) {
   tsan::release(sess);
 }
 
+int StreamingSourceManager::loadObjectMemoryMiB() {
+  const int stored = QSettings().value(kObjectMemoryKey, kDefaultObjectMemoryMiB).toInt();
+  return std::clamp(stored, kMinObjectMemoryMiB, kMaxObjectMemoryMiB);
+}
+
+void StreamingSourceManager::saveObjectMemoryMiB(int mib) {
+  QSettings().setValue(kObjectMemoryKey, mib);
+}
+
 void StreamingSourceManager::ingestTickForTests(DatasetId dataset_id) {
   onIngestTick(dataset_id);
+}
+
+void StreamingSourceManager::trimObjectsToBudget(std::vector<DatasetId> datasets) {
+  for (const auto& [dataset_id, _sess] : sessions_) {
+    if (std::ranges::find(datasets, dataset_id) == datasets.end()) {
+      datasets.push_back(dataset_id);
+    }
+  }
+  ObjectStore& written = paused_ ? pause_buffer_.objectStore() : session_manager_.objectStore();
+  written.trimToMemoryBudget(datasets, object_memory_budget_);
 }
 
 void StreamingSourceManager::onIngestTick(DatasetId dataset_id) {
   const auto window_ns = static_cast<int64_t>(retention_seconds_) * 1'000'000'000LL;
   // Every tick, because the plugin creates object topics mid-stream and a one-time budget would miss them;
-  // idempotent and cheap.
+  // idempotent and cheap. The per-topic cap is the whole shared budget: it bounds a topic at each push while the GUI
+  // thread, which runs the shared trim below, is busy.
   const auto session_it = sessions_.find(dataset_id);
   if (session_it != sessions_.end()) {
-    session_it->second->runtime_host->setObjectRetentionBudget(window_ns, kStreamingObjectMemoryBudget);
+    session_it->second->runtime_host->setObjectRetentionBudget(window_ns, object_memory_budget_);
   }
   // Scripted TF topics keep their whole timeline; on a stream that is the window. Recipe result rings bound themselves.
   session_manager_.onDemandService().transforms().setRetention(
-      dataset_id, RetentionBudget{.time_window_ns = window_ns, .max_memory_bytes = kStreamingObjectMemoryBudget});
+      dataset_id, RetentionBudget{.time_window_ns = window_ns, .max_memory_bytes = object_memory_budget_});
   const auto topic_ids = session_manager_.createReader().listTopics(dataset_id);
   // Eager filters run BEFORE the trim: a stateful node must consume every sample before it ages out of the window.
   // On the GUI thread, serialized with the Filter Editor's apply/update. Every topic of the dataset, not only the
@@ -846,6 +865,7 @@ void StreamingSourceManager::onIngestTick(DatasetId dataset_id) {
   } else {
     session_manager_.dataEngine().enforceRetention(window_ns, dataset_id);
   }
+  trimObjectsToBudget({dataset_id});
 
   // The live-data marker hook (the write host bypasses SessionManager::commitChunks): marks stale the marker
   // generators whose inputs moved; its per-topic stamp (newest timestamp, row count, retention floor, series

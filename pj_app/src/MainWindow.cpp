@@ -3630,6 +3630,9 @@ void MainWindow::onShowPreferencesDialog() {
 }
 
 void MainWindow::bindRecordingPreferences(PreferencesDialog& dialog) {
+  connect(&dialog, &PreferencesDialog::streamingMemoryChanged, streaming_manager_.get(), [this](int mib) {
+    streaming_manager_->setObjectMemoryBudget(static_cast<size_t>(mib) << 20);
+  });
   connect(&dialog, &PreferencesDialog::recordingSettingsChanged, this, [this]() {
     recording_service_->setSettings(RecordingService::loadSettings());
 #ifndef __EMSCRIPTEN__

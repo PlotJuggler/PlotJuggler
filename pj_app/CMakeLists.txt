@@ -758,6 +758,10 @@ if(PJ_BUILD_TESTS)
     list(APPEND PJ_APP_GUI_TEST_SOURCES
         tests/preferences_reset_button_test.cpp)
 
+    # The "Streaming memory" preference reaches the running StreamingSourceManager on OK, and the next launch.
+    list(APPEND PJ_APP_GUI_TEST_SOURCES
+        tests/preferences_streaming_memory_test.cpp)
+
     # A plugin folder that no longer exists stays listed, in a grey that reads in both themes.
     list(APPEND PJ_APP_GUI_TEST_SOURCES
         tests/item_view_rows_theme_test.cpp

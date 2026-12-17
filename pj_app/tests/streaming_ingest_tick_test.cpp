@@ -194,6 +194,42 @@ TEST_F(StreamingIngestTickTest, TheIngestAnnouncementNamesEveryTopicOfTheDataset
   EXPECT_EQ(announced_live, std::optional<bool>{true});
 }
 
+// One budget for all object topics: a topic may use what the others leave, live and while paused, and the resume trims
+// the merged history.
+TEST_F(StreamingIngestTickTest, ObjectTopicsShareOneMemoryBudget) {
+  ObjectStore& primary = session_.sessionManager().objectStore();
+  ObjectStore& paused = manager_.secondaryStoreForTests();
+  const auto add = [this](ObjectStore& store, const char* name, ObjectTopicId id = {}) {
+    return *store.registerTopic({.dataset_id = dataset_id_, .topic_name = name, .metadata_json = "{}"}, id);
+  };
+  const ObjectTopicId cloud = add(primary, "cloud");
+  const ObjectTopicId image = add(primary, "image");
+  add(paused, "cloud", cloud);
+  add(paused, "image", image);
+  const auto push = [&](ObjectStore& store, int64_t first, int64_t last) {
+    for (int64_t t = first; t <= last; ++t) {
+      ASSERT_TRUE(store.pushOwned(cloud, t, std::vector<uint8_t>(90)).has_value());
+      ASSERT_TRUE(store.pushOwned(image, t, std::vector<uint8_t>(10)).has_value());
+    }
+  };
+  manager_.setObjectMemoryBudget(500);
+
+  push(primary, 1, 10);
+  manager_.ingestTickForTests(dataset_id_);
+  EXPECT_EQ(primary.memoryUsage(cloud), 450U);
+  EXPECT_EQ(primary.memoryUsage(image), 50U);
+
+  manager_.onPauseToggled(true);
+  push(paused, 11, 20);
+  manager_.ingestTickForTests(dataset_id_);
+  EXPECT_EQ(primary.timeRange(cloud), (std::pair<Timestamp, Timestamp>{6, 10})) << "the frozen view stays";
+  EXPECT_EQ(paused.timeRange(cloud), (std::pair<Timestamp, Timestamp>{16, 20}));
+
+  manager_.onPauseToggled(false);
+  EXPECT_EQ(primary.timeRange(cloud), (std::pair<Timestamp, Timestamp>{16, 20}));
+  EXPECT_EQ(primary.timeRange(image), (std::pair<Timestamp, Timestamp>{16, 20}));
+}
+
 // While paused the writes land in the secondary engine: the tick advances no
 // processor and announces the ingest as not live.
 TEST_F(StreamingIngestTickTest, APausedTickAdvancesNoProcessor) {
