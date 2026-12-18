@@ -138,17 +138,17 @@ class IncrementalEngine {
       std::string output_topic_group = {});
 
   /// Tells the hold join whether `dataset_id` is still being written by a stream. While it is, a kHold node joins
-  /// each sample of input 0 with the newest sample of an input in a live dataset at once, until a sample of such an
-  /// input lands at or before a row already written: the node replays, and from then a row waits until each live input
-  /// has a sample at or after it, or input 0's newest sample is twice that lag past it (the largest lag seen sets the
-  /// wait). A live input with no sample yet holds every row back. Passing false (the stream ended) marks the nodes
-  /// that held rows back dirty: their next run emits the tail with the values held. A dataset never marked live (a
-  /// loaded file) is joined without waiting, and input committed at or before a consumed timestamp replays the node,
-  /// as for kExact. Returns true when a node now has rows to emit.
+  /// each sample of input 0 with the newest sample of an input in a live dataset at once, until a sample of that input
+  /// lands behind rows already joined: the node replays, and from then a row waits until that input has a sample at or
+  /// after it, or until input 0's newest sample is past it by twice the largest delay seen from that input (measured
+  /// from input 0's newest sample). A live input with no sample yet holds every row back. Passing false (the stream
+  /// ended) marks the nodes that held rows back dirty: their next run emits the tail with the values held. A dataset
+  /// never marked live (a loaded file) is joined without waiting, and input committed at or before a consumed timestamp
+  /// replays the node, as for kExact. Returns true when a node now has rows to emit.
   bool setDatasetLive(PJ::DatasetId dataset_id, bool live);
 
   /// Makes the next run of node `id` join as if no input were live, writing the rows a kHold node held back, for a
-  /// caller that reads the output once (a preview). Later runs wait again, and a sample that then arrives at or before
+  /// caller that reads the output once (a preview). Later runs wait again, so a sample that then arrives at or before
   /// a written row replays the node. Returns true when the node held rows back and is now dirty.
   bool releaseHeldRows(PJ::NodeId id);
 

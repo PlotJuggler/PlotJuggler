@@ -3981,10 +3981,11 @@ TEST(MimoHoldJoinTest, TheEndOfOneStreamReleasesOnlyWhatTheOtherAllows) {
   ASSERT_TRUE(derived.scheduleAll().has_value());
   ASSERT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}, {30, 1203.0}, {40, 2204.0}}));
 
-  // 28 is 12 late: the replay writes only what both streams cover, `slow` up to 28 and `other` up to 35, or what lies
-  // 24 behind `fast`'s newest sample.
+  // 28 lands 12 behind `fast`'s newest sample and 38 lands 2 behind it: rows now wait 24 for `slow` and 4 for `other`.
+  // The replay writes what both allow: `slow` covers up to 28, `other` up to 38.
   appendRows(engine, slow, {{28, 250.0}});
-  notify(derived, {slow});
+  appendRows(engine, other, {{38, 3000.0}});
+  notify(derived, {slow, other});
   ASSERT_TRUE(derived.scheduleAll().has_value());
   ASSERT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}}));
 
@@ -3994,7 +3995,134 @@ TEST(MimoHoldJoinTest, TheEndOfOneStreamReleasesOnlyWhatTheOtherAllows) {
 
   ASSERT_TRUE(derived.setDatasetLive(other_ds, false));
   ASSERT_TRUE(derived.scheduleAll().has_value());
-  EXPECT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}, {30, 1253.0}, {40, 2254.0}}));
+  EXPECT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}, {30, 1253.0}, {40, 3254.0}}));
+}
+
+class ResetCountingHoldSumMimoTransform : public ResetCountingSumMimoTransform {
+ public:
+  using ResetCountingSumMimoTransform::ResetCountingSumMimoTransform;
+  JoinPolicy joinPolicy() const override {
+    return JoinPolicy::kHold;
+  }
+};
+
+// The wait belongs to the input that arrived late: a latched input next to it lets rows through as far as the late
+// input's newest sample.
+TEST(MimoHoldJoinTest, ALatchedInputDoesNotWaitForTheWaitAnotherInputLearned) {
+  DataEngine engine;
+  IncrementalEngine derived(engine);
+  const PJ::DatasetId ds = makeDataset(engine);
+  derived.setDatasetLive(ds, true);
+  const PJ::TopicId fast = makeTopic(engine, ds, "fast", {{0, 0.0}, {10, 1.0}, {20, 2.0}, {30, 3.0}, {40, 4.0}});
+  const PJ::TopicId latched = makeTopic(engine, ds, "latched", {{5, 1000.0}});
+  const PJ::TopicId late = makeTopic(engine, ds, "late", {{5, 100.0}, {25, 200.0}});
+  const PJ::NodeId node =
+      *derived.addMimoTransform({fast, latched, late}, {"sum"}, ds, std::make_unique<HoldSumMimoTransform>());
+  const PJ::TopicId out = derived.outputTopics(node)[0];
+  notify(derived, {fast, latched, late});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  ASSERT_EQ(collectRows(engine, out).size(), 4u);
+
+  appendRows(engine, late, {{28, 300.0}});  // 12 behind `fast`'s newest sample: rows wait 24 for `late`
+  notify(derived, {late});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  EXPECT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}}));
+
+  appendRows(engine, late, {{38, 400.0}});
+  notify(derived, {late});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  EXPECT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}, {30, 1303.0}}));
+}
+
+// Two inputs stamped alike (a topic computed from another, carrying its stamp), the second committed a tick later: its
+// sample lands exactly at the newest row. The node replays once, then that row waits for it.
+TEST(MimoHoldJoinTest, ASampleStampedLikeTheNewestRowReplaysOnceThenThatRowWaitsForIt) {
+  HoldJoinFixture f;
+  f.derived.setDatasetLive(f.ds, true);
+  int resets = 0;
+  f.node = *f.derived.addMimoTransform(
+      {f.fast, f.slow}, {"sum"}, f.ds, std::make_unique<ResetCountingHoldSumMimoTransform>(resets));
+  f.out = f.derived.outputTopics(f.node)[0];
+  const int resets_before = resets;
+  f.run({f.fast, f.slow});
+  appendRows(f.engine, f.slow, {{40, 400.0}});
+  f.run({f.slow});
+  for (int k = 0; k < 5; ++k) {
+    const PJ::Timestamp ts = 50 + 10 * k;
+    appendRows(f.engine, f.fast, {{ts, 5.0 + k}});
+    f.run({f.fast});
+    appendRows(f.engine, f.slow, {{ts, 500.0 + 100 * k}});
+    f.run({f.slow});
+  }
+  EXPECT_EQ(resets - resets_before, 1);
+  const Rows live = f.rows();
+  ASSERT_TRUE(f.derived.recomputeBatch(f.node).has_value());
+  EXPECT_EQ(live, f.rows()) << "the rows of one run over the same data";
+}
+
+// A delay longer than the wait raises it, measured from the first input's newest sample, so the next sample as late
+// does not replay the node again.
+TEST(MimoHoldJoinTest, ADelayLongerThanTheWaitRaisesItOnce) {
+  DataEngine engine;
+  IncrementalEngine derived(engine);
+  const PJ::DatasetId ds = makeDataset(engine);
+  derived.setDatasetLive(ds, true);
+  const PJ::TopicId fast = makeTopic(engine, ds, "fast", {{0, 0.0}, {10, 1.0}, {20, 2.0}, {30, 3.0}, {40, 4.0}});
+  const PJ::TopicId slow = makeTopic(engine, ds, "slow", {{0, 100.0}});
+  int resets = 0;
+  const PJ::NodeId node =
+      *derived.addMimoTransform({fast, slow}, {"sum"}, ds, std::make_unique<ResetCountingHoldSumMimoTransform>(resets));
+  const PJ::TopicId out = derived.outputTopics(node)[0];
+  const int resets_before = resets;
+  const auto run = [&](PJ::TopicId changed) {
+    notify(derived, {changed});
+    ASSERT_TRUE(derived.scheduleAll().has_value());
+  };
+  run(fast);
+  appendRows(engine, slow, {{30, 200.0}});  // 10 behind `fast`'s newest sample: the wait becomes 20
+  run(slow);
+  appendRows(engine, fast, {{50, 5.0}, {60, 6.0}, {70, 7.0}, {80, 8.0}});
+  run(fast);
+  appendRows(engine, slow, {{55, 300.0}});  // 25 behind: the wait becomes 50
+  run(slow);
+  appendRows(engine, fast, {{90, 9.0}, {100, 10.0}});
+  run(fast);
+  appendRows(engine, slow, {{75, 400.0}});  // 25 behind again: within the wait, no replay
+  run(slow);
+  EXPECT_EQ(resets - resets_before, 2);
+  derived.setDatasetLive(ds, false);
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  const Rows live = collectRows(engine, out);
+  ASSERT_TRUE(derived.recomputeBatch(node).has_value());
+  EXPECT_EQ(live, collectRows(engine, out)) << "the rows of one run over the same data";
+}
+
+// A first sample that lands behind rows the node already passed replays it without a wait: the rows before it had no
+// sample of that input to be late against.
+TEST(MimoHoldJoinTest, AFirstSampleBehindPassedRowsReplaysWithoutAWait) {
+  DataEngine engine;
+  IncrementalEngine derived(engine);
+  const PJ::DatasetId ds = makeDataset(engine);
+  derived.setDatasetLive(ds, true);
+  const PJ::TopicId fast =
+      makeTopic(engine, ds, "fast", {{0, 0.0}, {10, 1.0}, {20, 2.0}, {30, 3.0}, {40, 4.0}, {50, 5.0}});
+  const PJ::TopicId slow = makeTopic(engine, ds, "slow", {{100, 1000.0}});
+  const PJ::NodeId node =
+      *derived.addMimoTransform({fast, slow}, {"sum"}, ds, std::make_unique<HoldSumMimoTransform>());
+  const PJ::TopicId out = derived.outputTopics(node)[0];
+  notify(derived, {fast, slow});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  ASSERT_TRUE(collectRows(engine, out).empty());
+
+  appendRows(engine, slow, {{30, 300.0}});
+  notify(derived, {slow});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  ASSERT_EQ(collectRows(engine, out), (Rows{{30, 303.0}, {40, 304.0}, {50, 305.0}}));
+
+  appendRows(engine, fast, {{110, 11.0}});
+  notify(derived, {fast});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  EXPECT_EQ(collectRows(engine, out).back(), (std::pair<PJ::Timestamp, double>{110, 1011.0}));
 }
 
 class HoldLatchedFailureSumMimoTransform : public LatchedFailureSumMimoTransform {
@@ -4040,14 +4168,6 @@ TEST(MimoHoldJoinTest, ANullCellKeepsTheHeldSampleAndWritesNoRowOfItsOwn) {
   EXPECT_EQ(collectRows(engine, derived.outputTopics(y_first)[0]), (Rows{{1000, 11.0}, {1001, 21.0}, {1002, 33.0}}));
   EXPECT_EQ(collectRows(engine, derived.outputTopics(x_first)[0]), (Rows{{1000, 11.0}, {1002, 33.0}}));
 }
-
-class ResetCountingHoldSumMimoTransform : public ResetCountingSumMimoTransform {
- public:
-  using ResetCountingSumMimoTransform::ResetCountingSumMimoTransform;
-  JoinPolicy joinPolicy() const override {
-    return JoinPolicy::kHold;
-  }
-};
 
 // A live input that trails the first one by a second, each in time order: its first late sample replays the node
 // once, then the node waits long enough to append only, and once the stream ends its rows are those of one run over
