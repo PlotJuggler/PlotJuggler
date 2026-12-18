@@ -1375,9 +1375,9 @@ TEST_F(McpServerTest, CreateDerivedObjectPinnedBeforeTheInputsSaysWhyNothingWasM
   EXPECT_NE(reply["bundle_unavailable"].get<std::string>().find("no input sample"), std::string::npos) << text;
 }
 
-// While a stream runs, a hold join waits for its quiet input, and the end of the stream writes the rows it held back;
-// an evaluate reads its result once, so it never waits.
-TEST_F(McpServerTest, AHoldJoinWaitsForAQuietStreamAndEvaluateDoesNot) {
+// While a stream runs, a hold join over a quiet input (one sample) reads that sample for every later row at once, as
+// an evaluate does.
+TEST_F(McpServerTest, AHoldJoinFollowsAStreamWithAQuietInputAsEvaluateDoes) {
   const auto [started, start_error] = result(call(
       "start_stream", {{"source", "Mock Layout Stream"}, {"config", {{"topic", "fast"}, {"quiet_topic", "quiet"}}}}));
   ASSERT_FALSE(start_error) << started;
@@ -1398,16 +1398,14 @@ TEST_F(McpServerTest, AHoldJoinWaitsForAQuietStreamAndEvaluateDoesNot) {
   ASSERT_FALSE(topics.empty() || topics.begin()->empty()) << added;
   const std::string held = topics.begin().key() + "/" + topics.begin()->front().get<std::string>();
 
-  // `quiet` holds one sample, at `fast`'s first timestamp: every later row of `fast` waits for it.
-  ASSERT_TRUE(pumpUntil([&] { return count("fast/value") >= 10; }));
-  EXPECT_EQ(count(held), 1);
+  // `quiet` holds one sample, at `fast`'s first timestamp: every later row of `fast` reads it.
+  EXPECT_TRUE(pumpUntil([&] { return count(held) >= 10; })) << count(held) << " rows";
 
   const int fast_rows = count("fast/value");
   const auto [evaluated, evaluate_error] = result(
       call("evaluate", {{"inputs", {"fast/value", "quiet/value"}}, {"expression", "value + v1"}, {"join", "hold"}}));
   ASSERT_FALSE(evaluate_error) << evaluated;
   EXPECT_GE(json::parse(evaluated, nullptr, false)["stats"].value("count", 0), fast_rows) << evaluated;
-  EXPECT_EQ(count(held), 1) << "the evaluate released rows of the user's series";
 
   ASSERT_FALSE(result(call("stop_stream", {{"dataset", json::parse(started)["dataset_id"]}})).second);
   EXPECT_TRUE(pumpUntil([&] { return count(held) >= fast_rows; })) << count(held) << " of " << fast_rows;

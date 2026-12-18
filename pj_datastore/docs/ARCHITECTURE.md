@@ -258,12 +258,19 @@ column's type as a row write does (exact or null in an integer column).
   row can still read a sample whose chunk retention has dropped. It writes no row until every other input has had a
   sample. A sample of any input at or before the watermark is late input, as above: the replay starts from the
   retained input, so rows whose held sample was evicted are not written again. For an input in a dataset marked live
-  (`setDatasetLive()`, which `pj_runtime` sets while a stream runs), a row waits until that input has a sample at or
-  after its time; clearing the mark marks waiting nodes dirty so the next scheduling pass writes the rows still
-  waiting, and `releaseHeldRows()` writes them in the
-  node's next run only, for a caller that reads the output once. A live input that stops publishing therefore
-  stops the node's output until it publishes again or the mark is cleared; there is no time-out. Rows that wait
-  longer than the retention window are lost with their chunk, without a recorded gap.
+  (`setDatasetLive()`, which `pj_runtime` sets while a stream runs), a row joins that input's newest sample at once,
+  until a sample of it is late: one newer than the sample the node holds for it, landing at or before the watermark.
+  Before that replay the node sets its wait to twice how far behind the watermark the sample landed (only ever
+  raising it; `learnLiveWait()`), and from then a row waits until every live input has a sample at or after it, or
+  until input 0's newest sample is the wait past it. The wait outlives replays and is input 0's time, not the wall
+  clock, so a recording replayed at any speed learns the same one. A first sample, or one at or before the held
+  sample (a latched topic sent again), replays without raising it, and a live input with no sample yet holds every
+  row back. So a quiet input never stops the output, an input whose samples arrive late replays the node once (again
+  only when a lag exceeds twice the largest seen) and its rows trail input 0 by up to the wait, and the rows within
+  the wait of input 0's newest sample wait for more of input 0 or the stream's end. Clearing the mark marks waiting
+  nodes dirty so the next scheduling pass writes the rows still waiting, and `releaseHeldRows()` writes them in the
+  node's next run only, for a caller that reads the output once. Rows that wait longer than the retention window are
+  lost with their chunk, without a recorded gap.
 - **Recompute is transactional.** The node's current output is set aside, not cleared, and the graph below it is
   replayed. A successful replay drops the old output; an error or an exception restores it, so a failed recompute never
   leaves an output emptier than before. A node whose replay failed is fully recomputed on its next run, because its
@@ -420,10 +427,12 @@ the Luau and Python filter classes on it ([FILTER_CLASS.md](../../pj_scripting/d
   writes and a derived series have no `finish()`: their last chunk stays unencoded until another follows it.
 - A chunk dropped whole by retention does not say how many rows it held: the rows it gained after a node last read
   it are not reported as a gap.
-- A `kHold` node re-reads and sorts, on every run, the rows of every input past its last written row. While a live
-  other input is quiet, the first input's rows pile up there until that input publishes again or the stream ends; while
+- A `kHold` node re-reads and sorts, on every run, the rows of every input past its last written row. While rows wait
+  for a live input (a wait it learned, or an input with no sample yet), the first input's rows pile up there; while
   the first input is quiet (on change, or stopped), the other inputs' rows do. The cost of a run grows with those rows,
   up to the retention window, and rows that wait past it are lost without a recorded gap.
+- A live hold join's learned wait only grows: one sample delayed far more than the rest (a publisher that stalled)
+  makes every later row of a quiet input wait that much longer, until the node is removed.
 - Hold moves a node's watermark to the end of its first input, so an input committed behind it (a file loader that
   flushes one topic ahead of another) replays the node on each such commit, where an exact join would wait at its last
   joined timestamp. The rows are right; the replays cost time.

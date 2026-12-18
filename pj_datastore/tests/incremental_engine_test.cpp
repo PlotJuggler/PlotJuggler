@@ -3779,25 +3779,83 @@ TEST(MimoHoldJoinTest, AFirstInputSampleArrivingLateReplays) {
   EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}, {30, 203.0}, {35, 203.5}, {40, 204.0}}));
 }
 
-TEST(MimoHoldJoinTest, ALiveDatasetWaitsForTheOtherInputThenReleasesAtTheEnd) {
+TEST(MimoHoldJoinTest, ALiveDatasetUsesTheNewestSampleUntilOneArrivesLateThenWaitsTwiceItsLag) {
   HoldJoinFixture f;
   f.derived.setDatasetLive(f.ds, true);
   f.addNode();
   f.run({f.fast, f.slow});
-  // `slow` is known up to 25: a sample at 28 could still arrive, so the rows at 30 and 40 wait.
-  EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}}));
+  EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}, {30, 203.0}, {40, 204.0}}));
 
+  // 28 lands 12 behind the newest row: the node replays, and from now on a row waits 24 behind `fast`'s newest sample
+  // for `slow`, unless `slow` already has a sample at or after it.
   appendRows(f.engine, f.slow, {{28, 250.0}, {45, 300.0}});
   f.run({f.slow});
   EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}, {30, 253.0}, {40, 254.0}}));
 
   appendRows(f.engine, f.fast, {{50, 5.0}, {60, 6.0}});
   f.run({f.fast});
-  EXPECT_EQ(f.rows().size(), 4u);  // 50 and 60 are past `slow`'s newest sample
+  EXPECT_EQ(f.rows().size(), 4u) << "50 and 60 are past `slow`'s newest sample and within 24 of `fast`'s";
+
+  appendRows(f.engine, f.fast, {{80, 8.0}});
+  f.run({f.fast});
+  EXPECT_EQ(f.rows().size(), 5u) << "50 is now 30 behind `fast`'s newest sample, 60 only 20";
 
   f.derived.setDatasetLive(f.ds, false);  // the stream ended: nothing more can arrive
   ASSERT_TRUE(f.derived.scheduleAll().has_value());
-  EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}, {30, 253.0}, {40, 254.0}, {50, 305.0}, {60, 306.0}}));
+  EXPECT_EQ(
+      f.rows(), (Rows{{10, 101.0}, {20, 102.0}, {30, 253.0}, {40, 254.0}, {50, 305.0}, {60, 306.0}, {80, 308.0}}));
+}
+
+// A live input published once (a latched topic): its sample is the newest for every later row, written at once.
+TEST(MimoHoldJoinTest, AQuietLiveInputLetsRowsThroughAtOnce) {
+  HoldJoinFixture f;
+  f.derived.setDatasetLive(f.ds, true);
+  f.addNode();
+  f.run({f.fast, f.slow});
+  appendRows(f.engine, f.fast, {{50, 5.0}, {60, 6.0}});
+  f.run({f.fast});
+  EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}, {30, 203.0}, {40, 204.0}, {50, 205.0}, {60, 206.0}}));
+}
+
+// The first sample of a live input fills the rows that waited for it, however old its stamp: it says nothing about how
+// late the input's samples arrive, so later rows do not wait.
+TEST(MimoHoldJoinTest, AFirstSampleStampedBeforeTheWaitingRowsLeavesNoWait) {
+  DataEngine engine;
+  IncrementalEngine derived(engine);
+  const PJ::DatasetId ds = makeDataset(engine);
+  derived.setDatasetLive(ds, true);
+  const PJ::TopicId fast = makeTopic(engine, ds, "fast", {{0, 0.0}, {10, 1.0}, {20, 2.0}});
+  const PJ::TopicId slow = makeTopic(engine, ds, "slow", {});
+  const PJ::NodeId node =
+      *derived.addMimoTransform({fast, slow}, {"sum"}, ds, std::make_unique<HoldSumMimoTransform>());
+  const PJ::TopicId out = derived.outputTopics(node)[0];
+  notify(derived, {fast});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  ASSERT_TRUE(collectRows(engine, out).empty());
+
+  appendRows(engine, slow, {{-100, 100.0}});
+  notify(derived, {slow});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  ASSERT_EQ(collectRows(engine, out), (Rows{{0, 100.0}, {10, 101.0}, {20, 102.0}}));
+
+  appendRows(engine, fast, {{30, 3.0}});
+  notify(derived, {fast});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  EXPECT_EQ(collectRows(engine, out).back(), (std::pair<PJ::Timestamp, double>{30, 103.0}));
+}
+
+// A live input sends its held sample again with its old stamp (a latched topic on reconnect): the node replays, but no
+// sample newer than the held one came late, so rows still go through at once.
+TEST(MimoHoldJoinTest, ASampleSentAgainReplaysWithoutAddingAWait) {
+  HoldJoinFixture f;
+  f.derived.setDatasetLive(f.ds, true);
+  f.addNode();
+  f.run({f.fast, f.slow});
+  appendRows(f.engine, f.slow, {{25, 200.0}});
+  f.run({f.slow});
+  appendRows(f.engine, f.fast, {{50, 5.0}});
+  f.run({f.fast});
+  EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}, {30, 203.0}, {40, 204.0}, {50, 205.0}}));
 }
 
 TEST(MimoHoldJoinTest, ALiveDatasetWritesNothingUntilEveryOtherInputHasASample) {
@@ -3834,20 +3892,21 @@ TEST(MimoHoldJoinTest, ReleasedRowsAreWrittenOnceThenTheNodeWaitsAgain) {
   f.derived.setDatasetLive(f.ds, true);
   f.addNode();
   f.run({f.fast, f.slow});
-  ASSERT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}}));
+  EXPECT_FALSE(f.derived.releaseHeldRows(f.node)) << "nothing waits before a sample arrives late";
+  appendRows(f.engine, f.slow, {{28, 250.0}, {45, 300.0}});  // 28 is 12 late: rows now wait 24
+  f.run({f.slow});
+  appendRows(f.engine, f.fast, {{50, 5.0}, {60, 6.0}});
+  f.run({f.fast});
+  ASSERT_EQ(f.rows().size(), 4u);
 
   ASSERT_TRUE(f.derived.releaseHeldRows(f.node));
   ASSERT_TRUE(f.derived.scheduleAll().has_value());
-  EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}, {30, 203.0}, {40, 204.0}}));
+  EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}, {30, 253.0}, {40, 254.0}, {50, 305.0}, {60, 306.0}}));
   EXPECT_FALSE(f.derived.releaseHeldRows(f.node)) << "nothing waits any more";
 
-  // 28 lands before rows the release wrote: the replay waits for `slow` again, now known up to 45.
-  appendRows(f.engine, f.slow, {{28, 250.0}, {45, 300.0}});
-  f.run({f.slow});
-  EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {20, 102.0}, {30, 253.0}, {40, 254.0}}));
-  appendRows(f.engine, f.fast, {{50, 5.0}});
+  appendRows(f.engine, f.fast, {{70, 7.0}});
   f.run({f.fast});
-  EXPECT_EQ(f.rows().size(), 4u) << "50 is past `slow`'s newest sample";
+  EXPECT_EQ(f.rows().size(), 6u) << "70 waits again: past `slow`'s newest sample, within 24 of `fast`'s";
 }
 
 TEST(MimoHoldJoinTest, AFirstInputTimestampHeldTwiceGivesOneRowFromTheLastCommitted) {
@@ -3920,15 +3979,22 @@ TEST(MimoHoldJoinTest, TheEndOfOneStreamReleasesOnlyWhatTheOtherAllows) {
   const PJ::TopicId out = derived.outputTopics(node)[0];
   notify(derived, {fast, slow, other});
   ASSERT_TRUE(derived.scheduleAll().has_value());
+  ASSERT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}, {30, 1203.0}, {40, 2204.0}}));
+
+  // 28 is 12 late: the replay writes only what both streams cover, `slow` up to 28 and `other` up to 35, or what lies
+  // 24 behind `fast`'s newest sample.
+  appendRows(engine, slow, {{28, 250.0}});
+  notify(derived, {slow});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
   ASSERT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}}));
 
   ASSERT_TRUE(derived.setDatasetLive(slow_ds, false));
   ASSERT_TRUE(derived.scheduleAll().has_value());
-  EXPECT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}, {30, 1203.0}}));
+  EXPECT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}, {30, 1253.0}}));
 
   ASSERT_TRUE(derived.setDatasetLive(other_ds, false));
   ASSERT_TRUE(derived.scheduleAll().has_value());
-  EXPECT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}, {30, 1203.0}, {40, 2204.0}}));
+  EXPECT_EQ(collectRows(engine, out), (Rows{{10, 1101.0}, {20, 1102.0}, {30, 1253.0}, {40, 2254.0}}));
 }
 
 class HoldLatchedFailureSumMimoTransform : public LatchedFailureSumMimoTransform {
@@ -3983,9 +4049,10 @@ class ResetCountingHoldSumMimoTransform : public ResetCountingSumMimoTransform {
   }
 };
 
-// A live input that trails the first one by a second, each in time order: the node appends, never replays, and once
-// the stream ends its rows are those of one run over the whole data.
-TEST(MimoHoldJoinTest, ALiveInputThatLagsAppendsWithoutAReplayAndMatchesOneRun) {
+// A live input that trails the first one by a second, each in time order: its first late sample replays the node
+// once, then the node waits long enough to append only, and once the stream ends its rows are those of one run over
+// the whole data.
+TEST(MimoHoldJoinTest, ALiveInputThatLagsReplaysOnceThenAppendsAndMatchesOneRun) {
   Rows fast_rows;
   Rows slow_rows;
   for (int i = 0; i < 200; ++i) {
@@ -4025,6 +4092,7 @@ TEST(MimoHoldJoinTest, ALiveInputThatLagsAppendsWithoutAReplayAndMatchesOneRun) 
   std::size_t next_fast = 0;
   std::size_t next_slow = 0;
   std::size_t written = 0;
+  int taken_back = 0;
   for (PJ::Timestamp now = kOneSecond / 2; now <= 21 * kOneSecond; now += kOneSecond / 2) {
     Rows fast_batch;
     for (; next_fast < fast_rows.size() && fast_rows[next_fast].first < now; ++next_fast) {
@@ -4039,16 +4107,17 @@ TEST(MimoHoldJoinTest, ALiveInputThatLagsAppendsWithoutAReplayAndMatchesOneRun) 
     notify(derived, {fast, slow});
     ASSERT_TRUE(derived.scheduleAll().has_value());
     const std::size_t rows_now = collectRows(engine, out).size();
-    ASSERT_GE(rows_now, written) << "a row was taken back at " << now;
+    taken_back += rows_now < written ? 1 : 0;
     written = rows_now;
   }
   ASSERT_EQ(next_slow, slow_rows.size());
-  EXPECT_LT(written, one_run.size()) << "the rows past `slow`'s newest sample wait for the stream's end";
+  EXPECT_LT(written, one_run.size()) << "the newest rows wait for the stream's end";
+  EXPECT_EQ(taken_back, 1) << "only the replay takes rows back";
 
   derived.setDatasetLive(ds, false);
   ASSERT_TRUE(derived.scheduleAll().has_value());
   EXPECT_EQ(collectRows(engine, out), one_run);
-  EXPECT_EQ(resets, resets_before);
+  EXPECT_EQ(resets, resets_before + 1);
 }
 
 }  // namespace
