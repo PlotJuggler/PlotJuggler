@@ -115,6 +115,7 @@ constexpr std::array kPreferenceRules{
     PreferenceRule{"MainWindow.legendStatus", ValueKind::kInt, 0, 4},
     PreferenceRule{"MainWindow.panelBottomExpandedHeight", ValueKind::kInt, 0, 16384},
     PreferenceRule{"MainWindow.streamingBufferValue", ValueKind::kInt, 1, 999},
+    // StreamingSourceManager::kMinObjectMemoryMiB and the browser's kMaxObjectMemoryMiB.
     PreferenceRule{"Preferences::streaming_object_memory_mib", ValueKind::kInt, 64, 1024},
     PreferenceRule{"MainWindow.streamingSource", ValueKind::kShortIdentifier},
     PreferenceRule{"MainWindow.cloudSource", ValueKind::kShortIdentifier},
