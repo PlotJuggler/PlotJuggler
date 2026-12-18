@@ -163,6 +163,34 @@ TEST(MainWindowPanelGeometryTest, PresentingAndDismissingAPanelLeavesTheLeftPane
   EXPECT_EQ(leftPanelWidth(window), kUserChosenLeftWidth) << "dismissing a toolbox panel resized the left panel";
 }
 
+// More tabs than the strip can show at their natural width: the window keeps the width the user gave it, and a side
+// panel toggled off and on again opens inside it.
+TEST(MainWindowPanelGeometryTest, ManyPlotTabsNeverWidenTheWindow) {
+  constexpr int kTabCount = 30;
+  PJ::MainWindow window;
+  openAtUserChosenWidth(window);
+  auto* tabs = window.findChild<PJ::TabbedPlotWidget*>();
+  ASSERT_NE(tabs, nullptr);
+  for (int i = 0; i < kTabCount; ++i) {
+    tabs->addTab(u"joint group %1"_s.arg(i));
+  }
+  settle();
+  EXPECT_EQ(window.width(), kWindowWidth) << "opening the tabs widened the window";
+
+  for (QPushButton* toggle : {tabs->rightPanelButton(), tabs->leftPanelButton()}) {
+    for (int click = 1; click <= 3; ++click) {
+      toggle->click();
+      settle();
+      EXPECT_EQ(window.width(), kWindowWidth) << toggle->toolTip().toStdString() << ", click " << click;
+      if (!rightPanel(window).isHidden()) {
+        EXPECT_LT(rightPanel(window).mapTo(&window, rightPanel(window).rect().topRight()).x(), kWindowWidth)
+            << toggle->toolTip().toStdString() << ", click " << click;
+      }
+    }
+  }
+  EXPECT_FALSE(rightPanel(window).isHidden()) << "the right panel was never checked open";
+}
+
 TEST(MainWindowPanelGeometryTest, SettingsActionOpensAndClosesTheSidebar) {
   PJ::MainWindow window;
   openAtUserChosenWidth(window);
