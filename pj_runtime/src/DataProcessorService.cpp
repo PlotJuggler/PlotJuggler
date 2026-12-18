@@ -1154,7 +1154,7 @@ Status DataProcessorService::validateScript(
   return PJ::okStatus();
 }
 
-Expected<bool> DataProcessorService::transformJoinsOnHold(
+Expected<std::optional<std::size_t>> DataProcessorService::transformHoldClock(
     const std::string& script, const std::string& class_id, const std::string& params_json) const {
   const auto backend = inferTransformBackend(script);
   if (!backend.has_value()) {
@@ -1171,7 +1171,10 @@ Expected<bool> DataProcessorService::transformJoinsOnHold(
   if ((*compiled)->failed()) {
     return PJ::unexpected((*compiled)->error());
   }
-  return (*compiled)->joinPolicy() == JoinPolicy::kHold;
+  if ((*compiled)->joinPolicy() != JoinPolicy::kHold) {
+    return std::optional<std::size_t>{};
+  }
+  return std::optional<std::size_t>{(*compiled)->holdJoin().clock_input};
 }
 
 namespace {

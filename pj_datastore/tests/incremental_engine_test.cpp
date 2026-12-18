@@ -4125,6 +4125,93 @@ TEST(MimoHoldJoinTest, AFirstSampleBehindPassedRowsReplaysWithoutAWait) {
   EXPECT_EQ(collectRows(engine, out).back(), (std::pair<PJ::Timestamp, double>{110, 1011.0}));
 }
 
+// A hold join with HoldJoin settings, counting resets when given a counter.
+class SettingsHoldSumMimoTransform : public HoldSumMimoTransform {
+ public:
+  explicit SettingsHoldSumMimoTransform(HoldJoin hold, int* resets = nullptr) : hold_(hold), resets_(resets) {}
+  HoldJoin holdJoin() const override {
+    return hold_;
+  }
+  void reset() override {
+    if (resets_ != nullptr) {
+      ++*resets_;
+    }
+  }
+
+ private:
+  HoldJoin hold_;
+  int* resets_;
+};
+
+TEST(MimoHoldJoinTest, AClockInputSetsTheTimestampsOfTheRows) {
+  HoldJoinFixture f;
+  f.node = *f.derived.addMimoTransform(
+      {f.fast, f.slow}, {"sum"}, f.ds, std::make_unique<SettingsHoldSumMimoTransform>(HoldJoin{.clock_input = 1}));
+  f.out = f.derived.outputTopics(f.node)[0];
+  f.run({f.fast, f.slow});
+  EXPECT_EQ(f.rows(), (Rows{{5, 100.0}, {25, 202.0}}));
+}
+
+TEST(MimoHoldJoinTest, AMaxAgeLeavesOutRowsWhoseHeldSampleIsOlder) {
+  HoldJoinFixture f;
+  f.node = *f.derived.addMimoTransform(
+      {f.fast, f.slow}, {"sum"}, f.ds, std::make_unique<SettingsHoldSumMimoTransform>(HoldJoin{.max_age = 5}));
+  f.out = f.derived.outputTopics(f.node)[0];
+  f.run({f.fast, f.slow});
+  // `slow` at 5 and 25 is 5 old at 10 and 30, 15 old at 20 and 40.
+  EXPECT_EQ(f.rows(), (Rows{{10, 101.0}, {30, 203.0}}));
+}
+
+TEST(MimoHoldJoinTest, AClockInputOutOfRangeIsRefused) {
+  HoldJoinFixture f;
+  const auto refused = f.derived.addMimoTransform(
+      {f.fast, f.slow}, {"sum"}, f.ds, std::make_unique<SettingsHoldSumMimoTransform>(HoldJoin{.clock_input = 2}));
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_NE(refused.error().find("clock input 2"), std::string::npos) << refused.error();
+
+  f.addNode();
+  f.run({f.fast, f.slow});
+  const Rows before = f.rows();
+  EXPECT_FALSE(
+      f.derived.replaceMimoTransform(f.node, std::make_unique<SettingsHoldSumMimoTransform>(HoldJoin{.clock_input = 2}))
+          .has_value());
+  EXPECT_EQ(f.rows(), before) << "the transform it replaced still runs";
+}
+
+// The clock input's newest sample is what a late sample of another input is measured against.
+TEST(MimoHoldJoinTest, ALiveClockInputLearnsTheWaitOfTheInputItHolds) {
+  DataEngine engine;
+  IncrementalEngine derived(engine);
+  const PJ::DatasetId ds = makeDataset(engine);
+  derived.setDatasetLive(ds, true);
+  const PJ::TopicId slow = makeTopic(engine, ds, "slow", {{0, 100.0}});
+  const PJ::TopicId fast = makeTopic(engine, ds, "fast", {{0, 0.0}, {10, 1.0}, {20, 2.0}, {30, 3.0}, {40, 4.0}});
+  int resets = 0;
+  const PJ::NodeId node = *derived.addMimoTransform(
+      {slow, fast}, {"sum"}, ds, std::make_unique<SettingsHoldSumMimoTransform>(HoldJoin{.clock_input = 1}, &resets));
+  const PJ::TopicId out = derived.outputTopics(node)[0];
+  const int resets_before = resets;
+  const auto run = [&](PJ::TopicId changed) {
+    notify(derived, {changed});
+    ASSERT_TRUE(derived.scheduleAll().has_value());
+  };
+  run(fast);
+  ASSERT_EQ(collectRows(engine, out).size(), 5u);
+  for (int k = 0; k < 6; ++k) {
+    appendRows(engine, slow, {{35 + 10 * k, 200.0 + 100 * k}});  // 5 behind `fast`'s newest sample
+    run(slow);
+    appendRows(engine, fast, {{50 + 10 * k, 5.0 + k}});
+    run(fast);
+  }
+  EXPECT_EQ(resets - resets_before, 1);
+  EXPECT_EQ(collectRows(engine, out).back().first, 90) << "rows follow `fast`, waiting 10 for `slow`";
+  derived.setDatasetLive(ds, false);
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  const Rows live = collectRows(engine, out);
+  ASSERT_TRUE(derived.recomputeBatch(node).has_value());
+  EXPECT_EQ(live, collectRows(engine, out)) << "the rows of one run over the same data";
+}
+
 class HoldLatchedFailureSumMimoTransform : public LatchedFailureSumMimoTransform {
  public:
   JoinPolicy joinPolicy() const override {

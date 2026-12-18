@@ -57,6 +57,10 @@ struct FilterClass {
   /// "exact" joins on equal timestamps, "hold" reads each further input at its newest sample at or before the first
   /// input's, and any other text fails that node. A one-input class may keep the name for its own use.
   std::string join = "exact";
+  /// The class's `clock_input` and `max_age` fields when they are numbers. Only a "hold" join reads them: the input
+  /// whose samples the rows follow (0 is the first) and how old, in seconds, a held sample may be.
+  std::optional<double> clock_input;
+  std::optional<double> max_age;
   std::vector<ParamSpec> parameters;
   std::string source;  ///< full module text the class was parsed from
   std::string origin;  ///< provenance label (e.g. "bundled")

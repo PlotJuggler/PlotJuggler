@@ -300,6 +300,8 @@ std::string readClassMetadata(lua_State* L, FilterClass& fc) {
   fc.version = stringField(L, idx, "version");
   fc.output_kind = stringField(L, idx, "output", "double");
   fc.join = joinField(L, idx);
+  fc.clock_input = numberField(L, idx, "clock_input");
+  fc.max_age = numberField(L, idx, "max_age");
   return readParameters(L, idx, fc.parameters);
 }
 

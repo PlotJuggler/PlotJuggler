@@ -72,7 +72,8 @@ string, and the join check reads only its timestamps.
 
 Several inputs join on equal timestamps unless the class declares `join = "hold"` (`create_derived_series` and
 `evaluate` take `join: "hold"`; an `add_script_series` script declares it). The three tools then skip the "share no
-timestamps" refusal, and refuse only a join that yields no row: a first input that ends before another begins.
+timestamps" refusal, and refuse only a join that yields no row: a clock input (the first, unless an `add_script_series`
+class sets `clock_input`) that ends before another input begins.
 `evaluate` refuses `join: "hold"` with an object input, `at_s` or `window`: that path computes one result at a time and has
 no join. On a live stream a hold join uses each other input's newest sample at once; when one of its samples arrives
 after rows it should have changed, the series is recomputed once and from then rows trail by up to twice that delay. A quiet

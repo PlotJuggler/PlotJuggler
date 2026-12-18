@@ -254,24 +254,26 @@ column's type as a row write does (exact or null in an integer column).
   (`TopicChunk::replaced_id` at or below the node's watermark id) also does when it starts exactly at that timestamp:
   it holds rows the node fed, under an id the node has not seen. A MIMO node tracks the newest chunk id it consumed per
   input, and its rows, because a chunk sealed before another input's can be committed after it.
-- **Hold join.** A `kHold` node keeps the last sample it read from each other input by value, with the watermark, so a
-  row can still read a sample whose chunk retention has dropped. It writes no row until every other input has had a
-  sample. A sample of any input at or before the watermark is late input, as above: the replay starts from the
-  retained input, so rows whose held sample was evicted are not written again.
+- **Hold join.** A `kHold` node writes one row per sample of its clock input (`HoldJoin::clock_input`, input 0 by
+  default). It keeps the last sample it read from each other input by value, with the watermark, so a row can still read
+  a sample whose chunk retention has dropped. It writes no row until every other input has had a sample, nor one whose
+  held sample is older than `HoldJoin::max_age` before the row's time. A sample of any input at or before the watermark
+  is late input, as above: the replay starts from the retained input, so rows whose held sample was evicted are not
+  written again.
 - **Hold join on a live stream.** For an input in a dataset marked live (`setDatasetLive()`, which `pj_runtime` sets
-  while a stream runs), a row joins that input's newest sample at once, unless the input has a wait. A sample of it
-  that is late (newer than the sample the node holds for it, at or before the watermark) gives it one before the
-  replay (`learnLiveWait()`): twice the sample's delay behind input 0's newest sample, at least 1 ns, and never
-  lower than before. From then a row waits until that input has a sample at or after it, or until input 0's newest
-  sample is the wait past it. Waits are kept per input and outlive replays, and they are measured in input 0's time,
-  not the wall clock. A first sample, or one at or before the held sample (a latched topic sent again), replays
-  without a wait, and a live input with no sample yet holds every row back. So a quiet input never stops the output,
-  an input whose samples arrive late replays the node once (again only when a delay exceeds twice the largest seen)
-  and the rows trail its newest sample by up to its wait, and the rows within the wait of input 0's newest sample wait
-  for more of input 0 or the stream's end. Clearing the mark marks waiting nodes dirty so the next scheduling pass
-  writes the rows still waiting, and `releaseHeldRows()` writes them in the node's next run only, for a caller that
-  reads the output once. Rows that wait longer than the retention window are lost with their chunk, without a
-  recorded gap.
+  while a stream runs), a row joins that input's newest sample at once, unless the input has a wait. A sample of it that
+  is late (newer than the sample the node holds for it, at or before the watermark) gives it one before the replay
+  (`learnLiveWait()`): twice the sample's delay behind the clock input's newest sample, at least 1 ns, and never lower
+  than before. From then a row waits until that input has a sample at or after it, or until the clock input's newest
+  sample is the wait past it. Waits are kept per input and outlive replays, and they are measured in the clock input's
+  time, not the wall clock. A first sample, or one at or before the held sample (a latched topic sent again), replays
+  without a wait, and a live input with no sample yet holds every row back. So a quiet input never stops the output, an
+  input whose samples arrive late replays the node once (again only when a delay exceeds twice the largest seen) and the
+  rows trail its newest sample by up to its wait, and the rows within the wait of the clock input's newest sample wait
+  for more of the clock input or the stream's end. Clearing the mark marks waiting nodes dirty so the next scheduling
+  pass writes the rows still waiting, and `releaseHeldRows()` writes them in the node's next run only, for a caller that
+  reads the output once. Rows that wait longer than the retention window are lost with their chunk, without a recorded
+  gap.
 - **Recompute is transactional.** The node's current output is set aside, not cleared, and the graph below it is
   replayed. A successful replay drops the old output; an error or an exception restores it, so a failed recompute never
   leaves an output emptier than before. A node whose replay failed is fully recomputed on its next run, because its

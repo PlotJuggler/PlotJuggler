@@ -32,6 +32,10 @@ class LuaMimoTransform : public PJ::IMIMOTransform {
   [[nodiscard]] PJ::JoinPolicy joinPolicy() const override {
     return klass_.join == "hold" ? PJ::JoinPolicy::kHold : PJ::JoinPolicy::kExact;
   }
+  /// The class's `clock_input` and `max_age` (seconds, here ns).
+  [[nodiscard]] PJ::HoldJoin holdJoin() const override {
+    return hold_join_;
+  }
   [[nodiscard]] std::vector<PJ::StorageKind> outputKinds(PJ::Span<const PJ::StorageKind> input_kinds) const override;
   [[nodiscard]] bool calculate(
       PJ::Timestamp time, PJ::Span<const PJ::VarValue> inputs, PJ::Timestamp& out_time,
@@ -64,6 +68,7 @@ class LuaMimoTransform : public PJ::IMIMOTransform {
   OutputMode out_mode_ = OutputMode::kDouble;
   std::unique_ptr<FilterInstance> instance_;
   std::string error_;
+  PJ::HoldJoin hold_join_;
   /// calculate()'s inputs as the script sees them, reused across samples; its text views point into that call's
   /// inputs only.
   std::vector<FilterInstance::InputValue> script_inputs_;

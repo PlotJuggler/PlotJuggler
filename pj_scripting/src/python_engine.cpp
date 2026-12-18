@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -125,6 +126,18 @@ std::string joinAttr(const py::object& cls) {
   }
   py::object v = cls.attr("join");
   return py::isinstance<py::str>(v) ? v.cast<std::string>() : "exact";
+}
+
+// A class attribute that is an int or a float (not a bool), else none.
+std::optional<double> numberAttr(const py::object& cls, const char* name) {
+  if (!py::hasattr(cls, name)) {
+    return std::nullopt;
+  }
+  py::object v = cls.attr(name);
+  if (py::isinstance<py::bool_>(v) || !(py::isinstance<py::int_>(v) || py::isinstance<py::float_>(v))) {
+    return std::nullopt;
+  }
+  return v.cast<double>();
 }
 
 // One live Python filter: owns the module namespace (keepalive) and the instance
@@ -417,6 +430,8 @@ class PythonEngine final : public ScriptEngine {
       fc.version = attrString(cls, "version", "");
       fc.output_kind = attrString(cls, "output", "double");
       fc.join = joinAttr(cls);
+      fc.clock_input = numberAttr(cls, "clock_input");
+      fc.max_age = numberAttr(cls, "max_age");
       fc.source = source;
       fc.origin = origin;
       return std::vector<FilterClass>{std::move(fc)};
