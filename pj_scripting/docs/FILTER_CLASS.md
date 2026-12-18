@@ -272,13 +272,14 @@ A class may instead be **MIMO**: it reads **N** inputs and emits **M** outputs.
 - **`join = "hold"`**: `calculate` runs once per sample of input 0, with every other
   input at its newest sample at or before that time. No row is written until every
   other input has had a sample. Right for inputs at different rates (a slow status
-  beside a fast signal). While the inputs are streaming, a row waits until every
-  other input has a sample at or after its time, so a late sample cannot change a
-  row already written; the rows still waiting are written when the stream ends.
-  An input that goes quiet on a live stream (a latched topic, one published only
-  on change, a sensor that drops out) therefore stops the output until it
-  publishes again or the stream ends, and rows that wait longer than the
-  streaming buffer are lost. A loaded file has no wait. A nearest-sample join is
+  beside a fast signal). While the inputs are streaming, a row uses each other
+  input's newest sample at once. When a sample arrives after rows it should have
+  changed, the transform is reset and replayed once (its state starts over), and
+  from then a row waits for that input up to twice the delay seen; the rows
+  still waiting are written when the stream ends, and rows that wait longer
+  than the streaming buffer are lost. An input that goes quiet (a latched topic,
+  one published only on change) does not stop the output. A loaded file has no
+  wait. A nearest-sample join is
   not offered: a row would depend on a sample that arrives after it.
 - Only a string under `join` is the setting: a class that keeps a number or a
   function under that name joins on `"exact"`.

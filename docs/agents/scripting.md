@@ -94,9 +94,10 @@ return Lowpass
   timestamps; fields of different messages usually do not. For those, declare `join = "hold"` on the class (a Luau
   table field or a Python class attribute): `calculate` then runs once per sample of the first input, with every
   other input at its newest sample at or before that time, and not before every other input has had a sample. Only
-  text counts as the setting. On a live stream a row waits until every other input has a sample at or after its
-  time: an input that is quiet (latched, or published only on change) stops the joined series until it publishes
-  again or the stream ends. A loaded file has no wait.
+  text counts as the setting. On a live stream a row uses each other input's newest sample at once. When a sample
+  arrives after rows it should have changed, the series is recomputed once, and from then a row waits for that input
+  up to twice the delay seen. A quiet input (latched, or published only on change) never stops the series. A loaded
+  file has no wait.
 - **Several outputs:** return M numbers (`return a, b, c`); they map by position to the declared outputs
   (`add_script_series` `outputs`, which become `<name>/<output>`).
 - **Errors are sticky:** a runtime error, a non-number result or an exhausted budget fails the node for good.

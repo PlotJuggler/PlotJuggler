@@ -852,8 +852,8 @@ void StreamingSourceManager::onIngestTick(DatasetId dataset_id) {
   // last tick, and a node with nothing new is cheap (docs/derived_objects/ARCHITECTURE.md "Streaming"). While
   // paused the writes land in the pause buffer (no IncrementalEngine); the resume catches up.
   if (!paused_) {
-    // Live first: a hold join then waits for its other inputs from this stream's first tick. Not for a tick queued
-    // before the stream stopped: marked live again, its hold joins would wait for samples that never come.
+    // Live first: a hold join then treats this stream's inputs as live from its first tick. Not for a tick queued
+    // before the stream stopped: marked live again, its hold joins could hold rows for samples that never come.
     if (session_it != sessions_.end()) {
       (void)session_manager_.dataProcessorService().setDatasetLive(dataset_id, /*live=*/true);
     }

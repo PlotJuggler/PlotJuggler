@@ -24,6 +24,7 @@
 #include "pj_base/type_tree.hpp"
 #include "pj_datastore/engine.hpp"
 #include "pj_datastore/query.hpp"
+#include "pj_datastore/saturating_time.hpp"
 #include "pj_datastore/topic_storage.hpp"
 #include "pj_datastore/writer.hpp"
 
@@ -226,6 +227,10 @@ struct DerivedNode {
     VarValue value = 0.0;
   };
   std::vector<HeldSample> mimo_held;
+  // Hold join, per input (entry 0 unused, missing = 0): how far behind input 0's newest sample a row waits for that
+  // input, while its dataset is live, before joining its newest sample. 0 until a sample of it arrives late, then twice
+  // the largest delay seen (learnLiveWait()). Kept across replays: it exists to make them rare.
+  std::vector<PJ::Timestamp> mimo_live_waits;
   // Hold join: the last run left rows of input 0 waiting for a live input (IncrementalEngine::setDatasetLive()).
   bool mimo_rows_held_back = false;
   // Hold join: a stream ended while rows were waiting, so the node runs although its inputs hold nothing new.
@@ -926,9 +931,10 @@ static PJ::Status writeMimoRow(DataWriter& writer, const DerivedNode& node, PJ::
 }
 
 // The hold join over the gathered rows: one row per timestamp of input 0 that every other input has a sample at or
-// before, each of them at its newest such sample. A live input (IncrementalEngine::setDatasetLive()) stops the pass at
-// its newest sample: the rows of input 0 after it stay unconsumed, and are gathered again by a later run. With
-// `ignore_live` no input stops it.
+// before, each of them at its newest such sample. Each input in a live dataset (IncrementalEngine::setDatasetLive())
+// lets the pass through the later of its newest sample and input 0's newest sample minus its learned wait; one with no
+// sample yet stops it at once. The rows of input 0 after that stay unconsumed, and are gathered again by a later run.
+// With `ignore_live` no input stops it.
 static PJ::Status runMimoHold(
     const IncrementalEngineImpl& impl, DataEngine& engine, DerivedNode& node,
     std::vector<std::vector<SampleLoc>>& per_topic, bool ignore_live) {
@@ -941,17 +947,22 @@ static PJ::Status runMimoHold(
   for (std::vector<SampleLoc>& rows : per_topic) {
     std::stable_sort(rows.begin(), rows.end(), [](const SampleLoc& a, const SampleLoc& b) { return a.ts < b.ts; });
   }
-  PJ::Timestamp live_edge = std::numeric_limits<PJ::Timestamp>::max();
-  for (std::size_t i = 1; i < num_inputs && !ignore_live; ++i) {
+  PJ::Timestamp release_through = std::numeric_limits<PJ::Timestamp>::max();
+  for (std::size_t i = 1; i < num_inputs && !ignore_live && !per_topic[0].empty(); ++i) {
     const TopicStorage* storage = engine.getTopicStorage(node.mimo_input_topic_ids[i]);
     if (storage == nullptr || !impl.live_datasets.contains(storage->descriptor().dataset_id)) {
       continue;
+    }
+    if (!held[i].valid && per_topic[i].empty()) {
+      release_through = std::numeric_limits<PJ::Timestamp>::min();  // no sample of it yet
+      break;
     }
     PJ::Timestamp newest = held[i].valid ? held[i].ts : std::numeric_limits<PJ::Timestamp>::min();
     if (!per_topic[i].empty()) {
       newest = std::max(newest, per_topic[i].back().ts);
     }
-    live_edge = std::min(live_edge, newest);
+    const PJ::Timestamp wait = i < node.mimo_live_waits.size() ? node.mimo_live_waits[i] : 0;
+    release_through = std::min(release_through, std::max(newest, saturatingSub(per_topic[0].back().ts, wait)));
   }
 
   node.mimo_in_buf.resize(num_inputs);
@@ -963,7 +974,7 @@ static PJ::Status runMimoHold(
   const std::vector<SampleLoc>& clock = per_topic[0];
   for (std::size_t c = 0; c < clock.size(); ++c) {
     const PJ::Timestamp ts = clock[c].ts;
-    if (ts > live_edge) {
+    if (ts > release_through) {
       node.mimo_rows_held_back = true;
       break;
     }
@@ -1188,6 +1199,48 @@ static PJ::Status runMimoIncremental(IncrementalEngineImpl& impl, DataEngine& en
 // Out-of-order input detection
 // ---------------------------------------------------------------------------
 
+// The newest chunk a MIMO node consumed from input `i`; none before its first run.
+static ChunkMark mimoInputMark(const DerivedNode& node, std::size_t i) {
+  return i < node.mimo_input_marks.size() ? node.mimo_input_marks[i] : ChunkMark{};
+}
+
+// Hold join: a sample of an input in a live dataset that lands at or before the watermark, newer than the sample held
+// for that input, shows how late that input's samples arrive. Its delay is measured from input 0's newest sample (the
+// watermark trails it by the wait already learned), and that input's wait becomes at least twice it, and at least 1 so
+// a sample stamped like the newest row of input 0 makes that row wait. A sample as late then no longer replays the
+// node. A first sample, or one at or before the held sample (a latched topic sent again), says nothing about the delay.
+static void learnLiveWait(const IncrementalEngineImpl& impl, DataEngine& engine, DerivedNode& node) {
+  const TopicStorage* clock =
+      node.mimo_input_topic_ids.empty() ? nullptr : engine.getTopicStorage(node.mimo_input_topic_ids[0]);
+  if (!node.is_mimo || !node.mimo_op || clock == nullptr || node.mimo_op->joinPolicy() != JoinPolicy::kHold) {
+    return;
+  }
+  for (std::size_t i = 1; i < node.mimo_input_topic_ids.size() && i < node.mimo_held.size(); ++i) {
+    const DerivedNode::HeldSample& held = node.mimo_held[i];
+    const TopicStorage* storage = engine.getTopicStorage(node.mimo_input_topic_ids[i]);
+    if (!held.valid || storage == nullptr || !impl.live_datasets.contains(storage->descriptor().dataset_id)) {
+      continue;
+    }
+    const ChunkMark consumed = mimoInputMark(node, i);
+    const std::size_t column = node.mimo_input_columns[i];
+    for (const TopicChunk& chunk : storage->sealedChunks()) {
+      if (chunk.id < consumed.id) {
+        continue;  // ids ascend in commit order: read before the consumed chunk
+      }
+      for (uint32_t r = chunk.id == consumed.id ? consumed.rows : 0; r < chunk.stats.row_count; ++r) {
+        const PJ::Timestamp ts = chunk.timestamps[r];
+        if (ts <= held.ts || ts > node.mimo_last_ts || ts < storage->retentionFloor() ||
+            column >= chunk.columns.size() || chunk.isNull(column, r)) {
+          continue;
+        }
+        const PJ::Timestamp delay = saturatingSub(clock->timeMax(), ts);
+        node.mimo_live_waits.resize(std::max(node.mimo_live_waits.size(), i + 1), 0);
+        node.mimo_live_waits[i] = std::max({node.mimo_live_waits[i], PJ::Timestamp{1}, saturatingAdd(delay, delay)});
+      }
+    }
+  }
+}
+
 // True when a not-yet-processed input chunk lands at or before data the node already consumed. Applied incrementally it
 // would reach the transform out of order (SISO) or skip joined rows (MIMO), so the node is reset and replayed instead.
 static bool nodeInputRegressed(DataEngine& engine, const DerivedNode& node) {
@@ -1241,7 +1294,7 @@ static bool nodeInputRegressed(DataEngine& engine, const DerivedNode& node) {
     }
     // Each input against its own newest consumed id, as in nodeHasNothingNew: a chunk
     // sealed before another input's can be committed after it.
-    const ChunkMark consumed = i < node.mimo_input_marks.size() ? node.mimo_input_marks[i] : ChunkMark{};
+    const ChunkMark consumed = mimoInputMark(node, i);
     for (const TopicChunk& chunk : in_storage->sealedChunks()) {
       // <= : the MIMO gather skips rows at the watermark timestamp, so a late
       // row exactly at it would otherwise be lost.
@@ -1352,7 +1405,7 @@ static bool nodeHasNothingNew(DataEngine& engine, const DerivedNode& node) {
     return inputHasNothingNew(engine, node.siso_input_topic_id, node.siso_mark);
   }
   for (std::size_t i = 0; i < node.mimo_input_topic_ids.size(); ++i) {
-    const ChunkMark consumed = i < node.mimo_input_marks.size() ? node.mimo_input_marks[i] : ChunkMark{};
+    const ChunkMark consumed = mimoInputMark(node, i);
     if (!inputHasNothingNew(engine, node.mimo_input_topic_ids[i], consumed)) {
       return false;
     }
@@ -1592,6 +1645,9 @@ PJ::Status IncrementalEngine::runNodeLocked(PJ::NodeId node_id, IncrementalStepS
   }
   PJ::Status s = PJ::okStatus();
   const bool regressed = nodeInputRegressed(engine_, node);
+  if (regressed) {
+    learnLiveWait(*impl_, engine_, node);  // before the replay clears the held samples and marks it reads
+  }
   // Checked only when nothing else forces a replay: the gap's `from` is the current watermark, which a pending
   // recompute or a regression resets anyway.
   std::optional<Gap> gap;

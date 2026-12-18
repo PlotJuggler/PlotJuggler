@@ -69,9 +69,10 @@ removing one they use.
 - `create_derived_series`: a live Luau transform over one or more inputs. Several inputs join on equal timestamps,
   so inputs that share none (different messages at different rates) are refused; fields of one message always share
   timestamps. For inputs at different rates pass `join: "hold"`: one sample per sample of the first input, each other
-  input at its newest sample at or before that time (`evaluate` takes it too). On a live stream the joined series
-  stops while another input is quiet (a latched or on-change topic), until that input publishes or the stream ends,
-  and `points` counts rows the series reaches only then; `evaluate` never waits.
+  input at its newest sample at or before that time (`evaluate` takes it too). On a live stream it uses the newest
+  sample at once; an input whose samples arrive late makes it recompute once, then its newest rows trail by up to
+  twice that delay, which `points` does not count yet. A quiet input (latched, on change) never stops it; `evaluate`
+  never waits.
   `output_type: "string"` makes a text series (each sample returns a label such as "walking", nil skips it): shown
   as coloured states in a State Transitions panel, not plotted, and refused by `read_series`/`export_series`. A text
   series *can* be an input to a formula or script: it arrives as a Luau string or Python `str` (compare it with labels
