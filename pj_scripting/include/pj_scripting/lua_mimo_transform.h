@@ -19,8 +19,8 @@ namespace PJ::scripting {
 /// A one-input, one-output filter takes the dedicated SISO node (`LuaSisoTransform`) instead.
 ///
 /// The engine node joins the inputs by the class's `join` field (`joinPolicy()`): on equal timestamps, or, for
-/// "hold", each further input at its newest sample at or before the first input's. Either way `inputs` arrive
-/// already matched to one timestamp of the first input.
+/// "hold", each other input at its newest sample at or before the clock input's (`clock_input`, the first by default).
+/// Either way `inputs` arrive already matched to one timestamp of the clock input.
 class LuaMimoTransform : public PJ::IMIMOTransform {
  public:
   /// Builds a live instance from `klass` + `params_json`. `calculate` must return exactly `num_outputs` values (the
@@ -31,6 +31,10 @@ class LuaMimoTransform : public PJ::IMIMOTransform {
   void reset() override;
   [[nodiscard]] PJ::JoinPolicy joinPolicy() const override {
     return klass_.join == "hold" ? PJ::JoinPolicy::kHold : PJ::JoinPolicy::kExact;
+  }
+  /// The class's `clock_input` and `max_age` (seconds, here ns).
+  [[nodiscard]] PJ::HoldJoin holdJoin() const override {
+    return hold_join_;
   }
   [[nodiscard]] std::vector<PJ::StorageKind> outputKinds(PJ::Span<const PJ::StorageKind> input_kinds) const override;
   [[nodiscard]] bool calculate(
@@ -64,6 +68,7 @@ class LuaMimoTransform : public PJ::IMIMOTransform {
   OutputMode out_mode_ = OutputMode::kDouble;
   std::unique_ptr<FilterInstance> instance_;
   std::string error_;
+  PJ::HoldJoin hold_join_;
   /// calculate()'s inputs as the script sees them, reused across samples; its text views point into that call's
   /// inputs only.
   std::vector<FilterInstance::InputValue> script_inputs_;

@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -260,6 +261,38 @@ TEST(LuaMimoTransform, JoinFieldSetsTheJoinPolicy) {
   const auto out = siso.calculateNextPoint(Sample::scalar(0, PJ::VarValue{4.0}));
   ASSERT_TRUE(out.has_value()) << siso.error();
   EXPECT_DOUBLE_EQ(dbl(*out), 4.0);
+}
+
+// Under join = "hold", `clock_input` picks the input the rows follow (0 is `v`, 1 is `v1`) and `max_age` (seconds) how
+// old a held sample may be. A value that is not a whole input number or not a non-negative age fails the transform.
+TEST(LuaMimoTransform, ClockInputAndMaxAgeFieldsSetTheHoldJoin) {
+  auto engine = makeLuauEngine();
+  const auto make = [&](const std::string& fields) {
+    auto classes = engine->inspectModule(
+        "return { id=\"sum\", name=\"Sum\", " + fields +
+            " create = function(p) return { calculate = function(t, a, b) return a + b end } end }",
+        "test");
+    EXPECT_TRUE(classes.has_value()) << (classes.has_value() ? "" : classes.error());
+    return std::make_unique<LuaMimoTransform>(engine, classes->front(), "{}", 1);
+  };
+  EXPECT_EQ(make("join = \"hold\",")->holdJoin(), PJ::HoldJoin{});
+  const auto set = make("join = \"hold\", clock_input = 1, max_age = 0.25,");
+  EXPECT_FALSE(set->failed()) << set->error();
+  EXPECT_EQ(set->holdJoin(), (PJ::HoldJoin{.clock_input = 1, .max_age = 250'000'000}));
+  // Only a hold join reads them, and only numbers: a positive age is at least 1 ns, an infinite one no limit.
+  EXPECT_FALSE(make("clock_input = 1.5, max_age = -1,")->failed());
+  EXPECT_EQ(make("join = \"hold\", clock_input = \"1\", max_age = \"-1\",")->holdJoin(), PJ::HoldJoin{});
+  EXPECT_EQ(make("join = \"hold\", max_age = 1e-10,")->holdJoin().max_age, 1);
+  const auto unlimited = make("join = \"hold\", max_age = math.huge,");
+  EXPECT_FALSE(unlimited->failed()) << unlimited->error();
+  EXPECT_EQ(unlimited->holdJoin().max_age, 0);
+
+  const auto fractional = make("join = \"hold\", clock_input = 1.5,");
+  ASSERT_TRUE(fractional->failed());
+  EXPECT_NE(fractional->error().find("`clock_input`"), std::string::npos) << fractional->error();
+  const auto negative = make("join = \"hold\", max_age = -1,");
+  ASSERT_TRUE(negative->failed());
+  EXPECT_NE(negative->error().find("`max_age`"), std::string::npos) << negative->error();
 }
 
 // A MIMO formula sees each input with its own kind: an integer widens to a number, text stays a string.

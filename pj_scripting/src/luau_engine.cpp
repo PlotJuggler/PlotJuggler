@@ -62,6 +62,14 @@ std::string joinField(lua_State* L, int table_idx) {
   return out;
 }
 
+// A field that is a number, not a string that reads as one; else 0.
+double numberOnlyField(lua_State* L, int table_idx, const char* key) {
+  lua_rawgetfield(L, table_idx, key);
+  const double out = lua_type(L, -1) == LUA_TNUMBER ? lua_tonumber(L, -1) : 0.0;
+  lua_pop(L, 1);
+  return out;
+}
+
 std::optional<double> numberField(lua_State* L, int table_idx, const char* key) {
   lua_rawgetfield(L, table_idx, key);
   std::optional<double> out;
@@ -300,6 +308,8 @@ std::string readClassMetadata(lua_State* L, FilterClass& fc) {
   fc.version = stringField(L, idx, "version");
   fc.output_kind = stringField(L, idx, "output", "double");
   fc.join = joinField(L, idx);
+  fc.clock_input = numberOnlyField(L, idx, "clock_input");
+  fc.max_age = numberOnlyField(L, idx, "max_age");
   return readParameters(L, idx, fc.parameters);
 }
 

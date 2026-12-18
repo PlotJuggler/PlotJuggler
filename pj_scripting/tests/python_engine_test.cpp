@@ -605,6 +605,39 @@ class T:
   EXPECT_NE(refused.error().find("`join` must be"), std::string::npos) << refused.error();
 }
 
+// Class attributes `clock_input` and `max_age` (seconds) set a hold join's clock input and maximum age.
+TEST(PythonEngine, ClockInputAndMaxAgeAttributesSetTheHoldJoin) {
+  const std::string source = R"PY(# pj-script: python
+class T:
+    id = "sum"
+    join = "hold"
+    clock_input = 1
+    max_age = 0.5
+    @staticmethod
+    def create(params):
+        return T()
+    def calculate(self, time, a, b):
+        return a + b
+)PY";
+  auto engine = makePythonEngine();
+  const LuaMimoTransform set(engine, pythonClass(engine, source.c_str()), "{}", 1);
+  EXPECT_FALSE(set.failed()) << set.error();
+  EXPECT_EQ(set.holdJoin(), (PJ::HoldJoin{.clock_input = 1, .max_age = 500'000'000}));
+
+  // An int past a double's range is no number of either kind: the class still loads, on input 0.
+  std::string huge = source;
+  huge.replace(huge.find("clock_input = 1"), 15, "clock_input = 10**400");
+  const LuaMimoTransform loaded(engine, pythonClass(engine, huge.c_str()), "{}", 1);
+  EXPECT_FALSE(loaded.failed()) << loaded.error();
+  EXPECT_EQ(loaded.holdJoin().clock_input, 0u);
+
+  std::string negative = source;
+  negative.replace(negative.find("clock_input = 1"), 15, "clock_input = -1");
+  const LuaMimoTransform refused(engine, pythonClass(engine, negative.c_str()), "{}", 1);
+  ASSERT_TRUE(refused.failed());
+  EXPECT_NE(refused.error().find("`clock_input`"), std::string::npos) << refused.error();
+}
+
 // `pj.time_origin` is the absolute time `time` counts from, an exact int: None in create(), the first sample's
 // nanoseconds after it, whatever the module rebinds.
 TEST(PythonEngine, TimeOriginIsTheFirstSampleExactly) {
