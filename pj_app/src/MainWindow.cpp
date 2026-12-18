@@ -1471,12 +1471,12 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   // state the toggle left. A streaming pause freezes the views on the retained window, so playback pauses with it and
   // the slider scrubs that window; following live would hold the cursor at the frozen tip.
   connect(ui_->leftPanel, &LeftPanel::streamingPauseToggled, this, [this](bool paused) {
-    PlaybackEngine& playback = session_->playbackEngine();
+    PlaybackEngine& engine = session_->playbackEngine();
     if (paused) {
-      resume_playback_after_stream_pause_ = playback.isPlaying();
-      playback.pause();
+      resume_playback_after_stream_pause_ = engine.isPlaying();
+      engine.pause();
     } else if (std::exchange(resume_playback_after_stream_pause_, false) && session_->activeStreamingDataset() != 0) {
-      playback.play();
+      engine.play();
     }
     auditInvariants(paused ? u"pause"_s : u"resume"_s);
   });
