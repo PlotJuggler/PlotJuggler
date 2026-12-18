@@ -1468,13 +1468,16 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   clear_streaming_shortcut->setContext(Qt::WindowShortcut);
   connect(clear_streaming_shortcut, &QShortcut::activated, this, &MainWindow::onClearStreamingDataRequested);
   // Connected after the manager's slot: the resume follows the live edge the merge left, and the audit checks the
-  // state the toggle left. A streaming pause freezes the views on the retained window, so playback pauses with it and
-  // the slider scrubs that window; following live would hold the cursor at the frozen tip.
+  // state the toggle left. A streaming pause freezes the views on the retained window, so playback that follows live
+  // pauses with it and the slider scrubs that window; following live would hold the cursor at the frozen tip. The
+  // button stays enabled with no stream running: a file's playback is left alone.
   connect(ui_->leftPanel, &LeftPanel::streamingPauseToggled, this, [this](bool paused) {
     PlaybackEngine& engine = session_->playbackEngine();
     if (paused) {
-      resume_playback_after_stream_pause_ = engine.isPlaying();
-      engine.pause();
+      resume_playback_after_stream_pause_ = session_->followsLiveStream();
+      if (resume_playback_after_stream_pause_) {
+        engine.pause();
+      }
     } else if (std::exchange(resume_playback_after_stream_pause_, false) && session_->activeStreamingDataset() != 0) {
       engine.play();
     }
