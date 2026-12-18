@@ -75,7 +75,7 @@ Several inputs join on equal timestamps unless the class declares `join = "hold"
 timestamps" refusal, and refuse only a join that yields no row: a first input that ends before another begins.
 `evaluate` refuses `join: "hold"` with an object input, `at_s` or `window`: that path computes one result at a time and has
 no join. On a live stream a hold join uses each other input's newest sample at once; when one of its samples arrives
-after rows it should have changed, the series is recomputed once and from then rows trail by twice that delay. A quiet
+after rows it should have changed, the series is recomputed once and from then rows trail by up to twice that delay. A quiet
 input (latched, or published only on change) never stops the series; a loaded file has no wait.
 `create_derived_series` reports as `points` what the samples recorded so far yield, so on a live stream the series can
 hold fewer while rows wait. `evaluate` reads its result once and never waits
