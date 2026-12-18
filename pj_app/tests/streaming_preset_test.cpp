@@ -59,6 +59,7 @@
 #include "pj_runtime/TransformService.h"
 #include "pj_tf/tf_buffer.h"
 #include "pj_widgets/IntScrubber.h"
+#include "pj_widgets/RealSlider.h"
 #include "support/loader_test_support.h"
 #include "support/modal_answerer.h"
 #include "support/preset_test_support.h"
@@ -915,6 +916,84 @@ TEST_F(StreamingPresetTest, StoppingTheFollowedStreamSkipsAStreamWithNoData) {
   EXPECT_EQ(PresetTestPeer::followedStream(*window_), 0U);
   EXPECT_EQ(PresetTestPeer::session(*window_).activeStreamingDataset(), 0U);
   EXPECT_TRUE(pumpUntil([&] { return !PresetTestPeer::session(*window_).playbackEngine().isPlaying(); }));
+}
+
+namespace {
+
+[[nodiscard]] PJ::RealSlider* timeSlider(PJ::MainWindow& window) {
+  return window.findChild<PJ::RealSlider*>(u"timeSlider"_s);
+}
+
+}  // namespace
+
+// The Streaming panel's Pause freezes the views on the retained window, so the slider scrubs that window, as a
+// paused playback does; the resume follows the live edge again.
+TEST_F(StreamingPresetTest, PausingTheStreamUnlocksScrubbingAndResumeFollowsLive) {
+  PJ::StreamingSourceManager& streams = PresetTestPeer::streams(*window_);
+  PJ::PlaybackEngine& playback = PresetTestPeer::session(*window_).playbackEngine();
+  const PJ::DatasetId dataset = startStream(streams, u"robot"_s);
+  ASSERT_NE(dataset, 0U);
+  ASSERT_TRUE(pumpUntil([&] { return playback.rangeMax().value > playback.rangeMin().value; }));
+  PJ::RealSlider* slider = timeSlider(*window_);
+  auto* pause = window_->findChild<QPushButton*>(u"buttonStreamingPause"_s);
+  ASSERT_NE(slider, nullptr);
+  ASSERT_NE(pause, nullptr);
+  ASSERT_TRUE(playback.isPlaying());
+  ASSERT_FALSE(slider->isEnabled()) << "following live locks the slider";
+
+  pause->click();
+  ASSERT_TRUE(pause->isChecked());
+  EXPECT_FALSE(playback.isPlaying());
+  EXPECT_TRUE(slider->isEnabled());
+  const double frozen_tip = playback.rangeMax().value;
+  slider->triggerAction(QAbstractSlider::SliderToMinimum);
+  const double scrubbed = playback.currentTime().value;
+  EXPECT_LT(scrubbed, frozen_tip) << "the scrub must move the cursor back";
+  ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(streams.secondaryEngineForTests(), dataset) > 0; }));
+  EXPECT_DOUBLE_EQ(playback.currentTime().value, scrubbed) << "paused rows must not move the cursor";
+
+  pause->click();
+  ASSERT_FALSE(pause->isChecked());
+  EXPECT_TRUE(playback.isPlaying());
+  EXPECT_FALSE(slider->isEnabled());
+  EXPECT_GT(playback.currentTime().value, frozen_tip) << "the resume lands on the merged live edge";
+}
+
+// A stream started while streaming is paused writes into the pause buffer: it must not lock the slider either.
+TEST_F(StreamingPresetTest, AStreamStartedWhilePausedLeavesScrubbingUnlocked) {
+  PJ::StreamingSourceManager& streams = PresetTestPeer::streams(*window_);
+  PJ::PlaybackEngine& playback = PresetTestPeer::session(*window_).playbackEngine();
+  const PJ::DatasetId first = startStream(streams, u"first"_s);
+  ASSERT_NE(first, 0U);
+  ASSERT_TRUE(pumpUntil([&] { return playback.rangeMax().value > playback.rangeMin().value; }));
+  auto* pause = window_->findChild<QPushButton*>(u"buttonStreamingPause"_s);
+  ASSERT_NE(pause, nullptr);
+  pause->click();
+  ASSERT_FALSE(playback.isPlaying());
+
+  const PJ::DatasetId second = startStream(streams, u"second"_s);
+  ASSERT_NE(second, 0U);
+  EXPECT_FALSE(playback.isPlaying());
+  EXPECT_TRUE(timeSlider(*window_)->isEnabled());
+
+  pause->click();
+  EXPECT_TRUE(playback.isPlaying()) << "the resume follows live";
+}
+
+// Resume follows live only while a stream runs: with every stream ended during the pause, playback stays paused.
+TEST_F(StreamingPresetTest, ResumeAfterEveryStreamEndedLeavesPlaybackPaused) {
+  PJ::StreamingSourceManager& streams = PresetTestPeer::streams(*window_);
+  PJ::PlaybackEngine& playback = PresetTestPeer::session(*window_).playbackEngine();
+  const PJ::DatasetId dataset = startStream(streams, u"robot"_s);
+  ASSERT_NE(dataset, 0U);
+  ASSERT_TRUE(pumpUntil([&] { return playback.rangeMax().value > playback.rangeMin().value; }));
+  auto* pause = window_->findChild<QPushButton*>(u"buttonStreamingPause"_s);
+  ASSERT_NE(pause, nullptr);
+  pause->click();
+  ASSERT_TRUE(streams.stopDatasetAndWait(dataset, u"test"_s));
+
+  pause->click();
+  EXPECT_FALSE(playback.isPlaying());
 }
 
 // A sample stamped before the newest live one (a late arrival) can reach a paused stream.
@@ -1778,7 +1857,7 @@ TEST_F(DesktopStreamLayoutTest, ClearStreamingDataKeepsConnectionPlotsAndFiles) 
 }
 
 // Clearing while streaming is paused empties both the frozen primary view and the accumulated pause buffer (and resets
-// the playback range to [0, 0] while keeping live-follow armed) so resuming does not replay pre-clear buffered samples.
+// the playback range to [0, 0]) so resuming does not replay pre-clear buffered samples, and still follows live.
 TEST_F(DesktopStreamLayoutTest, ClearStreamingDataWhilePausedClearsPrimaryAndPauseBuffer) {
   ASSERT_TRUE(openLayoutFile(streamLayout(
       {{u"plot1"_s, streamCurve(u"live/data"_s, u"live"_s)}}, {{u"live"_s, uR"({"topic":"live/data"})"_s}})));
@@ -1810,7 +1889,6 @@ TEST_F(DesktopStreamLayoutTest, ClearStreamingDataWhilePausedClearsPrimaryAndPau
   EXPECT_DOUBLE_EQ(playback.rangeMin().value, 0.0) << "stale pre-clear range must reset while empty";
   EXPECT_DOUBLE_EQ(playback.rangeMax().value, 0.0);
   EXPECT_DOUBLE_EQ(playback.currentTime().value, 0.0);
-  EXPECT_TRUE(playback.isPlaying()) << "live-follow transport stays armed";
   if (const auto paused_bounds_after = datasetTimeBounds(paused, stream_ds); paused_bounds_after.has_value()) {
     EXPECT_GT(paused_bounds_after->first, paused_bounds_before->second) << "pre-clear paused rows were dropped";
   }
@@ -1819,6 +1897,7 @@ TEST_F(DesktopStreamLayoutTest, ClearStreamingDataWhilePausedClearsPrimaryAndPau
   // Resuming stays clean, never replays pre-clear paused rows, and continues receiving new samples.
   pause_button->click();
   ASSERT_FALSE(pause_button->isChecked());
+  EXPECT_TRUE(playback.isPlaying()) << "the resume follows live";
   ASSERT_TRUE(pumpUntil([&] { return datasetRowCount(primary, stream_ds) > 0; }));
   const auto primary_bounds_after = datasetTimeBounds(primary, stream_ds);
   ASSERT_TRUE(primary_bounds_after.has_value());

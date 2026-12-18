@@ -1529,6 +1529,9 @@ class MainWindow : public QMainWindow {
   // session: subscribing in the source dialog does not move the slider, and a later drop cannot re-snap a
   // paused, scrubbed-back cursor. While set, live ingest follows the live edge until the user pauses.
   bool streaming_playback_seeded_ = false;
+  // Whether the resume of a streaming pause plays again: playback was following live when the pause began, or a stream
+  // started during the pause.
+  bool resume_playback_after_stream_pause_ = false;
   bool plugin_failure_toast_shown_ = false;
   // While non-null, every "Layout" diagnostic is also appended here, so a failed restore can say why.
   QStringList* layout_issue_capture_ = nullptr;
