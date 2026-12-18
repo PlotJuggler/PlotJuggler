@@ -25,7 +25,8 @@ Sources and the plugin each needs: [formats.md](../formats.md), "Live sources". 
 ## Pause and resume
 
 - **UI:** Stream page → "Pause streaming" (`buttonStreamingPause`; then "Resume streaming"). The plots freeze; data
-  keeps arriving into a side buffer and merges on resume.
+  keeps arriving into a side buffer and merges on resume. Playback following live pauses too, so the slider scrubs the retained
+  window; the resume plays again, on the live edge, if playback was following it.
 - **MCP:** UI only. `playback` `pause` pauses playback, not the stream.
 
 ## Clear streaming data points

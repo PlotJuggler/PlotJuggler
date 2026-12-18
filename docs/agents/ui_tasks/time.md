@@ -23,7 +23,8 @@ The playback bar at the bottom of the window, left to right:
   (Enter commits, Escape reverts).
 - **MCP:** `playback` with `action` `play`, `pause`, `rate` (`rate`), `state`. Loop and Step size are UI only.
 - **Gotchas:** while a live stream plays, the slider is disabled and playback follows the live edge
-  ([live_data.md](./live_data.md)); `playback` `seek` is refused then, with an error naming the stream: pause first.
+  ([live_data.md](./live_data.md)); `playback` `seek` is refused then, with an error naming the stream: pause first. Pausing the stream pauses
+  playback too.
 
 ## Move the playhead
 
