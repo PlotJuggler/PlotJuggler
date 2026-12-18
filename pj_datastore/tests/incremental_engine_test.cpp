@@ -4197,7 +4197,12 @@ TEST(MimoHoldJoinTest, ALiveClockInputLearnsTheWaitOfTheInputItHolds) {
   };
   run(fast);
   ASSERT_EQ(collectRows(engine, out).size(), 5u);
-  for (int k = 0; k < 6; ++k) {
+  appendRows(engine, slow, {{35, 200.0}});  // 5 behind `fast`'s newest sample: rows wait 10 for `slow`
+  run(slow);
+  appendRows(engine, fast, {{45, 4.5}});
+  run(fast);
+  EXPECT_EQ(collectRows(engine, out).back().first, 30) << "45 - 10 = 35: the row at 40 waits for `slow`";
+  for (int k = 1; k < 6; ++k) {
     appendRows(engine, slow, {{35 + 10 * k, 200.0 + 100 * k}});  // 5 behind `fast`'s newest sample
     run(slow);
     appendRows(engine, fast, {{50 + 10 * k, 5.0 + k}});
@@ -4210,6 +4215,32 @@ TEST(MimoHoldJoinTest, ALiveClockInputLearnsTheWaitOfTheInputItHolds) {
   const Rows live = collectRows(engine, out);
   ASSERT_TRUE(derived.recomputeBatch(node).has_value());
   EXPECT_EQ(live, collectRows(engine, out)) << "the rows of one run over the same data";
+}
+
+// A wait is measured against the clock input's newest sample, so one learned under another clock no longer applies.
+TEST(MimoHoldJoinTest, AReplaceThatMovesTheClockForgetsTheLearnedWaits) {
+  DataEngine engine;
+  IncrementalEngine derived(engine);
+  const PJ::DatasetId ds = makeDataset(engine);
+  derived.setDatasetLive(ds, true);
+  const Rows in_step{{0, 0.0}, {10, 1.0}, {20, 2.0}, {30, 3.0}, {40, 4.0}};
+  const PJ::TopicId a = makeTopic(engine, ds, "a", in_step);
+  const PJ::TopicId b = makeTopic(engine, ds, "b", in_step);
+  const PJ::TopicId c = makeTopic(engine, ds, "c", {{0, 100.0}});
+  const PJ::NodeId node =
+      *derived.addMimoTransform({a, b, c}, {"sum"}, ds, std::make_unique<SettingsHoldSumMimoTransform>(HoldJoin{}));
+  const PJ::TopicId out = derived.outputTopics(node)[0];
+  notify(derived, {a, b, c});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  appendRows(engine, c, {{30, 200.0}});  // 10 behind `a`'s newest sample: rows wait 20 for `c`
+  notify(derived, {c});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  ASSERT_EQ(collectRows(engine, out).back().first, 30);
+
+  ASSERT_TRUE(
+      derived.replaceMimoTransform(node, std::make_unique<SettingsHoldSumMimoTransform>(HoldJoin{.clock_input = 1}))
+          .has_value());
+  EXPECT_EQ(collectRows(engine, out).back().first, 40) << "`c` has no wait under the new clock";
 }
 
 class HoldLatchedFailureSumMimoTransform : public LatchedFailureSumMimoTransform {

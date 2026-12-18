@@ -19,8 +19,8 @@ namespace PJ::scripting {
 /// A one-input, one-output filter takes the dedicated SISO node (`LuaSisoTransform`) instead.
 ///
 /// The engine node joins the inputs by the class's `join` field (`joinPolicy()`): on equal timestamps, or, for
-/// "hold", each further input at its newest sample at or before the first input's. Either way `inputs` arrive
-/// already matched to one timestamp of the first input.
+/// "hold", each other input at its newest sample at or before the clock input's (`clock_input`, the first by default).
+/// Either way `inputs` arrive already matched to one timestamp of the clock input.
 class LuaMimoTransform : public PJ::IMIMOTransform {
  public:
   /// Builds a live instance from `klass` + `params_json`. `calculate` must return exactly `num_outputs` values (the

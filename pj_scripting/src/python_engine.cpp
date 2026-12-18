@@ -16,7 +16,6 @@
 #include <cstdint>
 #include <exception>
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -128,16 +127,20 @@ std::string joinAttr(const py::object& cls) {
   return py::isinstance<py::str>(v) ? v.cast<std::string>() : "exact";
 }
 
-// A class attribute that is an int or a float (not a bool), else none.
-std::optional<double> numberAttr(const py::object& cls, const char* name) {
+// A class attribute that is an int or a float (not a bool) a double can hold, else 0.
+double numberAttr(const py::object& cls, const char* name) {
   if (!py::hasattr(cls, name)) {
-    return std::nullopt;
+    return 0.0;
   }
   py::object v = cls.attr(name);
   if (py::isinstance<py::bool_>(v) || !(py::isinstance<py::int_>(v) || py::isinstance<py::float_>(v))) {
-    return std::nullopt;
+    return 0.0;
   }
-  return v.cast<double>();
+  try {
+    return v.cast<double>();
+  } catch (const py::cast_error&) {
+    return 0.0;  // an int past a double's range
+  }
 }
 
 // One live Python filter: owns the module namespace (keepalive) and the instance

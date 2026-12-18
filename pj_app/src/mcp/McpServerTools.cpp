@@ -1215,29 +1215,30 @@ void McpServer::addScriptSeries(const json& args, const Caller& caller, Reply re
   // join = "hold": then every sample of the clock input (the first unless the class sets clock_input) from the other
   // inputs' first samples on can yield a row, so only inputs that share no timestamp can come out empty. A script that
   // does not load, or names a clock input it does not have, is left to upsertTransform, which reports why.
-  const auto hold_clock = shared.empty()
-                              ? manager.dataProcessorService().transformHoldClock(script, transform_id, params)
-                              : Expected<std::optional<std::size_t>>(std::nullopt);
-  if (shared.empty() && hold_clock.has_value() && hold_clock->value_or(0) < columns->size()) {
-    const bool hold = hold_clock->has_value();
-    const Column& clock = (*columns)[hold_clock->value_or(0)];
-    const bool some_row =
-        hold && !clock.stamps.empty() && std::all_of(columns->begin(), columns->end(), [&](const Column& c) {
-          return !c.stamps.empty() && c.stamps.front() <= clock.stamps.back();
-        });
-    if (!some_row) {
-      std::string why =
-          hold ? clock.path + " ends before another input has a sample" : "these inputs share no timestamps";
-      why += ", so the series would have 0 points:";
-      for (const Column& column : *columns) {
-        why += " " + column.path + " (" + std::to_string(column.stamps.size()) + " samples)";
+  if (shared.empty()) {
+    const auto hold_clock = manager.dataProcessorService().transformHoldClock(script, transform_id, params);
+    const std::size_t clock_index = hold_clock.has_value() ? hold_clock->value_or(0) : 0;
+    if (hold_clock.has_value() && clock_index < columns->size()) {
+      const bool hold = hold_clock->has_value();
+      const Column& clock = (*columns)[clock_index];
+      const bool some_row =
+          hold && !clock.stamps.empty() && std::all_of(columns->begin(), columns->end(), [&](const Column& c) {
+            return !c.stamps.empty() && c.stamps.front() <= clock.stamps.back();
+          });
+      if (!some_row) {
+        std::string why =
+            hold ? clock.path + " ends before another input has a sample" : "these inputs share no timestamps";
+        why += ", so the series would have 0 points:";
+        for (const Column& column : *columns) {
+          why += " " + column.path + " (" + std::to_string(column.stamps.size()) + " samples)";
+        }
+        reply(fail(
+            why + (hold ? ". join = \"hold\" reads every other input at its newest sample at or before the clock "
+                          "input's time."
+                        : ". Use inputs from one message, or declare join = \"hold\" on the class: every other "
+                          "input is then read at its newest sample at or before the first input's time.")));
+        return;
       }
-      reply(fail(
-          why + (hold ? ". join = \"hold\" reads every other input at its newest sample at or before the clock "
-                        "input's time."
-                      : ". Use inputs from one message, or declare join = \"hold\" on the class: every other input "
-                        "is then read at its newest sample at or before the first input's time.")));
-      return;
     }
   }
   auto created = manager.dataProcessorService().upsertTransform(

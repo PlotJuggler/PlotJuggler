@@ -140,12 +140,12 @@ class IncrementalEngine {
       std::unique_ptr<ISISOTransform> op, std::size_t input_column_index = 0);
 
   // ---- MIMO -----------------------------------------------------------------
-  /// Emits a row where the op's joinPolicy() matches every input to a sample of input 0: under kExact only when all
-  /// inputs share a timestamp, under kHold for each sample of the clock input (holdJoin()) that every other input has a
-  /// sample at or before, no older than holdJoin()'s max age (see setDatasetLive()). `input_columns` picks each input's
-  /// leaf column (as in addSisoTransform()); empty means column 0 everywhere, otherwise one entry per input, so one
-  /// multi-column topic (a quaternion's x/y/z/w) can feed several inputs. With `output_topic_group` empty, each output
-  /// name is its own scalar topic; otherwise there is one topic of that name whose column k is named
+  /// Emits a row where the op's joinPolicy() matches every input to one sample: under kExact a sample of input 0 where
+  /// all inputs share its timestamp, under kHold for each sample of the clock input (holdJoin()) that every other input
+  /// has a sample at or before, no older than holdJoin()'s max age (see setDatasetLive()). `input_columns` picks each
+  /// input's leaf column (as in addSisoTransform()); empty means column 0 everywhere, otherwise one entry per input, so
+  /// one multi-column topic (a quaternion's x/y/z/w) can feed several inputs. With `output_topic_group` empty, each
+  /// output name is its own scalar topic; otherwise there is one topic of that name whose column k is named
   /// `output_topic_names[k]`, and outputTopics() returns that one id.
   [[nodiscard]] PJ::Expected<PJ::NodeId> addMimoTransform(
       std::vector<PJ::TopicId> input_topic_ids, std::vector<std::string> output_topic_names,

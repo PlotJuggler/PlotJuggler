@@ -233,7 +233,7 @@ between.
 `IncrementalEngine` runs a graph of transforms over engine topics and writes their outputs as engine topics. A SISO
 node maps one single-column input to one output; a MIMO node maps N single-column inputs to M outputs and fires by
 its operator's `JoinPolicy`: where every input has a sample at exactly the same timestamp (`kExact`, the default), or
-once per sample of the first input with every other input at its newest sample at or before it (`kHold`). Nodes run
+once per sample of its clock input with every other input at its newest sample at or before it (`kHold`). Nodes run
 in topological order; a cycle is refused when the node is added. Each output column takes the kind its operator
 reports when the node is added (`outputKind(s)`), numbers or text (`kString`); a value of the other family is coerced
 (a string into a number column writes 0, a number into a text column leaves the cell empty); a number takes the
@@ -431,14 +431,14 @@ the Luau and Python filter classes on it ([FILTER_CLASS.md](../../pj_scripting/d
 - A chunk dropped whole by retention does not say how many rows it held: the rows it gained after a node last read
   it are not reported as a gap.
 - A `kHold` node re-reads and sorts, on every run, the rows of every input past its last written row. While rows wait
-  for a live input (a wait it learned, or an input with no sample yet), the first input's rows pile up there; while
-  the first input is quiet (on change, or stopped), the other inputs' rows do. The cost of a run grows with those rows,
+  for a live input (a wait it learned, or an input with no sample yet), the clock input's rows pile up there; while
+  the clock input is quiet (on change, or stopped), the other inputs' rows do. The cost of a run grows with those rows,
   up to the retention window, and rows that wait past it are lost without a recorded gap.
 - A live hold join's waits only grow and have no cap: one sample delayed far more than the rest (a publisher that
   stalled) makes the rows wait that much longer for that input while it is quiet, until the node is removed, and a
   wait at or above the retention window loses the rows it holds back. A preview's `releaseHeldRows()` writes rows
   that a sample within the input's usual delay then lands behind, so it replays once and gives the input a wait.
-- Hold moves a node's watermark to the end of its first input, so an input committed behind it (a file loader that
+- Hold moves a node's watermark to the end of its clock input, so an input committed behind it (a file loader that
   flushes one topic ahead of another) replays the node on each such commit, where an exact join would wait at its last
   joined timestamp. The rows are right; the replays cost time.
 - A kLog topic pushed lazily (a plugin's `push_lazy`) is refused: the store decodes logs at push, and a lazy entry has

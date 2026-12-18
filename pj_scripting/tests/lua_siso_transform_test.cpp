@@ -279,8 +279,13 @@ TEST(LuaMimoTransform, ClockInputAndMaxAgeFieldsSetTheHoldJoin) {
   const auto set = make("join = \"hold\", clock_input = 1, max_age = 0.25,");
   EXPECT_FALSE(set->failed()) << set->error();
   EXPECT_EQ(set->holdJoin(), (PJ::HoldJoin{.clock_input = 1, .max_age = 250'000'000}));
-  // Only a hold join reads them.
+  // Only a hold join reads them, and only numbers: a positive age is at least 1 ns, an infinite one no limit.
   EXPECT_FALSE(make("clock_input = 1.5, max_age = -1,")->failed());
+  EXPECT_EQ(make("join = \"hold\", clock_input = \"1\", max_age = \"-1\",")->holdJoin(), PJ::HoldJoin{});
+  EXPECT_EQ(make("join = \"hold\", max_age = 1e-10,")->holdJoin().max_age, 1);
+  const auto unlimited = make("join = \"hold\", max_age = math.huge,");
+  EXPECT_FALSE(unlimited->failed()) << unlimited->error();
+  EXPECT_EQ(unlimited->holdJoin().max_age, 0);
 
   const auto fractional = make("join = \"hold\", clock_input = 1.5,");
   ASSERT_TRUE(fractional->failed());

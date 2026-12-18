@@ -624,6 +624,13 @@ class T:
   EXPECT_FALSE(set.failed()) << set.error();
   EXPECT_EQ(set.holdJoin(), (PJ::HoldJoin{.clock_input = 1, .max_age = 500'000'000}));
 
+  // An int past a double's range is no number of either kind: the class still loads, on input 0.
+  std::string huge = source;
+  huge.replace(huge.find("clock_input = 1"), 15, "clock_input = 10**400");
+  const LuaMimoTransform loaded(engine, pythonClass(engine, huge.c_str()), "{}", 1);
+  EXPECT_FALSE(loaded.failed()) << loaded.error();
+  EXPECT_EQ(loaded.holdJoin().clock_input, 0u);
+
   std::string negative = source;
   negative.replace(negative.find("clock_input = 1"), 15, "clock_input = -1");
   const LuaMimoTransform refused(engine, pythonClass(engine, negative.c_str()), "{}", 1);

@@ -456,8 +456,9 @@ PJ::Expected<PJ::NodeId> IncrementalEngine::addMimoTransform(
   if (!op) {
     return PJ::unexpected("add_mimo_transform: null transform op");
   }
-  if (op->joinPolicy() == JoinPolicy::kHold && op->holdJoin().clock_input >= input_topic_ids.size()) {
-    return PJ::unexpected("add_mimo_transform: " + holdClockError(op->holdJoin(), input_topic_ids.size()));
+  if (const HoldJoin hold = op->holdJoin();
+      op->joinPolicy() == JoinPolicy::kHold && hold.clock_input >= input_topic_ids.size()) {
+    return PJ::unexpected("add_mimo_transform: " + holdClockError(hold, input_topic_ids.size()));
   }
   // Default each input to its first leaf column; otherwise one column per input.
   if (input_columns.empty()) {
@@ -944,12 +945,15 @@ static PJ::Status writeMimoRow(DataWriter& writer, const DerivedNode& node, PJ::
 // or before, no older than the max age, each of them at its newest such sample. Each input in a live dataset
 // (IncrementalEngine::setDatasetLive()) lets the pass through the later of its newest sample and the clock input's
 // newest sample minus its learned wait; one with no sample yet stops it at once. The rows of the clock input after that
-// stay unconsumed, and are gathered again by a later run. With `ignore_live` no input stops it. `hold.clock_input` is
-// in range (runMimoIncremental()).
+// stay unconsumed, and are gathered again by a later run. With `ignore_live` no input stops it.
 static PJ::Status runMimoHold(
     const IncrementalEngineImpl& impl, DataEngine& engine, DerivedNode& node,
-    std::vector<std::vector<SampleLoc>>& per_topic, bool ignore_live, const HoldJoin& hold) {
+    std::vector<std::vector<SampleLoc>>& per_topic, bool ignore_live) {
   const std::size_t num_inputs = per_topic.size();
+  const HoldJoin hold = node.mimo_op->holdJoin();
+  if (hold.clock_input >= num_inputs) {
+    return PJ::unexpected(holdClockError(hold, num_inputs));
+  }
   const std::size_t k = hold.clock_input;
   // A copy, stored with the watermark it belongs to: an early return leaves both as they were.
   std::vector<DerivedNode::HeldSample> held = node.mimo_held;
@@ -1110,11 +1114,7 @@ static PJ::Status runMimoIncremental(IncrementalEngineImpl& impl, DataEngine& en
   // without a join, so a fruitless chunk is not flagged again.
   node.mimo_input_marks = std::move(input_marks);
   if (node.mimo_op->joinPolicy() == JoinPolicy::kHold) {
-    const HoldJoin hold = node.mimo_op->holdJoin();
-    if (hold.clock_input >= num_inputs) {
-      return PJ::unexpected(holdClockError(hold, num_inputs));
-    }
-    return runMimoHold(impl, engine, node, per_topic, ignore_live, hold);
+    return runMimoHold(impl, engine, node, per_topic, ignore_live);
   }
   for (std::size_t i = 0; i < num_inputs; ++i) {
     // If any topic has no new data, no new join is possible.
@@ -1938,9 +1938,16 @@ PJ::Status IncrementalEngine::replaceMimoTransform(PJ::NodeId node_id, std::uniq
     }
   }
 
+  // A learned wait is measured against the clock input's newest sample: under another clock it no longer applies.
+  std::vector<PJ::Timestamp> old_waits = node.mimo_live_waits;
+  if (op->holdJoin().clock_input != node.mimo_op->holdJoin().clock_input) {
+    node.mimo_live_waits.clear();
+  }
   std::unique_ptr<IMIMOTransform> old_op = std::exchange(node.mimo_op, std::move(op));
-  return recomputeOrRevertLocked(
-      node_id, "replace_mimo_transform", [&node, &old_op]() { node.mimo_op = std::move(old_op); });
+  return recomputeOrRevertLocked(node_id, "replace_mimo_transform", [&node, &old_op, &old_waits]() {
+    node.mimo_op = std::move(old_op);
+    node.mimo_live_waits = std::move(old_waits);
+  });
 }
 
 PJ::Status IncrementalEngine::recomputeOrRevertLocked(
