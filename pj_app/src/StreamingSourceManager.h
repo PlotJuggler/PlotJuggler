@@ -7,6 +7,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <unordered_map>
@@ -155,6 +156,27 @@ class StreamingSourceManager : public QObject {
   DataEngine& secondaryEngineForTests();
   ObjectStore& secondaryStoreForTests();
 
+  // The "Streaming memory" preference, in MiB. A browser page shares its 32-bit heap with everything else.
+  static constexpr int kMinObjectMemoryMiB = 64;
+#ifdef PJ_TARGET_WASM
+  static constexpr int kMaxObjectMemoryMiB = 1024;
+  static constexpr int kDefaultObjectMemoryMiB = 256;
+#else
+  static constexpr int kMaxObjectMemoryMiB = 16384;
+  static constexpr int kDefaultObjectMemoryMiB = 1024;
+#endif
+  // The stored value, held to the range above; the default when it is not a number.
+  [[nodiscard]] static int loadObjectMemoryMiB();
+  static void saveObjectMemoryMiB(int mib);
+
+  // Every running stream's next ingest tick applies it. GUI thread only.
+  void setObjectMemoryBudget(size_t bytes) {
+    object_memory_budget_ = bytes;
+  }
+  [[nodiscard]] size_t objectMemoryBudgetForTests() const {
+    return object_memory_budget_;
+  }
+
   // Runs one ingest tick for `dataset_id`. GUI thread only.
   void ingestTickForTests(DatasetId dataset_id);
 
@@ -270,6 +292,9 @@ class StreamingSourceManager : public QObject {
   // stream's dataset before its handler stops the stream, which then drops its paused rows.
   void dropOrphanedPausedData();
 
+  // Holds the objects of every live stream, plus `datasets`, to the shared memory budget in the store being written.
+  void trimObjectsToBudget(std::vector<DatasetId> datasets);
+
   // Points the write hosts at the current pause target, calls start(), records the capabilities, pushes the initial
   // demand, spawns the worker and emits streamStarted(). On a start() failure returns false with `error` set; the
   // session is destroyed, its dataset left for the caller.
@@ -307,6 +332,11 @@ class StreamingSourceManager : public QObject {
   std::vector<std::shared_ptr<void>> dialog_files_;
 
   int retention_seconds_ = 5;
+
+  // Object payload bytes (images, clouds) all live streams may hold together in the store they write: the preference
+  // at construction, then whatever setObjectMemoryBudget sets. The pause buffer has the same budget beside the frozen
+  // primary, so a pause can hold twice this.
+  size_t object_memory_budget_;
   // GUI thread only (the worker reads it only inside its queued ingest tick), so not atomic.
   bool paused_ = false;
 

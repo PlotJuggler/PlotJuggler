@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <limits>
+#include <optional>
+#include <queue>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -770,6 +773,84 @@ void ObjectStore::evictAllBefore(Timestamp threshold) {
   }
 }
 
+void ObjectStore::trimToMemoryBudget(const std::vector<DatasetId>& datasets, size_t max_bytes) {
+  struct Candidate {
+    ObjectTopicId id;
+    ObjectSeries* series;
+    size_t dataset;    // index in `datasets`
+    size_t count = 0;  // front entries to evict (not used by a log series, evicted as the walk goes)
+  };
+  Graveyard graveyard;
+  std::shared_lock store_lock(store_mutex_);
+  std::vector<Candidate> candidates;
+  size_t total = 0;
+  for (auto& [id, series] : topics_) {
+    const auto dataset = std::ranges::find(datasets, series->descriptor.dataset_id);
+    if (dataset == datasets.end()) {
+      continue;
+    }
+    std::shared_lock lock(series->mutex);
+    total += series->memory_bytes;
+    candidates.push_back(
+        {.id = id, .series = series.get(), .dataset = static_cast<size_t>(dataset - datasets.begin())});
+  }
+  if (total <= max_bytes) {
+    return;
+  }
+
+  // Ascending id order, as every caller that locks several series.
+  std::ranges::sort(candidates, {}, [](const Candidate& candidate) { return candidate.id.id; });
+  std::vector<std::unique_lock<std::shared_mutex>> locks;
+  locks.reserve(candidates.size());
+  std::vector<Timestamp> newest(datasets.size(), std::numeric_limits<Timestamp>::min());
+  total = 0;  // again: writers ran between the two passes
+  for (const Candidate& candidate : candidates) {
+    locks.emplace_back(candidate.series->mutex);
+    total += candidate.series->memory_bytes;
+    onEntries(*candidate.series, [&](const auto& entries) {
+      if (!entries.empty()) {
+        newest[candidate.dataset] = std::max(newest[candidate.dataset], entries.backTimestamp());
+      }
+    });
+  }
+
+  // A heap of each topic's oldest evictable entry, the oldest of all on top.
+  using Oldest = std::pair<Timestamp, size_t>;  // age, index in `candidates`
+  std::priority_queue<Oldest> oldest;
+  const auto offer = [&](size_t index) {
+    const Candidate& candidate = candidates[index];
+    const ObjectSeries& series = *candidate.series;
+    const bool evictable =
+        series.log ? series.log->frontChunkRows() < series.log->size() : candidate.count + 1 < series.ordered.size();
+    if (evictable) {
+      const Timestamp front =
+          onEntries(series, [&](const auto& entries) { return entries.timestamps()[candidate.count]; });
+      oldest.emplace(saturatingSub(newest[candidate.dataset], front), index);
+    }
+  };
+  for (size_t index = 0; index < candidates.size(); ++index) {
+    offer(index);
+  }
+  while (total > max_bytes && !oldest.empty()) {
+    const size_t index = oldest.top().second;
+    oldest.pop();
+    Candidate& candidate = candidates[index];
+    ObjectSeries& series = *candidate.series;
+    if (series.log) {
+      const size_t before = series.memory_bytes;
+      evictFront(series, series.log->frontChunkRows(), graveyard);
+      total -= before - series.memory_bytes;
+    } else {
+      total -= chargedBytes(series.ordered.entryAt(candidate.count));
+      ++candidate.count;
+    }
+    offer(index);
+  }
+  for (const Candidate& candidate : candidates) {
+    evictFront(*candidate.series, candidate.count, graveyard);
+  }
+}
+
 // --- Cross-store flush ---
 
 Status ObjectStore::flushTo(ObjectStore& dst) {
@@ -1433,8 +1514,9 @@ void ObjectStore::applyRetention(ObjectSeries& series, Timestamp newest_ts, Grav
           series, countBefore(log.timestamps(), saturatingSub(newest_ts, series.budget.time_window_ns)), graveyard);
     }
     // Byte budget: the oldest chunk at a time (a sealed chunk's bytes are freed only with its last row), so the series
-    // may sit up to one chunk over it.
-    while (series.budget.max_memory_bytes > 0 && !log.empty() && series.memory_bytes > series.budget.max_memory_bytes) {
+    // may sit up to one chunk over it. The newest chunk stays.
+    while (series.budget.max_memory_bytes > 0 && log.frontChunkRows() < log.size() &&
+           series.memory_bytes > series.budget.max_memory_bytes) {
       evictFront(series, log.frontChunkRows(), graveyard);
     }
     if (series.budget.max_entries > 0 && log.size() > series.budget.max_entries) {
@@ -1449,8 +1531,8 @@ void ObjectStore::applyRetention(ObjectSeries& series, Timestamp newest_ts, Grav
   }
   if (series.budget.max_memory_bytes > 0) {
     size_t count = 0;
-    for (size_t bytes = series.memory_bytes; count < series.ordered.size() && bytes > series.budget.max_memory_bytes;
-         ++count) {
+    for (size_t bytes = series.memory_bytes;
+         count + 1 < series.ordered.size() && bytes > series.budget.max_memory_bytes; ++count) {
       bytes -= chargedBytes(series.ordered.entryAt(count));
     }
     evictFront(series, count, graveyard);

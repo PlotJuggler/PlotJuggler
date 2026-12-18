@@ -338,6 +338,9 @@ it missed evicted entries or that the dataset was replaced.
 | "Did anything arrive behind what I evaluated?" | `oldestArrivalAfter()` |
 | "Did the topic change?" | `contentIdentity()`: `content` on any change; `rewrite` unless the change was an append or a front eviction (time-ordered caches rebuild); `removal` only when entries were removed, replaced, shifted or re-UIDed, not on any insert nor a front eviction (an arrival-order reader keeps its cursor; one that must drop evicted entries checks them with `indexOf()`) |
 
+**Memory budget.** `RetentionBudget` bounds one topic at each push. `trimToMemoryBudget()` bounds all topics of a set of
+datasets together, oldest entries first, and leaves every topic its newest entry; the streaming tick calls it.
+
 **Payloads.** An owned payload is a shared buffer charged to the topic's memory budget. A lazy payload is a closure the
 store runs on read, returning bytes plus an anchor that keeps them alive; the producer anchors on whatever already owns
 them (a decompressed chunk, an mmap), so a read copies nothing. A lazy push can carry a seed, bytes the host already

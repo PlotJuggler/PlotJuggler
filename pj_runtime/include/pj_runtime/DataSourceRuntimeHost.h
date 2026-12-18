@@ -233,8 +233,8 @@ class DataSourceRuntimeHost {
     return ingest_tap_failures_.load();
   }
 
-  // Applies to every bound object topic on the active store (the primary live, the secondary paused), so a pause
-  // bounds the paused tail and leaves the frozen primary alone.
+  // Applies to every bound object topic on the primary and, while paused, on the secondary: the paused tail stays
+  // bounded, the frozen primary evicts nothing until the resume's flush, and that flush applies the current budget.
   void setObjectRetentionBudget(int64_t time_window_ns, size_t max_memory_bytes);
 
   // Atomically retargets every object write host (source and bindings) on pause/resume. A parser binding's ids stay

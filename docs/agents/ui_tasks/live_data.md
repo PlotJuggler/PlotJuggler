@@ -39,7 +39,10 @@ Sources and the plugin each needs: [formats.md](../formats.md), "Live sources". 
 ## How much history is kept
 
 - **UI:** Stream page → "Streaming buffer length (seconds)" (`streamingSpinBox`, suffix " sec"). It applies to every
-  live stream when editing ends; older samples are dropped.
+  live stream when editing ends; older samples are dropped. Images, point clouds and other objects of all live streams
+  also share one memory budget: past it the oldest go first, so they can reach back less far than the plots. Change it
+  in File → Preferences... → Appearance → "Streaming memory for images and clouds (MiB):"
+  (`scrubberStreamingMemoryMiB`; 1024 MiB by default, 256 in the browser).
 - **MCP:** UI only. Ask the user to raise it before a long capture they want to analyse.
 - **Gotchas:** the buffer is saved only in a layout bound to its streams. A layout never shrinks the buffer of a
   stream that was already running.

@@ -116,6 +116,7 @@ Settings apply on OK.
 | Appearance | "Check for updates on startup:" (desktop) | `checkUpdatesToggle` |
 | Appearance | "Anonymous usage statistics" / "Anonymous feature usage" (desktop) | `telemetryToggle`, `usageStatsToggle` |
 | Appearance | "Let AI agents control PlotJuggler (MCP server):" (desktop) | `mcpServerToggle` |
+| Appearance | "Streaming memory for images and clouds (MiB):" | `scrubberStreamingMemoryMiB` |
 | Plotting | "Auto-zoom plots:" | `autoZoomToggle` |
 | Plotting | "Curves color sequence:" global / per plot | `curveColorMode` |
 | Plotting | "Derived markers:" Automatic / Manual, and "Reload rate:" | `derivedBatchMode`, `scrubberDerivedReloadHz` |

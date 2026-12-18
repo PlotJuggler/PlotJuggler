@@ -699,7 +699,8 @@ class MainWindow : public QMainWindow {
   void onRecordingProgress(quint64 messages, quint64 payload_bytes, quint64 dropped);
 
  private:
-  // So the next recording uses the Recording page's settings without a restart.
+  // So the next recording uses the Recording page's settings, and running streams the "Streaming memory" one, without a
+  // restart.
   void bindRecordingPreferences(PreferencesDialog& dialog);
 
   // Pushes the Plotting page's derived-markers mode and reload rate to the batch engine.

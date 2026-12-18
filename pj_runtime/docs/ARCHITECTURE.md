@@ -305,6 +305,8 @@ keeps the pause flag and the sessions, and calls it at each step:
   into (a merge consumes one before its handler stops the stream). An eraser owes the buffer nothing; the runtime
   audit (`violations`) reports each orphan holding rows or entries.
 - A stream's tick trims the buffer while paused (`enforceRetention`), the primary otherwise.
+- The per-topic object budget a tick sets (`setObjectRetentionBudget`) also reaches the frozen primary, which evicts
+  nothing until the resume's flush applies it: a window or budget raised during the pause holds for the merged tail.
 
 The hosts keep raw pointers to the buffer's stores and their workers write through them, so its owner destroys it only
 after every worker is joined and every host gone.

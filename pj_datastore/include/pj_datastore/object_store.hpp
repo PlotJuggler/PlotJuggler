@@ -96,6 +96,7 @@ struct ResolvedObjectEntry {
 /// Per-topic retention, applied after every insert. Each limit is off at 0.
 struct RetentionBudget {
   int64_t time_window_ns = 0;
+  /// The newest entry (a log topic's newest chunk) stays even when it alone is larger.
   size_t max_memory_bytes = 0;
   /// Keep at most this many newest entries.
   size_t max_entries = 0;
@@ -297,6 +298,12 @@ class ObjectStore {
 
   void evictBefore(ObjectTopicId id, Timestamp threshold);
   void evictAllBefore(Timestamp threshold);
+
+  /// Evicts the oldest entries across every topic of `datasets` until their memoryUsage() adds up to at most
+  /// `max_bytes`. Age counts back from each dataset's newest entry, so datasets on unrelated clocks keep the same depth
+  /// of history. A topic always keeps its newest entry (a log topic, its newest chunk), so a busy topic cannot empty a
+  /// latched one; those alone may exceed `max_bytes`.
+  void trimToMemoryBudget(const std::vector<DatasetId>& datasets, size_t max_bytes);
 
   // --- Cross-store flush ---
 

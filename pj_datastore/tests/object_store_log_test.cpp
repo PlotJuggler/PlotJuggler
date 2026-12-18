@@ -197,6 +197,30 @@ TEST(ObjectStoreLog, ByteBudgetEvictsWholeChunksAndBumpsEvicted) {
   EXPECT_EQ((*view)->recordAt(0).log.message, "message number " + std::to_string((*view)->evicted()));
 }
 
+TEST(ObjectStoreLog, TrimToMemoryBudgetEvictsWholeChunksAndKeepsTheNewest) {
+  ObjectStore store;
+  const ObjectTopicId topic = registerLog(store);
+  const size_t rows = 4 * LogEntries::kChunkRows;
+  for (size_t i = 0; i < rows; ++i) {
+    ASSERT_TRUE(store.pushOwned(topic, Timestamp(i), bytesOf(makeLog("message number " + std::to_string(i)))));
+  }
+  store.trimToMemoryBudget({1}, store.memoryUsage(topic) - 1);
+  EXPECT_EQ((*store.logView(topic))->evicted(), LogEntries::kChunkRows);
+  store.trimToMemoryBudget({1}, 0);
+  EXPECT_EQ((*store.logView(topic))->evicted(), 3 * LogEntries::kChunkRows);
+  EXPECT_EQ(store.entryCount(topic), LogEntries::kChunkRows);
+}
+
+TEST(ObjectStoreLog, ByteBudgetKeepsTheNewestChunk) {
+  ObjectStore store;
+  const ObjectTopicId topic = registerLog(store);
+  store.setRetentionBudget(topic, RetentionBudget{.max_memory_bytes = 1});
+  for (size_t i = 0; i < LogEntries::kChunkRows + 2; ++i) {
+    ASSERT_TRUE(store.pushOwned(topic, Timestamp(i), bytesOf(makeLog("message number " + std::to_string(i)))));
+  }
+  EXPECT_EQ(store.entryCount(topic), 2u);
+}
+
 TEST(ObjectStoreLog, ByteBudgetFreesAPartlyEvictedChunkWithoutEvictingMore) {
   ObjectStore store;
   const ObjectTopicId topic = registerLog(store);

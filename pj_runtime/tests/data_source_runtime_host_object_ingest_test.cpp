@@ -614,6 +614,54 @@ TEST_F(DataSourceRuntimeHostObjectIngestTest, ObjectPushFollowsStoreTargetSwap) 
   EXPECT_EQ(secondary_object_store.entryCount(*secondary_topic), 2U);
 }
 
+// A window or byte budget raised while paused reaches the frozen primary too, without evicting from it: the resume's
+// flush applies the primary's budget, so a stale one would cut the merged tail back to the pre-pause limits.
+TEST_F(DataSourceRuntimeHostObjectIngestTest, ARetentionBudgetRaisedWhilePausedReachesTheResumeFlush) {
+  PJ::DataEngine secondary_engine;
+  PJ::ObjectStore secondary_object_store;
+  ASSERT_TRUE(
+      secondary_engine.createDataset(PJ::DatasetDescriptor{.source_name = "test", .time_domain_id = 0}).has_value());
+  PJ::ServiceRegistryBuilder builder;
+  PJ::DataSourceRuntimeHost host(
+      engine_, catalog_, dataset_id_, source_handle_, object_store_, "dual_store_src", {}, &secondary_object_store,
+      &secondary_engine, /*library_keepalive=*/nullptr);
+  host.policyResolver().setDefault(PJ::sdk::ObjectIngestPolicy::kEager);
+  ASSERT_TRUE(host.registerServices(builder).has_value());
+  PJ::sdk::ServiceRegistry services(builder.view());
+  auto runtime_or = services.require<PJ::sdk::DataSourceRuntimeHostService>();
+  ASSERT_TRUE(runtime_or.has_value()) << runtime_or.error();
+  PJ::DataSourceRuntimeHostView runtime = *runtime_or;
+  auto binding = runtime.ensureParserBinding(
+      PJ::ParserBindingRequest{
+          .topic_name = "/camera/image",
+          .parser_encoding = "runtime_host_object",
+          .type_name = "mock/image",
+          .schema = PJ::Span<const uint8_t>{},
+          .parser_config_json = "{}",
+      });
+  ASSERT_TRUE(binding.has_value()) << binding.error();
+  auto push = [&](PJ::Timestamp ts) {
+    auto status = runtime.pushMessage(*binding, ts, []() -> std::vector<uint8_t> { return {1, 2, 3, 4}; });
+    EXPECT_TRUE(status.has_value()) << status.error();
+  };
+  const auto topic = object_store_.findTopic(dataset_id_, "/camera/image");
+  ASSERT_TRUE(topic.has_value());
+
+  host.setObjectRetentionBudget(/*time_window_ns=*/100, /*max_memory_bytes=*/8);
+  push(100);
+  host.setObjectStoreTarget(&secondary_object_store);
+  host.setObjectRetentionBudget(/*time_window_ns=*/1000, /*max_memory_bytes=*/1000);
+  for (const PJ::Timestamp ts : {200, 300, 400}) {
+    push(ts);
+  }
+  EXPECT_EQ(object_store_.entryCount(*topic), 1U) << "the frozen primary must keep its snapshot";
+
+  host.setObjectStoreTarget(&object_store_);
+  ASSERT_TRUE(secondary_object_store.flushTo(object_store_).has_value());
+  EXPECT_EQ(object_store_.entryCount(*topic), 4U);
+  EXPECT_EQ(object_store_.timeRange(*topic), (std::pair<PJ::Timestamp, PJ::Timestamp>{100, 400}));
+}
+
 // The GUI thread's pause toggle can land while the stream thread binds a parser: after the binding read the write
 // targets and before it joined the bindings, so the toggle's walk does not reach it. The host calls its decoder
 // registrar inside that window, so a registrar that toggles stands in for the GUI thread. The new binding writes where

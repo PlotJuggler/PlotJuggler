@@ -134,6 +134,8 @@ observed, under which conditions, what the code does about it and when to measur
 
 - `kPollPeriodMs` in `StreamingSourceManager.cpp` (20 Hz poll) trades latency against per-poll host overhead;
   reasoning, not measured.
-- `kStreamingObjectMemoryBudget` (per object topic) was set low so tail-buffer growth shows quickly in testing with
-  raw 1080p images (about 10 frames at 6 MB); not a tuned production value. Re-test when images arrive compressed or
-  users report evicted frames.
+- `StreamingSourceManager::kDefaultObjectMemoryMiB` (the default of the "Streaming memory" preference: all live streams
+  together, oldest objects dropped first) is 1 GiB on the desktop and a quarter in the browser; reasoning, not
+  measured. 1 GiB holds about 170 raw 1080p frames at 6 MB. One shared budget, because a cap per topic starves the one
+  large topic while the small ones leave theirs unused. Re-test when users report evicted frames or a machine short of
+  memory.

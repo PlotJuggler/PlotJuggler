@@ -1191,6 +1191,54 @@ TEST(ObjectStoreTest, MemoryRetention) {
   EXPECT_LE(store.memoryUsage(id), 500u);
 }
 
+TEST(ObjectStoreTest, TrimToMemoryBudgetDropsTheOldestAcrossTopicsAndDatasets) {
+  ObjectStore store;
+  const auto add = [&store](DatasetId dataset, const char* name) {
+    return *store.registerTopic({.dataset_id = dataset, .topic_name = name, .metadata_json = "{}"});
+  };
+  const auto big = add(1, "big");
+  const auto small = add(1, "small");
+  const auto latched = add(1, "latched");
+  const auto other_clock = add(2, "other_clock");
+  const auto file = add(3, "file");
+  ASSERT_TRUE(store.pushOwned(latched, 0, makePayload(10)).has_value());
+  for (int i = 1; i <= 10; ++i) {
+    ASSERT_TRUE(store.pushOwned(big, i, makePayload(100)).has_value());
+    ASSERT_TRUE(store.pushOwned(small, i, makePayload(10)).has_value());
+    ASSERT_TRUE(store.pushOwned(other_clock, 1'000'000 + i, makePayload(10)).has_value());
+    ASSERT_TRUE(store.pushOwned(file, i, makePayload(100)).has_value());
+  }
+
+  store.trimToMemoryBudget({1, 2}, 1210);
+  EXPECT_EQ(store.entryCount(big), 10U) << "at the budget, nothing goes";
+
+  // 10 latched + 4 x (100 + 10 + 10): the three topics keep the same depth, whatever their size or clock.
+  store.trimToMemoryBudget({1, 2}, 490);
+  EXPECT_EQ(store.timeRange(big), (std::pair<Timestamp, Timestamp>{7, 10}));
+  EXPECT_EQ(store.timeRange(small), (std::pair<Timestamp, Timestamp>{7, 10}));
+  EXPECT_EQ(store.timeRange(other_clock), (std::pair<Timestamp, Timestamp>{1'000'007, 1'000'010}));
+  EXPECT_EQ(store.memoryUsage(big), 400U);
+  EXPECT_EQ(store.entryCount(latched), 1U) << "the oldest entry, but its topic's newest";
+  EXPECT_EQ(store.entryCount(file), 10U) << "not in the trimmed datasets";
+
+  store.trimToMemoryBudget({1, 2}, 0);
+  for (const auto topic : {big, small, latched, other_clock}) {
+    EXPECT_EQ(store.entryCount(topic), 1U);
+  }
+}
+
+// One entry larger than the byte budget stays until the next one replaces it: a topic never empties itself.
+TEST(ObjectStoreTest, MemoryRetentionKeepsTheNewestEntry) {
+  ObjectStore store;
+  auto id = registerTestTopic(store);
+  store.setRetentionBudget(id, {.time_window_ns = 0, .max_memory_bytes = 100});
+  ASSERT_TRUE(store.pushOwned(id, 1, makePayload(200)).has_value());
+  EXPECT_EQ(store.timeRange(id), (std::pair<Timestamp, Timestamp>{1, 1}));
+  ASSERT_TRUE(store.pushOwned(id, 2, makePayload(300)).has_value());
+  EXPECT_EQ(store.timeRange(id), (std::pair<Timestamp, Timestamp>{2, 2}));
+  EXPECT_EQ(store.memoryUsage(id), 300U);
+}
+
 TEST(ObjectStoreTest, DefaultBudgetNoEviction) {
   ObjectStore store;
   auto id = registerTestTopic(store);
@@ -1410,6 +1458,37 @@ TEST(ObjectStoreTest, ConcurrentReadWriteSmoke) {
   writer.join();
   reader.join();
   EXPECT_EQ(store.entryCount(id), static_cast<size_t>(kPushCount));
+}
+
+// A stream worker per topic pushes while the GUI thread trims them together and reads.
+TEST(ObjectStoreTest, TrimToMemoryBudgetWhileOtherThreadsPush) {
+  ObjectStore store;
+  const std::vector<ObjectTopicId> topics{registerTestTopic(store, "a"), registerTestTopic(store, "b")};
+  constexpr int kPushCount = 2000;
+  constexpr size_t kBudget = 64 * 16;
+  std::atomic<int> running{2};
+  std::vector<std::thread> writers;
+  for (const ObjectTopicId topic : topics) {
+    writers.emplace_back([&store, &running, topic] {
+      for (int i = 0; i < kPushCount; ++i) {
+        (void)store.pushOwned(topic, i, makePayload(16));
+      }
+      running.fetch_sub(1);
+    });
+  }
+  while (running.load() > 0) {
+    store.trimToMemoryBudget({1}, kBudget);
+    (void)store.latestAt(topics.front(), kPushCount);
+    (void)store.entryTimestamps(topics);
+  }
+  for (std::thread& writer : writers) {
+    writer.join();
+  }
+  store.trimToMemoryBudget({1}, kBudget);
+  EXPECT_LE(store.memoryUsage(topics[0]) + store.memoryUsage(topics[1]), kBudget);
+  for (const ObjectTopicId topic : topics) {
+    EXPECT_EQ(store.timeRange(topic).second, kPushCount - 1);
+  }
 }
 
 namespace {

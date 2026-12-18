@@ -182,8 +182,8 @@ they share (which objects enter a script and at what stamp, the output binding, 
   (`pj_runtime/include/pj_runtime/TfRunner.h`, owned by `OnDemandService`, `transforms()`), sharing `MaterializeQueue`
   with `SeriesRunner` under one session-wide `kMaxRunningChunks = 1` cap (`ResultHistory` never manages
   `kFrameTransforms` topics). A streamed dataset's TF topics keep the stream's buffer window (`TfRunner::setRetention`,
-  every ingest tick); invalidating several nodes rebuilds each dataset's TF once; `SessionManager::derivedSettled`
-  stays false until the queue is idle.
+  every ingest tick), within the live streams' shared object memory budget; invalidating several nodes rebuilds each
+  dataset's TF once; `SessionManager::derivedSettled` stays false until the queue is idle.
 - **Cloud presets and the voxel builder:** `pj.cloud.new{preset, frame_id}` builds a cloud of PCL's point types (xyz,
   xyzi, xyzrgb) by name and type (PCL itself is not a dependency), in 16-byte records whose colour is PJ4's canonical
   `rgb` (R, G, B, 255 by address); `cloud:downsample(voxel_size)` keeps one centroid per occupied cube as an xyz
