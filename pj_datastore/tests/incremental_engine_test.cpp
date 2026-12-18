@@ -3957,5 +3957,99 @@ TEST(MimoHoldJoinTest, AFailedScriptStopsTheJoinAndReportsItsError) {
   EXPECT_EQ(collectRows(f.engine, out), before);
 }
 
+// A null cell is no sample: in another input the row reads the sample held before it, in the first input there is no
+// row.
+TEST(MimoHoldJoinTest, ANullCellKeepsTheHeldSampleAndWritesNoRowOfItsOwn) {
+  DataEngine engine;
+  IncrementalEngine derived(engine);
+  const PJ::DatasetId ds = makeDataset(engine);
+  const PJ::TopicId xy = makeXyTopicWithNullX(engine, ds);  // x: 1, null, 3; y: 10, 20, 30
+
+  const PJ::NodeId y_first =
+      *derived.addMimoTransform({xy, xy}, {"y_first"}, ds, std::make_unique<HoldSumMimoTransform>(), {1, 0});
+  const PJ::NodeId x_first =
+      *derived.addMimoTransform({xy, xy}, {"x_first"}, ds, std::make_unique<HoldSumMimoTransform>(), {0, 1});
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+
+  EXPECT_EQ(collectRows(engine, derived.outputTopics(y_first)[0]), (Rows{{1000, 11.0}, {1001, 21.0}, {1002, 33.0}}));
+  EXPECT_EQ(collectRows(engine, derived.outputTopics(x_first)[0]), (Rows{{1000, 11.0}, {1002, 33.0}}));
+}
+
+class ResetCountingHoldSumMimoTransform : public ResetCountingSumMimoTransform {
+ public:
+  using ResetCountingSumMimoTransform::ResetCountingSumMimoTransform;
+  JoinPolicy joinPolicy() const override {
+    return JoinPolicy::kHold;
+  }
+};
+
+// A live input that trails the first one by a second, each in time order: the node appends, never replays, and once
+// the stream ends its rows are those of one run over the whole data.
+TEST(MimoHoldJoinTest, ALiveInputThatLagsAppendsWithoutAReplayAndMatchesOneRun) {
+  Rows fast_rows;
+  Rows slow_rows;
+  for (int i = 0; i < 200; ++i) {
+    fast_rows.emplace_back(i * kOneSecond / 10, i);
+  }
+  for (int i = 0; i < 27; ++i) {
+    slow_rows.emplace_back(i * 3 * kOneSecond / 4 + kOneSecond / 20, 1000.0 * (i + 1));
+  }
+
+  Rows one_run;
+  {
+    DataEngine engine;
+    IncrementalEngine derived(engine);
+    const PJ::DatasetId ds = makeDataset(engine);
+    const PJ::TopicId fast = makeTopic(engine, ds, "fast", fast_rows);
+    const PJ::TopicId slow = makeTopic(engine, ds, "slow", slow_rows);
+    const PJ::NodeId node =
+        *derived.addMimoTransform({fast, slow}, {"sum"}, ds, std::make_unique<HoldSumMimoTransform>());
+    notify(derived, {fast, slow});
+    ASSERT_TRUE(derived.scheduleAll().has_value());
+    one_run = collectRows(engine, derived.outputTopics(node)[0]);
+  }
+  ASSERT_EQ(one_run.size(), 199u);  // every `fast` sample but the one before `slow` begins
+
+  DataEngine engine;
+  IncrementalEngine derived(engine);
+  const PJ::DatasetId ds = makeDataset(engine);
+  derived.setDatasetLive(ds, true);
+  const PJ::TopicId fast = makeTopic(engine, ds, "fast", {});
+  const PJ::TopicId slow = makeTopic(engine, ds, "slow", {});
+  int resets = 0;
+  const PJ::NodeId node =
+      *derived.addMimoTransform({fast, slow}, {"sum"}, ds, std::make_unique<ResetCountingHoldSumMimoTransform>(resets));
+  const PJ::TopicId out = derived.outputTopics(node)[0];
+  const int resets_before = resets;
+
+  std::size_t next_fast = 0;
+  std::size_t next_slow = 0;
+  std::size_t written = 0;
+  for (PJ::Timestamp now = kOneSecond / 2; now <= 21 * kOneSecond; now += kOneSecond / 2) {
+    Rows fast_batch;
+    for (; next_fast < fast_rows.size() && fast_rows[next_fast].first < now; ++next_fast) {
+      fast_batch.push_back(fast_rows[next_fast]);
+    }
+    Rows slow_batch;
+    for (; next_slow < slow_rows.size() && slow_rows[next_slow].first < now - kOneSecond; ++next_slow) {
+      slow_batch.push_back(slow_rows[next_slow]);
+    }
+    appendRows(engine, fast, fast_batch);
+    appendRows(engine, slow, slow_batch);
+    notify(derived, {fast, slow});
+    ASSERT_TRUE(derived.scheduleAll().has_value());
+    const std::size_t rows_now = collectRows(engine, out).size();
+    ASSERT_GE(rows_now, written) << "a row was taken back at " << now;
+    written = rows_now;
+  }
+  ASSERT_EQ(next_slow, slow_rows.size());
+  EXPECT_LT(written, one_run.size()) << "the rows past `slow`'s newest sample wait for the stream's end";
+
+  derived.setDatasetLive(ds, false);
+  ASSERT_TRUE(derived.scheduleAll().has_value());
+  EXPECT_EQ(collectRows(engine, out), one_run);
+  EXPECT_EQ(resets, resets_before);
+}
+
 }  // namespace
 }  // namespace PJ
