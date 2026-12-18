@@ -996,6 +996,27 @@ TEST_F(StreamingPresetTest, ResumeAfterEveryStreamEndedLeavesPlaybackPaused) {
   EXPECT_FALSE(playback.isPlaying());
 }
 
+// The Pause button stays enabled with no stream running: pausing streaming then must leave a file's playback alone.
+TEST_F(StreamingPresetTest, PausingStreamingWithNoStreamKeepsFilePlaybackPlaying) {
+  PJ::AppSession& app = PresetTestPeer::session(*window_);
+  const PJ::DatasetId file = pj_test::createDataset(app, "run.csv");
+  ASSERT_NE(file, 0U);
+  ASSERT_NE(pj_test::addScalarTopic(app, file, "/speed", /*first_ts=*/0, /*second_ts=*/10'000'000'000), 0U);
+  ASSERT_TRUE(app.seedPlaybackFromSession());
+  PJ::PlaybackEngine& playback = app.playbackEngine();
+  playback.play();
+  ASSERT_TRUE(playback.isPlaying());
+  auto* pause = window_->findChild<QPushButton*>(u"buttonStreamingPause"_s);
+  ASSERT_NE(pause, nullptr);
+
+  pause->click();
+  ASSERT_TRUE(pause->isChecked());
+  EXPECT_TRUE(playback.isPlaying()) << "a streaming pause paused the file's playback";
+
+  pause->click();
+  EXPECT_TRUE(playback.isPlaying());
+}
+
 // A sample stamped before the newest live one (a late arrival) can reach a paused stream.
 // The resume still merges every paused row into the live engine, and so does the next one.
 TEST_F(StreamingPresetTest, ResumeMergesPausedRowsThatArriveLate) {
