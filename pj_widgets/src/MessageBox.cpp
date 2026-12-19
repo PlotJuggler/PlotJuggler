@@ -3,7 +3,6 @@
 
 #include "pj_widgets/MessageBox.h"
 
-#include <QApplication>
 #include <QCheckBox>
 #include <QEvent>
 #include <QFontMetrics>
@@ -300,7 +299,7 @@ namespace {
 // nest an event loop, so the dialog owns itself and opens non-blocking.
 void showNotice(QWidget* parent, const QString& title, const QString& text) {
 #ifdef PJ_TARGET_WASM
-  auto* dlg = new MessageBox(MessageBox::stackingParent(parent));
+  auto* dlg = new MessageBox(parent);
   dlg->setAttribute(Qt::WA_DeleteOnClose);
   dlg->setTitle(title);
   dlg->setText(text);
@@ -316,11 +315,6 @@ void showNotice(QWidget* parent, const QString& title, const QString& text) {
 }
 
 }  // namespace
-
-QWidget* MessageBox::stackingParent(QWidget* parent) {
-  QWidget* modal = QApplication::activeModalWidget();
-  return modal != nullptr && modal->isVisible() ? modal : parent;
-}
 
 void MessageBox::information(QWidget* parent, const QString& title, const QString& text) {
   showNotice(parent, title, text);

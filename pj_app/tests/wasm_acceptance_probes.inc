@@ -1661,6 +1661,34 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_message_box() {
       "PJ_WASM_MESSAGE_BOX_DONE present=1 title=%s count=%d", title != nullptr ? qPrintable(title->text()) : "", count);
 }
 
+// A window-modal notice opened over an application-modal box that deletes itself, which code then rejects (as a load
+// rejects the source-layout dialog). Another modal opening and closing afterwards makes Qt work out again which
+// windows the notice blocks. The notice must stay above the main window and answer a click.
+extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_open_notice_over_closing_modal() {
+  auto* main_window = wasmTestMainWindow();
+  if (main_window == nullptr) {
+    qWarning("PJ_WASM_NOTICE_OVER_CLOSING_MODAL_FAILED no main window");
+    return;
+  }
+  const auto open_box = [main_window](const QString& title) {
+    auto* box = new PJ::MessageBox(main_window);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setWindowModality(Qt::ApplicationModal);
+    box->setTitle(title);
+    box->addButton(QObject::tr("Cancel"), PJ::MessageBox::kCancelRole);
+    box->show();
+    return box;
+  };
+  PJ::MessageBox* closing = open_box(u"Closing first"_s);
+  PJ::MessageBox::information(main_window, u"Left open"_s, u"Opened over a dialog that closes first."_s);
+  closing->reject();
+  // After the deferred delete of the box.
+  QTimer::singleShot(200, main_window, [open_box]() {
+    open_box(u"Opened later"_s)->reject();
+    qInfo("PJ_WASM_NOTICE_OVER_CLOSING_MODAL_OPENED");
+  });
+}
+
 // Counts every visible top-level dialog (message boxes and plugin dialogs alike)
 // and names them by window title, so a test can prove an action opened none.
 extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_visible_dialogs() {
@@ -1724,6 +1752,7 @@ EM_JS(void, pj_wasm_install_browser_test_probes, (), {
   globalThis.pjWasmReportPreferencesActionProbe = () => Module._pj_wasm_test_report_preferences_action();
   globalThis.pjWasmReportMenuButtonsProbe = () => Module._pj_wasm_test_report_menu_buttons();
   globalThis.pjWasmReportMessageBoxProbe = () => Module._pj_wasm_test_report_message_box();
+  globalThis.pjWasmOpenNoticeOverClosingModalProbe = () => Module._pj_wasm_test_open_notice_over_closing_modal();
   globalThis.pjWasmReportVisibleDialogsProbe = () => Module._pj_wasm_test_report_visible_dialogs();
   globalThis.pjWasmReportPreferencesDialogProbe = () => Module._pj_wasm_test_report_preferences_dialog();
   globalThis.pjWasmReportCsvDialogControlsProbe = () => Module._pj_wasm_test_report_csv_dialog_controls();

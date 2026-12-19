@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 const { expect } = require('@playwright/test');
 const { count, latest, layoutOutcome } = require('./console');
+const { warningDialog } = require('./dialogs');
 const { startSecondOrigin } = require('./second_origin');
 
 
@@ -29,10 +30,7 @@ async function openPreset(page, messages, url) {
 // Closes every warning a failure raised (the replay's and FileLoader's own).
 async function dismissDialogs(page, messages) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const before = count(messages, 'PJ_WASM_LAYOUT_DIALOG present=');
-    await page.evaluate(() => window.pjWasmReportLayoutDialogProbe());
-    await expect.poll(() => count(messages, 'PJ_WASM_LAYOUT_DIALOG present=')).toBeGreaterThan(before);
-    if (latest(messages, 'PJ_WASM_LAYOUT_DIALOG present=').includes('present=0')) {
+    if ((await warningDialog(page, messages)).includes('present=0')) {
       return;
     }
     await page.evaluate(() => window.pjWasmDismissLayoutDialogProbe());

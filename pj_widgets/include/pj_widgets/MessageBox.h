@@ -65,11 +65,6 @@ class MessageBox : public QDialog {
   // no Cancel role exists, or the window manager closing it).
   [[nodiscard]] int clickedIndex() const;
 
-  // The widget a box opened now should take as parent: the modal dialog on screen, if any, else `parent`. A box parented
-  // to a window that a modal dialog already covers opens behind that dialog while still holding the input as the newest
-  // modal, so neither can be clicked (the browser's welcome dialog after a failed preset load).
-  [[nodiscard]] static QWidget* stackingParent(QWidget* parent);
-
   // --- Static convenience helpers ---
   // Single-OK informational variants: modal on desktop; in the browser they open non-blocking and return at once, since
   // nothing waits on the answer.

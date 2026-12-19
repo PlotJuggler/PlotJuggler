@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 const { expect } = require('@playwright/test');
+const { count, latest } = require('./console');
 
 async function activeDialogButtonGeometry(page, consoleMessages) {
   const previous = consoleMessages.filter(
@@ -53,4 +54,26 @@ async function messageBox(page, screen, consoleMessages) {
 }
 
 
-module.exports = { activeDialogButtonGeometry, clickActiveDialogButton, messageBox };
+// The active modal MessageBox's PJ_WASM_LAYOUT_DIALOG line: present=, title= and body=.
+async function warningDialog(page, messages) {
+  const before = count(messages, 'PJ_WASM_LAYOUT_DIALOG present=');
+  await page.evaluate(() => window.pjWasmReportLayoutDialogProbe());
+  await expect.poll(() => count(messages, 'PJ_WASM_LAYOUT_DIALOG present=')).toBeGreaterThan(before);
+  return latest(messages, 'PJ_WASM_LAYOUT_DIALOG present=');
+}
+
+// Closes the `expected` open warnings with a real click on each one's OK, as a user would: a warning stacked beneath
+// another window never gets the click.
+async function closeWarningsByClick(page, screen, messages, expected) {
+  for (let closed = 0; closed < expected; closed += 1) {
+    const warning = await warningDialog(page, messages);
+    const ok = (await messageBox(page, screen, messages)).buttons.get('OK');
+    expect(ok, `warning ${closed + 1} of ${expected}: ${warning}`).toBeDefined();
+    await page.mouse.click(ok.x, ok.y);
+    await expect.poll(() => warningDialog(page, messages), { message: `a click on OK closes ${warning}` })
+      .not.toBe(warning);
+  }
+  expect(await warningDialog(page, messages)).toContain('present=0');
+}
+
+module.exports = { activeDialogButtonGeometry, clickActiveDialogButton, closeWarningsByClick, messageBox, warningDialog };

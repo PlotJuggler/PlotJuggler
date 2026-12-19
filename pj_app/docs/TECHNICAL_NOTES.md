@@ -29,6 +29,21 @@ observed, under which conditions, what the code does about it and when to measur
 - **Re-test:** when Qt's WASM dispatcher emits `aboutToBlock` or the platform plugin reports page hide; an event-driven
   flush could then replace the poll.
 
+## Browser modals stack by transient parent
+
+- **Observed:** a warning parented to the main window, opened while the application-modal welcome dialog was on screen,
+  sat beneath that dialog in the page's window stack (z-order read from the `qt-window-*` elements) while, as the
+  newest modal, it held the input: clicks, Enter and Escape reached nothing. 6 of 7 preset failure modes froze the page
+  this way. Re-parenting the warning to the dialog on screen fixed the stacking, but deleted the warning together with
+  the source-layout dialog when a staging error rejected that dialog. A window-modal notice whose transient parent was
+  deleted blocked nothing once another modal had opened and closed, and a click on the main window raised it above the
+  notice. Qt 6.12.0 `wasm_multithread`, Chromium.
+- **What the code does:** in the browser build, `MainWindow::eventFilter` (application-wide) links a modal window being
+  shown to the modal on screen as its transient parent, and on a modal's hide links the windows above it to its own
+  transient parent; QObject ownership never changes.
+- **Re-test:** after a Qt upgrade, without the filter, open a preset whose recording is missing from the welcome
+  dialog: if the warning opens on top and closes with a click, the filter can go.
+
 ## Reparenting a toolbox panel re-polishes it
 
 - **Observed:** moving a toolbox panel between presentations by reparenting it cost about 180 ms per move in the
