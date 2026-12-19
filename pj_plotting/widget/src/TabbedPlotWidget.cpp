@@ -278,6 +278,9 @@ TabbedPlotWidget::TabbedPlotWidget(QString name, QWidget* parent) : QWidget(pare
       PJ::theme::space(theme::Space::None), PJ::theme::space(theme::Space::None), PJ::theme::space(theme::Space::None),
       PJ::theme::space(theme::Space::None));
   tabs_inner_->setFixedHeight(kTabBarHeight);
+  // Ignored: the tabs' summed minimum would otherwise become the window's, and showing a side panel would push the
+  // right side of a maximized window off the screen.
+  tabs_inner_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   tabs_bar_layout_ = new QHBoxLayout(tabs_inner_);
   tabs_bar_layout_->setContentsMargins(
       PJ::theme::space(theme::Space::None), PJ::theme::space(theme::Space::None), PJ::theme::space(theme::Space::None),

@@ -361,7 +361,10 @@ Streams the layout starts itself run with the previous window until that commit.
 write targets back first (a push already in flight finishes in the buffer, the next lands on the primary; flushing first
 would race new arrivals), then `PauseBuffer::flushInto` moves the buffer's chunks and entries into the primary without
 copying. TF follows the same pause through `TransformService` (`pauseDataset`, then `resumePausedDatasets` after the
-move; pj_scene3D ARCHITECTURE "Streaming and TF ingest"). A store that refuses the move reaches the user as a
+move; pj_scene3D ARCHITECTURE "Streaming and TF ingest"). The pause also pauses playback that follows live, so the timeline scrubs the
+frozen window instead of holding the cursor at its tip; the resume plays again if playback was following live when the
+pause began, or a stream started during the pause, and a stream still runs (`MainWindow`, after the manager's slot, so
+it lands on the merged live edge). A store that refuses the move reaches the user as a
 `pause-merge-failed` error diagnostic (`StreamingSourceManager::pausedRowsNotMerged`). Every dataset
 the move merged into is caught up: the eager processors and marker rules on the merged tail, then a re-trim (the engine
 flush does not trim), then a live ingest announcement, so follow-live consumers (plot auto-fit, the Scene2D latest

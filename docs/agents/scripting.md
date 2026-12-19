@@ -80,7 +80,8 @@ return Lowpass
 
 - **Class fields:** `id` (required), `name`, `description`, `version`, `output` (`"double"` default, `"int64"`, `"same"`
   to keep the input's column kind, double for text, or `"string"` for text outputs), `join` (`"exact"` default or
-  `"hold"` for multi-input/MIMO transforms), `parameters`, `create` (required).
+  `"hold"` for multi-input/MIMO transforms), `clock_input` and `max_age` (hold only, below), `parameters`, `create`
+  (required).
 - **Parameters:** an array of `{name, type, default, label, tooltip, min, max, step, decimals, unit, values,
   visible_when}`. Types: `number`, `integer`, `boolean`, `enum` (`values = { {value=, label=}, ... }`), `string`,
   `text`. The Transform Editor and the Apply Filter... panel generate a form from it. `visible_when = { param = "x",
@@ -91,12 +92,14 @@ return Lowpass
   `create`.
 - **Several inputs:** `calculate(self, t, v, v1, v2, ...)`, the inputs already joined on equal timestamps (inputs that
   share no timestamp produce nothing, and `add_script_series` refuses them). Fields of one message always share
-  timestamps; fields of different messages usually do not. For those, declare `join = "hold"` on the class (a Luau
-  table field or a Python class attribute): `calculate` then runs once per sample of the first input, with every
-  other input at its newest sample at or before that time, and not before every other input has had a sample. Only
-  text counts as the setting. On a live stream a row waits until every other input has a sample at or after its
-  time: an input that is quiet (latched, or published only on change) stops the joined series until it publishes
-  again or the stream ends. A loaded file has no wait.
+  timestamps; fields of different messages usually do not. For those, declare `join = "hold"` on the class (a Luau table
+  field or a Python class attribute): `calculate` then runs once per sample of the first input, with every other input
+  at its newest sample at or before that time, and not before every other input has had a sample. Only text counts as
+  the setting. `clock_input = 1` makes the rows follow `v1` instead (0 is `v`), and `max_age = 0.5` leaves out a row
+  whose held sample is more than 0.5 s older than it. On a live stream a row uses each other input's newest sample at
+  once. When a sample arrives after rows it should have changed, the series is recomputed once, and from then a row
+  waits for that input up to twice the delay seen. A quiet input (latched, or published only on change) never stops the
+  series. A loaded file has no wait.
 - **Several outputs:** return M numbers (`return a, b, c`); they map by position to the declared outputs
   (`add_script_series` `outputs`, which become `<name>/<output>`).
 - **Errors are sticky:** a runtime error, a non-number result or an exhausted budget fails the node for good.
@@ -188,7 +191,8 @@ class T:
 - Same time, return, join and sticky-error rules as Luau. `pj.time_origin` is an `int` (`None` in `create`), so
   `pj.time_origin + round(time * 1e9)` is the sample's time in nanoseconds, exact while `time` is under about
   11 days (past that the double `time` no longer carries every nanosecond). Optional `name`, `description`,
-  `version`, `output` (`"double"`, `"int64"`, `"same"`, `"string"`), `join` (`"exact"`, `"hold"`), `reset`.
+  `version`, `output` (`"double"`, `"int64"`, `"same"`, `"string"`), `join` (`"exact"`, `"hold"`), `clock_input`,
+  `max_age`, `reset`.
 - No parameter schema: a Python filter gets no generated form; `create` reads the dict.
 - Imports: `math`, `cmath`, `statistics` only. No `open`, `os`, `subprocess`.
 - Each `calculate` runs on the GUI thread under a wall-clock watchdog: keep it cheap.

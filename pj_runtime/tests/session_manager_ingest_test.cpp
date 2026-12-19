@@ -478,6 +478,11 @@ TEST_F(SessionManagerIngestCancelTest, StreamEndAnnouncesTheRowsAHoldJoinHeldBac
       "function(t, a, b) return a + b end } end }",
       "{}");
   ASSERT_TRUE(rec.has_value()) << rec.error();
+  // 2.5 s lands 0.5 s behind the newest row: from now on the join waits 1 s for `slow`, so the row at 4 s waits.
+  writer.appendScalar(slow, 5 * kSec / 2, 200.0);
+  writer.appendScalar(fast, 4 * kSec, 4.0);
+  manager_.dataEngine().commitChunks(writer.flushAll());
+  (void)service.advanceOnCommit({fast.topic_id, slow.topic_id});
 
   QSignalSpy ingested(&manager_, &SessionManager::samplesIngested);
   manager_.notifyStreamEnded(ds);
@@ -490,7 +495,7 @@ TEST_F(SessionManagerIngestCancelTest, StreamEndAnnouncesTheRowsAHoldJoinHeldBac
 }
 
 // A dataset removed while its stream was live takes the mark with it: a dataset created later under the same id (a
-// restore asks for one) is a file, and its hold joins do not wait.
+// restore asks for one) is a file, and its hold joins do not wait, even after a late sample.
 TEST_F(SessionManagerIngestCancelTest, ADatasetRemovedWhileLiveLeavesNoMarkOnItsId) {
   constexpr Timestamp kSec = 1'000'000'000LL;
   const DatasetId ds = makeDataset("stream");
@@ -515,6 +520,10 @@ TEST_F(SessionManagerIngestCancelTest, ADatasetRemovedWhileLiveLeavesNoMarkOnIts
       "function(t, a, b) return a + b end } end }",
       "{}");
   ASSERT_TRUE(rec.has_value()) << rec.error();
+  writer.appendScalar(slow, 5 * kSec / 2, 200.0);  // 0.5 s behind the newest row
+  writer.appendScalar(fast, 4 * kSec, 4.0);
+  manager_.dataEngine().commitChunks(writer.flushAll());
+  (void)service.advanceOnCommit({fast.topic_id, slow.topic_id});
   ASSERT_FALSE(service.materializationPending());
   const auto lock = manager_.dataEngine().lockEngine();
   const TopicStorage* out = manager_.dataEngine().getTopicStorage(rec->output_topic_ids[0]);
@@ -523,7 +532,7 @@ TEST_F(SessionManagerIngestCancelTest, ADatasetRemovedWhileLiveLeavesNoMarkOnIts
   for (const TopicChunk& chunk : out->sealedChunks()) {
     rows += chunk.stats.row_count;
   }
-  EXPECT_EQ(rows, 3u) << "the rows at 1 s, 2 s and 3 s";
+  EXPECT_EQ(rows, 4u) << "the rows at 1 s to 4 s: a live join would hold the one at 4 s";
 }
 
 }  // namespace PJ::test

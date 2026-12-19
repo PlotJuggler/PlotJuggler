@@ -73,7 +73,7 @@ When you report only, skip its Phase 2 edits and carry the findings as suggestio
 
 ## 4. Review
 
-Dispatch these in one message, as fresh `general-purpose` agents with `run_in_background: true`, so they read while
+Dispatch these in one message, as fresh `general-purpose` agents running in the background, so they read while
 the build runs. Give each the goal (PR description or task), the checkout path and the diff command. Keep your
 session history, this skill and the cleanup results out of the prompt: a reviewer handed a hypothesis tends to
 confirm it.

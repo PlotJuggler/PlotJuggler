@@ -382,16 +382,20 @@ std::string DataSourceRuntimeHost::lastError() const {
 }
 
 void DataSourceRuntimeHost::setObjectRetentionBudget(int64_t time_window_ns, size_t max_memory_bytes) {
-  // The active store (the secondary while paused), so the paused tail stays bounded; the frozen store is untouched.
+  // The primary and, while paused, the secondary: the secondary bounds the paused tail, and the primary holds the
+  // budget the resume's flush applies, so a limit raised during the pause still holds for the merged tail. Setting a
+  // budget evicts nothing, so the frozen primary keeps its snapshot until that flush.
   ObjectStore* target = object_store_target_.load();
+  const RetentionBudget budget{.time_window_ns = time_window_ns, .max_memory_bytes = max_memory_bytes};
   std::lock_guard lock(bindings_mu_);
   for (auto& [_id, binding] : parser_bindings_) {
     if (!binding.object_topic_id.has_value()) {
       continue;
     }
-    target->setRetentionBudget(
-        *binding.object_topic_id,
-        RetentionBudget{.time_window_ns = time_window_ns, .max_memory_bytes = max_memory_bytes});
+    object_store_.setRetentionBudget(*binding.object_topic_id, budget);
+    if (target != &object_store_) {
+      target->setRetentionBudget(*binding.object_topic_id, budget);
+    }
   }
 }
 

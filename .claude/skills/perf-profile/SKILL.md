@@ -35,7 +35,7 @@ only if the delta is real:
 #   -> "Elapsed (wall clock)" + "Maximum resident set size"; repeat on a worktree at the suspect base
 ```
 
-## Step 0 — Environment (non-negotiable)
+## Step 0 — Environment
 
 ```bash
 export DEBUGINFOD_URLS=          # Qt is stripped + absent from Ubuntu's server: leaving

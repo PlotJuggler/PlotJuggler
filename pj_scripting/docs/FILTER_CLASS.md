@@ -42,6 +42,8 @@ A class table:
 | `version` | no | semver string |
 | `output` | no (⇒ `"double"`) | `"double"` \| `"int64"` \| `"same"` (`"mirror"` is an alias) \| `"string"`: the stored column kind; `"same"` keeps the input column's kind (a text input gives `"double"`); `"string"` stores text ("Text outputs") |
 | `join` | no (⇒ `"exact"`) | MIMO only (`LuaMimoTransform`, including 1-input multi-output/grouped-output transforms): `"exact"` \| `"hold"`: how inputs are matched to one timestamp ("MIMO"); any other string fails the transform |
+| `clock_input` | no (⇒ `0`) | `join = "hold"` only: the input whose samples the rows follow, counted as `calculate`'s arguments (`0` is `v`, `1` is `v1`); not a whole number, or past the last input, fails the transform |
+| `max_age` | no (⇒ no limit) | `join = "hold"` only: seconds; a row whose held sample is older than this before the row's time is not written; 0 or infinity is no limit, a negative number fails the transform |
 | `parameters` | no (⇒ none) | the schema array below |
 | `create` | yes | `function(params) -> instance` factory |
 
@@ -269,19 +271,25 @@ A class may instead be **MIMO**: it reads **N** inputs and emits **M** outputs.
 - **`join = "exact"`** (the default): `calculate` runs only where every input has a
   sample at exactly the same timestamp. Right for fields of one message; inputs
   from different messages usually share no timestamp and produce nothing.
-- **`join = "hold"`**: `calculate` runs once per sample of input 0, with every other
-  input at its newest sample at or before that time. No row is written until every
-  other input has had a sample. Right for inputs at different rates (a slow status
-  beside a fast signal). While the inputs are streaming, a row waits until every
-  other input has a sample at or after its time, so a late sample cannot change a
-  row already written; the rows still waiting are written when the stream ends.
-  An input that goes quiet on a live stream (a latched topic, one published only
-  on change, a sensor that drops out) therefore stops the output until it
-  publishes again or the stream ends, and rows that wait longer than the
-  streaming buffer are lost. A loaded file has no wait. A nearest-sample join is
-  not offered: a row would depend on a sample that arrives after it.
+- **`join = "hold"`**: `calculate` runs once per sample of the clock input (input 0
+  unless `clock_input` says otherwise), with every other input at its newest sample at
+  or before that time. No row is written until every other input has had a sample.
+  Right for inputs at different rates (a slow status beside a fast signal). While the
+  inputs are streaming, a row uses each other input's newest sample at once. When a
+  sample arrives after rows it should have changed, the transform is reset and
+  replayed once (its state starts over), and from then a row waits for that input up
+  to twice the delay seen; the rows still waiting are written when the stream ends,
+  and rows that wait longer than the streaming buffer are lost. An input that goes
+  quiet (a latched topic, one published only on change) does not stop the output. A
+  loaded file has no wait. A nearest-sample join is not offered: a row would depend
+  on a sample that arrives after it.
+- **`clock_input`** and **`max_age`** (hold only): `clock_input = 1` makes the rows
+  follow `v1` (`t` is then `v1`'s time and `v` is held), and `max_age = 0.5` leaves
+  out a row whose held sample is more than half a second older than it (0, or
+  `math.huge`, is no limit).
 - Only a string under `join` is the setting: a class that keeps a number or a
-  function under that name joins on `"exact"`.
+  function under that name joins on `"exact"`. Only numbers under `clock_input` and
+  `max_age` are settings, read only by a hold join.
 - **Returns M numbers** (M strings for a text class) as a Luau multi-return: `return out0, out1, …, outM-1`. They
   map **positionally** to the M output topics declared at install time. Returning
   `nil` (or nothing) as the first result **suppresses** the row (nothing emitted).
@@ -332,12 +340,13 @@ class T:
   runtime error fails the node (sticky).
 - **MIMO.** The secondary inputs arrive in `*args`, and `calculate` returns a tuple or list
   of M numbers (a bare number is one output; `None` suppresses). The join policy is the class
-  attribute `join = "hold"`.
+  attribute `join = "hold"`, with `clock_input` and `max_age` as class attributes too.
 - **Text.** A text input arrives as a `str`. With `output = "string"`, every returned value is a `str` instead
   ("Text outputs").
 - **No parameter schema.** The engine reads only `id`, `name`, `description`, `version`,
-  `output` and `join` from the class, so a Python filter gets no generated `ParameterForm`; `create`
-  receives `json.loads(params_json)` (or `{}` when empty; malformed JSON fails creation).
+  `output`, `join`, `clock_input` and `max_age` from the class, so a Python filter gets no
+  generated `ParameterForm`; `create` receives `json.loads(params_json)` (or `{}` when
+  empty; malformed JSON fails creation).
 - **Imports.** Only `math`, `cmath` and `statistics`; any other import is refused with an
   error naming the allowed set.
 - **Limits** (`BudgetLimits`, `sandbox.h`): each `calculate()` / `reset()` runs under a

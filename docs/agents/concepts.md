@@ -88,7 +88,8 @@ removes it. Removing an agent's series that an undo step plots clears the user's
   the UI, removing
   the live dataset stops the stream and deletes its data.
 - **Retention:** the buffer length (seconds) on the Stream page keeps the newest seconds of each stream and drops
-  older samples. A stateful filter sees every sample before it is dropped.
+  older samples; objects (images, clouds) of all live streams also share a memory budget. A stateful filter sees every
+  sample before it is dropped.
 - **Pause** keeps receiving into a side buffer while the display is frozen; resuming merges it.
 - **Demand:** with some sources a topic is subscribed only once it is shown in a view; the topic's right-click menu can
   force streaming of a whole topic first.

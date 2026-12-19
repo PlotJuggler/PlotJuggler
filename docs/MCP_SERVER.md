@@ -72,12 +72,14 @@ string, and the join check reads only its timestamps.
 
 Several inputs join on equal timestamps unless the class declares `join = "hold"` (`create_derived_series` and
 `evaluate` take `join: "hold"`; an `add_script_series` script declares it). The three tools then skip the "share no
-timestamps" refusal, and refuse only a join that yields no row: a first input that ends before another begins.
+timestamps" refusal, and refuse only a join that yields no row: a clock input (the first, unless an `add_script_series`
+class sets `clock_input`) that ends before another input begins.
 `evaluate` refuses `join: "hold"` with an object input, `at_s` or `window`: that path computes one result at a time and has
-no join. On a live stream a hold join waits for every other input to reach a row's time, so an input that is quiet
-(latched, or published only on change) stops the joined series until it publishes again or the stream ends; a loaded
-file has no wait. `create_derived_series` reports as `points` what the samples recorded so far yield, so on a live
-stream the series holds fewer until the other inputs catch up. `evaluate` reads its result once and never waits
+no join. On a live stream a hold join uses each other input's newest sample at once; when one of its samples arrives
+after rows it should have changed, the series is recomputed once and from then rows trail by up to twice that delay. A quiet
+input (latched, or published only on change) never stops the series; a loaded file has no wait.
+`create_derived_series` reports as `points` what the samples recorded so far yield, so on a live stream the series can
+hold fewer while rows wait. `evaluate` reads its result once and never waits
 (`DataProcessorService::upsertTransform`, preview transforms).
 
 A call that passes an argument its tool's `inputSchema.properties` does not declare, as `tools/list` publishes it for

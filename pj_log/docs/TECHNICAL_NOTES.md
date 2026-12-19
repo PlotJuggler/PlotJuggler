@@ -74,8 +74,8 @@ or `LogView::scrollToTracker`, on a real display, with the app stylesheet, or wi
 ## Streaming: late entries append like in-order ones
 
 Measured: a producer thread pushes entries into the `ObjectStore` for 10 s, a 50 ms GUI timer sets the retention
-budget and calls `notifyIngest(live)` as `StreamingSourceManager`'s ingest tick does (its default 5 s window and
-64 MiB), the tracker follows the newest stamp at 30 Hz with the list following it, greyed future rows, no filter. A
+budget and calls `notifyIngest(live)` as `StreamingSourceManager`'s ingest tick does (a 5 s window and 64 MiB for
+the topic), the tracker follows the newest stamp at 30 Hz with the list following it, greyed future rows, no filter. A
 refresh sample is the CPU of the GUI event in which the model took rows (the `kEntriesLandedIntervalMs` trailing edge,
 or the `notifyIngest` of a leading one); a rebuild is a refresh in which the model also removed rows (a reload, or the
 tail after a late row). "late" stamps each entry up to 50 ms before its arrival, as a merged `/rosout` stamped with the

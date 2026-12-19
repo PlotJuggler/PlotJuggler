@@ -1230,9 +1230,10 @@ TEST(DataProcessorServiceTest, LiveNonExemptOutputNamesIncludeCascadedDependents
   EXPECT_TRUE(removed_names({head->output_topic_id, tail->output_topic_id}).empty());
 }
 
-// A join = "hold" transform on a live dataset writes a row only once its other input has a sample at or after it; the
-// end of the stream writes the rows still waiting, and returns their output for the caller to announce.
-TEST(DataProcessorServiceTest, HoldJoinWaitsWhileTheDatasetIsLiveAndReleasesAtTheEnd) {
+// A join = "hold" transform on a live dataset reads its other input's newest sample at once, until one arrives late;
+// then rows wait twice that lag for it. The end of the stream writes the rows still waiting, and returns their output
+// for the caller to announce.
+TEST(DataProcessorServiceTest, HoldJoinOnALiveDatasetWaitsAfterALateSampleAndReleasesAtTheEnd) {
   constexpr const char* kHoldSumSrc = R"LUAU(-- pj-script: luau
 return { id="sum", name="Sum", join="hold",
   create = function(p) return { calculate = function(t, a, b) return a + b end } end }
@@ -1255,11 +1256,18 @@ return { id="sum", name="Sum", join="hold",
   const auto rec = service.upsertTransform("pluginA", "sum", {"fast", "slow"}, {"held"}, kHoldSumSrc, "{}");
   ASSERT_TRUE(rec.has_value()) << rec.error();
   const TopicId out = rec->output_topic_ids[0];
+  EXPECT_EQ(readValues(engine, out), (std::vector<double>{101.0, 102.0, 203.0, 204.0}));
+
+  // 2.8 s lands 1.2 s behind the newest row: the replay leaves the rows past 1.6 s, and past `slow`'s newest sample,
+  // waiting.
+  writer.appendScalar(slow, 28 * kSec / 10, 250.0);
+  engine.commitChunks(writer.flushAll());
+  (void)service.advanceOnCommit({slow.topic_id});
   EXPECT_EQ(readValues(engine, out), (std::vector<double>{101.0, 102.0})) << "3 s and 4 s wait for `slow`";
 
   const std::vector<TopicId> released = service.setDatasetLive(ds, false);
   EXPECT_EQ(released, (std::vector<TopicId>{out}));
-  EXPECT_EQ(readValues(engine, out), (std::vector<double>{101.0, 102.0, 203.0, 204.0}));
+  EXPECT_EQ(readValues(engine, out), (std::vector<double>{101.0, 102.0, 253.0, 254.0}));
   EXPECT_TRUE(service.setDatasetLive(ds, false).empty()) << "nothing waits any more";
 }
 
@@ -1300,7 +1308,7 @@ return { id="sum", name="Sum", join="hold",
   ASSERT_TRUE(replaced.has_value()) << replaced.error();
   EXPECT_EQ(readValues(engine, out), (std::vector<double>{-99.0, -98.0, -197.0, -196.0}));
 
-  // 2.8 s lands before rows already written: the replay waits for `slow` again, known up to 2.8 s.
+  // 2.8 s lands 1.2 s behind rows already written: the replay waits up to 2.4 s for `slow`, known up to 2.8 s.
   writer.appendScalar(slow, 28 * kSec / 10, 250.0);
   engine.commitChunks(writer.flushAll());
   (void)service.advanceOnCommit({slow.topic_id});

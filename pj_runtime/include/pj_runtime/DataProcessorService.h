@@ -332,9 +332,10 @@ class DataProcessorService {
   /// non-numeric return), installing nothing. GUI thread.
   Status validateScript(std::string_view script, std::string_view language, std::string_view params_json);
 
-  /// True when the class `class_id` of a transform `script` declares `join = "hold"`, so its inputs need not share a
-  /// timestamp. The load error for a script that does not load. GUI thread.
-  [[nodiscard]] Expected<bool> transformJoinsOnHold(
+  /// When the class `class_id` of a transform `script` declares `join = "hold"`, so its inputs need not share a
+  /// timestamp: the input whose samples its rows follow (its `clock_input`); nullopt for an exact join. The load error
+  /// for a script that does not load. GUI thread.
+  [[nodiscard]] Expected<std::optional<std::size_t>> transformHoldClock(
       const std::string& script, const std::string& class_id, const std::string& params_json) const;
 
   /// Transforms transitively consuming the removed TopicIds; filters are traversed so mixed chains count.

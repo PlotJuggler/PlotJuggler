@@ -54,9 +54,13 @@ struct FilterClass {
   std::string version;
   std::string output_kind = "double";  ///< "double" | "int64" | "same" | "string"
   /// The class's `join` field when it is a string, else "exact". Only a multi-input node reads it (`LuaMimoTransform`):
-  /// "exact" joins on equal timestamps, "hold" reads each further input at its newest sample at or before the first
+  /// "exact" joins on equal timestamps, "hold" reads each other input at its newest sample at or before the clock
   /// input's, and any other text fails that node. A one-input class may keep the name for its own use.
   std::string join = "exact";
+  /// The class's `clock_input` and `max_age` fields when they are numbers, else 0. Only a "hold" join reads them: the
+  /// input whose samples the rows follow (0 is the first) and how old, in seconds, a held sample may be (0: no limit).
+  double clock_input = 0;
+  double max_age = 0;
   std::vector<ParamSpec> parameters;
   std::string source;  ///< full module text the class was parsed from
   std::string origin;  ///< provenance label (e.g. "bundled")

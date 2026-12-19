@@ -60,10 +60,20 @@ class ISISOTransform {
   }
 };
 
-/// How a multi-input node matches its other inputs to a sample of input 0.
+/// How a multi-input node matches its other inputs to a sample of its clock input (input 0 unless HoldJoin says
+/// otherwise).
 enum class JoinPolicy {
   kExact,  ///< every input has a sample at exactly that timestamp, or no row
   kHold,   ///< each other input at its newest sample at or before that timestamp; no row until each has one
+};
+
+/// The settings of a kHold join.
+struct HoldJoin {
+  std::size_t clock_input = 0;  ///< the input whose samples the node runs at; the others are held
+  /// ns: a row whose held sample is older than this before the row's time is not written; 0 = no limit.
+  PJ::Timestamp max_age = 0;
+
+  bool operator==(const HoldJoin&) const = default;
 };
 
 /// Multi-input, multi-output transform, with ISISOTransform's ordering and reset contract.
@@ -78,12 +88,17 @@ class IMIMOTransform {
     return JoinPolicy::kExact;
   }
 
+  /// Read with joinPolicy() under kHold. A clock input out of range fails the node's run, and addMimoTransform().
+  [[nodiscard]] virtual HoldJoin holdJoin() const {
+    return {};
+  }
+
   /// Called once at registration, one input kind per input topic; returns one kind per output name given to
   /// addMimoTransform().
   virtual std::vector<StorageKind> outputKinds(PJ::Span<const StorageKind> input_kinds) const = 0;
 
-  /// Called once per joined sample: `time` is a timestamp of input 0, `inputs[i]` the sample of input topic i that
-  /// joinPolicy() matches to it (under kExact, the one at exactly `time`). Fill `output`
+  /// Called once per joined sample: `time` is a timestamp of the clock input, `inputs[i]` the sample of input topic i
+  /// that joinPolicy() matches to it (under kExact, the one at exactly `time`). Fill `output`
   /// (pre-sized, `output[k]` is output k) and return true to emit; all outputs share `out_time`, which must never go
   /// below an earlier emitted one.
   virtual bool calculate(
@@ -125,25 +140,26 @@ class IncrementalEngine {
       std::unique_ptr<ISISOTransform> op, std::size_t input_column_index = 0);
 
   // ---- MIMO -----------------------------------------------------------------
-  /// Emits a row where the op's joinPolicy() matches every input to a sample of input 0: under kExact only when all
-  /// inputs share a timestamp, under kHold for each sample of input 0 that every other input has a sample at or
-  /// before (see setDatasetLive()). `input_columns` picks each input's leaf column (as in
-  /// addSisoTransform()); empty means column 0 everywhere, otherwise one entry per input, so one multi-column topic
-  /// (a quaternion's x/y/z/w) can feed several inputs. With `output_topic_group` empty, each output name is its own
-  /// scalar topic; otherwise there is one topic of that name whose column k is named `output_topic_names[k]`, and
-  /// outputTopics() returns that one id.
+  /// Emits a row where the op's joinPolicy() matches every input to one sample: under kExact a sample of input 0 where
+  /// all inputs share its timestamp, under kHold for each sample of the clock input (holdJoin()) that every other input
+  /// has a sample at or before, no older than holdJoin()'s max age (see setDatasetLive()). `input_columns` picks each
+  /// input's leaf column (as in addSisoTransform()); empty means column 0 everywhere, otherwise one entry per input, so
+  /// one multi-column topic (a quaternion's x/y/z/w) can feed several inputs. With `output_topic_group` empty, each
+  /// output name is its own scalar topic; otherwise there is one topic of that name whose column k is named
+  /// `output_topic_names[k]`, and outputTopics() returns that one id.
   [[nodiscard]] PJ::Expected<PJ::NodeId> addMimoTransform(
       std::vector<PJ::TopicId> input_topic_ids, std::vector<std::string> output_topic_names,
       PJ::DatasetId output_dataset_id, std::unique_ptr<IMIMOTransform> op, std::vector<std::size_t> input_columns = {},
       std::string output_topic_group = {});
 
-  /// Tells the hold join whether `dataset_id` is still being written in time order by a stream. While it is, a kHold
-  /// node emits a sample of input 0 only once each other input in a live dataset has a sample at or after it, so a
-  /// sample that arrives later never changes a row already written; the rows held back are emitted as those inputs
-  /// advance. Passing false (the stream ended) marks the nodes that held rows back dirty: their next run emits the
-  /// tail with the values held. A dataset never marked live (a loaded file) is joined without waiting, and input
-  /// committed at or before a consumed timestamp replays the node, as for kExact. Returns true when a node now has
-  /// rows to emit.
+  /// Tells the hold join whether `dataset_id` is still being written by a stream. While it is, a kHold node joins
+  /// each sample of its clock input with the newest sample of an input in a live dataset at once, until a sample of
+  /// that input lands behind rows already joined: the node replays, and from then a row waits until that input has a
+  /// sample at or after it, or until the clock input's newest sample is past it by twice the largest delay seen from
+  /// that input (measured from the clock input's newest sample). A live input with no sample yet holds every row back.
+  /// Passing false (the stream ended) marks the nodes that held rows back dirty: their next run emits the tail with the
+  /// values held. A dataset never marked live (a loaded file) is joined without waiting, and input committed at or
+  /// before a consumed timestamp replays the node, as for kExact. Returns true when a node now has rows to emit.
   bool setDatasetLive(PJ::DatasetId dataset_id, bool live);
 
   /// Makes the next run of node `id` join as if no input were live, writing the rows a kHold node held back, for a

@@ -90,6 +90,7 @@ TEST(BrowserPersistencePolicy, DurablePreferenceAllowlistIsAnExactClosedSet) {
       u"MainWindow.legendStatus"_s,
       u"MainWindow.panelBottomExpandedHeight"_s,
       u"MainWindow.streamingBufferValue"_s,
+      u"Preferences::streaming_object_memory_mib"_s,
       u"MainWindow.streamingSource"_s,
       u"MainWindow.cloudSource"_s,
       u"CurveListPanel/show_topics"_s,

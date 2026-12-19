@@ -3,6 +3,7 @@
 
 #include "pj_scripting/lua_mimo_transform.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -98,6 +99,25 @@ void LuaMimoTransform::rebuildInstance() {
   if (klass_.join != "exact" && klass_.join != "hold") {
     error_ = "filter class '" + klass_.id + "': `join` must be \"exact\" or \"hold\", got '" + klass_.join + "'";
     return;
+  }
+  if (klass_.join == "hold") {
+    const double clock = klass_.clock_input;
+    // The bound only keeps the cast defined; the engine refuses a clock past the last input.
+    if (!(clock >= 0.0 && clock < 1e9 && std::floor(clock) == clock)) {
+      error_ = "filter class '" + klass_.id + "': `clock_input` must be an input number (0 is the first), got " +
+               std::to_string(clock);
+      return;
+    }
+    const double age = klass_.max_age;
+    if (!(age >= 0.0)) {
+      error_ = "filter class '" + klass_.id + "': `max_age` must be a number of seconds, 0 or more, got " +
+               std::to_string(age);
+      return;
+    }
+    // Rounded up, so a positive age never reads as 0 (no limit); an infinite one is no limit.
+    hold_join_ = {
+        .clock_input = static_cast<std::size_t>(clock),
+        .max_age = age == 0.0 || std::isinf(age) ? 0 : std::max<PJ::Timestamp>(1, toInt64(std::ceil(age * 1e9)))};
   }
   auto made = engine_->createInstance(klass_, params_json_);
   if (!made.has_value()) {
