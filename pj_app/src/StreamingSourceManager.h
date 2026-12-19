@@ -209,6 +209,11 @@ class StreamingSourceManager : public QObject {
   // what listens to the catalog; stopAllAndWait and the destructor do it themselves.
   void cancelPendingStarts();
 
+  // The Pause button's state (onPauseToggled): while true, every session writes into the pause buffer.
+  [[nodiscard]] bool isPaused() const {
+    return paused_;
+  }
+
  public slots:
   // Starts `plugin_id`, the source the Stream combo shows (startSession with no prefix); an empty one reports
   // setupError. There is no Stop button: a session ends when its dataset is removed, an agent stops it, the app
