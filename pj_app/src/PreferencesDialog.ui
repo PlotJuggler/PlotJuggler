@@ -141,8 +141,21 @@
        <property name="currentIndex">
         <number>3</number>
        </property>
+       <widget class="QScrollArea" name="appearanceScrollArea">
+        <property name="frameShape">
+         <enum>QFrame::NoFrame</enum>
+        </property>
+        <property name="widgetResizable">
+         <bool>true</bool>
+        </property>
        <widget class="QWidget" name="pageAppearance">
         <layout class="QFormLayout" name="appearanceLayout">
+         <property name="rowWrapPolicy">
+          <enum>QFormLayout::WrapLongRows</enum>
+         </property>
+         <property name="sizeConstraint">
+          <enum>QLayout::SetMinimumSize</enum>
+         </property>
          <property name="leftMargin">
           <number>16</number>
          </property>
@@ -162,6 +175,33 @@
           <number>8</number>
          </property>
          <item row="0" column="0">
+          <widget class="QLabel" name="labelLanguage">
+           <property name="text">
+            <string>Language:</string>
+           </property>
+           <property name="buddy">
+            <cstring>languageCombo</cstring>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="PJ::ComboBox" name="languageCombo">
+           <property name="sizeAdjustPolicy">
+            <enum>QComboBox::AdjustToContents</enum>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0" colspan="2">
+          <widget class="QLabel" name="labelLanguageRestart">
+           <property name="text">
+            <string>Language changes take effect after restarting PlotJuggler.</string>
+           </property>
+           <property name="wordWrap">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="0">
           <widget class="QLabel" name="labelTheme">
            <property name="buddy">
             <cstring>themeToggle</cstring>
@@ -171,7 +211,7 @@
            </property>
           </widget>
          </item>
-         <item row="0" column="1">
+         <item row="2" column="1">
           <widget class="PJ::ToggleSwitch" name="themeToggle" native="true">
            <property name="sizePolicy">
             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -181,7 +221,7 @@
            </property>
           </widget>
          </item>
-         <item row="1" column="0" colspan="2">
+         <item row="3" column="0" colspan="2">
           <widget class="QWidget" name="debugChromeWidget" native="true">
            <layout class="QVBoxLayout" name="debugChromeLayout">
             <property name="spacing">
@@ -344,7 +384,7 @@
            </layout>
           </widget>
          </item>
-         <item row="2" column="0">
+         <item row="4" column="0">
           <widget class="QLabel" name="label">
            <property name="buddy">
             <cstring>scrubberFloatPrecision</cstring>
@@ -354,7 +394,7 @@
            </property>
           </widget>
          </item>
-         <item row="2" column="1">
+         <item row="4" column="1">
           <widget class="PJ::IntScrubber" name="scrubberFloatPrecision" native="true">
            <property name="sizePolicy">
             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -364,10 +404,13 @@
            </property>
           </widget>
          </item>
-         <item row="3" column="0">
+         <item row="5" column="0">
           <widget class="QLabel" name="labelCustomTitleBar">
            <property name="buddy">
             <cstring>customTitleBarToggle</cstring>
+           </property>
+           <property name="wordWrap">
+            <bool>true</bool>
            </property>
            <property name="toolTip">
             <string>Remove the system window frame and draw PlotJuggler's own title bar instead. Takes effect the next time PlotJuggler starts.</string>
@@ -377,7 +420,7 @@
            </property>
           </widget>
          </item>
-         <item row="3" column="1">
+         <item row="5" column="1">
           <widget class="PJ::ToggleSwitch" name="customTitleBarToggle" native="true">
            <property name="sizePolicy">
             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -387,7 +430,7 @@
            </property>
           </widget>
          </item>
-         <item row="4" column="0">
+         <item row="6" column="0">
           <widget class="QLabel" name="labelOpenGL">
            <property name="buddy">
             <cstring>openglToggle</cstring>
@@ -400,7 +443,7 @@
            </property>
           </widget>
          </item>
-         <item row="4" column="1">
+         <item row="6" column="1">
           <widget class="PJ::ToggleSwitch" name="openglToggle" native="true">
            <property name="sizePolicy">
             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -410,7 +453,7 @@
            </property>
           </widget>
          </item>
-         <item row="5" column="0">
+         <item row="7" column="0">
           <widget class="QLabel" name="labelSplashscreen">
            <property name="buddy">
             <cstring>splashMode</cstring>
@@ -423,7 +466,7 @@
            </property>
           </widget>
          </item>
-         <item row="5" column="1">
+         <item row="7" column="1">
           <widget class="PJ::DualOptionsWidget" name="splashMode" native="true">
            <property name="sizePolicy">
             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -433,10 +476,13 @@
            </property>
           </widget>
          </item>
-         <item row="6" column="0">
+         <item row="8" column="0">
           <widget class="QLabel" name="labelCheckUpdates">
            <property name="buddy">
             <cstring>checkUpdatesToggle</cstring>
+           </property>
+           <property name="wordWrap">
+            <bool>true</bool>
            </property>
            <property name="toolTip">
             <string>On startup, quietly check GitHub for a newer PlotJuggler release and show a notification if one is available.</string>
@@ -446,7 +492,7 @@
            </property>
           </widget>
          </item>
-         <item row="6" column="1">
+         <item row="8" column="1">
           <widget class="PJ::ToggleSwitch" name="checkUpdatesToggle" native="true">
            <property name="sizePolicy">
             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -456,8 +502,11 @@
            </property>
           </widget>
          </item>
-         <item row="7" column="0">
+         <item row="9" column="0">
           <widget class="QLabel" name="labelTelemetry">
+           <property name="wordWrap">
+            <bool>true</bool>
+           </property>
            <property name="toolTip">
             <string>On startup, send one anonymous ping to count daily users: a hashed machine id, OS name and version, CPU architecture, app version, and package type. Never any personal data, file names, paths, or usage behavior.</string>
            </property>
@@ -472,7 +521,7 @@
            </property>
           </widget>
          </item>
-         <item row="7" column="1">
+         <item row="9" column="1">
           <widget class="PJ::ToggleSwitch" name="telemetryToggle" native="true">
            <property name="accessibleName">
             <string>Anonymous usage statistics</string>
@@ -485,8 +534,11 @@
            </property>
           </widget>
          </item>
-         <item row="8" column="0">
+         <item row="10" column="0">
           <widget class="QLabel" name="labelUsageStats">
+           <property name="wordWrap">
+            <bool>true</bool>
+           </property>
            <property name="toolTip">
             <string>Once a day, send anonymous counters of which features and plugins were used: how often a plugin opened a file, streamed, decoded or created a panel, and which plugins are installed. Plugins that are not public are never named. Never any personal data, file names, paths, or topic names.</string>
            </property>
@@ -501,7 +553,7 @@
            </property>
           </widget>
          </item>
-         <item row="8" column="1">
+         <item row="10" column="1">
           <widget class="PJ::ToggleSwitch" name="usageStatsToggle" native="true">
            <property name="accessibleName">
             <string>Anonymous feature usage</string>
@@ -514,10 +566,13 @@
            </property>
           </widget>
          </item>
-         <item row="9" column="0">
+         <item row="11" column="0">
           <widget class="QLabel" name="labelSystemFileDialog">
            <property name="buddy">
             <cstring>systemFileDialogToggle</cstring>
+           </property>
+           <property name="wordWrap">
+            <bool>true</bool>
            </property>
            <property name="toolTip">
             <string>Open and save files with the system's own file dialog instead of PlotJuggler's (Save Layout keeps PlotJuggler's). It does not stall on disconnected network drives, but does not follow the app's theme.</string>
@@ -527,7 +582,7 @@
            </property>
           </widget>
          </item>
-         <item row="9" column="1">
+         <item row="11" column="1">
           <widget class="PJ::ToggleSwitch" name="systemFileDialogToggle" native="true">
            <property name="sizePolicy">
             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -537,7 +592,7 @@
            </property>
           </widget>
          </item>
-         <item row="10" column="0">
+         <item row="12" column="0">
           <widget class="QLabel" name="labelMcpServer">
            <property name="buddy">
             <cstring>mcpServerToggle</cstring>
@@ -548,9 +603,12 @@
            <property name="text">
             <string>Let AI agents control PlotJuggler (MCP server):</string>
            </property>
+           <property name="wordWrap">
+            <bool>true</bool>
+           </property>
           </widget>
          </item>
-         <item row="10" column="1">
+         <item row="12" column="1">
           <widget class="PJ::ToggleSwitch" name="mcpServerToggle" native="true">
            <property name="sizePolicy">
             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -560,7 +618,7 @@
            </property>
           </widget>
          </item>
-         <item row="11" column="0">
+         <item row="13" column="0">
           <widget class="QLabel" name="labelStreamingMemory">
            <property name="buddy">
             <cstring>scrubberStreamingMemoryMiB</cstring>
@@ -573,7 +631,7 @@
            </property>
           </widget>
          </item>
-         <item row="11" column="1">
+         <item row="13" column="1">
           <widget class="PJ::IntScrubber" name="scrubberStreamingMemoryMiB" native="true">
            <property name="sizePolicy">
             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -586,7 +644,7 @@
            </property>
           </widget>
          </item>
-         <item row="12" column="0" colspan="2">
+         <item row="14" column="0" colspan="2">
           <spacer name="appearanceVerticalSpacer">
            <property name="orientation">
             <enum>Qt::Orientation::Vertical</enum>
@@ -600,6 +658,7 @@
           </spacer>
          </item>
         </layout>
+       </widget>
        </widget>
        <widget class="QWidget" name="pagePlotting">
         <layout class="QFormLayout" name="plottingLayout">
@@ -1316,6 +1375,11 @@
   </layout>
  </widget>
  <customwidgets>
+  <customwidget>
+   <class>PJ::ComboBox</class>
+   <extends>QComboBox</extends>
+   <header>pj_widgets/ComboBox.h</header>
+  </customwidget>
   <customwidget>
    <class>PJ::ToggleSwitch</class>
    <extends>QWidget</extends>

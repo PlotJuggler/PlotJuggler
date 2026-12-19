@@ -30,24 +30,30 @@ struct ButtonSpec {
   int id;  // the button group id: the LineWidth value, or the CurveStyle value
 };
 
-#define PJ_TR(text) QT_TRANSLATE_NOOP("PJ::PlotConfigPanel", text)
 constexpr std::array<ButtonSpec, 4> kWidthButtons{{
-    {"globalWidth1_0", ":/resources/svg/line_width_1_0.svg", PJ_TR("Line width 1.0"), int(LineWidth::kPoints10)},
-    {"globalWidth1_5", ":/resources/svg/line_width_1_5.svg", PJ_TR("Line width 1.5"), int(LineWidth::kPoints15)},
-    {"globalWidth2_0", ":/resources/svg/line_width_2_0.svg", PJ_TR("Line width 2.0"), int(LineWidth::kPoints20)},
-    {"globalWidth3_0", ":/resources/svg/line_width_3_0.svg", PJ_TR("Line width 3.0"), int(LineWidth::kPoints30)},
+    {"globalWidth1_0", ":/resources/svg/line_width_1_0.svg", QT_TRANSLATE_NOOP("PJ::PlotConfigPanel", "Line width 1.0"),
+     int(LineWidth::kPoints10)},
+    {"globalWidth1_5", ":/resources/svg/line_width_1_5.svg", QT_TRANSLATE_NOOP("PJ::PlotConfigPanel", "Line width 1.5"),
+     int(LineWidth::kPoints15)},
+    {"globalWidth2_0", ":/resources/svg/line_width_2_0.svg", QT_TRANSLATE_NOOP("PJ::PlotConfigPanel", "Line width 2.0"),
+     int(LineWidth::kPoints20)},
+    {"globalWidth3_0", ":/resources/svg/line_width_3_0.svg", QT_TRANSLATE_NOOP("PJ::PlotConfigPanel", "Line width 3.0"),
+     int(LineWidth::kPoints30)},
 }};
 constexpr std::array<ButtonSpec, 6> kStyleButtons{{
-    {"globalStyleLines", ":/resources/svg/style_lines.svg", PJ_TR("Lines"), PlotWidgetBase::kLines},
-    {"globalStyleDots", ":/resources/svg/style_dots.svg", PJ_TR("Dots"), PlotWidgetBase::kDots},
-    {"globalStyleLinesAndDots", ":/resources/svg/style_lines_and_dots.svg", PJ_TR("Lines and Dots"),
-     PlotWidgetBase::kLinesAndDots},
-    {"globalStyleSticks", ":/resources/svg/style_sticks.svg", PJ_TR("Sticks"), PlotWidgetBase::kSticks},
-    {"globalStyleSteps", ":/resources/svg/style_steps.svg", PJ_TR("Steps (pre)"), PlotWidgetBase::kSteps},
-    {"globalStyleStepsInverted", ":/resources/svg/style_steps_inverted.svg", PJ_TR("Steps (post)"),
-     PlotWidgetBase::kStepsInverted},
+    {"globalStyleLines", ":/resources/svg/style_lines.svg", QT_TRANSLATE_NOOP("PJ::PlotConfigPanel", "Lines"),
+     PlotWidgetBase::kLines},
+    {"globalStyleDots", ":/resources/svg/style_dots.svg", QT_TRANSLATE_NOOP("PJ::PlotConfigPanel", "Dots"),
+     PlotWidgetBase::kDots},
+    {"globalStyleLinesAndDots", ":/resources/svg/style_lines_and_dots.svg",
+     QT_TRANSLATE_NOOP("PJ::PlotConfigPanel", "Lines and Dots"), PlotWidgetBase::kLinesAndDots},
+    {"globalStyleSticks", ":/resources/svg/style_sticks.svg", QT_TRANSLATE_NOOP("PJ::PlotConfigPanel", "Sticks"),
+     PlotWidgetBase::kSticks},
+    {"globalStyleSteps", ":/resources/svg/style_steps.svg", QT_TRANSLATE_NOOP("PJ::PlotConfigPanel", "Steps (pre)"),
+     PlotWidgetBase::kSteps},
+    {"globalStyleStepsInverted", ":/resources/svg/style_steps_inverted.svg",
+     QT_TRANSLATE_NOOP("PJ::PlotConfigPanel", "Steps (post)"), PlotWidgetBase::kStepsInverted},
 }};
-#undef PJ_TR
 
 // One exclusive, checkable button per spec in `strip`, in a FlowLayout: the strip wraps when the panel is narrow.
 // Height-for-width lets the strip grow when it wraps; without it the parent asks for one row and clips the rest.

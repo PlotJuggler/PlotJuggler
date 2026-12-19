@@ -30,6 +30,7 @@ documentation rules.
 | [`WASM_HOSTING.md`](./WASM_HOSTING.md) | Serving the browser app from a robot over HTTPS with Caddy ([`wasm/Caddyfile`](./wasm/Caddyfile)), which also proxies the PlotJuggler Bridge at `/bridge`. |
 | [`resources/ui_framework.md`](../resources/ui_framework.md) | UI design tokens (surfaces, semantic/interaction palettes, spacing, motion, radii) and `FrameworkTokens` API. |
 | [`resources/visual_guidelines.md`](../resources/visual_guidelines.md) | Visual review checklist: icons, SVG ink recolouring, QSS light/dark parity, focus/hover rules and `WidgetTuner`. |
+| [`LOCALIZATION.md`](./LOCALIZATION.md) | Interface translations: language selection, the embedded catalogs, keeping them current (a lagging catalog warns, never fails CI), lupdate-visible contexts, the browser CJK font, terminology. |
 
 ## Research
 
