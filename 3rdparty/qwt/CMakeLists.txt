@@ -66,8 +66,11 @@ set(pj_qwt_fetch_extra "")
 if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24")
     list(APPEND pj_qwt_fetch_extra DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 endif()
+# Two hosts, tried in order: downloads.sourceforge.net (a redirector) answers 522 at times, which
+# failed release-package builds; master.dl.sourceforge.net serves the same file.
 FetchContent_Declare(qwt_upstream
     URL https://downloads.sourceforge.net/project/qwt/qwt/6.3.0/qwt-6.3.0.tar.bz2
+        https://master.dl.sourceforge.net/project/qwt/qwt/6.3.0/qwt-6.3.0.tar.bz2
     URL_HASH SHA256=dcb085896c28aaec5518cbc08c0ee2b4e60ada7ac929d82639f6189851a6129a
     ${pj_qwt_fetch_extra}
 )
