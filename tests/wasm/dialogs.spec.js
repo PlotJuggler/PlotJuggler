@@ -3,7 +3,7 @@
 // browser build: each must open non-blocking and act once the user answers.
 const { test, expect } = require('@playwright/test');
 const { waitForQtApp } = require('./support/app');
-const { clickActiveDialogButton, messageBox } = require('./support/dialogs');
+const { clickActiveDialogButton, closeWarningsByClick, messageBox, warningDialog } = require('./support/dialogs');
 const { curveRowCenter } = require('./support/geometry');
 const { loadOutcomeCount } = require('./support/load_outcomes');
 const { openFileChooser } = require('./support/pickers');
@@ -190,5 +190,27 @@ test('Preferences opens from the File menu without the Plugins page and closes o
     return lines.find(message => message.includes('PJ_WASM_PREFERENCES')).match(/visible=(\d)/)[1];
   }, { timeout: 10000 }).toBe('0');
 
+  expect(errors).toEqual([]);
+});
+
+test('a notice opened over a dialog that code closes first stays above the window and closes with a click', async ({ page }) => {
+  test.setTimeout(60000);
+  const errors = [];
+  const consoleMessages = [];
+  page.on('pageerror', error => errors.push(String(error)));
+  page.on('console', message => consoleMessages.push(message.text()));
+  await page.goto(process.env.PJ_WASM_URL || 'http://127.0.0.1:6931/plotjuggler4.html');
+  await waitForQtApp(page, consoleMessages);
+  const screen = await page.locator('#screen').boundingBox();
+  expect(screen).not.toBeNull();
+
+  await probeLines(
+    page, consoleMessages, () => window.pjWasmOpenNoticeOverClosingModalProbe(), 'PJ_WASM_NOTICE_OVER_CLOSING_MODAL_OPENED');
+  await page.waitForTimeout(500);
+  expect(await warningDialog(page, consoleMessages)).toContain('title=Left open');
+  // A click on the main window beside the notice (the empty dataset list) raises the main window.
+  await page.mouse.click(screen.x + 100, screen.y + 400);
+  await page.waitForTimeout(250);
+  await closeWarningsByClick(page, screen, consoleMessages, 1);
   expect(errors).toEqual([]);
 });

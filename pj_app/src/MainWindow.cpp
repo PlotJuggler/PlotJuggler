@@ -8753,6 +8753,32 @@ QStringList MainWindow::recentLayouts() const {
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
   const QEvent::Type type = event->type();
+#ifdef PJ_TARGET_WASM
+  // Qt 6.12 for WebAssembly keeps a modal window above its transient parent only, so a modal opened while another one
+  // is on screen (a load warning over the welcome dialog) could open beneath it while holding the input. Show arrives
+  // before the window registers as modal: activeModalWidget() is still the one on screen. Only the stacking link
+  // changes; the QObject parent still owns the window. A modal that hides hands the windows linked to it down to its
+  // own transient parent: a window-modal dialog left with none blocks nothing and drops behind the main window.
+  if ((type == QEvent::Show || type == QEvent::Hide) && watched->isWidgetType()) {
+    auto* widget = static_cast<QWidget*>(watched);
+    QWindow* handle = widget->windowHandle();
+    if (widget->isWindow() && widget->isModal() && handle != nullptr) {
+      if (type == QEvent::Show) {
+        // Not under a modal it already stacks below: the transient cycle would recurse in Qt's ancestor walks.
+        if (QWidget* modal = QApplication::activeModalWidget();
+            modal != nullptr && !handle->isAncestorOf(modal->windowHandle(), QWindow::IncludeTransients)) {
+          handle->setTransientParent(modal->windowHandle());
+        }
+      } else {
+        for (QWindow* other : QGuiApplication::topLevelWindows()) {
+          if (other->transientParent() == handle) {
+            other->setTransientParent(handle->transientParent());
+          }
+        }
+      }
+    }
+  }
+#endif
   // A hidden embedded scene view skips the per-tick cursor moves (tickEmbeddedViews);
   // revealed, it catches up to the playhead, which may since have stopped moving.
   if (type == QEvent::Show && !embedded_scene_views_.isEmpty()) {

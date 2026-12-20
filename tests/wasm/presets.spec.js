@@ -10,7 +10,7 @@ const {
   bootApp, observeRuntimeTarget, replaceRuntimeTarget, waitForQtApp, wasmHeap,
 } = require('./support/app');
 const { count, latest } = require('./support/console');
-const { clickActiveDialogButton } = require('./support/dialogs');
+const { clickActiveDialogButton, closeWarningsByClick, warningDialog } = require('./support/dialogs');
 const { HOSTED_MIRROR, hostedAssetsMissing, startHostedAssetMirror } = require('./support/hosted_assets');
 const { downloadLayoutFromFileMenu } = require('./support/layout_actions');
 const { elementAttributes, setElementAttributeAt } = require('./support/layout_xml');
@@ -56,6 +56,12 @@ async function workspaceSnapshot(page, messages) {
   await page.evaluate(() => window.pjWasmReportLayoutSnapshotProbe());
   await expect.poll(() => count(messages, 'PJ_WASM_LAYOUT_SNAPSHOT base64=')).toBeGreaterThan(before);
   return latest(messages, 'PJ_WASM_LAYOUT_SNAPSHOT base64=').match(/base64=([A-Za-z0-9+/=]+)/)[1];
+}
+
+// `layout` with its second source bound to a plugin this build lacks.
+function withMissingPlugin(layout) {
+  return setElementAttributeAt(
+    setElementAttributeAt(layout, 'plugin', 1, 'manifest_id', 'pj-missing-plugin'), 'plugin', 1, 'ID', 'Missing Plugin');
 }
 
 // One preset folder; an override of `undefined` leaves that file out.
@@ -126,8 +132,6 @@ test('a preset that fails anywhere leaves the workspace as it was', async ({ pag
     /(<DockArea\b[^>]*>)[\s\S]*?(<\/DockArea>)/,
     '$1<scene3d><not_a_layer/></scene3d>$2',
   );
-  const missingPlugin = setElementAttributeAt(
-    setElementAttributeAt(layout, 'plugin', 1, 'manifest_id', 'pj-missing-plugin'), 'plugin', 1, 'ID', 'Missing Plugin');
   const server = await startPresetServer({
     ...presetFiles('good', layout),
     // The second file is absent.
@@ -139,7 +143,7 @@ test('a preset that fails anywhere leaves the workspace as it was', async ({ pag
     // The second file's host does not allow this page to read it.
     ...presetFiles('denied', layout, { 'denied/pj4-sources/1/duplicate.csv': { body: right, cors: false } }),
     // The second file names a plugin this build lacks, after the first imported.
-    ...presetFiles('import', missingPlugin),
+    ...presetFiles('import', withMissingPlugin(layout)),
     // Both import, then the layout itself cannot apply.
     ...presetFiles('apply', brokenScene),
   });
@@ -277,6 +281,7 @@ test('the welcome dialog lists the presets, keeps broken thumbnails on a placeho
   const layout = await authorPresetLayout(page, screen, messages);
   const server = await startPresetServer({
     ...presetFiles('pair', layout),
+    ...presetFiles('import', withMissingPlugin(layout)),
     'pair/thumbnail.png': PNG,
     'broken/thumbnail.png': Buffer.from('not an image'),
   });
@@ -285,6 +290,7 @@ test('the welcome dialog lists the presets, keeps broken thumbnails on a placeho
     await page.close();
     const pairUrl = server.url('pair/layout.pj4.xml');
     const missingUrl = server.url('missing/layout.pj4.xml');
+    const importUrl = server.url('import/layout.pj4.xml');
     const run = await bootWithIndex(context, errors, {
       index: {
         presets: [
@@ -309,18 +315,21 @@ test('the welcome dialog lists the presets, keeps broken thumbnails on a placeho
     });
     expect(Object.values(dialog.entries).every(entry => entry.enabled)).toBe(true);
 
-    // A preset that fails says so in the dialog and can be retried.
+    // A preset that fails says so in the dialog and can be retried; its warning opens over the dialog.
     let from = run.messages.length;
     await click(run, dialog.entries.missing.open);
     await expect.poll(() => urlOutcome(run.messages, from, missingUrl), { timeout: 30000 }).toContain('reason=download');
-    await dismissDialogs(run.page, run.messages);
+    await closeWarningsByClick(run.page, run.screen, run.messages, 1);
     dialog = await presetsDialog(run.page, run.messages);
     expect(dialog.visible).toBe(true);
     expect(dialog.status).toContain('Missing');
     from = run.messages.length;
     await click(run, dialog.retry);
     await expect.poll(() => urlOutcome(run.messages, from, missingUrl), { timeout: 30000 }).toContain('reason=download');
-    await dismissDialogs(run.page, run.messages);
+    expect(await warningDialog(run.page, run.messages)).toContain('present=1');
+    await run.page.keyboard.press('Escape');
+    await expect.poll(() => warningDialog(run.page, run.messages), { message: 'Escape closes the warning' })
+      .toContain('present=0');
 
     // Picking a sample loads its data and its layout, then the dialog closes.
     dialog = await presetsDialog(run.page, run.messages);
@@ -344,6 +353,17 @@ test('the welcome dialog lists the presets, keeps broken thumbnails on a placeho
     await expect.poll(() => loadOutcomeCount(run.page), { timeout: 15000 })
       .toBeGreaterThan(loaded);
     expect(await datasetCount(run.page, run.messages)).toBe(3);
+
+    // A plugin this build lacks: the loader's own warning and the layout's both open over the dialog.
+    const lacking = await bootWithIndex(context, errors, {
+      index: { presets: [{ id: 'import', title: 'Missing plugin', layout: importUrl }] },
+    });
+    await expect.poll(async () => (dialog = await presetsDialog(lacking.page, lacking.messages)).visible, { timeout: 30000 })
+      .toBe(true);
+    from = lacking.messages.length;
+    await click(lacking, dialog.entries.import.open);
+    await expect.poll(() => urlOutcome(lacking.messages, from, importUrl), { timeout: 30000 }).toContain('reason=import');
+    await closeWarningsByClick(lacking.page, lacking.screen, lacking.messages, 2);
     expect(count(run.messages, 'PJ_PRESET_INDEX_INVALID')).toBe(0);
     expect(errors).toEqual([]);
   } finally {
