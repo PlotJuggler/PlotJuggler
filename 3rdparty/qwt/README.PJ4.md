@@ -4,7 +4,8 @@ No Qwt sources live in this repo. The `plotjuggler_qwt` target in
 `3rdparty/qwt/CMakeLists.txt` provides them one of two ways:
 
 - **Default (Conan / `./build.sh` path)**: CMake `FetchContent` downloads the
-  **official Qwt release, unmodified** (the URL and SHA-256 are pinned in that file), at configure time and compiles
+  **official Qwt release, unmodified** (the URLs and SHA-256 are pinned in that file: the
+  [PlotJuggler/Qwt](https://github.com/PlotJuggler/Qwt) mirror first, SourceForge second), at configure time and compiles
   the plot-widget subset as a static library. The subset leaves out the
   `QOpenGLWidget` canvases (`QwtPlotOpenGLCanvas`, `QwtPlotGLCanvas`): PJ4
   plots on `PlotRhiCanvas` or the raster `QwtPlotCanvas`, so `plotjuggler_qwt`
