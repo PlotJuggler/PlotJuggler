@@ -258,12 +258,12 @@ the same rule for the same reason.)
 - **The URL is compiled in at install time.** Only machines that installed a
   build already carrying `-UpdateUrl` can ever check for updates — turning
   this on does nothing for anyone who installed an earlier release.
-- **An installer installs the newest published version.** With
-  `<RemoteRepositories>` set, IFW consults the update repository while
-  installing, so running an older installer after a newer release is published
-  installs the newer release (downloaded from the repository, checksummed).
-  The rehearsal's `update-check` pins the fetch with `--set-temp-repository`
-  to reproduce a machine that installed earlier.
+- **What an older installer installs.** Built with IFW 4.7 and `--offline-only`, an installer carrying
+  `<RemoteRepositories>` consulted the update repository while installing, so running it after a newer release was
+  published installed the newer release. The `--hybrid` installers IFW 4.11 builds are documented as offline
+  installers whose installation can be updated afterwards, so they should install their own payload; that has not
+  been observed. The rehearsal's `update-check` pins the install to the older run's repository with
+  `--set-temp-repository`, which reproduces a machine that installed earlier either way.
 - **No delta updates.** The app is a single component of several hundred MB,
   so an update re-downloads the whole payload. The `.deb` behaves the same
   way; do not expect Chrome-style patching.

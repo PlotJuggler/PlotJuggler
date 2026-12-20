@@ -577,8 +577,9 @@ jobs:
 
           $oldRepo = (Get-ChildItem old -Recurse -Filter Updates.xml | Select-Object -First 1).DirectoryName
           if (-not $oldRepo) { throw "run $env:OLD_RUN has no update-repo artifact; rebuild it with update_url set" }
-          # An installer carrying <RemoteRepositories> consults them at install
-          # time and installs the NEWEST version it finds there. Restricting the
+          # An IFW 4.7 installer carrying <RemoteRepositories> consulted them at
+          # install time and installed the NEWEST version it found there (a 4.11
+          # --hybrid one should install its own payload). Restricting the
           # fetch to the old run's own repository (not saved into the
           # maintenance tool) reproduces a machine that installed before the
           # newer version was published.
