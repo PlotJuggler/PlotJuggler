@@ -12,11 +12,12 @@ Set-StrictMode -Version 2.0
 # Released aqt (<=3.3.0) cannot install the pinned Qt on Windows: Qt moved the
 # Windows repo to per-arch folders and released aqt still requests the old
 # nested path (miurahr/aqtinstall#959 / #1007), failing with "Failed to locate
-# XML data for Qt version". The fix (PR #1000) is merged but unreleased, so
-# the pin is that merge commit. The ONLY copy of the pin in the scripts; keep
+# XML data for Qt version", and it finds no Qt Installer Framework newer than
+# 4.7 (#1008). Both fixes are merged but unreleased, so the pin is a commit
+# holding them. The ONLY copy of the pin in the scripts; keep
 # it identical to the "Install Qt via aqt" step of windows-ci.yml.
 # TODO: revert to 'aqtinstall>=3.3.1' once it ships.
-$AqtPin = 'git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b'
+$AqtPin = 'git+https://github.com/miurahr/aqtinstall.git@535b4cd6adcdb47a395aaae3e45cf5df5747ec03'
 $QtOutputDir = Join-Path $PjRepoRoot '.qt'
 
 if (Test-Path -LiteralPath $PjQmake) {

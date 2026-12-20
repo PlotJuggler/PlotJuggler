@@ -294,7 +294,7 @@ user-local entry pointing at this checkout's `run.sh` (`--uninstall` removes it)
 ## Versions
 
 [`versions.env`](../versions.env) is the single source of truth for `PJ_APP_VERSION`,
-`PJ_QT_VERSION`, `PJ_APPIMAGE_ARCH`, `PJ_EMSCRIPTEN_VERSION`, `PJ_WASM_NODE_VERSION`,
+`PJ_QT_VERSION`, `PJ_QT_IFW_VERSION`, `PJ_APPIMAGE_ARCH`, `PJ_EMSCRIPTEN_VERSION`, `PJ_WASM_NODE_VERSION`,
 `PJ_CADDY_VERSION` and `PJ_CADDY_LINUX_AMD64_SHA512`; never write a version or architecture literal
 elsewhere, and change one by editing `versions.env` and nothing else. Consumers:
 

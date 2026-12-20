@@ -95,6 +95,7 @@ jobs:
           source ./versions.env
           echo "PJ_APP_VERSION=${PJ_APP_VERSION}" >> "${GITHUB_ENV}"
           echo "PJ_QT_VERSION=${PJ_QT_VERSION}" >> "${GITHUB_ENV}"
+          echo "PJ_QT_IFW_VERSION=${PJ_QT_IFW_VERSION}" >> "${GITHUB_ENV}"
 
       - name: Resolve installer version
         # Tag build -> the tag verbatim; manual build -> the `version` input,
@@ -217,8 +218,8 @@ jobs:
         id: qt-ifw-cache
         uses: actions/cache/restore@v5
         with:
-          path: .qt/Tools/QtInstallerFramework/4.7
-          key: qt-ifw-4.7-windows-v1
+          path: .qt/Tools/QtInstallerFramework/${{ env.PJ_QT_IFW_VERSION }}
+          key: qt-ifw-${{ env.PJ_QT_IFW_VERSION }}-windows-v1
 
       - name: Verify Qt SDK cache content
         # Cache metadata can report a hit for an incomplete tree. Probe the
@@ -236,7 +237,7 @@ jobs:
         id: qt-ifw-verify
         shell: bash
         run: |
-          if [[ -x ".qt/Tools/QtInstallerFramework/4.7/bin/binarycreator.exe" ]]; then
+          if [[ -x ".qt/Tools/QtInstallerFramework/${PJ_QT_IFW_VERSION}/bin/binarycreator.exe" ]]; then
             echo "valid=true" >> "$GITHUB_OUTPUT"
           else
             echo "valid=false" >> "$GITHUB_OUTPUT"
@@ -247,9 +248,9 @@ jobs:
         shell: bash
         run: |
           # Released aqt can't fetch the current Windows Qt layout yet
-          # (miurahr/aqtinstall#959/#1007); pin to the merged fix commit — same as
-          # windows-ci.yml.
-          pip install "git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b"
+          # (miurahr/aqtinstall#959/#1007) or versioned IFW archives (#1008).
+          # Pin to the merged fix commit — same as windows-ci.yml.
+          pip install "git+https://github.com/miurahr/aqtinstall.git@535b4cd6adcdb47a395aaae3e45cf5df5747ec03"
 
       - name: Install Qt SDK via aqt
         if: steps.qt-sdk-verify.outputs.valid != 'true'
@@ -268,8 +269,8 @@ jobs:
         if: steps.qt-ifw-verify.outputs.valid != 'true'
         shell: bash
         run: |
-          rm -rf .qt/Tools/QtInstallerFramework/4.7
-          aqt install-tool --outputdir ./.qt windows desktop tools_ifw
+          rm -rf ".qt/Tools/QtInstallerFramework/${PJ_QT_IFW_VERSION}"
+          aqt install-tool --outputdir ./.qt windows desktop tools_ifw "qt.tools.ifw.${PJ_QT_IFW_VERSION//./}"
 
       - name: Save Qt SDK cache
         if: steps.qt-sdk-cache.outputs.cache-hit != 'true'
@@ -282,8 +283,8 @@ jobs:
         if: steps.qt-ifw-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
-          path: .qt/Tools/QtInstallerFramework/4.7
-          key: qt-ifw-4.7-windows-v1
+          path: .qt/Tools/QtInstallerFramework/${{ env.PJ_QT_IFW_VERSION }}
+          key: qt-ifw-${{ env.PJ_QT_IFW_VERSION }}-windows-v1
 
       # ─────────────────────────── Compiler cache ───────────────────────────
 
@@ -382,6 +383,7 @@ jobs:
           }
           .\packaging\installer\build_windows_installer.ps1 `
             -QtDir ".qt\$env:PJ_QT_VERSION\msvc2022_64" `
+            -IfwDir ".qt\Tools\QtInstallerFramework\$env:PJ_QT_IFW_VERSION\bin" `
             -PluginRegistryUrl "https://raw.githubusercontent.com/PlotJuggler/pj-plugin-registry/refs/heads/development/registry.json" `
             -Version $env:PJ_VERSION `
             -OutDir dist `
@@ -575,8 +577,9 @@ jobs:
 
           $oldRepo = (Get-ChildItem old -Recurse -Filter Updates.xml | Select-Object -First 1).DirectoryName
           if (-not $oldRepo) { throw "run $env:OLD_RUN has no update-repo artifact; rebuild it with update_url set" }
-          # An installer carrying <RemoteRepositories> consults them at install
-          # time and installs the NEWEST version it finds there. Restricting the
+          # An IFW 4.7 installer carrying <RemoteRepositories> consulted them at
+          # install time and installed the NEWEST version it found there (a 4.11
+          # --hybrid one should install its own payload). Restricting the
           # fetch to the old run's own repository (not saved into the
           # maintenance tool) reproduces a machine that installed before the
           # newer version was published.

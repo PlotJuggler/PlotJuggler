@@ -200,9 +200,9 @@ jobs:
           # the Windows repo to per-arch folders and released aqt still requests
           # the old nested path (miurahr/aqtinstall#959 / #1007), failing with
           # "Failed to locate XML data for Qt version". The fix (PR #1000)
-          # is merged but unreleased, so pin to that merge commit.
+          # is merged but unreleased, so pin to a merge commit that includes it.
           # TODO: revert to `pip install 'aqtinstall>=3.3.1'` once it ships.
-          pip install "git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b"
+          pip install "git+https://github.com/miurahr/aqtinstall.git@535b4cd6adcdb47a395aaae3e45cf5df5747ec03"
           # Retry with backoff for transient mirror failures.
           rm -rf ".qt/${PJ_QT_VERSION}/msvc2022_64"
           attempt=0

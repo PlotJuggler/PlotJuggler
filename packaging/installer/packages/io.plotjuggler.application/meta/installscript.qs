@@ -77,8 +77,8 @@ Component.prototype.targetDirectoryChanged = function()
     targetDirectoryPage.complete = !installed;
     if (installed) {
         targetDirectoryPage.warning.setText("<p style=\"color: red\">PlotJuggler 4 is already installed here. " +
-            "Uninstall it first (Settings &gt; Apps &gt; Installed apps, or maintenancetool.exe in this directory, " +
-            "\"Remove all components\"), then run this setup again; or choose another directory.</p>");
+            "Uninstall it first (maintenancetool.exe in this directory, \"Remove all components\", or " +
+            "Settings &gt; Apps &gt; Installed apps), then run this setup again; or choose another directory.</p>");
     }
     else if (exists) {
         targetDirectoryPage.warning.setText("<p style=\"color: red\">Installing into an existing directory. Its contents will be wiped on uninstall.</p>");

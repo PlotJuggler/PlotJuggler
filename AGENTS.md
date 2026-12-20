@@ -180,9 +180,9 @@ git submodule update --init --recursive   # one-time: fetch vendored submodules 
   root `CMakeLists.txt` (used by WASM, Sanitizers, Pixi, Nix and other source-SDK builds; a stale hash aborts
   configure loudly), and run `conan lock add --requires=plotjuggler_sdk/<v>#<rrev>` on `conan.lock`. Sourcing (JFrog
   remote, non-Conan fallback, `--sdk-local`): [docs/BUILDING.md](./docs/BUILDING.md#build-internals).
-- **Versions are never hardcoded.** `PJ_APP_VERSION`, `PJ_QT_VERSION`, `PJ_APPIMAGE_ARCH`, `PJ_EMSCRIPTEN_VERSION`,
-  `PJ_WASM_NODE_VERSION`, `PJ_CADDY_VERSION` and `PJ_CADDY_LINUX_AMD64_SHA512` live only in `versions.env`: read them
-  from there, change them only there. Only the app version is overridable per build (`-DPJ_VERSION=<v>` /
+- **Versions are never hardcoded.** `PJ_APP_VERSION`, `PJ_QT_VERSION`, `PJ_QT_IFW_VERSION`, `PJ_APPIMAGE_ARCH`,
+  `PJ_EMSCRIPTEN_VERSION`, `PJ_WASM_NODE_VERSION`, `PJ_CADDY_VERSION` and `PJ_CADDY_LINUX_AMD64_SHA512` live only in
+  `versions.env`: read them from there, change them only there. Only the app version is overridable per build (`-DPJ_VERSION=<v>` /
   `PJ_VERSION`). Qt platform dir tokens (`gcc_64`, `msvc2022_64`) are a separate namespace: leave them literal.
   Consumers: [docs/BUILDING.md](./docs/BUILDING.md#versions).
 - **Confirm the recompile:** after a rebuild meant to pick up a C++ change, grep the build log for
