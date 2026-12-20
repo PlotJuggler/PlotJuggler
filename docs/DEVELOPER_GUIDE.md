@@ -50,7 +50,6 @@ and `macos-release.yml` still run when a draft PR touches their packaging paths)
 | 02:00 | Pixi CI | The conda-forge build (core suite on Linux, full suite on Windows) |
 | 03:00 | Sanitizers | Full suite under ASan (plus rotating `operation_driver_test` seeds) and TSan; Qt-free `pj_datastore` closure under MSan |
 | 04:00 | WASM CI | The full Chromium suite and the Firefox suite |
-| 05:17 | WASM plugins pin | Nothing: it opens the PR that bumps the browser build's official plugins pin, and runs even when `main` has not moved ([WASM_DEPLOYMENT](./WASM_DEPLOYMENT.md#built-in-plugins)) |
 
 A failed nightly opens (or comments on) a `Nightly failure: <workflow>` issue; the next green run closes it.
 
