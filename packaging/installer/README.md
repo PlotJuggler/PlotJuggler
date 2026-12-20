@@ -70,9 +70,12 @@ modules there too.
   ```
 - **The `msvc2022_64` Qt kit of `PJ_QT_VERSION`** (`versions.env`) — for `windeployqt.exe`. Auto-detected under `.qt`
   (the `scripts/windows/install_qt6.ps1` / aqt layout); otherwise pass `-QtDir`.
-- **Qt Installer Framework tools** — for `binarycreator.exe`. Install via the Qt
-  Maintenance Tool, or `aqt install-tool --outputdir .qt windows desktop tools_ifw`.
-  Auto-detected next to `-QtDir` (aqt `.qt\Tools`) and under `C:\Qt\Tools`.
+- **Qt Installer Framework tools, version `PJ_QT_IFW_VERSION`** (`versions.env`) — for `binarycreator.exe`.
+  Install via the Qt Maintenance Tool, or `aqt install-tool --outputdir .qt windows desktop tools_ifw
+  qt.tools.ifw.<version without its dot>` with the aqt commit `windows-release.yml` installs (aqt 3.3.0 did not
+  find IFW 4.10 or 4.11). Auto-detected next to `-QtDir` (aqt `.qt\Tools`) and under `C:\Qt\Tools`, the pinned
+  version first. An installer built with IFW older than 4.10 cannot be uninstalled from Windows Settings
+  ([QTIFW-3330](https://qt-project.atlassian.net/browse/QTIFW-3330)): its maintenance tool opens and closes.
 - **Network access to the plugin registry and the selected release artifacts.**
   Plugins are downloaded from `pj-plugin-registry` and their registry SHA-256 is
   mandatory. Use `-SkipPlugins` for an app-only installer, or point
@@ -124,7 +127,9 @@ The script:
    and absence of non-whitelisted plugins. Any failure stops before packaging.
 7. Renders `config.xml` / `package.xml` into the stage tree (version +
    release-date tokens substituted).
-8. Runs `binarycreator --offline-only` against the stage.
+8. Runs `binarycreator` against the stage: `--hybrid` with `-UpdateUrl`, `--offline-only` without. Both installers
+   carry their payload; from IFW 4.10 on, `--offline-only` strips `<RemoteRepositories>`, so only the hybrid one
+   leaves a maintenance tool that can update.
 
 Options: `-SkipPlugins` (fast core-only installer), `-PluginIds a,b,c` (override
 the curated registry ids), `-PluginRegistryUrl <url-or-json-path>` (registry
@@ -171,8 +176,9 @@ artifacts; version-tag builds attach both to the GitHub Release.
   (`@ApplicationsDirX64@` in `config.xml`), which needs elevation; the installer
   asks for it when it writes there. The user can pick another directory.
 - **Existing install** — if the target directory already contains a PJ4 install,
-  the wizard refuses it and tells the user to uninstall first (Settings > Apps,
-  or `maintenancetool.exe`, "Remove all components"). It does not run
+  the wizard refuses it and tells the user to uninstall first (`maintenancetool.exe`,
+  "Remove all components", or Settings > Apps; an install made by PlotJuggler 4.2.2 or older keeps its IFW 4.7
+  maintenance tool, which Settings cannot start on some Windows 11 machines). It does not run
   `maintenancetool purge` itself: started from the unelevated installer, the purge
   aborts under Program Files yet exits 0, and installing over the old tree left its
   files and a second Add/Remove Programs entry (IFW 4.7, Windows 11 with UAC).

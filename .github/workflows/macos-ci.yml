@@ -231,7 +231,7 @@ jobs:
         if: steps.qt-sdk-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          # Same aqt pin as windows-ci.yml (released aqt cannot resolve the new repo layout).
+          # A pinned aqt commit: released aqt cannot resolve the new repo layout.
           pip3 install --break-system-packages \
             "git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b"
           attempt=0

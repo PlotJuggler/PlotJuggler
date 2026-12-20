@@ -100,8 +100,8 @@
 .NOTES
   Host requirements:
     - Qt 6.12.0 msvc2022_64 (windeployqt.exe) -- auto-found in .qt when present
-    - Qt Installer Framework tools (binarycreator.exe) -- install via the Qt
-      Maintenance Tool, or:  aqt install-tool --outputdir .qt windows desktop tools_ifw
+    - Qt Installer Framework tools (binarycreator.exe), version PJ_QT_IFW_VERSION
+      of versions.env -- see README.md, "Prerequisites on the Windows build host"
     - A populated Conan cache from the PJ4 build (FFmpeg + CPython DLLs)
     - Network access to the plugin registry and its published artifacts (unless
       -SkipPlugins or -PluginRegistryUrl points to a local registry mirror)
@@ -205,6 +205,12 @@ function Resolve-IfwTool([string]$name) {
     if ($aqtBase) { $ifwRoots += (Join-Path $aqtBase "Tools\QtInstallerFramework") }
   }
   $ifwRoots += "C:\Qt\Tools\QtInstallerFramework"
+  # The version versions.env pins comes first: sorted by name, 4.7 ranks above 4.11.
+  $pjIfwVersion = (Select-String -Path (Join-Path $repoRoot "versions.env") -Pattern '^PJ_QT_IFW_VERSION=(.+)$').Matches[0].Groups[1].Value.Trim()
+  foreach ($root in $ifwRoots) {
+    $pinned = Join-Path $root "$pjIfwVersion\bin\$name"
+    if (Test-Path $pinned) { return $pinned }
+  }
   foreach ($root in $ifwRoots) {
     if (-not (Test-Path $root)) { continue }
     $cand = Get-ChildItem $root -Recurse -Filter $name -ErrorAction SilentlyContinue |
@@ -215,7 +221,7 @@ function Resolve-IfwTool([string]$name) {
 }
 
 $binarycreator = Resolve-IfwTool "binarycreator.exe"
-if (-not $binarycreator) { Die "binarycreator.exe not found. Install the Qt Installer Framework tools (aqt install-tool --outputdir .qt windows desktop tools_ifw) and/or pass -IfwDir." }
+if (-not $binarycreator) { Die "binarycreator.exe not found. Install the Qt Installer Framework tools (packaging/installer/README.md, "Prerequisites on the Windows build host") and/or pass -IfwDir." }
 Info "binarycreator: $binarycreator"
 
 # Resolved up front, not after the long staging run: a missing repogen should
@@ -601,8 +607,12 @@ if ($CleanReleaseName) {
   $shortHash = "$shortHash".Trim()
   $outExe = Join-Path (Resolve-Path $OutDir) "PlotJuggler-$Version-Windows-x64.$shortHash.exe"
 }
-Info "running binarycreator -> $outExe"
-& $binarycreator --offline-only -c (Join-Path $StageDir "config.xml") -p $stagePackages $outExe
+# From IFW 4.10 on, --offline-only strips <RemoteRepositories> from the installer, and the installed
+# maintenance tool then has nowhere to look for updates. --hybrid keeps them: the installer still installs
+# its embedded payload without the network. It refuses a config.xml that names no repository.
+$installerKind = if ($UpdateUrl) { "--hybrid" } else { "--offline-only" }
+Info "running binarycreator $installerKind -> $outExe"
+& $binarycreator $installerKind -c (Join-Path $StageDir "config.xml") -p $stagePackages $outExe
 if ($LASTEXITCODE -ne 0) { Die "binarycreator failed (exit $LASTEXITCODE)." }
 
 # --- update repository (optional) ------------------------------------------
