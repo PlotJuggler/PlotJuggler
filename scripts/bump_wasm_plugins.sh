@@ -6,7 +6,7 @@
 # FetchContent_Declare are rewritten. Prints "<old sha> <new sha>" on stdout, the two equal when the pin
 # already is at <ref> (nothing is downloaded or written then). Any failure exits non-zero with the file
 # untouched. The archive must be requested by the FULL sha: a short sha yields a different archive and hash.
-# Run by .github/workflows/wasm-plugins-pin.yml; needs bash, git, curl, tar, sha256sum, sed.
+# Needs bash, git, curl, tar, sha256sum, sed.
 set -euo pipefail
 
 REPO=PlotJuggler/pj-official-plugins
