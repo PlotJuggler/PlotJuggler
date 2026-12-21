@@ -1000,12 +1000,14 @@ std::vector<uint32_t> chunkRowCounts(const TopicStorage& storage) {
 }
 
 TEST(ChunkGrowthTest, BulkRowsPastAFullChunkCarryNoRowsNullsOrStatsIntoTheNext) {
-  // Prefilled: the first builder ends where the growing chunk fills, short of a whole chunk, and is not kept.
-  for (const uint32_t prefill : {0U, 10U}) {
-    for (const bool sealed : {false, true}) {
-      if (prefill > 0 && sealed) {
-        continue;  // committed sealed, the prefill is a chunk of its own: not the case under test
-      }
+  // With a prefill of 10 the first builder ends where the growing chunk fills, short of a whole chunk, so it is not
+  // kept. A prefill committed sealed would be a chunk of its own, which is not the case under test.
+  struct Case {
+    uint32_t prefill;
+    bool sealed;
+  };
+  for (const auto [prefill, sealed] : {Case{0U, false}, Case{0U, true}, Case{10U, false}}) {
+    {
       SCOPED_TRACE("prefill " + std::to_string(prefill) + (sealed ? ", sealed" : ", growing"));
       Fixture fixture(2);
       for (uint32_t i = 0; i < prefill; ++i) {

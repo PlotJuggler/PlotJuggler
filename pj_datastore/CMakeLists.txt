@@ -174,12 +174,6 @@ if(PJ_BUILD_TESTS)
     add_executable(builder_allocation_test tests/builder_allocation_test.cpp)
     target_link_libraries(builder_allocation_test PRIVATE pj_datastore GTest::gtest_main)
     add_test(NAME builder_allocation_test COMMAND builder_allocation_test)
-
-    add_executable(builder_heap_benchmark benchmarks/builder_heap_benchmark.cpp)
-    target_link_libraries(builder_heap_benchmark PRIVATE pj_datastore nanoarrow::nanoarrow)
-    if(WIN32)
-      target_link_libraries(builder_heap_benchmark PRIVATE psapi)
-    endif()
   endif()
 
   # Inherit the module's sanitizer settings so losing instrumentation makes the self-tests fail.
@@ -243,6 +237,16 @@ if(PJ_BUILD_TESTS)
 
     add_executable(ingest_benchmark benchmarks/ingest_benchmark.cpp)
     target_link_libraries(ingest_benchmark PRIVATE pj_datastore benchmark::benchmark)
+  endif()
+
+  # The heap a load leaves; it replaces the global operator new to count allocations, which the sanitizer runtimes own.
+  if(NOT PJ_ENABLE_SANITIZERS AND NOT PJ_ENABLE_TSAN AND NOT PJ_ENABLE_MSAN)
+    add_executable(builder_heap_benchmark benchmarks/builder_heap_benchmark.cpp)
+    target_include_directories(builder_heap_benchmark PRIVATE tests)
+    target_link_libraries(builder_heap_benchmark PRIVATE pj_datastore nanoarrow::nanoarrow)
+    if(WIN32)
+      target_link_libraries(builder_heap_benchmark PRIVATE psapi)
+    endif()
   endif()
 
   # Contention probe for the engine lock: plain main(), since contention is measured over time, not in a micro-loop.

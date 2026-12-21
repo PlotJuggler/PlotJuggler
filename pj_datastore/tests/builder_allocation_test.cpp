@@ -1,10 +1,9 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 //
-// A builder whose rows filled a chunk is emptied and kept (DataWriter::setBuilderAside), so the chunks after it reuse
-// its column buffers. Freed and allocated again per chunk, they leave a heap hole per chunk on the Windows heap
-// (TECHNICAL_NOTES "Builders kept past a full chunk"), which no portable test sees; the allocations that make the holes
-// are counted here instead. A separate executable: it replaces the global operator new.
+// A builder whose rows filled a chunk is kept (DataWriter::setBuilderAside), so the chunks after it reuse its column
+// buffers; the large allocations are counted (TECHNICAL_NOTES "Builders kept past a full chunk"). A separate
+// executable: it replaces the global operator new.
 
 #include <gtest/gtest.h>
 

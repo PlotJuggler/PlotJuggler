@@ -3,8 +3,7 @@
 //
 // Replaces the global operator new and delete with ones that count allocations, for the executables that measure what
 // the store allocates. Replacement functions are not inline: include this header in exactly one source file of an
-// executable, or the link fails on duplicate symbols. pj_datastore is a static library, so its allocations go through
-// these too, on MSVC as well. Not for sanitizer builds: their runtimes own operator new.
+// executable, or the link fails on duplicate symbols. Not for sanitizer builds: their runtimes own operator new.
 
 #pragma once
 

@@ -27,7 +27,7 @@
 #include <utility>
 #include <vector>
 
-#include "../tests/counting_operator_new.hpp"
+#include "counting_operator_new.hpp"
 #include "nanoarrow/nanoarrow.h"
 #include "nanoarrow/nanoarrow.hpp"
 #include "pj_base/dataset.hpp"
