@@ -1,0 +1,16 @@
+# A curve dragged from the dataset tree onto a plot lands on it. Needs a display: Qt's offscreen platform ignores
+# every drop. The tree's damped row goes to Periodic, the upper plot, which does not hold it.
+# app: -d tests/wasm/fixtures/signals/data.csv -l tests/wasm/fixtures/signals/layout.pj4.xml -geometry 1600x860+0+0
+# needs: plugins
+# display: xvfb
+until ui_plot {"title":"Periodic"} "x":["0.000","20.000"]
+absent data/damped
+ui_click {"name":"treeView","x":10,"y":33}
+until ui_tree {} row "data" (collapsed)
+ui_click {"name":"treeView","x":30,"y":55}
+until ui_tree {} row "damped"
+ui_drag {"name":"treeView","from":[79,122],"to":[984,87],"wait_ms":600}
+until ui_plot {"title":"Periodic"} data/damped
+ui_key {"keys":"Ctrl+Z","wait_ms":700}
+ui_plot {"title":"Periodic"}
+absent data/damped

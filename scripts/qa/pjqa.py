@@ -37,7 +37,8 @@ refs change from one run to the next.
 
 For `regress`, a script names how its instance starts in header comments: `# app: ARGS` (the app
 arguments, paths relative to the checkout) and `# needs: plugins` when it loads data through a plugin
-(skipped without --plugin-dir or --bundled-plugins). In a step, `$CHECKOUT` stands for the checkout's absolute path (open_file
+(skipped without --plugin-dir or --bundled-plugins), `# display: xvfb` when it needs an X display (as with --xvfb,
+for that script only). In a step, `$CHECKOUT` stands for the checkout's absolute path (open_file
 takes only absolute paths). A failed script keeps its instance's home (app.log, screenshots).
 
 The desktop app runs with the runtime audits on (PJ_AUDIT=1): `run` and `regress` also fail a script when the
@@ -499,7 +500,7 @@ def regress(args):
             home=str(home),
             browser=None,
             app=args.app,
-            xvfb="1920x1080" if args.xvfb else None,
+            xvfb="1920x1080" if args.xvfb or header(script, "display") == "xvfb" else None,
             display=None,
             plugin_dir=plugin_dir,
             app_args=[],

@@ -364,9 +364,9 @@ jobs:
             -R '^(rhi_dock_lifecycle_test|rhi_mixed_dock_test)\.(opengl|vulkan)\..*AnotherPixelRatio$'
 
       - name: QA regression scripts
-        # The bugs exploratory QA found, replayed through the MCP UI tools on an offscreen app
-        # (scripts/qa/regressions). The fixtures load through released plugins: the CSV loader for the signals
-        # fixture, the MCAP loader and ROS parser for the scene fixtures, Dummy Streamer and UDP Server for the
+        # The bugs exploratory QA found, replayed through the MCP UI tools on an offscreen app, or under xvfb when
+        # the script asks for a display (scripts/qa/regressions). The fixtures load through released plugins: the CSV
+        # loader for the signals fixture, the MCAP loader and ROS parser for the scene fixtures, Dummy Streamer and UDP Server for the
         # streaming scripts. A failed script keeps its instance's
         # home (app.log, screenshots) under TMPDIR, uploaded below.
         timeout-minutes: 10

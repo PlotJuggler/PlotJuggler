@@ -546,10 +546,12 @@ Desktop only: the browser build has no command line to ask for them, so it does 
 - They act as the user, so they run under the user's modal dialogs (closing one is often the point):
   `mcp::runsUnderUsersDialog` says so, and `ui_tree` and `ui_plot` are among `mcp::isReadOnlyTool`'s. Their list entries and
   that classification live in `McpProtocol`, with the others; `McpUiTools` holds only the driver.
-- Limits: drag-and-drop (`QDrag`: the curve list onto a plot, dock moves) never completes. Offscreen's drag is a
-  stub that ignores every drop, and X11's drag loop follows the server's real pointer, which this input never
-  moves; gestures inside one widget (zoom box, pan, splitters, sliders) work. A QA session builds plots from a
-  layout or through menus instead. Keys go
+- `ui_drag` also moves the real cursor to its end point, since the docking library looks for the drop icon under
+  `QCursor::pos()`. It does so after queueing the drag: the window system reports that motion with no button down,
+  which would end a drag it came before.
+- Limits: a `QDrag` (the curve list onto a plot) completes under X11, but offscreen, where Qt's drag is a stub that
+  ignores every drop, it never does: a regression script that needs one says `# display: xvfb`. On Wayland the
+  application cannot move the cursor; there, on Windows and on macOS, drags between widgets are not tried. Keys go
   to the target's window after activating it, since window shortcuts need the active window: run QA sessions in a
   virtual display (`xvfb-run`, or `QT_QPA_PLATFORM=offscreen`), not on the user's desktop. On macOS the platform
   plugin, not `QWindowSystemInterface::handleKeyEvent`, delivers shortcuts, so `ui_key` shortcuts are not expected to

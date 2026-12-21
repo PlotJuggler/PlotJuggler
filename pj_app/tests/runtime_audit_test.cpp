@@ -65,6 +65,19 @@ TEST(HistoryComparable, APlotSavedWithoutARangeGetsOne) {
       << "a saved range that comes back different";
 }
 
+TEST(HistoryComparable, ASplitterComesBackToTheNearestPixel) {
+  const auto split = [](const QString& sizes) {
+    return u"<DockSplitter orientation=\"-\" count=\"2\" sizes=\"%1\"><DockArea name=\"a\"/></DockSplitter>"_s.arg(
+        sizes);
+  };
+  // The same halves, saved 761 pixels tall and restored at 735.
+  EXPECT_TRUE(sameAfterRestore(split(u"0.50065703;0.49934297"_s), split(u"0.50068027;0.49931973"_s)));
+  EXPECT_FALSE(sameAfterRestore(split(u"0.50065703;0.49934297"_s), split(u"0.52000000;0.48000000"_s)))
+      << "a splitter the user moved";
+  EXPECT_FALSE(sameAfterRestore(split(u"0.50000000;0.50000000"_s), split(u"0.50000000;0.50000000;0.00000000"_s)))
+      << "another number of panes";
+}
+
 TEST(HistoryComparable, ABareSceneGetsItsCamera) {
   const QString bare = u"<scene3d id=\"s\"/>"_s;
   EXPECT_TRUE(sameAfterRestore(bare, u"<scene3d id=\"s\"><camera distance=\"5\"/></scene3d>"_s));

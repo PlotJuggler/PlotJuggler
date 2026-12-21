@@ -7,6 +7,7 @@
 #include <QLoggingCategory>
 #include <QSet>
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <tuple>
 #include <vector>
@@ -27,13 +28,29 @@ QString processorIdentity(const QDomElement& entry) {
          entry.attribute(u"output_name"_s);
 }
 
+// Whether two splitters' saved ratios are the same split. A restore meets a ratio to a whole pixel, so a window resized
+// since the capture brings it back slightly off.
+bool sameSplit(const QString& a, const QString& b) {
+  constexpr double kPixelTolerance = 0.005;  // a pixel of a 200-pixel splitter
+  const QStringList want = a.split(u';');
+  const QStringList got = b.split(u';');
+  return std::ranges::equal(want, got, [](const QString& x, const QString& y) {
+    return x == y || std::abs(x.toDouble() - y.toDouble()) < kPixelTolerance;
+  });
+}
+
 // Where the restore wrote into `got` defaults the history state left out of `want`: a plot whose requested view was
 // degenerate saves no <range> and writes the one it computes once restored; a scene whose view was never built saves
 // a bare element and writes its camera. The same meaning, as long as every saved attribute holds and the defaults
-// bring back no curve. Walks the two trees in step while they match.
+// bring back no curve. A splitter's ratios are made equal when they are the same split. Walks the two trees in step
+// while they match.
 void acceptWrittenDefaults(const QDomElement& want, QDomElement got) {
   if (want.tagName() != got.tagName()) {
     return;
+  }
+  if (const QString sizes = want.attribute(u"sizes"_s);
+      want.tagName() == u"DockSplitter"_s && sameSplit(sizes, got.attribute(u"sizes"_s))) {
+    got.setAttribute(u"sizes"_s, sizes);
   }
   if (want.tagName() == u"plot"_s && want.firstChildElement(u"range"_s).isNull()) {
     if (const QDomElement range = got.firstChildElement(u"range"_s); !range.isNull()) {
