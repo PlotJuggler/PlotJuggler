@@ -169,6 +169,19 @@ if(PJ_BUILD_TESTS)
   set_tests_properties(engine_concurrency_test engine_thread_safety_test
     PROPERTIES TIMEOUT 90)
 
+  # Replace the global operator new to count allocations, which the sanitizer runtimes own.
+  if(NOT PJ_ENABLE_SANITIZERS AND NOT PJ_ENABLE_TSAN AND NOT PJ_ENABLE_MSAN)
+    add_executable(builder_allocation_test tests/builder_allocation_test.cpp)
+    target_link_libraries(builder_allocation_test PRIVATE pj_datastore GTest::gtest_main)
+    add_test(NAME builder_allocation_test COMMAND builder_allocation_test)
+
+    add_executable(builder_heap_benchmark benchmarks/builder_heap_benchmark.cpp)
+    target_link_libraries(builder_heap_benchmark PRIVATE pj_datastore nanoarrow::nanoarrow)
+    if(WIN32)
+      target_link_libraries(builder_heap_benchmark PRIVATE psapi)
+    endif()
+  endif()
+
   # Inherit the module's sanitizer settings so losing instrumentation makes the self-tests fail.
   if(PJ_ENABLE_SANITIZERS)
     pj_add_test_runner(sanitizer_selftest

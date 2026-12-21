@@ -64,11 +64,12 @@ it only through the C ABI. Timestamps are absolute int64 nanoseconds. How it wor
 ## Tests
 
 `./test.sh -R '^pj_datastore_tests\.'` runs the main runner (one process per case). Separate executables:
-`chunk_test` (death tests), `engine_concurrency_test` and `engine_thread_safety_test` (the ThreadSanitizer entry
+`chunk_test` (death tests), `builder_allocation_test` (replaces the global operator new to count allocations; not in
+sanitizer builds), `engine_concurrency_test` and `engine_thread_safety_test` (the ThreadSanitizer entry
 points of `build.sh` and CI, 90 s timeout), plus the sanitizer self-tests (`sanitizer_selftest`,
 `sanitizer_msan_selftest`, `sanitizer_race_selftest`). `plugin_host_write_test.cpp` and `plugin_host_read_test.cpp` are not
 built: they exercise a read/write ABI the SDK no longer has. `benchmarks/` prints numbers (read, ingest, writer
-against a GUI reader); `examples/parquet_import` builds with `PJ_BUILD_PARQUET_IMPORT_EXAMPLE`.
+against a GUI reader, the heap a load leaves in `builder_heap_benchmark`); `examples/parquet_import` builds with `PJ_BUILD_PARQUET_IMPORT_EXAMPLE`.
 
 ## Docs
 
