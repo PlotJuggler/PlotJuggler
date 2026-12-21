@@ -105,6 +105,27 @@ it worth looking again. How the code works is in [ARCHITECTURE.md](./ARCHITECTUR
   - When the per-commit cost matters: it is one visit per column of every topic with new rows, which a list of the
     columns a batch set would cut for sparse topics.
 
+## Builders kept past a full chunk
+
+- **Observed:** an ArduPilot BIN plugin that moved from one `appendBoundRecord` per row to `appendArrowStream` batches
+  of 4096 rows loaded an 8.4 GB log 4.8 times faster, but held about 500 MB (5.5%) more private memory once loaded,
+  for the same data (every series' count, min, max, mean and stddev equal) and whatever the batch size (1024 to
+  65536). Unloading gave it all back. A standalone program writing 3 M rows of a 15-column IMU-like topic through
+  `DataWriter` (Windows 11, MSVC 19.51, i7-9700K) reproduced it: the same 2,930 chunks, encodings and `total_byte_size`
+  either way, live allocations 124.5 MB row by row and 123.6 MB through `appendColumns`, yet 137.0 and 144.9 MB of
+  private bytes. A `HeapWalk` found the difference in free blocks, 2.0 MB against 9.9 MB in 2,919 of them, about one
+  per chunk, which `HeapCompact` does not give back.
+- **Why:** `setBuilderAside` destroyed the builder of every full chunk. The bulk path allocates its column buffers at
+  their final size in one step, `seal()` allocates the chunk's own buffers while they are alive, then frees them, and
+  the chunk buffers allocated next split those holes. Row by row the buffers grow through many smaller sizes, which the
+  heap reuses.
+- **What the code does:** a builder whose rows were sealed into a full chunk is kept and emptied (`clearRows` keeps the
+  capacity), as `commitRows()` keeps its builders. The same program: 137.0 MB both ways, 2.2 MB free, and allocations
+  893 k → 110 k row by row, 102 k → 49 k in bulk. The app loading the 8.4 GB log through Arrow batches: 9,456 and
+  9,459 MB → 8,968 to 8,991 MB over four runs, 63 s either way; row by row it holds 8,934 MB as before.
+- **Re-test:** on another allocator (glibc, macOS, mimalloc) the holes may not form; on a topic whose layout changes
+  every chunk the kept builder is replaced anyway.
+
 ## ObjectStore costs
 
 - **Retention jumps.** Evicting the expired prefix in one pass instead of one entry at a time: 100k expired entries

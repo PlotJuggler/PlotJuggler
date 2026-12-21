@@ -917,9 +917,12 @@ void DataWriter::setBuilderAside(TopicId topic_id) {
     pending.tail_columns = it->second.columnCount();
     if (max_rows > 0 && rows >= max_rows) {
       pending.batches.emplace_back(it.value().seal());
-    } else {
-      pending.batches.emplace_back(std::move(it.value()));
+      // Kept and emptied, as commitRows() keeps its builders: one freed after every chunk leaves a heap hole per chunk
+      // (TECHNICAL_NOTES "Builders kept past a full chunk").
+      it.value().clearRows();
+      return;
     }
+    pending.batches.emplace_back(std::move(it.value()));
   }
   impl_->builders.erase(it);
 }

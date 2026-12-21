@@ -988,5 +988,177 @@ TEST(ChunkGrowthTest, RetentionDropsAChunkThatGrewLikeAnyOther) {
   EXPECT_EQ(visible.front().first, static_cast<Timestamp>(kMaxRows) + 5) << "rows under the floor stay hidden";
 }
 
+// A builder whose rows filled a chunk is emptied and kept for the topic's next rows (DataWriter::setBuilderAside): none
+// of that chunk's rows, nulls, strings or stats reach the next one, on any write path or commit.
+
+std::vector<uint32_t> chunkRowCounts(const TopicStorage& storage) {
+  std::vector<uint32_t> counts;
+  for (const TopicChunk& chunk : storage.sealedChunks()) {
+    counts.push_back(chunk.stats.row_count);
+  }
+  return counts;
+}
+
+TEST(ChunkGrowthTest, BulkRowsPastAFullChunkCarryNoRowsNullsOrStatsIntoTheNext) {
+  // Prefilled: the first builder ends where the growing chunk fills, short of a whole chunk, and is not kept.
+  for (const uint32_t prefill : {0U, 10U}) {
+    for (const bool sealed : {false, true}) {
+      if (prefill > 0 && sealed) {
+        continue;  // committed sealed, the prefill is a chunk of its own: not the case under test
+      }
+      SCOPED_TRACE("prefill " + std::to_string(prefill) + (sealed ? ", sealed" : ", growing"));
+      Fixture fixture(2);
+      for (uint32_t i = 0; i < prefill; ++i) {
+        fixture.write(Row{.timestamp = static_cast<Timestamp>(i), .cells = {Cell{0.5}, Cell{0.25F}}});
+      }
+      fixture.commitGrowing();
+
+      constexpr std::size_t kRows = (2 * kMaxRows) + 5;
+      std::vector<Timestamp> timestamps(kRows);
+      std::vector<double> f64(kRows);
+      std::vector<float> f32(kRows);
+      std::vector<uint8_t> valid((kRows + 7) / 8, 0xFF);
+      for (std::size_t i = 0; i < kRows; ++i) {
+        timestamps[i] = 1000 + (static_cast<Timestamp>(i) * 10);
+        f64[i] = static_cast<double>(i) + 0.5;  // fractions: the column stays raw
+        f32[i] = -static_cast<float>(i) - 0.25F;
+      }
+      for (std::size_t i = 0; i < kMaxRows; i += 2) {  // only rows of the first chunk are null
+        valid[i / 8] = static_cast<uint8_t>(valid[i / 8] & ~(1U << (i % 8)));
+      }
+      const std::vector<ColumnData> columns = {
+          ColumnData::float64(0, f64, BitSpan{Span<const uint8_t>(valid.data(), valid.size()), 0, kRows}),
+          ColumnData::float32(1, f32),
+      };
+      const auto status = fixture.writer.appendColumns(fixture.topic, timestamps, columns);
+      ASSERT_TRUE(status.has_value()) << status.error();
+      if (sealed) {
+        fixture.commitSealed();
+      } else {
+        fixture.commitGrowing();
+      }
+
+      const uint32_t total = prefill + static_cast<uint32_t>(kRows);
+      const std::vector<uint32_t> expected_counts = {kMaxRows, kMaxRows, total - (2 * kMaxRows)};
+      EXPECT_EQ(chunkRowCounts(fixture.storage()), expected_counts);
+
+      // Every row once, in order, with its own value and null.
+      std::size_t row = 0;
+      for (const TopicChunk& chunk : fixture.storage().sealedChunks()) {
+        expectRangesMatchValues(chunk);
+        uint32_t nulls = 0;
+        for (std::size_t r = 0; r < chunk.stats.row_count; ++r, ++row) {
+          if (row < prefill) {
+            continue;
+          }
+          const std::size_t i = row - prefill;
+          ASSERT_EQ(chunk.timestamps[r], timestamps[i]) << "row " << row;
+          const bool is_null = i < kMaxRows && i % 2 == 0;
+          ASSERT_EQ(chunk.isNull(0, r), is_null) << "row " << row;
+          nulls += is_null ? 1U : 0U;
+          if (!is_null) {
+            ASSERT_EQ(chunk.readNumericAsDouble(0, r), f64[i]) << "row " << row;
+          }
+          ASSERT_EQ(chunk.readNumericAsDouble(1, r), static_cast<double>(f32[i])) << "row " << row;
+        }
+        EXPECT_EQ(chunk.stats.column_stats[0].null_count, nulls);
+        if (nulls == 0 && !chunk.isGrowable()) {
+          EXPECT_FALSE(chunk.columns[0].validity_bitmap.has_value()) << "a sealed chunk without nulls has no bitmap";
+        }
+      }
+      EXPECT_EQ(row, total);
+      expectAggregatesMatchChunks(fixture.storage());
+    }
+  }
+}
+
+TEST(ChunkGrowthTest, RowsPastAFullChunkCarryNoStringsOrOrderIntoTheNext) {
+  for (const bool sealed : {false, true}) {
+    SCOPED_TRACE(sealed ? "sealed" : "growing");
+    Fixture fixture(7);  // up to the "text" column
+    const auto write = [&](Timestamp t, std::string text) {
+      Row row{.timestamp = t, .cells = std::vector<Cell>(7)};
+      row.cells[0] = static_cast<double>(t) + 0.25;
+      row.cells[6] = std::move(text);
+      fixture.write(row);
+    };
+    // The first chunk arrives newest first, with long strings; it fills before any commit.
+    for (Timestamp i = kMaxRows; i-- > 0;) {
+      write(i * 10, "a string longer than the small buffer, row " + std::to_string(i * 10));
+    }
+    for (Timestamp i = 0; i < 6; ++i) {
+      write(1000 + i, "b");
+    }
+    if (sealed) {
+      fixture.commitSealed();
+    } else {
+      fixture.commitGrowing();
+    }
+
+    const auto& chunks = fixture.storage().sealedChunks();
+    ASSERT_EQ(chunkRowCounts(fixture.storage()), (std::vector<uint32_t>{kMaxRows, 6}));
+    for (std::size_t r = 0; r < kMaxRows; ++r) {
+      ASSERT_EQ(chunks[0].timestamps[r], static_cast<Timestamp>(r) * 10);
+      ASSERT_EQ(chunks[0].readString(6, r), "a string longer than the small buffer, row " + std::to_string(r * 10));
+    }
+    EXPECT_EQ(chunks[1].timestamps, (std::vector<Timestamp>{1000, 1001, 1002, 1003, 1004, 1005}));
+    for (std::size_t r = 0; r < 6; ++r) {
+      ASSERT_EQ(chunks[1].readString(6, r), "b") << "row " << r;
+      ASSERT_EQ(chunks[1].readNumericAsDouble(0, r), 1000.25 + static_cast<double>(r)) << "row " << r;
+      ASSERT_TRUE(chunks[1].isNull(1, r)) << "row " << r;
+    }
+    EXPECT_EQ(chunks[1].stats.column_stats[0].min_value, 1000.25);
+    EXPECT_EQ(chunks[1].stats.column_stats[0].max_value, 1005.25);
+    EXPECT_EQ(chunks[1].stats.column_stats[1].null_count, 6U);
+    expectRangesMatchValues(chunks[1]);
+    expectAggregatesMatchChunks(fixture.storage());
+  }
+}
+
+TEST(ChunkGrowthTest, ABuilderKeptPastAFullChunkTakesTheColumnsAnotherWriterAdded) {
+  Fixture fixture(1);
+  for (Timestamp t = 0; t < static_cast<Timestamp>(kMaxRows); ++t) {
+    fixture.write(numberRow(t, 1.0));  // the last row fills the chunk: its builder is kept, empty, uncommitted
+  }
+
+  DataWriter other = fixture.engine.createWriter();
+  ASSERT_TRUE(other.ensureColumn(fixture.topic, "added", PrimitiveType::kFloat64).has_value());
+
+  // The first writer is handed the existing column, and writes it: the builder it kept has one column only.
+  const auto column = fixture.writer.ensureColumn(fixture.topic, "added", PrimitiveType::kFloat64);
+  ASSERT_TRUE(column.has_value());
+  ASSERT_EQ(*column, 1U);
+  fixture.write(Row{.timestamp = 1000, .cells = {Cell{2.0}, Cell{3.0}}});
+  fixture.commitGrowing();
+
+  const auto& chunks = fixture.storage().sealedChunks();
+  ASSERT_EQ(chunks.size(), 2U);
+  EXPECT_EQ(chunks[0].columns.size(), 1U);
+  EXPECT_EQ(chunks[0].stats.row_count, kMaxRows);
+  ASSERT_EQ(chunks[1].columns.size(), 2U);
+  ASSERT_EQ(chunks[1].stats.row_count, 1U);
+  EXPECT_EQ(chunks[1].readNumericAsDouble(0, 0), 2.0);
+  EXPECT_EQ(chunks[1].readNumericAsDouble(1, 0), 3.0);
+  expectAggregatesMatchChunks(fixture.storage());
+}
+
+TEST(ChunkGrowthTest, AColumnAddedAfterAFullChunkStartsTheNextChunkWithIt) {
+  Fixture fixture(1);
+  for (Timestamp t = 0; t < static_cast<Timestamp>(kMaxRows); ++t) {
+    fixture.write(numberRow(t, 1.0));
+  }
+  ASSERT_TRUE(fixture.writer.ensureColumn(fixture.topic, "f32", PrimitiveType::kFloat32).has_value());
+  fixture.write(Row{.timestamp = 1000, .cells = {Cell{2.0}, Cell{3.0F}}});
+  fixture.commitGrowing();
+
+  const auto& chunks = fixture.storage().sealedChunks();
+  ASSERT_EQ(chunkRowCounts(fixture.storage()), (std::vector<uint32_t>{kMaxRows, 1}));
+  EXPECT_EQ(chunks[0].columns.size(), 1U);
+  ASSERT_EQ(chunks[1].columns.size(), 2U);
+  EXPECT_EQ(chunks[1].readNumericAsDouble(1, 0), 3.0);
+  EXPECT_EQ(chunks[1].stats.column_stats[1].null_count, 0U);
+  expectAggregatesMatchChunks(fixture.storage());
+}
+
 }  // namespace
 }  // namespace PJ
