@@ -8,8 +8,8 @@
 // Topic i has 3 to 16 columns, mostly float32 with some float64, 8-, 16- and 32-bit integers, and a share of the rows
 // that falls with i, so a few topics carry most of them and many fill few chunks. Messages arrive in time order across
 // topics, the rows are committed every commit_ms (FileLoader's flush interval by default) and every topic's last chunk
-// is re-encoded at the end (PluginDataWriteHost::finish), as in the app. Run each mode in its own process: a heap is
-// not reset between runs. The heap census is Windows (the process heap the CRT allocates from) and glibc only;
+// is re-encoded at the end (DatastoreSourceWriteHost::finish), as in the app. Run each mode in its own process: a heap
+// is not reset between runs. The heap census is Windows (the process heap the CRT allocates from) and glibc only;
 // elsewhere it prints the counts alone. "allocations" counts operator new only, not nanoarrow's malloc.
 // TECHNICAL_NOTES "Builders kept past a full chunk" has the numbers.
 // Run: ./build/pj_datastore/builder_heap_benchmark rows|bulk [rows] [topics] [batch_rows] [commit_ms]

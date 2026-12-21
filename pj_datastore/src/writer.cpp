@@ -815,9 +815,9 @@ TopicChunkBuilder& DataWriter::getOrCreateBuilder(TopicId topic_id, const TopicS
     return it.value();
   }
 
-  // An empty builder, new or kept from the last commit, is fitted to the topic as it is now. That reads the topic's
-  // chunks and layout, which other threads change under the engine lock: it is taken here, so a caller that locks only
-  // its commits is safe too (the write hosts hold it already).
+  // An empty builder, new or kept from the last commit or past a full chunk, is fitted to the topic as it is now. That
+  // reads the topic's chunks and layout, which other threads change under the engine lock: it is taken here, so a
+  // caller that locks only its commits is safe too (the write hosts hold it already).
   const auto lock = impl_->engine.lockEngine();
   if (storage == nullptr) {
     storage = impl_->engine.getTopicStorage(topic_id);
@@ -825,8 +825,9 @@ TopicChunkBuilder& DataWriter::getOrCreateBuilder(TopicId topic_id, const TopicS
   PJ_ASSERT(storage != nullptr, "get_or_create_builder: topic storage not found");
   impl_->max_chunk_rows[topic_id] = storage->descriptor().max_chunk_rows;
   if (it != impl_->builders.end()) {
-    // Kept across a commit, the builder can be older than a column another writer added since: ensureColumn() and
-    // resolveField() hand that column's id out, and a write to it would run past this builder's columns.
+    // Kept across a commit or past a full chunk, the builder can be older than a column another writer added since:
+    // ensureColumn() and resolveField() hand that column's id out, and a write to it would run past this builder's
+    // columns.
     if (storage->columnDescriptors().size() <= it->second.columnCount()) {
       it.value().setMaxRows(builderRows(topic_id, *storage, it->second.columnCount()));
       return it.value();

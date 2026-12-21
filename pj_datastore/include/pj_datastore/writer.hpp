@@ -189,8 +189,8 @@ class DataWriter {
 
   static std::vector<ColumnDescriptor> buildColumnDescriptors(const PJ::TypeTreeNode& root);
 
-  // Sets the topic's builder aside until the next flush or commitRows(), sealed if it holds a whole chunk; an empty
-  // one is dropped.
+  // Sets the topic's rows aside until the next flush or commitRows(). A whole chunk is sealed and its builder kept,
+  // emptied; fewer rows go with their builder; an empty builder is dropped.
   void setBuilderAside(PJ::TopicId topic_id);
 };
 

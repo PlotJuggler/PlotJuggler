@@ -1062,7 +1062,7 @@ TEST(ChunkGrowthTest, BulkRowsPastAFullChunkCarryNoRowsNullsOrStatsIntoTheNext) 
           ASSERT_EQ(chunk.readNumericAsDouble(1, r), static_cast<double>(f32[i])) << "row " << row;
         }
         EXPECT_EQ(chunk.stats.column_stats[0].null_count, nulls);
-        if (nulls == 0 && !chunk.isGrowable()) {
+        if (nulls == 0) {
           EXPECT_FALSE(chunk.columns[0].validity_bitmap.has_value()) << "a sealed chunk without nulls has no bitmap";
         }
       }
