@@ -112,9 +112,10 @@ are drawn in `#3D3D3D` and follow the theme ink. (`panel_*` and `play_arrow*` co
 
 ### Accessible names
 
-Screen readers and UI automation find a control by its accessible name. A control that shows text has one, and one with
-a tooltip takes it from there (`WidgetTuner`). A control with neither (a slider, a bare "x") needs `accessibleName` in
-its `.ui` or `setAccessibleName()`; `accessible_names_test` fails for one visible in the main window at startup.
+Screen readers and UI automation find a control by its accessible name. A button, checkbox or `ToggleSwitch` with a
+label has one, and a control with a tooltip takes it from there (`WidgetTuner`). For the others (a field, combo box,
+scrubber or unlabelled switch), set the label beside it as its buddy (`buddy` in the `.ui`, `QLabel::setBuddy()`), or
+give it an `accessibleName` when no label names it. `accessible_names_test` checks the main window and the Preferences.
 
 ### Inline `setStyleSheet`
 

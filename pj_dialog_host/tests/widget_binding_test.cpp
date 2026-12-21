@@ -955,6 +955,7 @@ TEST(WidgetBindingRadioGroupAdapter, ConvertsSafePairAndPreservesRadioEvents) {
   EXPECT_TRUE(frame->isHidden());
   EXPECT_TRUE(arrow->isHidden());
   EXPECT_EQ(dual->selectedIndex(), 0);
+  EXPECT_EQ(dual->accessibleName(), u"Frame / Arrow"_s);
 
   PJ::connectWidgetSignals(
       &root, [](const std::string& name, const std::string& json) { recorder()->push_back({name, json}); });

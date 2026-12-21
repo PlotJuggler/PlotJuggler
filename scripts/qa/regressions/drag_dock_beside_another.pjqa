@@ -2,7 +2,6 @@
 # docking library looks for the drop icon under the real cursor, which ui_drag moves for it.
 # app: -d tests/wasm/fixtures/signals/data.csv -l tests/wasm/fixtures/signals/layout.pj4.xml -geometry 1600x860+0+0
 # needs: plugins
-# display: xvfb
 until ui_plot {"title":"Transient"} "x":["0.000","20.000"]
 ui_tree {}
 expect PJ::DockWidget#Plot 1166x367

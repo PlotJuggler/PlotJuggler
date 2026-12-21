@@ -410,6 +410,7 @@ static bool tryAdaptRadios(QList<QRadioButton*> radios) {
 
   auto* dual = new DualOptionsWidget(labels, parent);
   dual->setToolTip(parent->toolTip());
+  dual->setAccessibleName(labels.join(QStringLiteral(" / ")));
   applyRadioEnabledStates(dual, radios);
   dual->setSelectedIndex(selected);
   QObjectList radio_objects;

@@ -14,14 +14,22 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenuBar>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QStringList>
 #include <QTest>
+#include <QTextDocument>
 #include <QVBoxLayout>
+#include <algorithm>
 
 #include "MainWindow.h"
+#include "PreferencesDialog.h"
+#include "Theme.h"
 #include "WidgetTuner.h"
-#include "pj_widgets/DoubleScrubber.h"
+#include "pj_widgets/DualOptionsWidget.h"
+#include "pj_widgets/ScrubberBase.h"
+#include "pj_widgets/ToggleSwitch.h"
 
 using namespace Qt::StringLiterals;
 
@@ -51,31 +59,75 @@ class AccessibleNamesTest : public ::testing::Test {
   QVBoxLayout* layout_ = new QVBoxLayout(&host_);
 };
 
-TEST_F(AccessibleNamesTest, EveryVisibleControlOfTheMainWindowHasOne) {
+// The controls under `root` without a name in plain words, panels not on screen yet included, each with its parent;
+// `controls` counts all of them.
+QStringList unnamedControls(QWidget& root, int& controls) {
+  QStringList unnamed;
+  for (QWidget* w : root.findChildren<QWidget*>()) {
+    const bool control = qobject_cast<QAbstractButton*>(w) != nullptr || qobject_cast<QAbstractSlider*>(w) != nullptr ||
+                         qobject_cast<QAbstractSpinBox*>(w) != nullptr || qobject_cast<QComboBox*>(w) != nullptr ||
+                         qobject_cast<QLineEdit*>(w) != nullptr || qobject_cast<PJ::ScrubberBase*>(w) != nullptr ||
+                         qobject_cast<PJ::ToggleSwitch*>(w) != nullptr ||
+                         qobject_cast<PJ::DualOptionsWidget*>(w) != nullptr;
+    // A control the mouse passes through is decoration (the search field's magnifying glass). Scroll bars, and what Qt
+    // puts inside a combo, a spin box, a line edit or a menu bar, belong to the widget around them. The ingest bar's
+    // second button gets its text and tooltip when an import offers a second action.
+    const QWidget* parent = w->parentWidget();
+    if (!control || w->testAttribute(Qt::WA_TransparentForMouseEvents) || qobject_cast<QScrollBar*>(w) != nullptr ||
+        qobject_cast<const QComboBox*>(parent) != nullptr || qobject_cast<const QAbstractSpinBox*>(parent) != nullptr ||
+        qobject_cast<const QLineEdit*>(parent) != nullptr || qobject_cast<const QMenuBar*>(parent) != nullptr ||
+        w->objectName() == u"ingestSecondaryButton"_s) {
+      continue;
+    }
+    ++controls;
+    w->ensurePolished();
+    QString name = accessibleName(w);
+    // On Unix Qt names a combo by its value, elsewhere like any other widget: ask for the name that works everywhere.
+    if (auto* combo = qobject_cast<QComboBox*>(w); combo != nullptr && name == combo->currentText()) {
+      const QList<QLabel*> labels = w->parentWidget()->findChildren<QLabel*>(Qt::FindDirectChildrenOnly);
+      const bool labelled = std::ranges::any_of(labels, [w](const QLabel* label) { return label->buddy() == w; });
+      name = labelled ? u"by its label"_s : w->accessibleName() + w->toolTip();
+    }
+    if (name.isEmpty() || Qt::mightBeRichText(name)) {
+      unnamed << QString::fromLatin1(w->metaObject()->className()) + u'#' + w->objectName() + u" in "_s +
+                     w->parentWidget()->metaObject()->className() + u'#' + w->parentWidget()->objectName();
+    }
+  }
+  return unnamed;
+}
+
+TEST_F(AccessibleNamesTest, EveryControlOfTheMainWindowHasOne) {
   PJ::MainWindow window;
   window.resize(1600, 860);
   window.show();
   QTest::qWait(50);
 
   int controls = 0;
-  QStringList unnamed;
-  for (QWidget* w : window.findChildren<QWidget*>()) {
-    const bool control = qobject_cast<QAbstractButton*>(w) != nullptr || qobject_cast<QAbstractSlider*>(w) != nullptr ||
-                         qobject_cast<QAbstractSpinBox*>(w) != nullptr || qobject_cast<QComboBox*>(w) != nullptr ||
-                         qobject_cast<QLineEdit*>(w) != nullptr || qobject_cast<PJ::ScrubberBase*>(w) != nullptr;
-    // A control the mouse passes through is decoration (the search field's magnifying glass).
-    if (!control || !w->isVisible() || w->testAttribute(Qt::WA_TransparentForMouseEvents)) {
-      continue;
-    }
-    ++controls;
-    if (accessibleName(w).isEmpty()) {
-      unnamed << QString::fromLatin1(w->metaObject()->className()) + u'#' + w->objectName() + u" in "_s +
-                     w->parentWidget()->objectName();
-    }
-  }
-  EXPECT_GT(controls, 30) << "the window did not show its toolbars";
+  const QStringList unnamed = unnamedControls(window, controls);
+  EXPECT_GT(controls, 60) << "the window did not build its panels";
   EXPECT_TRUE(unnamed.isEmpty()) << unnamed.size() << " of " << controls << " have none:\n  "
                                  << unnamed.join(u"\n  "_s).toStdString();
+}
+
+TEST_F(AccessibleNamesTest, EveryControlOfThePreferencesHasOne) {
+  PJ::Theme theme;
+  PJ::PreferencesDialog dialog(theme);
+  dialog.show();
+
+  int controls = 0;
+  const QStringList unnamed = unnamedControls(dialog, controls);
+  EXPECT_GT(controls, 30) << "the dialog did not build its pages";
+  EXPECT_TRUE(unnamed.isEmpty()) << unnamed.size() << " of " << controls << " have none:\n  "
+                                 << unnamed.join(u"\n  "_s).toStdString();
+}
+
+TEST_F(AccessibleNamesTest, ASwitchIsNamedByItsLabelNotItsToolTip) {
+  // Every labelled checkbox of a plugin dialog becomes one.
+  auto* toggle = new PJ::ToggleSwitch;
+  toggle->setText(u"Use the message's timestamp"_s);
+  toggle->setToolTip(u"Reads header.stamp"_s);
+  show(toggle);
+  EXPECT_EQ(accessibleName(toggle), u"Use the message's timestamp"_s);
 }
 
 TEST_F(AccessibleNamesTest, AnIconButtonIsNamedByItsToolTip) {

@@ -480,6 +480,7 @@ Scene3DDockWidget::Scene3DDockWidget(QWidget* parent) : SceneDockWidget(parent) 
 
   frame_overlay_combo_ = new ComboBox(this);
   frame_overlay_combo_->setObjectName(u"scene3dFixedFrameCombo"_s);
+  frame_overlay_combo_->setAccessibleName(tr("Fixed frame"));
   frame_overlay_combo_->setFocusPolicy(Qt::ClickFocus);
   frame_overlay_combo_->raise();
   refreshFrameOverlayCombo();
@@ -489,6 +490,7 @@ Scene3DDockWidget::Scene3DDockWidget(QWidget* parent) : SceneDockWidget(parent) 
   // ADS's native-window flags. addItems() precedes connect() so the constructor does not call into a half-built view.
   camera_model_combo_ = new ComboBox(this);
   camera_model_combo_->setObjectName(u"cameraModelCombo"_s);
+  camera_model_combo_->setAccessibleName(tr("Camera model"));
   camera_model_combo_->setFocusPolicy(Qt::ClickFocus);
   camera_model_combo_->addItems({tr("Orbit"), tr("XYOrbit"), tr("Fly"), tr("Top-down ortho")});
   camera_model_combo_->raise();

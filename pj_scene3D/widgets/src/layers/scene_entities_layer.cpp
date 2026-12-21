@@ -1075,8 +1075,10 @@ QWidget* SceneEntitiesLayer::createConfigWidget(QWidget* parent) {
       PJ::theme::space(PJ::theme::Space::None), PJ::theme::space(PJ::theme::Space::None));
   override_layout->setSpacing(PJ::theme::space(PJ::theme::Space::Comfortable));
   auto* override_toggle = new PJ::ToggleSwitch(override_row);
+  override_toggle->setAccessibleName(tr("Override color"));
   override_toggle->setChecked(overrides_.color_override, /*animate=*/false);
   auto* swatch = new PJ::ColorPickerWidget(override_row);
+  swatch->setAccessibleName(tr("Color"));
   swatch->setColor(overrideColor());
   override_layout->addWidget(override_toggle);
   override_layout->addWidget(swatch);

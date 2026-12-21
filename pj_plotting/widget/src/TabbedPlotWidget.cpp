@@ -91,6 +91,7 @@ class PlotTabFrame : public QFrame {
 
     edit_ = new QLineEdit(this);
     edit_->setObjectName("plotTabRenameEdit");
+    edit_->setAccessibleName(QObject::tr("Tab name"));
     edit_->hide();
     edit_->installEventFilter(this);
     connect(edit_, &QLineEdit::returnPressed, this, &PlotTabFrame::commitEdit);

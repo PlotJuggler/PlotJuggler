@@ -27,6 +27,7 @@
       </item>
       <item row="1" column="1">
        <widget class="PJ::DoubleScrubber" name="scrubYMax">
+        <property name="accessibleName"><string>Y axis maximum</string></property>
         <property name="enabled"><bool>false</bool></property>
        </widget>
       </item>
@@ -39,6 +40,7 @@
       </item>
       <item row="0" column="1">
        <widget class="PJ::DoubleScrubber" name="scrubYMin">
+        <property name="accessibleName"><string>Y axis minimum</string></property>
         <property name="enabled"><bool>false</bool></property>
        </widget>
       </item>

@@ -10970,12 +10970,15 @@ void MainWindow::refreshMcpIndicator() {
         tr("An AI agent is controlling PlotJuggler through MCP. Click to see what it is running and stop it. Turn "
            "this off in Preferences → Appearance."));
 #endif
-    statusBar()->addPermanentWidget(mcp_agent_button_);
     connect(mcp_agent_button_, &QToolButton::clicked, this, &MainWindow::showMcpJobs);
   }
   const QString who = mcp_active_client_.isEmpty() ? tr("AI agents") : tr("AI agent: %1").arg(mcp_active_client_);
   mcp_agent_button_->setText(
       jobs.empty() ? who : tr("%1 · %n running", nullptr, static_cast<int>(jobs.size())).arg(who));
+  if (mcp_agent_button_->parentWidget() == this) {
+    // Shows it, so only once it has its text: WidgetTuner names a button without any after its tooltip.
+    statusBar()->addPermanentWidget(mcp_agent_button_);
+  }
   // Only the button: the bar also carries other messages (undo failures). It stays while anything runs.
   mcp_agent_button_->setVisible(!mcp_active_client_.isEmpty() || !jobs.empty());
 }

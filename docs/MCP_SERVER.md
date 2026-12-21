@@ -546,9 +546,8 @@ Desktop only: the browser build has no command line to ask for them, so it does 
 - They act as the user, so they run under the user's modal dialogs (closing one is often the point):
   `mcp::runsUnderUsersDialog` says so, and `ui_tree` and `ui_plot` are among `mcp::isReadOnlyTool`'s. Their list entries and
   that classification live in `McpProtocol`, with the others; `McpUiTools` holds only the driver.
-- `ui_drag` also moves the real cursor to its end point, since the docking library looks for the drop icon under
-  `QCursor::pos()`. It does so after queueing the drag: the window system reports that motion with no button down,
-  which would end a drag it came before.
+- `ui_drag` also moves the real cursor to its end point, after queueing the drag: the docking library looks for the
+  drop icon under `QCursor::pos()`.
 - Limits: a `QDrag` (the curve list onto a plot) completes under X11, but offscreen, where Qt's drag is a stub that
   ignores every drop, it never does: a regression script that needs one says `# display: xvfb`. On Wayland the
   application cannot move the cursor; there, on Windows and on macOS, drags between widgets are not tried. Keys go

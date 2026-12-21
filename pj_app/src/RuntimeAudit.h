@@ -27,8 +27,8 @@ void report(const QString& where, const QStringList& violations);
 // the user is on); a derived entry whose live twin is history-exempt is kept over the snapshot's
 // (DataProcessorService's history restore), and `live_full_xml`, the full capture after the restore, names those; a
 // curve the snapshot holds pending binds once its data is there, since undo leaves data alone; a plot saved without a
-// <range> (its view was degenerate) and a bare <scene3d> get theirs written once restored; a splitter's ratios come
-// back to the nearest pixel. An unparsable layout comes back as it was.
+// <range> (its view was degenerate) and a bare <scene3d> get theirs written once restored; a splitter's ratios may
+// come back up to 0.005 off, since a restore meets them to a whole pixel. An unparsable layout comes back as it was.
 [[nodiscard]] std::pair<QByteArray, QByteArray> historyComparable(
     const QByteArray& target_xml, const QByteArray& restored_xml, const QByteArray& live_full_xml);
 

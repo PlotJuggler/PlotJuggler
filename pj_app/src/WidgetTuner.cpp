@@ -16,7 +16,6 @@
 #include <QPalette>
 #include <QString>
 #include <QTextDocumentFragment>
-#include <QVariant>
 #include <QWidget>
 using namespace Qt::StringLiterals;
 
@@ -62,22 +61,18 @@ void applyPopupPalette(QWidget* w) {
 // Gives a control that shows no text (an icon button, a slider) its tooltip as accessible name. A name set by hand and
 // a text the control shows both win.
 void nameFromToolTip(QWidget* w) {
-  constexpr const char* kDerivedName = "pj_name_from_tooltip";
+  constexpr const char* kDerivedName = "pj_name_from_tooltip";  // the name set here last: any other is set by hand
   const QString current = w->accessibleName();
-  if (current != w->property(kDerivedName).toString() || (current.isEmpty() && w->toolTip().isEmpty())) {
+  if ((current.isEmpty() && w->toolTip().isEmpty()) || current != w->property(kDerivedName).toString()) {
     return;
   }
-  w->setAccessibleName(QString());
-  w->setProperty(kDerivedName, QVariant());
-  QAccessibleInterface* iface = QAccessible::queryAccessibleInterface(w);
-  if (iface == nullptr || !iface->text(QAccessible::Name).isEmpty()) {
-    return;
+  w->setAccessibleName(QString());  // leaves the interface only what the control itself shows
+  QString name;
+  if (QAccessibleInterface* iface = QAccessible::queryAccessibleInterface(w);
+      iface != nullptr && iface->text(QAccessible::Name).isEmpty()) {
+    const QString tip = w->toolTip();
+    name = (Qt::mightBeRichText(tip) ? QTextDocumentFragment::fromHtml(tip).toPlainText() : tip).simplified();
   }
-  QString name = w->toolTip();
-  if (Qt::mightBeRichText(name)) {
-    name = QTextDocumentFragment::fromHtml(name).toPlainText();
-  }
-  name = name.simplified();
   w->setAccessibleName(name);
   w->setProperty(kDerivedName, name);
 }
@@ -97,15 +92,18 @@ bool WidgetTuner::eventFilter(QObject* watched, QEvent* event) {
     }
     return QObject::eventFilter(watched, event);
   }
-  if (auto* w = qobject_cast<QWidget*>(watched); w != nullptr) {
-    // Not before Polish: uic sets the tooltip before the text.
-    const bool new_tooltip = event->type() == QEvent::ToolTipChange && w->testAttribute(Qt::WA_WState_Polished);
-    if (event->type() == QEvent::Polish || new_tooltip) {
+  if (event->type() == QEvent::ToolTipChange) {
+    // Before Polish the control is still being built (uic sets the tooltip before the text): Polish names it once.
+    if (auto* w = qobject_cast<QWidget*>(watched); w != nullptr && w->testAttribute(Qt::WA_WState_Polished)) {
       nameFromToolTip(w);
     }
+    return QObject::eventFilter(watched, event);
   }
   if (event->type() != QEvent::Polish) {
     return QObject::eventFilter(watched, event);
+  }
+  if (auto* w = qobject_cast<QWidget*>(watched); w != nullptr) {
+    nameFromToolTip(w);
   }
 
   if (auto* menu = qobject_cast<QMenu*>(watched); menu != nullptr && menu->objectName().isEmpty()) {

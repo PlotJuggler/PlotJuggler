@@ -56,10 +56,10 @@ scripts/qa/pjqa.py stop                             # always, at the end
 
 Pitfalls seen in practice:
 
-- **Drag-and-drop between widgets needs `--xvfb`** (curve list onto a plot, dock moves): offscreen, Qt ignores every
-  drop. `ui_drag` from the source widget, with `to` in its pixels (it may lie outside the widget) or `to_ref`. A dock
-  docks only when released on a drop icon: they show around the centre of the area under the cursor, about 40 px
-  from it. Gestures inside one widget (zoom box, pan, splitters, sliders) work offscreen too.
+- **Dropping a curve on a plot needs `--xvfb`**: offscreen, Qt ignores every drop. Dock moves and gestures inside one
+  widget (zoom box, pan, splitters, sliders) work offscreen too. `ui_drag` starts from the source widget, with `to` in
+  its pixels (it may lie outside the widget) or `to_ref`. A dock docks only when released on a drop icon: they show
+  around the centre of the area under the cursor, about 40 px from it.
 - `ui_type` appends to what a field holds: `ui_key` `"Ctrl+A"` on it first to replace.
 - A `read-only` field ignores typing by design (e.g. `displayTime`, the playback readout).
 - Some settings persist instead of entering undo (the toolbar's grid toggle): not every change is undoable.
@@ -182,7 +182,7 @@ scripts/qa/pjqa.py regress --plugin-dir <plugins>       # all of them: a PASS/FA
 scripts/qa/pjqa.py regress scripts/qa/regressions/smoke.pjqa
 ```
 
-- A script marked `# display: xvfb` always runs under a virtual X display (it drags between widgets).
+- A script marked `# display: xvfb` always runs under a virtual X display (it drops a curve on a plot).
 - Without `--plugin-dir` or `--bundled-plugins`, scripts marked `# needs: plugins` are skipped. The CSV loader of a release is enough for
   the signals fixture: `gh release download data_load_csv/v<version> -R PlotJuggler/pj-official-plugins` and unzip.
 - A failed script keeps its instance's home (`app.log`, screenshots); the table prints its path.

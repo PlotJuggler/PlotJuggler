@@ -82,7 +82,9 @@ void sizeTrailingButton(QToolButton* button) {
 // One [label | field | trailing] row. A real grid column, not an in-cell spacer, keeps fields and trailing buttons
 // aligned across rows. `trailing` may be null.
 void addGridRow(QGridLayout* grid, int& row, const QString& label, QWidget* field, QWidget* trailing = nullptr) {
-  grid->addWidget(new QLabel(label + u":"_s), row, 0);
+  auto* name = new QLabel(label + u":"_s);
+  name->setBuddy(field);
+  grid->addWidget(name, row, 0);
   grid->addWidget(field, row, 1);
   if (trailing != nullptr) {
     grid->addWidget(trailing, row, 2);

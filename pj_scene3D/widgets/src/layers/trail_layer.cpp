@@ -681,6 +681,7 @@ void TrailLayer::appendStyleRows(QFormLayout* form, QWidget* parent) {
         PJ::theme::space(PJ::theme::Space::None), PJ::theme::space(PJ::theme::Space::None));
     row_layout->setSpacing(PJ::theme::space(PJ::theme::Space::Comfortable));
     auto* swatch = new PJ::ColorPickerWidget(row);
+    swatch->setAccessibleName(label);
     swatch->setColor(color);
     auto* eye = make_eye(row, visible_now);
     eye->setToolTip(tip);
