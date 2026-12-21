@@ -10,6 +10,7 @@ namespace PJ {
 // gets objectName "PJMenu" for the QMenu#PJMenu rules; a QMessageBox loses its native frame; combo popups (the
 // view and Qt's private QComboBoxPrivateContainer) get the popup palette directly, because Fusion paints them
 // from palette(Window) / palette(Base) whatever the QSS says, and lose their frame and shadow.
+// At Polish, and when its tooltip changes later, a control that shows no text takes its tooltip as accessible name.
 // On a theme switch (the new stylesheet's StyleChange) a label with a link re-parses its text, so the link takes the
 // new theme's colour.
 class WidgetTuner : public QObject {

@@ -768,6 +768,10 @@ if(PJ_BUILD_TESTS)
         tests/label_link_theme_test.cpp
         tests/preferences_missing_folder_test.cpp)
 
+    # Icon-only controls have an accessible name (WidgetTuner takes it from the tooltip).
+    list(APPEND PJ_APP_GUI_TEST_SOURCES
+        tests/accessible_names_test.cpp)
+
     # The first GPU widget does not recreate the main window's native window.
     # Desktop only, like the hidden QRhiWidget that ensures it.
     if(NOT EMSCRIPTEN)

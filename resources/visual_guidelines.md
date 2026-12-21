@@ -110,6 +110,12 @@ are drawn in `#3D3D3D` and follow the theme ink. (`panel_*` and `play_arrow*` co
 - **`flush="true"`** on a `QTabWidget` removes its global inset: QSS zeroes the widget and pane margins and padding
   and the tab-bar offset.
 
+### Accessible names
+
+Screen readers and UI automation find a control by its accessible name. A control that shows text has one, and one with
+a tooltip takes it from there (`WidgetTuner`). A control with neither (a slider, a bare "x") needs `accessibleName` in
+its `.ui` or `setAccessibleName()`; `accessible_names_test` fails for one visible in the main window at startup.
+
 ### Inline `setStyleSheet`
 
 Inline `QWidget::setStyleSheet(...)` is the exception. Before using it:
@@ -130,8 +136,8 @@ Some chrome lives in C++ because Qt's default styling has internals QSS cannot r
 - `recolorSvgInk()` in `pj_widgets/include/pj_widgets/SvgUtil.h`, described above.
 - `pj_app/src/WidgetTuner`: an application-wide event filter that gives auto-generated context menus
   `objectName="PJMenu"` (so the `QMenu#PJMenu` rules apply), clamps `QComboBox` popup palettes, strips frames/drop
-  shadows on `QComboBoxPrivateContainer`, makes `QMessageBox` frameless, and refreshes rich-text `QLabel` link colours
-  on `StyleChange`.
+  shadows on `QComboBoxPrivateContainer`, makes `QMessageBox` frameless, refreshes rich-text `QLabel` link colours
+  on `StyleChange`, and gives a control that shows no text its tooltip as accessible name.
 - `PJ::Style` (`pj_widgets/include/pj_widgets/Style.h`): a `QProxyStyle` over Fusion that suppresses the platform's
   dialog-button icons (`SH_DialogButtonBox_ButtonsHaveIcons`) and mnemonic underlines (`SH_UnderlineShortcut`),
   overrides `SP_LineEditClearButton` (`close-button.svg`), sets the input height in `sizeFromContents` when no stylesheet is active (`kInputHeight`, mirroring the QSS

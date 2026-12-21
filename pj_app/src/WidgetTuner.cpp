@@ -4,6 +4,7 @@
 #include "WidgetTuner.h"
 
 #include <QAbstractItemView>
+#include <QAccessible>
 #include <QColor>
 #include <QComboBox>
 #include <QEvent>
@@ -14,6 +15,8 @@
 #include <QMetaObject>
 #include <QPalette>
 #include <QString>
+#include <QTextDocumentFragment>
+#include <QVariant>
 #include <QWidget>
 using namespace Qt::StringLiterals;
 
@@ -56,6 +59,29 @@ void applyPopupPalette(QWidget* w) {
   w->setAutoFillBackground(true);
 }
 
+// Gives a control that shows no text (an icon button, a slider) its tooltip as accessible name. A name set by hand and
+// a text the control shows both win.
+void nameFromToolTip(QWidget* w) {
+  constexpr const char* kDerivedName = "pj_name_from_tooltip";
+  const QString current = w->accessibleName();
+  if (current != w->property(kDerivedName).toString() || (current.isEmpty() && w->toolTip().isEmpty())) {
+    return;
+  }
+  w->setAccessibleName(QString());
+  w->setProperty(kDerivedName, QVariant());
+  QAccessibleInterface* iface = QAccessible::queryAccessibleInterface(w);
+  if (iface == nullptr || !iface->text(QAccessible::Name).isEmpty()) {
+    return;
+  }
+  QString name = w->toolTip();
+  if (Qt::mightBeRichText(name)) {
+    name = QTextDocumentFragment::fromHtml(name).toPlainText();
+  }
+  name = name.simplified();
+  w->setAccessibleName(name);
+  w->setProperty(kDerivedName, name);
+}
+
 }  // namespace
 
 bool WidgetTuner::eventFilter(QObject* watched, QEvent* event) {
@@ -70,6 +96,13 @@ bool WidgetTuner::eventFilter(QObject* watched, QEvent* event) {
       label->setText(text);
     }
     return QObject::eventFilter(watched, event);
+  }
+  if (auto* w = qobject_cast<QWidget*>(watched); w != nullptr) {
+    // Not before Polish: uic sets the tooltip before the text.
+    const bool new_tooltip = event->type() == QEvent::ToolTipChange && w->testAttribute(Qt::WA_WState_Polished);
+    if (event->type() == QEvent::Polish || new_tooltip) {
+      nameFromToolTip(w);
+    }
   }
   if (event->type() != QEvent::Polish) {
     return QObject::eventFilter(watched, event);

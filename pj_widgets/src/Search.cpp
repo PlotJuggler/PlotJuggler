@@ -47,6 +47,7 @@ Search::Search(QWidget* parent) : QWidget(parent) {
 
   line_edit_ = new QLineEdit(this);
   line_edit_->setPlaceholderText(tr("Filter..."));
+  line_edit_->setAccessibleName(tr("Filter"));
   // Flush the leading text against the glyph; the flat, borderless look comes
   // from the `PJ--Search QLineEdit` QSS rule, so no per-instance styling here.
   line_edit_->setTextMargins(
@@ -58,6 +59,7 @@ Search::Search(QWidget* parent) : QWidget(parent) {
   // Clear affordance: interactive (unlike the glyph), themed to match the dialog
   // chrome, and hidden until the field holds text.
   clear_button_ = new SvgButton(QString::fromLatin1(kClearIcon), SvgButton::Size::kSmaller, this);
+  clear_button_->setAccessibleName(tr("Clear filter"));
   clear_button_->setVisible(false);
   layout_->addWidget(clear_button_, 0, Qt::AlignVCenter);
 

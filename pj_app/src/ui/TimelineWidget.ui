@@ -91,6 +91,9 @@
    </item>
    <item>
     <widget class="QLineEdit" name="displayTime">
+     <property name="accessibleName">
+      <string>Current time</string>
+     </property>
      <property name="sizePolicy">
       <sizepolicy hsizetype="MinimumExpanding" vsizetype="Fixed">
        <horstretch>0</horstretch>
@@ -213,6 +216,9 @@
       </item>
       <item>
        <widget class="PJ::RealSlider" name="timeSlider">
+        <property name="accessibleName">
+         <string>Playback position</string>
+        </property>
         <property name="sizePolicy">
          <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
           <horstretch>1</horstretch>
