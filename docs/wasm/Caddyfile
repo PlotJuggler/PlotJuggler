@@ -15,6 +15,10 @@
 #   PJ_HTTP_PORT        the plain-HTTP port that redirects to HTTPS (default 80)
 #   PJ_BRIDGE_UPSTREAM  the bridge's own address (default 127.0.0.1:9090, the
 #                       pj_bridge default port)
+#   PJ_DEFAULT_PRESET   optional: the id of a preset in presets/index.json that
+#                       the bare page (/ or /index.html, without a query) opens:
+#                       it redirects to /?preset=<id>. Unset, the bare page
+#                       shows the presets dialog.
 #
 # The responses follow the package's contract (its manifest.json and _headers):
 # the isolation headers on every response, the manifest's MIME types, no-cache
@@ -48,6 +52,13 @@
 		header Content-Type "text/plain; charset=utf-8"
 		respond "{err.status_code} {err.status_text}"
 	}
+
+	# A temporary redirect, so a browser never keeps it after the default changes.
+	@default_preset {
+		path / /index.html
+		expression `{query} == "" && "{$PJ_DEFAULT_PRESET:}" != ""`
+	}
+	redir @default_preset /?preset={$PJ_DEFAULT_PRESET:} 302
 
 	handle /bridge {
 		reverse_proxy {$PJ_BRIDGE_UPSTREAM:127.0.0.1:9090}

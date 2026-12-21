@@ -59,7 +59,9 @@ through Caddy on the page's own origin rather than on its own port.
    ```
 
 6. **Open** `https://robot.local/` on a client, or `https://robot.local/?preset=<id>`
-   to open one preset directly.
+   to open one preset directly. With `PJ_DEFAULT_PRESET=<id>`, the bare
+   `https://robot.local/` opens that preset too: the app starts with its layout
+   and its bridge stream, and no dialog (see [Robot presets](#robot-presets)).
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -68,6 +70,7 @@ through Caddy on the page's own origin rather than on its own port.
 | `PJ_TLS` | `internal` | The arguments of Caddy's [`tls`](https://caddyserver.com/docs/caddyfile/directives/tls) directive; see [Certificates](#certificates). |
 | `PJ_HTTP_PORT` | `80` | Plain-HTTP port; it only redirects to the HTTPS page. |
 | `PJ_BRIDGE_UPSTREAM` | `127.0.0.1:9090` | Where `/bridge` is forwarded; 9090 is pj_bridge's default port. |
+| `PJ_DEFAULT_PRESET` | unset | A preset id from `presets/index.json`. `/` and `/index.html` without a query redirect (302) to `/?preset=<id>`. Unset, the bare page shows the presets dialog. |
 
 Ports 80 and 443 need privileges. Either run Caddy as the service its
 distribution packages install (it reads `/etc/caddy/Caddyfile`; set the
@@ -136,7 +139,13 @@ preset tree's `index.json` and package that tree with `--presets`:
 {"presets": [{"id": "live", "title": "Live robot", "layout": "live/layout.pj4.xml"}]}
 ```
 
-`https://robot.local/?preset=live` then opens it with no dialog. A preset that
+`https://robot.local/?preset=live` then opens it with no dialog. With
+`PJ_DEFAULT_PRESET=live`, so does `https://robot.local/`: Caddy redirects the
+bare page, without a query, to `/?preset=live`, and the address bar shows that
+link. The redirect is temporary (302), so a browser does not keep it once the
+variable changes. A link with any query, `?preset=<other>` included, is served
+as it is, and File → Presets still offers every listed preset. Mark the default
+`"listed": false` to keep it out of the dialog. A preset that
 names a `ws://` URL instead fails once opened from the HTTPS page. The browser
 refuses the socket before connecting (mixed content), the layout itself still
 loads, and PlotJuggler shows a "Streaming" warning: "The stream failed: plugin:
@@ -203,7 +212,9 @@ checks:
   as the package declares (the checks `deployment.spec.js` runs against the
   reference server, from `tests/wasm/support/deployment_contract.js`);
 - an isolated boot, with a preset and its data downloaded through Caddy;
-- a `${deployment.ws_origin}/bridge` preset streaming over `wss://` into its plots;
+- a `${deployment.ws_origin}/bridge` preset streaming over `wss://` into its plots,
+  opened from its `?preset=` link and from the bare page with `PJ_DEFAULT_PRESET`;
+- that `PJ_DEFAULT_PRESET` redirects only the bare page;
 - the four failures above: plain HTTP from the robot's name, a page served
   without the isolation headers, an untrusted certificate, and a `ws://` URL.
 
