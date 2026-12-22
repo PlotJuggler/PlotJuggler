@@ -176,6 +176,28 @@ bool parseGeomElement(
   return error.empty();
 }
 
+// Adds the named color a <visual> gives inline to `materials`, for the elements after it to reference by name; a name
+// already there keeps its color. Not for a <collision>: urdfdom reads no material there.
+void defineVisualMaterial(
+    const QDomElement& visual, const UrdfParseLimits* limits, std::unordered_map<std::string, glm::vec4>& materials,
+    std::string& error) {
+  const QDomElement mat = visual.firstChildElement(u"material"_s);
+  const QByteArray name_bytes = mat.attribute(u"name"_s).toUtf8();
+  const auto rgba = readColorRgba(mat.firstChildElement(u"color"_s));
+  if (name_bytes.isEmpty() || !rgba) {
+    return;
+  }
+  if (limits != nullptr && limits->max_string_bytes != 0U &&
+      static_cast<std::size_t>(name_bytes.size()) > limits->max_string_bytes) {
+    error = "URDF material name exceeds the browser string limit";
+    return;
+  }
+  materials.try_emplace(name_bytes.toStdString(), *rgba);
+  if (limits != nullptr && limits->max_materials != 0U && materials.size() > limits->max_materials) {
+    error = "URDF exceeds the browser material limit";
+  }
+}
+
 JointType jointTypeFromString(const QString& type) {
   if (type == "fixed"_L1) {
     return JointType::kFixed;
@@ -304,6 +326,10 @@ std::pair<std::optional<RobotModel>, std::string> parseUrdf(
         }
         ++geometry_count;
         link.visuals.push_back(std::move(g));
+        defineVisualMaterial(v, limits, materials, error);
+        if (!error.empty()) {
+          return {std::nullopt, std::move(error)};
+        }
       } else if (!error.empty()) {
         return {std::nullopt, std::move(error)};
       }

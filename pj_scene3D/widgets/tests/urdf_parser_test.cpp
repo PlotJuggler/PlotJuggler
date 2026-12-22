@@ -116,6 +116,66 @@ TEST(UrdfParser, NamedMaterialResolvedAndInlineColor) {
   EXPECT_FLOAT_EQ(base->visuals[1].color.r, 1.0f);
 }
 
+// As in urdfdom, a named colour given inside one visual is the material later elements reference by name. Unlike there,
+// a visual that gives its own colour keeps it even when the name is already taken.
+TEST(UrdfParser, MaterialDefinedInALinkColorsLaterLinks) {
+  const std::string xml = R"(
+    <robot name="r">
+      <material name="white"><color rgba="1 1 1 1"/></material>
+      <link name="a">
+        <visual><geometry><box size="1 1 1"/></geometry>
+          <material name="orange"><color rgba="1 0.5 0 1"/></material></visual>
+        <visual><geometry><box size="1 1 1"/></geometry>
+          <material name="white"><color rgba="0 0 0 1"/></material></visual>
+        <visual><geometry><box size="1 1 1"/></geometry><material name="orange"/></visual>
+        <collision><geometry><box size="1 1 1"/></geometry>
+          <material name="undefined"><color rgba="1 0 0 1"/></material></collision>
+      </link>
+      <link name="b">
+        <visual><geometry><box size="1 1 1"/></geometry><material name="orange"/></visual>
+        <visual><geometry><box size="1 1 1"/></geometry><material name="white"/></visual>
+        <visual><geometry><box size="1 1 1"/></geometry><material name="undefined"/></visual>
+      </link>
+    </robot>)";
+  UrdfPackageResolver resolver;
+  auto [model, err] = parseUrdf(xml, &resolver, "", false);
+  ASSERT_TRUE(model.has_value()) << err;
+
+  const RobotLink* a = findLink(*model, "a");
+  ASSERT_NE(a, nullptr);
+  ASSERT_EQ(a->visuals.size(), 3u);
+  EXPECT_EQ(a->visuals[1].color, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+  EXPECT_EQ(a->visuals[2].color, glm::vec4(1.0f, 0.5f, 0.0f, 1.0f));
+
+  const RobotLink* b = findLink(*model, "b");
+  ASSERT_NE(b, nullptr);
+  ASSERT_EQ(b->visuals.size(), 3u);
+  EXPECT_TRUE(b->visuals[0].has_color);
+  EXPECT_EQ(b->visuals[0].color, glm::vec4(1.0f, 0.5f, 0.0f, 1.0f));
+  EXPECT_EQ(b->visuals[1].color, glm::vec4(1.0f)) << "a robot-level material keeps its name";
+  EXPECT_FALSE(b->visuals[2].has_color) << "a collision defines no material";
+}
+
+TEST(UrdfParser, OptionalMaterialLimitsCoverMaterialsDefinedInLinks) {
+  const std::string xml = R"(
+    <robot name="r">
+      <link name="a">
+        <visual><geometry><box size="1 1 1"/></geometry>
+          <material name="red"><color rgba="1 0 0 1"/></material></visual>
+        <visual><geometry><box size="1 1 1"/></geometry>
+          <material name="green"><color rgba="0 1 0 1"/></material></visual>
+      </link>
+    </robot>)";
+  UrdfPackageResolver resolver;
+  for (const auto& [limits, expected_error] :
+       {std::pair{UrdfParseLimits{.max_materials = 1}, "material limit"},
+        std::pair{UrdfParseLimits{.max_string_bytes = 4}, "material name"}}) {
+    auto [model, err] = parseUrdf(xml, &resolver, "", false, "", &limits);
+    EXPECT_FALSE(model.has_value()) << expected_error;
+    EXPECT_NE(err.find(expected_error), std::string::npos) << "error was: " << err;
+  }
+}
+
 TEST(UrdfParser, OriginComposedTranslateThenRotate) {
   const std::string xml = readFixture("two_link.urdf");
   UrdfPackageResolver resolver;
