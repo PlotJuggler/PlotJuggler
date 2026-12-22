@@ -9,11 +9,14 @@
 #include <memory>
 #include <new>
 #include <optional>
+#include <string_view>
+#include <vector>
 
 #include "pj_base/dataset.hpp"
 #include "pj_base/type_tree.hpp"
 #include "pj_base/types.hpp"
 #include "pj_datastore/engine.hpp"
+#include "pj_datastore/plugin_data_host.hpp"
 #include "pj_datastore/topic_storage.hpp"
 #include "pj_datastore/writer.hpp"
 #include "pj_plotting/DatastoreCurveAdapter.h"
@@ -477,6 +480,112 @@ TEST(PointSeriesXYTest, DifferentTopicsPairOnlyExactTimestampsAndInvalidateOnCom
   ASSERT_EQ(series.size(), 3U);
   EXPECT_DOUBLE_EQ(series.sample(2).x(), 6.0);
   EXPECT_DOUBLE_EQ(series.sample(2).y(), 60.0);
+}
+
+// A source plugin streaming records in batches, each committed as the host does while streaming. A batch that is older
+// than the topic's newest row and does not fit its last chunk lands in a chunk that overlaps it in time.
+class PointSeriesXYLateRowsTest : public ::testing::Test {
+ protected:
+  static constexpr Timestamp kMs = 1'000'000;
+
+  void SetUp() override {
+    auto dataset_or = session_.dataEngine().createDataset(DatasetDescriptor{.source_name = "robot"});
+    ASSERT_TRUE(dataset_or.has_value()) << dataset_or.error();
+    dataset_id_ = *dataset_or;
+    host_ = std::make_unique<DatastoreSourceWriteHost>(session_.dataEngine(), PJ_data_source_handle_t{dataset_id_});
+  }
+
+  // One record per time: x is the time in ms, y twice that.
+  void streamBatch(std::string_view topic_name, int first_ms, int last_ms, int step_ms) {
+    sdk::SourceWriteHostView writer(host_->raw());
+    const auto topic = writer.ensureTopic(topic_name);
+    ASSERT_TRUE(topic.has_value()) << topic.error();
+    for (int t = first_ms; t <= last_ms; t += step_ms) {
+      const std::vector<sdk::NamedFieldValue> fields = {
+          {.name = "x", .value = static_cast<double>(t)}, {.name = "y", .value = 2.0 * t}};
+      ASSERT_TRUE(writer.appendRecord(*topic, t * kMs, fields).has_value());
+    }
+    host_->flushPending();
+  }
+
+  // Two publishers on one topic: 0, 2, .. 1998 ms, then 1801, 1803, .. 1999 ms.
+  void streamWithLateRows(std::string_view topic_name) {
+    streamBatch(topic_name, 0, 1998, 2);
+    streamBatch(topic_name, 1801, 1999, 2);
+    const TopicStorage* storage = session_.dataEngine().getTopicStorage(topicId(topic_name));
+    ASSERT_NE(storage, nullptr);
+    ASSERT_EQ(storage->sealedChunks().size(), 2U);
+    ASSERT_LT(storage->sealedChunks()[1].stats.t_min, storage->sealedChunks()[0].stats.t_max);
+  }
+
+  [[nodiscard]] TopicId topicId(std::string_view topic_name) {
+    sdk::SourceWriteHostView writer(host_->raw());
+    const auto topic = writer.ensureTopic(topic_name);
+    return topic.has_value() ? topic->id : 0;
+  }
+
+  [[nodiscard]] CurveDescriptor curve(std::string_view topic_name, std::size_t column_index) {
+    return CurveDescriptor{.topic_id = topicId(topic_name), .dataset_id = dataset_id_, .column_index = column_index};
+  }
+
+  SessionManager session_;
+  DatasetId dataset_id_ = 0;
+  std::unique_ptr<DatastoreSourceWriteHost> host_;
+};
+
+TEST_F(PointSeriesXYLateRowsTest, SameTopicPointsFollowTime) {
+  streamWithLateRows("/pose");
+  PointSeriesXY series(&session_, curve("/pose", 0), curve("/pose", 1));
+
+  ASSERT_EQ(series.size(), 1100U);
+  for (std::size_t i = 1; i < series.size(); ++i) {
+    ASSERT_LT(series.sample(i - 1).x(), series.sample(i).x()) << "point " << i << " is joined out of time order";
+  }
+}
+
+TEST_F(PointSeriesXYLateRowsTest, MarkerHoldsTheLatestSample) {
+  streamWithLateRows("/pose");
+  PointSeriesXY series(&session_, curve("/pose", 0), curve("/pose", 1));
+
+  for (const int t : {1000, 1801, 1900, 1901, 1998, 1999}) {
+    const auto point = series.sampleFromTime(static_cast<double>(t) / 1000.0);
+    ASSERT_TRUE(point.has_value());
+    EXPECT_DOUBLE_EQ(point->x(), static_cast<double>(t));
+    EXPECT_DOUBLE_EQ(point->y(), 2.0 * t);
+  }
+}
+
+TEST_F(PointSeriesXYLateRowsTest, DifferentTopicsKeepEveryMatchingPair) {
+  streamBatch("/command", 0, 1999, 1);
+  streamWithLateRows("/pose");
+
+  // The late rows on the Y side, then on the X side.
+  PointSeriesXY late_y(&session_, curve("/command", 0), curve("/pose", 1));
+  EXPECT_EQ(late_y.size(), 1100U);
+  PointSeriesXY late_x(&session_, curve("/pose", 0), curve("/command", 1));
+  EXPECT_EQ(late_x.size(), 1100U);
+}
+
+// Records that hold part of the topic's fields: at each time one row has only x, a later one only y.
+TEST_F(PointSeriesXYLateRowsTest, ARowWithoutTheFieldDoesNotTakeTheMatchOfOneThatHasIt) {
+  streamBatch("/command", 0, 9, 1);
+  sdk::SourceWriteHostView writer(host_->raw());
+  const auto topic = writer.ensureTopic("/pose");
+  ASSERT_TRUE(topic.has_value()) << topic.error();
+  for (const char* field : {"x", "y"}) {
+    for (int t = 0; t <= 9; ++t) {
+      const std::vector<sdk::NamedFieldValue> fields = {{.name = field, .value = 2.0 * t}};
+      ASSERT_TRUE(writer.appendRecord(*topic, t * kMs, fields).has_value());
+    }
+    host_->flushPending();
+  }
+
+  PointSeriesXY series(&session_, curve("/command", 0), curve("/pose", 1));
+  ASSERT_EQ(series.size(), 10U);
+  for (std::size_t i = 0; i < series.size(); ++i) {
+    EXPECT_DOUBLE_EQ(series.sample(i).x(), static_cast<double>(i));
+    EXPECT_DOUBLE_EQ(series.sample(i).y(), 2.0 * static_cast<double>(i));
+  }
 }
 
 TEST(PointSeriesXYTest, SampleFromTimePicksAtOrBeforeSample) {
