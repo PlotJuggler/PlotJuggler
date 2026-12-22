@@ -122,7 +122,7 @@ bool parseGeometry(
 }
 
 // Reads a <color rgba> element; nullopt when the element is null or "rgba" fails to parse. The default
-// {0.7,0.7,0.7,1.0} lives here so both callers share the same fallback.
+// {0.7,0.7,0.7,1.0} lives here so all callers share the same fallback.
 std::optional<glm::vec4> readColorRgba(const QDomElement& color_el) {
   if (color_el.isNull()) {
     return std::nullopt;
@@ -176,26 +176,26 @@ bool parseGeomElement(
   return error.empty();
 }
 
-// Adds the named color a <visual> gives inline to `materials`, for the elements after it to reference by name; a name
-// already there keeps its color. Not for a <collision>: urdfdom reads no material there.
-void defineVisualMaterial(
-    const QDomElement& visual, const UrdfParseLimits* limits, std::unordered_map<std::string, glm::vec4>& materials,
-    std::string& error) {
+// Adds the named color a <visual> gives inline to `materials`, for the elements read after it to reference by name; a
+// name already there keeps its color. Returns the error when a limit is exceeded. Not for a <collision>: urdfdom reads
+// no material there.
+[[nodiscard]] std::optional<std::string> defineVisualMaterial(
+    const QDomElement& visual, const UrdfParseLimits* limits, std::unordered_map<std::string, glm::vec4>& materials) {
   const QDomElement mat = visual.firstChildElement(u"material"_s);
   const QByteArray name_bytes = mat.attribute(u"name"_s).toUtf8();
   const auto rgba = readColorRgba(mat.firstChildElement(u"color"_s));
   if (name_bytes.isEmpty() || !rgba) {
-    return;
+    return std::nullopt;
   }
   if (limits != nullptr && limits->max_string_bytes != 0U &&
       static_cast<std::size_t>(name_bytes.size()) > limits->max_string_bytes) {
-    error = "URDF material name exceeds the browser string limit";
-    return;
+    return "URDF material name exceeds the browser string limit";
   }
   materials.try_emplace(name_bytes.toStdString(), *rgba);
   if (limits != nullptr && limits->max_materials != 0U && materials.size() > limits->max_materials) {
-    error = "URDF exceeds the browser material limit";
+    return "URDF exceeds the browser material limit";
   }
+  return std::nullopt;
 }
 
 JointType jointTypeFromString(const QString& type) {
@@ -326,9 +326,8 @@ std::pair<std::optional<RobotModel>, std::string> parseUrdf(
         }
         ++geometry_count;
         link.visuals.push_back(std::move(g));
-        defineVisualMaterial(v, limits, materials, error);
-        if (!error.empty()) {
-          return {std::nullopt, std::move(error)};
+        if (auto material_error = defineVisualMaterial(v, limits, materials)) {
+          return {std::nullopt, std::move(*material_error)};
         }
       } else if (!error.empty()) {
         return {std::nullopt, std::move(error)};
