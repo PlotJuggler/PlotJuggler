@@ -105,6 +105,38 @@ it worth looking again. How the code works is in [ARCHITECTURE.md](./ARCHITECTUR
   - When the per-commit cost matters: it is one visit per column of every topic with new rows, which a list of the
     columns a batch set would cut for sparse topics.
 
+## Builders kept past a full chunk
+
+- **Observed:** an ArduPilot BIN plugin that moved from one `appendBoundRecord` per row to `appendArrowStream` batches
+  of 4096 rows loaded an 8.4 GB log 4.8 times faster, but held about 500 MB (5.5%) more private memory once loaded,
+  for the same data (every series' count, min, max, mean and stddev equal) and whatever the batch size (1024 to
+  65536). Unloading gave it all back. A standalone program writing 3 M rows of a 15-column IMU-like topic through
+  `DataWriter` (Windows 11, MSVC 19.51, i7-9700K) reproduced it: the same 2,930 chunks, encodings and `total_byte_size`
+  either way, live allocations 124.5 MB row by row and 123.6 MB through `appendColumns`, yet 137.0 and 144.9 MB of
+  private bytes. A `HeapWalk` found the difference in free blocks, 2.0 MB against 9.9 MB in 2,919 of them, about one
+  per chunk, which `HeapCompact` does not give back.
+- **Why:** `setBuilderAside` destroyed the builder of every full chunk. The bulk path allocates its column buffers at
+  their final size in one step, `seal()` allocates the chunk's own buffers while they are alive, then frees them, and
+  the chunk buffers allocated next split those holes. Row by row the buffers grow through many smaller sizes, which the
+  heap reuses.
+- **What the code does:** a builder whose rows were sealed into a full chunk is kept and emptied (`clearRows` keeps the
+  capacity), as `commitRows()` keeps its builders. The same program: 137.0 MB both ways, 2.2 MB free, and allocations
+  893 k → 110 k row by row, 102 k → 49 k in bulk. The app loading the 8.4 GB log through Arrow batches: 9,456 and
+  9,459 MB → 8,968 to 8,991 MB over four runs, 63 s either way; row by row it holds 8,934 MB as before.
+- **Re-test:** on another allocator (glibc, macOS, mimalloc) the holes may not form; on a topic whose layout changes
+  every chunk the kept builder is replaced anyway. `builder_allocation_test` fails when the chunks after a full one
+  allocate their builder's column buffers again (264 large allocations against a limit of 128 without the kept
+  builder, Windows 11, MSVC 19.44). `builder_heap_benchmark rows|bulk` writes 64 topics of 3 to 16 columns, mostly
+  float32, at falling rates, interleaved in time, bulk through `importArrowStream` in batches of 4096, committing
+  every 250 ms (20 M rows by default). Bulk without the kept builder: 1,106.8 to 1,107.2 MB private, 33.3 to 33.6 MB
+  free in 12 k to 13 k blocks, 545 k allocations (three runs); with it: 1,077.6 to 1,078.2 MB, 3.0 to 3.5 MB free in
+  4 k to 5 k blocks, 333 k allocations (three runs). Row by row: 1,083.5 to 1,084.4 MB → 1,084.7 MB, allocations
+  3.47 M → 0.97 M. The same benchmark shaped after the SITL log above (77 topics at its rates, 26.1 M rows) gave
+  1,612 → 1,529 MB in bulk. A single float64 topic of 15 columns shows no bulk gap (144.7 to 146.0 MB either way).
+  Reasoning, not tested: the holes are split by allocations of other sizes between a builder's free and the next one,
+  which many topics of different widths filling in turn, and the importer's per-batch buffers (8-, 16- and 32-bit
+  integer columns widened, timestamps), provide.
+
 ## ObjectStore costs
 
 - **Retention jumps.** Evicting the expired prefix in one pass instead of one entry at a time: 100k expired entries
