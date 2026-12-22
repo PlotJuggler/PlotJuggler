@@ -14,6 +14,8 @@
 #include <QRegion>
 #include <algorithm>
 #include <limits>
+#include <tuple>
+#include <utility>
 
 #include "pj_widgets/FrameworkTokens.h"
 
@@ -185,12 +187,12 @@ void RangeSlider::paintEvent(QPaintEvent* a_event) {
 }
 
 QRectF RangeSlider::firstHandleRect() const {
-  float percentage = (lower_value_ - minimum_) * 1.0 / interval_;
+  float percentage = interval_ > 0 ? (lower_value_ - minimum_) * 1.0 / interval_ : 0.0;
   return handleRect(percentage * validLength() + kScLeftRightMargin);
 }
 
 QRectF RangeSlider::secondHandleRect() const {
-  float percentage = (upper_value_ - minimum_) * 1.0 / interval_;
+  float percentage = interval_ > 0 ? (upper_value_ - minimum_) * 1.0 / interval_ : 0.0;
   return handleRect(
       percentage * validLength() + kScLeftRightMargin + (type_.testFlag(kLeftHandle) ? kScHandleWidth : 0));
 }
@@ -411,37 +413,11 @@ void RangeSlider::setUpperValue(int a_upper_value) {
 }
 
 void RangeSlider::setMinimum(int a_minimum) {
-  if (a_minimum <= maximum_) {
-    minimum_ = a_minimum;
-  } else {
-    int old_max = maximum_;
-    minimum_ = old_max;
-    maximum_ = a_minimum;
-  }
-  interval_ = maximum_ - minimum_;
-  update();
-
-  setLowerValue(minimum_);
-  setUpperValue(maximum_);
-
-  emit rangeChanged(minimum_, maximum_);
+  setRange(a_minimum, maximum_);
 }
 
 void RangeSlider::setMaximum(int a_maximum) {
-  if (a_maximum >= minimum_) {
-    maximum_ = a_maximum;
-  } else {
-    int old_min = minimum_;
-    maximum_ = old_min;
-    minimum_ = a_maximum;
-  }
-  interval_ = maximum_ - minimum_;
-  update();
-
-  setLowerValue(minimum_);
-  setUpperValue(maximum_);
-
-  emit rangeChanged(minimum_, maximum_);
+  setRange(minimum_, a_maximum);
 }
 
 int RangeSlider::validLength() const {
@@ -468,8 +444,21 @@ int RangeSlider::trackHeight() const {
 }
 
 void RangeSlider::setRange(int a_minimum, int a_maximum) {
-  setMinimum(a_minimum);
-  setMaximum(a_maximum);
+  std::tie(minimum_, maximum_) = std::minmax({a_minimum, a_maximum});
+  interval_ = maximum_ - minimum_;
+  update();
+
+  // Both handles move before either signal: a slot reads the two values together.
+  const bool lower_changed = std::exchange(lower_value_, minimum_) != minimum_;
+  const bool upper_changed = std::exchange(upper_value_, maximum_) != maximum_;
+  if (lower_changed) {
+    emit lowerValueChanged(lower_value_);
+  }
+  if (upper_changed) {
+    emit upperValueChanged(upper_value_);
+  }
+
+  emit rangeChanged(minimum_, maximum_);
 }
 
 void RangeSlider::setOptions(Options t) {
@@ -581,8 +570,7 @@ double RangeSlider::toReal(int v) const {
   return static_cast<double>(v);
 }
 void RangeSlider::setRangeReal(double min_v, double max_v, int /*decimals*/) {
-  setMinimum(static_cast<int>(min_v));
-  setMaximum(static_cast<int>(max_v));
+  setRange(static_cast<int>(min_v), static_cast<int>(max_v));
 }
 void RangeSlider::setLowerValueReal(double v) {
   setLowerValue(toInt(v));
