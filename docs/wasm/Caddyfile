@@ -17,8 +17,10 @@
 #                       pj_bridge default port)
 #   PJ_DEFAULT_PRESET   optional: the id of a preset in presets/index.json that
 #                       the bare page (/ or /index.html, without a query) opens:
-#                       it redirects to /?preset=<id>. Unset, the bare page
-#                       shows the presets dialog.
+#                       it redirects to /?preset=<id>. Written percent-encoded
+#                       as in a URL query (my%20robot for "my robot"): it is
+#                       pasted into the redirect and the matcher as written, so
+#                       a raw space, quote or & breaks them.
 #
 # The responses follow the package's contract (its manifest.json and _headers):
 # the isolation headers on every response, the manifest's MIME types, no-cache

@@ -199,6 +199,8 @@ async function startRobot(env = {}) {
     CADDY_ADMIN: `127.0.0.1:${adminPort}`,
     XDG_DATA_HOME: state,
     XDG_CONFIG_HOME: state,
+    // A value exported in the shell must not reach the cases that run without one.
+    PJ_DEFAULT_PRESET: '',
     ...env,
   });
   return { origin: `https://${HOST}:${httpsPort}`, httpOrigin: `http://${HOST}:${httpPort}`, bridge };
@@ -283,37 +285,32 @@ test('PJ_DEFAULT_PRESET redirects only the bare page to its preset', async () =>
     expect(redirect.headers.location, bare).toBe('/?preset=robot');
     expectIsolationHeaders(redirect.headers);
   }
-  // A link that names a preset, or any other query, is the visitor's choice.
+  // Only the bare page redirects: any query, and any other path, is served as it is.
   for (const linked of ['/?preset=signals', '/?x=1', '/presets/index.json']) {
     expect((await rawRequest(`${robot.origin}${linked}`, trusted)).status, linked).toBe(200);
   }
 });
 
-for (const [entry, pagePath, env] of [
-  ['its link', '/?preset=robot', {}],
-  ['the bare page with PJ_DEFAULT_PRESET', '/', { PJ_DEFAULT_PRESET: 'robot' }],
-]) {
-  test(`a robot preset opened from ${entry} streams from the bridge over wss through /bridge`, async () => {
-    test.setTimeout(180000);
-    const robot = await startRobot(env);
-    const browser = await launchChromium({ trustRobot: true });
-    const run = await boot(browser, `${robot.origin}${pagePath}`);
-    expect(run.page.url()).toBe(`${robot.origin}/?preset=robot`);
-    expect(await layoutOutcome(run, `${robot.origin}/presets/robot/layout.pj4.xml`))
-      .toContain('PJ_WASM_LAYOUT_LOAD_OK');
-    // ${deployment.ws_origin} became the page's own origin; Caddy carried the upgrade to the bridge.
-    const bridgeUrl = `${robot.origin.replace('https:', 'wss:')}/bridge`;
-    await expect.poll(() => run.sockets, { timeout: 15000 }).toEqual([bridgeUrl]);
-    await expect.poll(() => robot.bridge.seen('open').map(event => event.path), { timeout: 15000 })
-      .toEqual(['/bridge']);
-    const drawnTitles = async () => (await drawnPlots(run.page, run.messages)).map(plot => plot.titles);
-    await expect.poll(drawnTitles, { timeout: 30000 }).toEqual([['robot/counter/value'], ['robot/sine/value']]);
-    const [counter] = await drawnPlots(run.page, run.messages);
-    await expect.poll(async () => (await drawnPlots(run.page, run.messages))[0].view.top, { timeout: 15000 })
-      .toBeGreaterThan(counter.view.top);
-    expect(run.errors).toEqual([]);
-  });
-}
+test('a robot preset opened from the bare page streams from the bridge over wss through /bridge', async () => {
+  test.setTimeout(180000);
+  const robot = await startRobot({ PJ_DEFAULT_PRESET: 'robot' });
+  const browser = await launchChromium({ trustRobot: true });
+  const run = await boot(browser, `${robot.origin}/`);
+  expect(run.page.url()).toBe(`${robot.origin}/?preset=robot`);
+  expect(await layoutOutcome(run, `${robot.origin}/presets/robot/layout.pj4.xml`))
+    .toContain('PJ_WASM_LAYOUT_LOAD_OK');
+  // ${deployment.ws_origin} became the page's own origin; Caddy carried the upgrade to the bridge.
+  const bridgeUrl = `${robot.origin.replace('https:', 'wss:')}/bridge`;
+  await expect.poll(() => run.sockets, { timeout: 15000 }).toEqual([bridgeUrl]);
+  await expect.poll(() => robot.bridge.seen('open').map(event => event.path), { timeout: 15000 })
+    .toEqual(['/bridge']);
+  const drawnTitles = async () => (await drawnPlots(run.page, run.messages)).map(plot => plot.titles);
+  await expect.poll(drawnTitles, { timeout: 30000 }).toEqual([['robot/counter/value'], ['robot/sine/value']]);
+  const [counter] = await drawnPlots(run.page, run.messages);
+  await expect.poll(async () => (await drawnPlots(run.page, run.messages))[0].view.top, { timeout: 15000 })
+    .toBeGreaterThan(counter.view.top);
+  expect(run.errors).toEqual([]);
+});
 
 function trackServer(server) {
   track({
