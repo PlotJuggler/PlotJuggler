@@ -1,5 +1,5 @@
 # WebAssembly platform check: nightly on the default branch (skipped when it has
-# not moved), on PRs that touch the browser build itself, and on demand from the
+# not moved), on every PR that touches more than docs, and on demand from the
 # Actions tab (or `gh workflow run "WASM CI" --ref <branch>`) before merging a
 # risky shared-code change or cutting a release. Two configurations of the same
 # sources, built in parallel (the wasm job's matrix), prove the advertised
@@ -41,8 +41,8 @@ on:
   # when shared code calls a native-only API, and behaviour changes only the
   # browser specs pin go unnoticed). Every PR builds the browser app and runs the
   # @smoke specs; PRs that touch the browser build itself or a lifecycle the specs
-  # drive (WASM_PATHS, LIFECYCLE_PATHS below) and the nightly run the whole Chromium suite. Not a required check; the two
-  # builds run in parallel. Drafts wait: marking one ready runs it.
+  # drive (WASM_PATHS, LIFECYCLE_PATHS below) and the nightly run the whole Chromium suite. Not a required check.
+  # Drafts wait: marking one ready runs it.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore:
@@ -86,9 +86,8 @@ jobs:
 
     steps:
       - name: Free up runner disk space if it is short
-        # The runners have a 146 GB disk with room to spare, and the removal takes 1-3 minutes. GitHub promises only
-        # 14 GB free, which Qt, emsdk and the build tree can exceed: on such a runner, reclaim the preinstalled
-        # toolchains no job here uses.
+        # The removal takes 1-3 minutes, and the runners have a 146 GB disk with far more than 40 GB free (2026-12-22).
+        # GitHub promises only 14 GB, which Qt, emsdk and the build tree can exceed.
         run: |
           df -h /
           [ "$(df --output=avail -BG / | tail -1 | tr -dc '0-9')" -lt 40 ] || exit 0
@@ -175,24 +174,22 @@ jobs:
           .emsdk/emsdk activate "${PJ_EMSCRIPTEN_VERSION}"
 
       - name: Restore WebAssembly compiler cache
-        # restore/save split rather than actions/cache: the implicit post-job
-        # save fires on every run and the SHA-keyed entry is never an exact
-        # hit, so each run persisted a new blob of up to max_size (below)
-        # into the repo's shared 10 GB Actions cache. See linux-ci.yml's "Save ccache".
-        id: ccache_restore
+        # restore/save split: actions/cache would also save, on every run (see "Save WebAssembly compiler cache").
         uses: actions/cache/restore@v5
         with:
           path: ~/.cache/ccache
-          key: ccache-wasm-ci-${{ matrix.config }}-${{ github.sha }}
+          # The Emscripten version: em++ is a launcher script that reads the same in every release, so ccache alone
+          # would return the previous compiler's objects after a bump.
+          key: ccache-wasm-ci-emsdk-${{ steps.versions.outputs.emscripten }}-${{ matrix.config }}-${{ github.sha }}
           restore-keys: |
-            ccache-wasm-ci-${{ matrix.config }}-
-            ccache-wasm-ci-
+            ccache-wasm-ci-emsdk-${{ steps.versions.outputs.emscripten }}-${{ matrix.config }}-
+            ccache-wasm-ci-emsdk-${{ steps.versions.outputs.emscripten }}-
 
       - name: Configure compiler cache
-        # Both configurations' objects together take 0.17 GB. The nightly saves on top of what it restored, so the
-        # limit is also what drops old objects from the saved cache.
+        # The objects of both configurations took 0.17 GB together (2026-12-22); a leg holds one. The nightly saves on
+        # top of what it restored, so the limit is also what drops old objects from the saved cache.
         run: |
-          ccache --set-config=max_size=400M
+          ccache --set-config=max_size=200M
           ccache --set-config=compression=true
           ccache --set-config=compiler_check=content
           ccache --set-config=hash_dir=false
@@ -338,20 +335,17 @@ jobs:
         run: ccache --show-stats
 
       - name: Save WebAssembly compiler cache
-        # The nightly saves: its cache is the one every PR restores, so it has to follow main. A cache saved only by
-        # cold runs was four weeks old on 2026-12-22 and missed nearly all of our own files. A PR saves only when its
-        # restore found nothing at all, which keeps the repo's shared 10 GB for the caches others need
-        # (cache-cleanup.yml prunes the superseded ones).
-        # Never a manual or a tag run: their objects hold PJ_EASTER_EGG_KEY, and any PR, a fork's too, can read
-        # main's caches.
-        # always(): the checks of the package are irrelevant to object validity.
-        if: >-
-          always() && (github.event_name == 'schedule' ||
-          (github.event_name == 'pull_request' && steps.ccache_restore.outputs.cache-matched-key == ''))
+        # Only the nightly saves, so the cache every PR restores follows main without each PR filling the repo's shared
+        # 10 GB (cache-cleanup.yml prunes the superseded ones). A cache saved only by cold runs was four weeks old on
+        # 2026-12-22 and missed nearly all of our own files.
+        # Never a manual or a tag run: its production objects hold PJ_EASTER_EGG_KEY, and any PR, a fork's too, can
+        # read main's caches.
+        # !cancelled(): the objects of a failed build or package check are still valid.
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
         uses: actions/cache/save@v5
         with:
           path: ~/.cache/ccache
-          key: ccache-wasm-ci-${{ matrix.config }}-${{ github.sha }}
+          key: ccache-wasm-ci-emsdk-${{ steps.versions.outputs.emscripten }}-${{ matrix.config }}-${{ github.sha }}
 
       - name: Retained Scene3D capability probe (Chromium)
         if: matrix.config == 'acceptance'
