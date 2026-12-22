@@ -28,7 +28,10 @@ class FakeMultiDatasetHost {
   // Add a dataset and its topics. Topics must be added per source, in order:
   // the ABI lays them out contiguously (first_topic/topic_count) and this
   // mirrors that layout rather than pretending it does not exist.
-  FakeMultiDatasetHost& addDataset(const std::string& name, const std::vector<std::string>& topics) {
+  // Every topic gets the same `fields`.
+  FakeMultiDatasetHost& addDataset(
+      const std::string& name, const std::vector<std::string>& topics,
+      const std::vector<std::string>& fields = {"value"}) {
     Source src;
     src.name = name;
     src.first_topic = static_cast<std::uint32_t>(topics_.size());
@@ -36,7 +39,7 @@ class FakeMultiDatasetHost {
     sources_.push_back(src);
     for (const auto& t : topics) {
       topics_.push_back(t);
-      fields_.emplace_back("value");
+      fields_.push_back(fields);
     }
     return *this;
   }
@@ -65,7 +68,7 @@ class FakeMultiDatasetHost {
     return std::exchange(read_topics_, {});
   }
 
-  // A read of topic i answers with field by_topic[i] of `store`.
+  // A read of any field of topic i answers with field by_topic[i] of `store`.
   void servedBy(PJ_toolbox_host_t store, std::vector<PJ_field_handle_t> by_topic) {
     read_store_ = store;
     read_fields_ = std::move(by_topic);
@@ -127,16 +130,16 @@ class FakeMultiDatasetHost {
       info.handle = PJ_topic_handle_t{static_cast<std::uint32_t>(i + 1)};
       info.name = sv(self->topics_[i]);
       info.source = self->sourceOfTopic(i);
-      info.first_field = static_cast<std::uint32_t>(i);
-      info.field_count = 1;
+      info.first_field = static_cast<std::uint32_t>(self->field_abi_.size());
+      info.field_count = static_cast<std::uint32_t>(self->fields_[i].size());
       self->topic_abi_.push_back(info);
-    }
-    for (std::size_t i = 0; i < self->fields_.size(); ++i) {
-      PJ_field_info_t info{};
-      info.handle = PJ_field_handle_t{{static_cast<std::uint32_t>(i + 1)}, 0};
-      info.name = sv(self->fields_[i]);
-      info.type = PJ_PRIMITIVE_TYPE_FLOAT64;
-      self->field_abi_.push_back(info);
+      for (std::size_t column = 0; column < self->fields_[i].size(); ++column) {
+        PJ_field_info_t field{};
+        field.handle = PJ_field_handle_t{{static_cast<std::uint32_t>(i + 1)}, static_cast<std::uint32_t>(column)};
+        field.name = sv(self->fields_[i][column]);
+        field.type = PJ_PRIMITIVE_TYPE_FLOAT64;
+        self->field_abi_.push_back(field);
+      }
     }
     out->data_sources = self->src_abi_.data();
     out->data_source_count = self->src_abi_.size();
@@ -165,7 +168,7 @@ class FakeMultiDatasetHost {
   std::string last_created_source_;
   std::vector<Source> sources_;
   std::vector<std::string> topics_;
-  std::vector<std::string> fields_;
+  std::vector<std::vector<std::string>> fields_;  // one list per topic
   // ABI mirrors, rebuilt per acquire and kept alive by this object — the views
   // above point into the strings, so neither may be reallocated while a
   // snapshot is live.

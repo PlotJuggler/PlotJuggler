@@ -502,20 +502,20 @@ json unreadDisclosure(
     std::uint32_t topic_index = 0;
     std::vector<std::string> read_fields;
   };
-  std::map<std::string, Tally> by_topic;  // keyed by the bare topic name read_series echoes as "topic"
+  std::map<std::string, Tally> by_topic;  // keyed as the reads' paths are: "dataset:topic" when several are loaded
 
   for (const auto& r : reads) {
     if (!r.ok) {
       continue;
     }
-    auto it = by_topic.find(r.topic);
+    const std::string topic_key = qualifyWithDataset(r.dataset, r.topic);
+    auto it = by_topic.find(topic_key);
     if (it == by_topic.end()) {
-      const std::string lookup_name = qualifyWithDataset(r.dataset, r.topic);
-      const TopicLookup topic = resolveTopicPath(catalog.topics(), catalog.dataSources(), lookup_name, topic_dataset);
+      const TopicLookup topic = resolveTopicPath(catalog.topics(), catalog.dataSources(), topic_key, topic_dataset);
       if (!topic.topic_index) {
         continue;  // a series we just read always has an owning topic; defensive only
       }
-      it = by_topic.emplace(r.topic, Tally{*topic.topic_index, {}}).first;
+      it = by_topic.emplace(topic_key, Tally{*topic.topic_index, {}}).first;
     }
     const std::string field = fieldNameFromResolvedPath(r);
     if (std::find(it->second.read_fields.begin(), it->second.read_fields.end(), field) ==
