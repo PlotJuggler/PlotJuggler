@@ -97,6 +97,9 @@
       </item>
       <item>
        <widget class="QLineEdit" name="lineEditRename">
+        <property name="accessibleName">
+         <string>Plot name</string>
+        </property>
         <property name="visible">
          <bool>false</bool>
         </property>

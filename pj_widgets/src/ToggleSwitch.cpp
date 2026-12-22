@@ -94,6 +94,7 @@ void ToggleSwitch::setText(const QString& text) {
     return;
   }
   text_ = text;
+  setAccessibleName(text);  // Qt cannot see the text a plain QWidget paints
   updateGeometry();
   update();
 }

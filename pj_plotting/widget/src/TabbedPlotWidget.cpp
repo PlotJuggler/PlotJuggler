@@ -91,12 +91,14 @@ class PlotTabFrame : public QFrame {
 
     edit_ = new QLineEdit(this);
     edit_->setObjectName("plotTabRenameEdit");
+    edit_->setAccessibleName(QObject::tr("Tab name"));
     edit_->hide();
     edit_->installEventFilter(this);
     connect(edit_, &QLineEdit::returnPressed, this, &PlotTabFrame::commitEdit);
     layout->addWidget(edit_);
 
     close_button_ = new QPushButton(this);
+    close_button_->setAccessibleName(QObject::tr("Close tab"));
     close_button_->setFlat(true);
     close_button_->setFixedSize(QSize(16, 16));
     close_button_->setFocusPolicy(Qt::NoFocus);
@@ -288,6 +290,7 @@ TabbedPlotWidget::TabbedPlotWidget(QString name, QWidget* parent) : QWidget(pare
   tabs_bar_layout_->setSpacing(PJ::theme::space(theme::Space::None));
 
   button_add_tab_ = new QPushButton(this);
+  button_add_tab_->setAccessibleName(QObject::tr("Add tab"));
   button_add_tab_->setFlat(true);
   button_add_tab_->setFixedSize(QSize(kTabBarButtonSize, kTabBarButtonSize));
   button_add_tab_->setIconSize(QSize(kTabBarIconSize, kTabBarIconSize));

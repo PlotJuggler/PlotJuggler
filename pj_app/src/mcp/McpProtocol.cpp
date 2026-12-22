@@ -668,9 +668,9 @@ json uiToolEntries() {
                {"modifiers", mods}}))),
       tool(
           "ui_drag",
-          "Press at `from` (default: the center) of the target, move to `to` (inside the target) or to the center "
-          "of `to_ref`, and release: zoom rectangles, panning, splitters, sliders. Drag-and-drop between widgets "
-          "runs the platform's drag loop and may not complete.",
+          "Press at `from` (default: the center) of the target, move to `to` (may lie outside it) or to the center "
+          "of `to_ref`, and release: zoom rectangles, panning, splitters, sliders, dock moves. Moves the real cursor. "
+          "Offscreen, a curve dropped on a plot is ignored: that needs a display.",
           schema(with(
               {{"from", described(point, "[x, y] to press at, in the target's pixels (default: its center)")},
                {"to", described(point, "[x, y] to release at, in the target's pixels")},

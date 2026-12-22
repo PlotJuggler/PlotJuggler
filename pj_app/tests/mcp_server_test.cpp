@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <QAbstractButton>
+#include <QAccessible>
 #include <QApplication>
 #include <QDialog>
 #include <QDir>
@@ -61,6 +62,7 @@
 #include "PluginPlotTabsController.h"
 #include "PreferencesDialog.h"
 #include "StreamingSourceManager.h"
+#include "WidgetTuner.h"
 #include "dataset_test_helpers.h"
 #include "in_process_widget_plugin.h"
 #include "mcp/McpBrowserLink.h"
@@ -3196,6 +3198,8 @@ TEST_F(McpJobTest, AMutatingJobWaitsWhileTheUserHasADialogOpen) {
 }
 
 TEST_F(McpJobTest, TheUserSeesRunningJobsAndStopsOne) {
+  PJ::WidgetTuner tuner;  // the app's, which names a control without text after its tooltip
+  qApp->installEventFilter(&tuner);
   bool released = false;
   const json id = startBackgroundJob(lifetimeToken([&released] { released = true; }));
   ASSERT_TRUE(id.is_number_integer());
@@ -3204,6 +3208,7 @@ TEST_F(McpJobTest, TheUserSeesRunningJobsAndStopsOne) {
   ASSERT_NE(indicator, nullptr);
   EXPECT_TRUE(indicator->isVisibleTo(window_.get()));
   EXPECT_NE(indicator->text().indexOf(u"1 running"_s), -1) << indicator->text().toStdString();
+  EXPECT_EQ(QAccessible::queryAccessibleInterface(indicator)->text(QAccessible::Name), indicator->text());
 
   indicator->click();
   const std::vector<PJ::McpJobsDialog*> dialogs = visible<PJ::McpJobsDialog>();

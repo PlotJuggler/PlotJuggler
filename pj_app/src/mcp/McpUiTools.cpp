@@ -16,6 +16,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
+#include <QCursor>
 #include <QDockWidget>
 #include <QGroupBox>
 #include <QHeaderView>
@@ -745,6 +746,10 @@ json UiDriver::drag(const json& args) {
     mouse(stamp + step, along(double(step) / kDragSteps), button, Qt::NoButton, QEvent::MouseMove, mods);
   }
   mouse(stamp + kDragSteps, along(1.0), Qt::NoButton, button, QEvent::MouseButtonRelease, mods);
+  // The docking library looks for the drop target under QCursor::pos(), which queued input does not move. Only after
+  // the whole drag is queued: the window system reports this move with no button down, and that report would end the
+  // drag if it arrived before the release.
+  QCursor::setPos(to_global.toPoint());
   return textResult(
       "dragged from " + at(from) + " to " + at(along(1.0)) + " of its window; the press landed on " + hit);
 }

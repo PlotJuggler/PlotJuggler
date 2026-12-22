@@ -163,6 +163,9 @@
          </property>
          <item row="0" column="0">
           <widget class="QLabel" name="labelTheme">
+           <property name="buddy">
+            <cstring>themeToggle</cstring>
+           </property>
            <property name="text">
             <string>Theme:</string>
            </property>
@@ -194,6 +197,9 @@
              <layout class="QHBoxLayout" name="iconSizeRow">
               <item>
                <widget class="QLabel" name="labelIconSize">
+                <property name="buddy">
+                 <cstring>iconSizeScrubber</cstring>
+                </property>
                 <property name="text">
                  <string>Icon size:</string>
                 </property>
@@ -228,6 +234,9 @@
              <layout class="QHBoxLayout" name="iconPaddingRow">
               <item>
                <widget class="QLabel" name="labelIconPadding">
+                <property name="buddy">
+                 <cstring>iconPaddingScrubber</cstring>
+                </property>
                 <property name="text">
                  <string>Icon padding:</string>
                 </property>
@@ -262,6 +271,9 @@
              <layout class="QHBoxLayout" name="layoutPaddingRow">
               <item>
                <widget class="QLabel" name="labelLayoutPadding">
+                <property name="buddy">
+                 <cstring>layoutPaddingScrubber</cstring>
+                </property>
                 <property name="text">
                  <string>Layout padding:</string>
                 </property>
@@ -296,6 +308,9 @@
              <layout class="QHBoxLayout" name="layoutSpacingRow">
               <item>
                <widget class="QLabel" name="labelLayoutSpacing">
+                <property name="buddy">
+                 <cstring>layoutSpacingScrubber</cstring>
+                </property>
                 <property name="text">
                  <string>Layout spacing:</string>
                 </property>
@@ -331,6 +346,9 @@
          </item>
          <item row="2" column="0">
           <widget class="QLabel" name="label">
+           <property name="buddy">
+            <cstring>scrubberFloatPrecision</cstring>
+           </property>
            <property name="text">
             <string>Float precision:</string>
            </property>
@@ -348,6 +366,9 @@
          </item>
          <item row="3" column="0">
           <widget class="QLabel" name="labelCustomTitleBar">
+           <property name="buddy">
+            <cstring>customTitleBarToggle</cstring>
+           </property>
            <property name="toolTip">
             <string>Remove the system window frame and draw PlotJuggler's own title bar instead. Takes effect the next time PlotJuggler starts.</string>
            </property>
@@ -368,6 +389,9 @@
          </item>
          <item row="4" column="0">
           <widget class="QLabel" name="labelOpenGL">
+           <property name="buddy">
+            <cstring>openglToggle</cstring>
+           </property>
            <property name="toolTip">
             <string>Render plots on a GPU-accelerated canvas (faster); off uses the software raster canvas. Applies to newly created plots; existing plots keep their current canvas.</string>
            </property>
@@ -388,6 +412,9 @@
          </item>
          <item row="5" column="0">
           <widget class="QLabel" name="labelSplashscreen">
+           <property name="buddy">
+            <cstring>splashMode</cstring>
+           </property>
            <property name="toolTip">
             <string>What to show on startup: a random meme, or a clean branded banner.</string>
            </property>
@@ -408,6 +435,9 @@
          </item>
          <item row="6" column="0">
           <widget class="QLabel" name="labelCheckUpdates">
+           <property name="buddy">
+            <cstring>checkUpdatesToggle</cstring>
+           </property>
            <property name="toolTip">
             <string>On startup, quietly check GitHub for a newer PlotJuggler release and show a notification if one is available.</string>
            </property>
@@ -444,6 +474,9 @@
          </item>
          <item row="7" column="1">
           <widget class="PJ::ToggleSwitch" name="telemetryToggle" native="true">
+           <property name="accessibleName">
+            <string>Anonymous usage statistics</string>
+           </property>
            <property name="sizePolicy">
             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
              <horstretch>0</horstretch>
@@ -470,6 +503,9 @@
          </item>
          <item row="8" column="1">
           <widget class="PJ::ToggleSwitch" name="usageStatsToggle" native="true">
+           <property name="accessibleName">
+            <string>Anonymous feature usage</string>
+           </property>
            <property name="sizePolicy">
             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
              <horstretch>0</horstretch>
@@ -480,6 +516,9 @@
          </item>
          <item row="9" column="0">
           <widget class="QLabel" name="labelSystemFileDialog">
+           <property name="buddy">
+            <cstring>systemFileDialogToggle</cstring>
+           </property>
            <property name="toolTip">
             <string>Open and save files with the system's own file dialog instead of PlotJuggler's (Save Layout keeps PlotJuggler's). It does not stall on disconnected network drives, but does not follow the app's theme.</string>
            </property>
@@ -500,6 +539,9 @@
          </item>
          <item row="10" column="0">
           <widget class="QLabel" name="labelMcpServer">
+           <property name="buddy">
+            <cstring>mcpServerToggle</cstring>
+           </property>
            <property name="toolTip">
             <string>Serve the Model Context Protocol on this computer only (127.0.0.1, behind a secret token), so AI agents such as Claude Code or Codex can open files, read series, and draw in their own tabs. The status bar names an agent while it is active. Shows whether outside agents may connect now (also when allowed with --mcp); on by default; applies on OK. An agent a toolbox plugin starts itself gets its own private access and does not need this.</string>
            </property>
@@ -520,6 +562,9 @@
          </item>
          <item row="11" column="0">
           <widget class="QLabel" name="labelStreamingMemory">
+           <property name="buddy">
+            <cstring>scrubberStreamingMemoryMiB</cstring>
+           </property>
            <property name="toolTip">
             <string>Memory that the images, point clouds and other objects of all live streams may use together. Past it, the oldest are dropped first, even inside the streaming buffer length. While streaming is paused, the data that keeps arriving may use as much again. Applies at once to running streams.</string>
            </property>
@@ -578,6 +623,9 @@
          </property>
          <item row="0" column="0">
           <widget class="QLabel" name="labelAutoZoom">
+           <property name="buddy">
+            <cstring>autoZoomToggle</cstring>
+           </property>
            <property name="toolTip">
             <string>Rescale a plot's vertical axis to fit its curves whenever a curve is added or removed (the shared time axis is left unchanged).</string>
            </property>
@@ -598,6 +646,9 @@
          </item>
          <item row="1" column="0">
           <widget class="QLabel" name="label_2">
+           <property name="buddy">
+            <cstring>curveColorMode</cstring>
+           </property>
            <property name="text">
             <string>Curves color sequence:</string>
            </property>
@@ -615,6 +666,9 @@
          </item>
          <item row="2" column="0">
           <widget class="QLabel" name="labelDerivedBatchMode">
+           <property name="buddy">
+            <cstring>derivedBatchMode</cstring>
+           </property>
            <property name="toolTip">
             <string>Automatic re-runs a changed marker rule on its own, at the reload rate below. Manual only flags it as needing a refresh, reachable from the dataset's "Refresh derived" action.</string>
            </property>
@@ -635,6 +689,9 @@
          </item>
          <item row="3" column="0">
           <widget class="QLabel" name="labelDerivedReloadHz">
+           <property name="buddy">
+            <cstring>scrubberDerivedReloadHz</cstring>
+           </property>
            <property name="toolTip">
             <string>How often Automatic mode is allowed to re-run a changed marker rule.</string>
            </property>
@@ -667,6 +724,9 @@
          </item>
          <item row="4" column="0">
           <widget class="QLabel" name="labelClockTimeZone">
+           <property name="buddy">
+            <cstring>clockTimeZone</cstring>
+           </property>
            <property name="toolTip">
             <string>Time zone of the clock times shown while the date-time toggle (bottom left) is on.</string>
            </property>
@@ -735,6 +795,9 @@
            </property>
            <item>
             <widget class="QLabel" name="labelInterpolateTransforms">
+             <property name="buddy">
+              <cstring>interpolateTransformsToggle</cstring>
+             </property>
              <property name="toolTip">
               <string>Between two transform samples, move frames smoothly instead of holding the earlier pose until the next one.</string>
              </property>
@@ -794,10 +857,18 @@
             </spacer>
            </item>
            <item>
-            <widget class="PJ::SvgButton" name="buttonAddAssetsFolder"/>
+            <widget class="PJ::SvgButton" name="buttonAddAssetsFolder">
+             <property name="accessibleName">
+              <string>Add robot package folder</string>
+             </property>
+            </widget>
            </item>
            <item>
-            <widget class="PJ::SvgButton" name="buttonRemoveAssetFolder"/>
+            <widget class="PJ::SvgButton" name="buttonRemoveAssetFolder">
+             <property name="accessibleName">
+              <string>Remove robot package folder</string>
+             </property>
+            </widget>
            </item>
           </layout>
          </item>
@@ -857,10 +928,18 @@
             </spacer>
            </item>
            <item>
-            <widget class="PJ::SvgButton" name="buttonAddPluginFolder"/>
+            <widget class="PJ::SvgButton" name="buttonAddPluginFolder">
+             <property name="accessibleName">
+              <string>Add plugin folder</string>
+             </property>
+            </widget>
            </item>
            <item>
-            <widget class="PJ::SvgButton" name="buttonRemovePluginFolder"/>
+            <widget class="PJ::SvgButton" name="buttonRemovePluginFolder">
+             <property name="accessibleName">
+              <string>Remove plugin folder</string>
+             </property>
+            </widget>
            </item>
           </layout>
          </item>
@@ -881,6 +960,9 @@
           <layout class="QHBoxLayout" name="registryUrlHeader">
            <item>
             <widget class="QLabel" name="labelRegistryUrl">
+             <property name="buddy">
+              <cstring>registryUrlMode</cstring>
+             </property>
              <property name="text">
               <string>Marketplace registry URL:</string>
              </property>
@@ -913,6 +995,9 @@
          </item>
          <item>
           <widget class="QLineEdit" name="lineEditRegistryUrl">
+           <property name="accessibleName">
+            <string>Custom registry URL</string>
+           </property>
            <property name="clearButtonEnabled">
             <bool>true</bool>
            </property>
@@ -955,6 +1040,9 @@
          </property>
          <item row="0" column="0">
           <widget class="QLabel" name="labelRecordingDir">
+           <property name="buddy">
+            <cstring>lineEditRecordingDir</cstring>
+           </property>
            <property name="toolTip">
             <string>Every Record press creates one folder here holding one standard MCAP file per recorded source. Recordings capture the raw messages of the topics each stream is subscribed to; sources that write decoded samples directly (no message format) are not recorded.</string>
            </property>
@@ -988,6 +1076,9 @@
          </item>
          <item row="1" column="0">
           <widget class="QLabel" name="labelRecordingQueue">
+           <property name="buddy">
+            <cstring>scrubberRecordingQueueMiB</cstring>
+           </property>
            <property name="toolTip">
             <string>Memory EACH recorded source may hold in flight. Once a source fills it, that source drops its largest queued messages rather than holding on to them. Recording several sources can hold this much for each of them.</string>
            </property>
@@ -1030,6 +1121,9 @@
          </item>
          <item row="3" column="0">
           <widget class="QLabel" name="labelSourceCacheDir">
+           <property name="buddy">
+            <cstring>lineEditSourceCacheDir</cstring>
+           </property>
            <property name="toolTip">
             <string>Local copies of cloud downloads, so a saved layout can restore them instantly and offline. Disposable: a missing entry is simply re-downloaded. A new folder takes effect the next time PlotJuggler starts.</string>
            </property>
@@ -1063,6 +1157,9 @@
          </item>
          <item row="4" column="0">
           <widget class="QLabel" name="labelSourceCacheBudget">
+           <property name="buddy">
+            <cstring>scrubberSourceCacheBudgetGB</cstring>
+           </property>
            <property name="toolTip">
             <string>Disk space the source cache may occupy. Oldest artifacts are removed first when the budget is exceeded; artifacts a loaded dataset still reads are never removed. A new budget takes effect the next time PlotJuggler starts.</string>
            </property>
@@ -1095,6 +1192,9 @@
          </item>
          <item row="5" column="0">
           <widget class="QLabel" name="labelSourceCacheCapture">
+           <property name="buddy">
+            <cstring>sourceCacheCaptureToggle</cstring>
+           </property>
            <property name="toolTip">
             <string>When on, each cloud download is also saved into the source cache so a saved layout can restore it offline. Applies immediately; turning it off never removes existing cached copies, and they keep restoring.</string>
            </property>

@@ -1,0 +1,15 @@
+# A plot dragged by its title onto another plot's right-hand drop icon docks beside it, and undo puts it back. The
+# docking library looks for the drop icon under the real cursor, which ui_drag moves for it.
+# app: -d tests/wasm/fixtures/signals/data.csv -l tests/wasm/fixtures/signals/layout.pj4.xml -geometry 1600x860+0+0
+# needs: plugins
+until ui_plot {"title":"Transient"} "x":["0.000","20.000"]
+ui_tree {}
+expect PJ::DockWidget#Plot 1166x367
+absent PJ::DockWidget#Plot 583x736
+ui_drag {"name":"tabbedPlotWidget","from":[800,415],"to":[623,216],"wait_ms":800}
+until ui_tree {} PJ::DockWidget#Plot 583x736
+ui_plot {}
+expect "title":"Transient"
+expect "title":"Periodic"
+ui_key {"keys":"Ctrl+Z","wait_ms":700}
+until ui_tree {} PJ::DockWidget#Plot 1166x367

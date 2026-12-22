@@ -144,6 +144,7 @@
             <property name="spacing"><number>4</number></property>
             <item>
              <widget class="PJ::ComboBox" name="comboStreaming">
+              <property name="accessibleName"><string>Streaming source</string></property>
               <property name="minimumSize"><size><width>0</width><height>24</height></size></property>
               <property name="maximumSize"><size><width>16777215</width><height>24</height></size></property>
              </widget>
@@ -273,6 +274,7 @@
             <property name="spacing"><number>4</number></property>
             <item>
              <widget class="PJ::ComboBox" name="comboCloud">
+              <property name="accessibleName"><string>Cloud source</string></property>
               <property name="minimumSize"><size><width>0</width><height>24</height></size></property>
               <property name="maximumSize"><size><width>16777215</width><height>24</height></size></property>
              </widget>
