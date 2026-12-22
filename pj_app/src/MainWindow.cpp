@@ -233,6 +233,7 @@
 #include "pj_widgets/GraphicsApi.h"
 #include "pj_widgets/IngestProgressWidget.h"
 #include "pj_widgets/MessageBox.h"
+#include "pj_widgets/OwnedMenu.h"
 #ifndef PJ_TARGET_WASM
 #include "pj_widgets/RasterStreamView.h"
 #endif
@@ -5299,7 +5300,7 @@ void MainWindow::onRebuildExtensionsMenu() {
       const QString name = QString::fromStdString(plugin.name);
       const QString version = QString::fromStdString(plugin.version);
       const QString label = version.isEmpty() ? name : u"%1 (%2)"_s.arg(name, version);
-      QAction* action = menu->addAction(label);
+      QAction* action = menu->addAction(literalMenuText(label));
       action->setEnabled(false);  // informational; the Marketplace manages them
       added_any = true;
     }
@@ -5415,7 +5416,7 @@ void MainWindow::onRebuildToolboxMenu() {
 
     const QString id = QString::fromStdString(toolbox.id);
     const QString name = toolbox.name.empty() ? id : QString::fromStdString(toolbox.name);
-    QAction* action = menu->addAction(name);
+    QAction* action = menu->addAction(literalMenuText(name));
     if (manifest.is_object()) {
       if (auto desc = manifest.find("description"); desc != manifest.end() && desc->is_string()) {
         action->setToolTip(QString::fromStdString(desc->get<std::string>()));

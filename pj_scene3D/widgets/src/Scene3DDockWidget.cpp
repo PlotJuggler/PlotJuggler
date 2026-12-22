@@ -59,6 +59,7 @@
 #include "pj_tf/tf_buffer.h"
 #include "pj_widgets/ComboBox.h"
 #include "pj_widgets/FrameworkTokens.h"
+#include "pj_widgets/OwnedMenu.h"
 #include "pj_widgets/RenderingWarningLabel.h"
 #include "pj_widgets/SvgButton.h"
 #include "urdf_package_resolver.h"
@@ -950,7 +951,7 @@ QWidget* Scene3DDockWidget::createSceneView() {
         auto* menu = new QMenu(this);
         menu->setObjectName(u"scene3dFrameMenu"_s);
         menu->setAttribute(Qt::WA_DeleteOnClose);
-        menu->addAction(tr("Create trail for '%1'").arg(frame), this, [this, frame]() {
+        menu->addAction(tr("Create trail for '%1'").arg(PJ::literalMenuText(frame)), this, [this, frame]() {
           addTrailLayer(pj::scene3d::TrailSource::tfFrame(frame));
         });
         menu->addAction(tr("Set as fixed frame"), this, [this, frame]() { setFixedFrame(frame); });

@@ -16,4 +16,8 @@ void showOwnedMenu(QMenu* menu, const QPoint& global_pos) {
 #endif
 }
 
+QString literalMenuText(QString text) {
+  return text.replace(u'&', QStringLiteral("&&"));
+}
+
 }  // namespace PJ
