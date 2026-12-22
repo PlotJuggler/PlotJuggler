@@ -107,7 +107,8 @@ PJ::Expected<ColumnDataWithBuffer> makeColumnDataNanoarrow(
   const auto n = static_cast<std::size_t>(length);
 
   BitSpan validity_view;
-  if (child->null_count > 0 && child->buffer_views[0].data.as_uint8 != nullptr) {
+  // A null_count of -1 is Arrow's "not computed": only the bitmap says whether there are nulls.
+  if (child->null_count != 0 && child->buffer_views[0].data.as_uint8 != nullptr) {
     const std::size_t validity_offset = static_cast<std::size_t>(child->offset);
     const std::size_t validity_bytes = (validity_offset + n + 7) / 8;
     validity_view =
