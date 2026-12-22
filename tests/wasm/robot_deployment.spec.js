@@ -20,6 +20,7 @@ const { COUNTER_AND_SINE, drawnPlots, robotPreset, startBridgeServer } = require
 const { latest, layoutOutcome: layoutOutcomeOf } = require('./support/console');
 const {
   expectEntrypoint,
+  expectIsolationHeaders,
   expectServedAsDeclared,
   expectUndeclaredHidden,
   rawRequest,
@@ -179,8 +180,8 @@ async function startCaddy(env) {
   });
 }
 
-// The robot: the fake bridge, and Caddy in front of it and of the site.
-async function startRobot() {
+// The robot: the fake bridge, and Caddy in front of it and of the site; `env` adds Caddyfile settings.
+async function startRobot(env = {}) {
   // A workstation may have no Caddy; CI installs it (wasm-ci.yml), so there a missing one fails.
   // An explicit PJ_CADDY that does not run is a misconfiguration, so it fails rather than skips.
   test.skip(!process.env.CI && !process.env.PJ_CADDY && Boolean(spawnSync(CADDY, ['version']).error),
@@ -198,6 +199,9 @@ async function startRobot() {
     CADDY_ADMIN: `127.0.0.1:${adminPort}`,
     XDG_DATA_HOME: state,
     XDG_CONFIG_HOME: state,
+    // A value exported in the shell must not reach the cases that run without one.
+    PJ_DEFAULT_PRESET: '',
+    ...env,
   });
   return { origin: `https://${HOST}:${httpsPort}`, httpOrigin: `http://${HOST}:${httpPort}`, bridge };
 }
@@ -271,11 +275,28 @@ test('the app boots cross-origin isolated over HTTPS and opens a preset with its
   expect(run.errors).toEqual([]);
 });
 
-test('a robot preset streams from the bridge over wss through /bridge', async () => {
+test('PJ_DEFAULT_PRESET redirects only the bare page to its preset', async () => {
+  test.setTimeout(60000);
+  const robot = await startRobot({ PJ_DEFAULT_PRESET: 'robot' });
+  const trusted = { ca: site.ca, lookup: toLoopback };
+  for (const bare of ['/', '/index.html']) {
+    const redirect = await rawRequest(`${robot.origin}${bare}`, trusted);
+    expect(redirect.status, bare).toBe(302);
+    expect(redirect.headers.location, bare).toBe('/?preset=robot');
+    expectIsolationHeaders(redirect.headers);
+  }
+  // Only the bare page redirects: any query, and any other path, is served as it is.
+  for (const linked of ['/?preset=signals', '/?x=1', '/presets/index.json']) {
+    expect((await rawRequest(`${robot.origin}${linked}`, trusted)).status, linked).toBe(200);
+  }
+});
+
+test('a robot preset opened from the bare page streams from the bridge over wss through /bridge', async () => {
   test.setTimeout(180000);
-  const robot = await startRobot();
+  const robot = await startRobot({ PJ_DEFAULT_PRESET: 'robot' });
   const browser = await launchChromium({ trustRobot: true });
-  const run = await boot(browser, `${robot.origin}/?preset=robot`);
+  const run = await boot(browser, `${robot.origin}/`);
+  expect(run.page.url()).toBe(`${robot.origin}/?preset=robot`);
   expect(await layoutOutcome(run, `${robot.origin}/presets/robot/layout.pj4.xml`))
     .toContain('PJ_WASM_LAYOUT_LOAD_OK');
   // ${deployment.ws_origin} became the page's own origin; Caddy carried the upgrade to the bridge.
