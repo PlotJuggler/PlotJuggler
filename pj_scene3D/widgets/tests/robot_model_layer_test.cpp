@@ -1329,7 +1329,22 @@ TEST(RobotModelLayerTest, FileUrdfWithXacroElementWarnsInsteadOfDrawingPartOfThe
 )"));
   EXPECT_EQ(layer.robotModel(), nullptr);
   EXPECT_TRUE(layer.statusText().contains("Only a fully expanded URDF"_L1)) << layer.statusText().toStdString();
-  EXPECT_EQ(layer.warning(), layer.statusText());  // the layer row shows the same reason
+  EXPECT_EQ(layer.warning(), layer.statusText());
+}
+
+// A file or URL declares no format, so the parser's verdict is the one the user reads.
+TEST(RobotModelLayerTest, FileWithXacroRootElementGetsTheXacroReason) {
+  pj::scene3d::RobotModelLayer layer(PJ::ObjectTopicId{}, u"robot"_s);
+  layer.setSourceFileContent(u"leg.urdf"_s, QByteArray(R"(<xacro:macro name="leg"><link name="leg"/></xacro:macro>)"));
+  EXPECT_EQ(layer.robotModel(), nullptr);
+  EXPECT_TRUE(layer.statusText().contains("Only a fully expanded URDF"_L1)) << layer.statusText().toStdString();
+}
+
+TEST(RobotModelLayerTest, MalformedFileReportsTheParseError) {
+  pj::scene3d::RobotModelLayer layer(PJ::ObjectTopicId{}, u"robot"_s);
+  layer.setSourceFileContent(u"broken.urdf"_s, QByteArray(R"(<robot name="r"><link name="a"></robot>)"));
+  EXPECT_EQ(layer.robotModel(), nullptr);
+  EXPECT_TRUE(layer.statusText().startsWith("Parse error"_L1)) << layer.statusText().toStdString();
 }
 
 // Coordinate contract: the layer's model is link-local (prefixed link frame + <origin> x scale) and TF is applied

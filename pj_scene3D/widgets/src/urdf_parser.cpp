@@ -243,7 +243,7 @@ QString firstXacroTag(const QDomElement& root) {
 std::string xacroError(const std::string& evidence) {
   return "Unsupported format: xacro (" + evidence +
          "). Only a fully expanded URDF can be loaded: run `xacro robot.urdf.xacro name:=value > robot.urdf` with "
-         "the arguments your launch file passes, or record /robot_description, which holds the expanded robot.";
+         "the arguments your launch file passes. A recorded /robot_description normally holds the expanded robot.";
 }
 
 }  // namespace
