@@ -1303,6 +1303,64 @@ TEST(RobotModelLayerTest, AutoModeAllCollisionModelPromotesToVisuals) {
   EXPECT_EQ(layer.collisionDrawCountForTest(), 0);
 }
 
+TEST(RobotModelLayerTest, FileUrdfWithCommentedOutXacroIncludeLoads) {
+  pj::scene3d::RobotModelLayer layer(PJ::ObjectTopicId{}, u"robot"_s);
+  layer.setSourceFileContent(u"box.urdf"_s, QByteArray(R"(<?xml version="1.0"?>
+<robot name="box">
+  <!-- <xacro:include filename="$(find box_description)/urdf/sensor.xacro"/> -->
+  <link name="base_link">
+    <visual><geometry><box size="0.9 0.5 0.2"/></geometry></visual>
+  </link>
+</robot>
+)"));
+  ASSERT_NE(layer.robotModel(), nullptr) << layer.statusText().toStdString();
+  EXPECT_TRUE(layer.warning().isEmpty()) << layer.warning().toStdString();
+}
+
+TEST(RobotModelLayerTest, FileUrdfWithXacroElementWarnsInsteadOfDrawingPartOfTheRobot) {
+  pj::scene3d::RobotModelLayer layer(PJ::ObjectTopicId{}, u"robot"_s);
+  layer.setSourceFileContent(u"box.urdf"_s, QByteArray(R"(<?xml version="1.0"?>
+<robot name="box">
+  <xacro:include filename="$(find box_description)/urdf/sensor.xacro"/>
+  <link name="base_link">
+    <visual><geometry><box size="0.9 0.5 0.2"/></geometry></visual>
+  </link>
+</robot>
+)"));
+  EXPECT_EQ(layer.robotModel(), nullptr);
+  EXPECT_TRUE(layer.statusText().contains("Only a fully expanded URDF"_L1)) << layer.statusText().toStdString();
+  EXPECT_EQ(layer.warning(), layer.statusText());
+}
+
+// A file or URL declares no format, so the parser's verdict is the one the user reads.
+TEST(RobotModelLayerTest, FileWithXacroRootElementGetsTheXacroReason) {
+  pj::scene3d::RobotModelLayer layer(PJ::ObjectTopicId{}, u"robot"_s);
+  layer.setSourceFileContent(u"leg.urdf"_s, QByteArray(R"(<xacro:macro name="leg"><link name="leg"/></xacro:macro>)"));
+  EXPECT_EQ(layer.robotModel(), nullptr);
+  EXPECT_TRUE(layer.statusText().contains("Only a fully expanded URDF"_L1)) << layer.statusText().toStdString();
+}
+
+TEST(RobotModelLayerTest, MalformedFileReportsTheParseError) {
+  pj::scene3d::RobotModelLayer layer(PJ::ObjectTopicId{}, u"robot"_s);
+  layer.setSourceFileContent(u"broken.urdf"_s, QByteArray(R"(<robot name="r"><link name="a"></robot>)"));
+  EXPECT_EQ(layer.robotModel(), nullptr);
+  EXPECT_TRUE(layer.statusText().startsWith("Parse error"_L1)) << layer.statusText().toStdString();
+}
+
+// The view keeps its last frame until a layer asks for a repaint: a reload that clears the model and then fails has
+// to ask, or the robot it replaced stays drawn beside the failure.
+TEST(RobotModelLayerTest, AFailedReloadRequestsARepaintForTheModelItCleared) {
+  pj::scene3d::RobotModelLayer layer(PJ::ObjectTopicId{}, u"robot"_s);
+  layer.setSourceFileContent(u"box.urdf"_s, QByteArray(R"(<robot name="box"><link name="base_link"/></robot>)"));
+  ASSERT_NE(layer.robotModel(), nullptr) << layer.statusText().toStdString();
+  int repaints = 0;
+  QObject::connect(&layer, &pj::scene3d::RobotModelLayer::repaintRequested, &layer, [&repaints]() { ++repaints; });
+
+  layer.setSourceFileContent(u"box.urdf"_s, QByteArray(R"(<robot name="box"><link name="base_link"></robot>)"));
+  ASSERT_EQ(layer.robotModel(), nullptr);
+  EXPECT_GE(repaints, 1);
+}
+
 // Coordinate contract: the layer's model is link-local (prefixed link frame + <origin> x scale) and TF is applied
 // exactly once, by the view, which receives the untransformed ModelDrawCall.
 TEST(RobotModelLayerTest, DrawsKeepLinkLocalGeometryAndApplyTfOnce) {

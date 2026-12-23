@@ -277,7 +277,8 @@ class RobotModelLayer : public Scene3DLayer, public ModelRenderable {
   void onDatasetAboutToBeReplaced(PJ::DatasetId dataset_id);
   bool loadFromCurrentSource();
   bool tryLoadTopicDescription();
-  // `roots_base` anchors relative package roots (a URL source's final URL).
+  // `format` is what a topic's parser declares; a file or a URL declares none and passes "urdf", so parseUrdf judges
+  // the document. `roots_base` anchors relative package roots (a URL source's final URL).
   bool applyRobotDescription(
       const QString& text, const QString& format, const QString& label, const QString& urdf_dir, bool source_is_url,
       const QUrl& roots_base = {});

@@ -468,6 +468,9 @@ QLabel[pjStatus="warning"] {
 QLabel[pjStatus="error"] {
     color: ${status_error_ink};
 }
+QLineEdit[pjStatus="warning"] {
+    color: ${status_warning_ink};
+}
 
 QLineEdit {
     color: ${on_input_default};
