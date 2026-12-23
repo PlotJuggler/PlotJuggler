@@ -1101,6 +1101,8 @@ bool RobotModelLayer::loadFromCurrentSource() {
   resetModelState();
   if (had_model) {
     emit sourceFrameChanged({});
+    // The view holds its last frame: without this a load that fails, or waits for a fetch, leaves the old robot drawn.
+    emit repaintRequested();
   }
   setDataWarning({});
 

@@ -1347,6 +1347,20 @@ TEST(RobotModelLayerTest, MalformedFileReportsTheParseError) {
   EXPECT_TRUE(layer.statusText().startsWith("Parse error"_L1)) << layer.statusText().toStdString();
 }
 
+// The view keeps its last frame until a layer asks for a repaint: a reload that clears the model and then fails has
+// to ask, or the robot it replaced stays drawn beside the failure.
+TEST(RobotModelLayerTest, AFailedReloadRequestsARepaintForTheModelItCleared) {
+  pj::scene3d::RobotModelLayer layer(PJ::ObjectTopicId{}, u"robot"_s);
+  layer.setSourceFileContent(u"box.urdf"_s, QByteArray(R"(<robot name="box"><link name="base_link"/></robot>)"));
+  ASSERT_NE(layer.robotModel(), nullptr) << layer.statusText().toStdString();
+  int repaints = 0;
+  QObject::connect(&layer, &pj::scene3d::RobotModelLayer::repaintRequested, &layer, [&repaints]() { ++repaints; });
+
+  layer.setSourceFileContent(u"box.urdf"_s, QByteArray(R"(<robot name="box"><link name="base_link"></robot>)"));
+  ASSERT_EQ(layer.robotModel(), nullptr);
+  EXPECT_GE(repaints, 1);
+}
+
 // Coordinate contract: the layer's model is link-local (prefixed link frame + <origin> x scale) and TF is applied
 // exactly once, by the view, which receives the untransformed ModelDrawCall.
 TEST(RobotModelLayerTest, DrawsKeepLinkLocalGeometryAndApplyTfOnce) {
