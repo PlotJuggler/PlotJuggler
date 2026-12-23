@@ -9,9 +9,10 @@
 // exist only so a FIXED joint can be injected as a static TF edge bridging a frame the data never publishes
 // (robot_model_bridges.h). axis/limit/mimic are not parsed (movable joints are not articulated).
 //
-// xacro is not expanded: a document with a `<xacro:...>` element anywhere, or a .xacro filename, is rejected with an
-// error that names what was found and says only a fully expanded URDF loads. xacro text inside a comment is not an
-// element. The format is inferred from the root element (<robot> ⇒ urdf).
+// xacro is not expanded: a document with a `<xacro:...>` element anywhere, a `${...}` or `$(...)` substitution in any
+// attribute, or a .xacro filename is rejected with an error that names what was found and says only a fully expanded
+// URDF loads. xacro text inside a comment or in element text does not count. The format is inferred from the root
+// element (<robot> ⇒ urdf).
 //
 // Mesh references go through the resolver: package:// enters the resolver chain, bare/file/http paths go through
 // resolveUri's guard.

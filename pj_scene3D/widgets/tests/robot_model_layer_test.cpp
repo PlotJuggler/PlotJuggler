@@ -1332,6 +1332,20 @@ TEST(RobotModelLayerTest, FileUrdfWithXacroElementWarnsInsteadOfDrawingPartOfThe
   EXPECT_EQ(layer.warning(), layer.statusText());
 }
 
+TEST(RobotModelLayerTest, FileUrdfWithXacroSubstitutionWarnsInsteadOfDrawingADefaultShape) {
+  pj::scene3d::RobotModelLayer layer(PJ::ObjectTopicId{}, u"robot"_s);
+  layer.setSourceFileContent(u"box.urdf"_s, QByteArray(R"(<robot name="box">
+  <link name="base_link">
+    <visual><geometry><box size="${width} 0.5 0.2"/></geometry></visual>
+  </link>
+</robot>
+)"));
+  EXPECT_EQ(layer.robotModel(), nullptr);
+  EXPECT_TRUE(layer.statusText().contains("found ${...} in the size attribute of a box element"_L1))
+      << layer.statusText().toStdString();
+  EXPECT_TRUE(layer.statusText().contains("Only a fully expanded URDF"_L1)) << layer.statusText().toStdString();
+}
+
 // A file or URL declares no format, so the parser's verdict is the one the user reads.
 TEST(RobotModelLayerTest, FileWithXacroRootElementGetsTheXacroReason) {
   pj::scene3d::RobotModelLayer layer(PJ::ObjectTopicId{}, u"robot"_s);

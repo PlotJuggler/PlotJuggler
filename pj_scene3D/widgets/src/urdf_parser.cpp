@@ -220,13 +220,28 @@ JointType jointTypeFromString(const QString& type) {
   return JointType::kOther;
 }
 
-// Tag name of the first xacro element in document order, empty when there is none. Only elements count: a generated
-// URDF keeps its source's comments, a commented-out <xacro:include> among them. The document is parsed without
-// namespace processing, so the tag name carries the prefix and the prefix needs no xmlns declaration.
-QString firstXacroTag(const QDomElement& root) {
+// What shows that a document is unexpanded xacro, as text for the error, from the first element in document order
+// that has it; empty for plain URDF. Two things count:
+// - a `<xacro:...>` element. The document is parsed without namespace processing, so the tag name carries the prefix
+//   and the prefix needs no xmlns declaration;
+// - a `${...}` or `$(...)` substitution in an attribute, which would otherwise be read as a broken number or path.
+// A comment is not an element: a generated URDF keeps its source's comments, a commented-out include among them.
+std::string xacroEvidence(const QDomElement& root) {
   for (QDomElement el = root; !el.isNull();) {
     if (el.tagName().startsWith("xacro:"_L1)) {
-      return el.tagName();
+      return "found <" + el.tagName().toStdString() + ">";
+    }
+    const QDomNamedNodeMap attributes = el.attributes();
+    for (int i = 0; i < attributes.count(); ++i) {
+      const QDomNode attribute = attributes.item(i);
+      const QString value = attribute.nodeValue();
+      const bool expression = value.contains("${"_L1);
+      if (expression || value.contains("$("_L1)) {
+        // The value stays out of the error: the status label and the tooltips that show it render markup they detect.
+        return ((expression ? "found ${...} in the "_L1 : "found $(...) in the "_L1) + attribute.nodeName() +
+                " attribute of a "_L1 + el.tagName() + " element"_L1)
+            .toStdString();
+      }
     }
     QDomElement next = el.firstChildElement();
     while (next.isNull() && !el.isNull()) {  // no child: the next sibling of the nearest ancestor that has one
@@ -282,9 +297,10 @@ std::pair<std::optional<RobotModel>, std::string> parseUrdf(
   if (root.isNull()) {
     return {std::nullopt, "Parse error: empty document"};
   }
-  // A xacro element is never skipped: the robot would be drawn without the part it stands for.
-  if (const QString xacro_tag = firstXacroTag(root); !xacro_tag.isEmpty()) {
-    return {std::nullopt, xacroError("found <" + xacro_tag.toStdString() + ">")};
+  // xacro is never skipped: the robot would be drawn without the part an element stands for, or with the default
+  // shape of a number that did not parse.
+  if (const std::string evidence = xacroEvidence(root); !evidence.empty()) {
+    return {std::nullopt, xacroError(evidence)};
   }
   const QString root_tag = root.tagName();
   if (root_tag != "robot"_L1) {

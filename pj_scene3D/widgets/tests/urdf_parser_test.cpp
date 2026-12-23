@@ -276,6 +276,40 @@ TEST(UrdfParser, XacroElementIsRejectedAndNamed) {
   }
 }
 
+// A xacro substitution left in an attribute would be read as a broken number or path: the model is refused and the
+// attribute named, whether or not the file has any xacro element.
+TEST(UrdfParser, XacroSubstitutionInAttributeIsRejectedAndNamed) {
+  const std::pair<const char*, const char*> cases[] = {
+      {R"(<robot name="r"><link name="a"><visual><geometry><box size="${width*2} 0.5 0.2"/></geometry></visual></link></robot>)",
+       "found ${...} in the size attribute of a box element"},
+      {R"(<robot name="r"><link name="a"><visual><geometry><mesh filename="$(find arm_description)/meshes/a.stl"/></geometry></visual></link></robot>)",
+       "found $(...) in the filename attribute of a mesh element"},
+      {R"(<robot name="${prefix}arm"><link name="a"/></robot>)",
+       "found ${...} in the name attribute of a robot element"},
+  };
+  for (const auto& [xml, named] : cases) {
+    UrdfPackageResolver resolver;
+    auto [model, err] = parseUrdf(xml, &resolver, std::string(PJ_SCENE3D_FIXTURES_DIR), false);
+    EXPECT_FALSE(model.has_value()) << xml;
+    EXPECT_NE(err.find(named), std::string::npos) << err;
+    EXPECT_NE(err.find("Only a fully expanded URDF"), std::string::npos) << err;
+  }
+}
+
+// Only the two substitution openers in an attribute count: a lone dollar, a comment and element text are not read as
+// numbers or paths by the parser.
+TEST(UrdfParser, DollarOutsideAnAttributeSubstitutionIsNotXacro) {
+  const std::string xml = R"(<robot name="unit$1">
+  <!-- size="${width} 0.5 0.2" filename="$(find arm_description)/a.stl" -->
+  <link name="cost_in_$"/>
+  <gazebo><plugin name="p"><config>$(find arm_description)/config.yaml ${ns}</config></plugin></gazebo>
+</robot>)";
+  UrdfPackageResolver resolver;
+  auto [model, err] = parseUrdf(xml, &resolver, std::string(PJ_SCENE3D_FIXTURES_DIR), false);
+  ASSERT_TRUE(model.has_value()) << err;
+  EXPECT_EQ(model->links.size(), 1u);
+}
+
 TEST(UrdfParser, NonRobotRootRejected) {
   const std::string xml = R"(<?xml version="1.0"?><sdf version="1.6"><model/></sdf>)";
   UrdfPackageResolver resolver;
