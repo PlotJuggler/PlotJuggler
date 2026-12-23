@@ -9,8 +9,9 @@
 // exist only so a FIXED joint can be injected as a static TF edge bridging a frame the data never publishes
 // (robot_model_bridges.h). axis/limit/mimic are not parsed (movable joints are not articulated).
 //
-// xacro (a `<xacro:` element or a .xacro filename) is rejected with an explicit error string, not a cryptic XML parse
-// failure. The format is inferred from the root element (<robot> ⇒ urdf).
+// xacro is not expanded: a document with a `<xacro:...>` element anywhere, or a .xacro filename, is rejected with an
+// error that names what was found and says only a fully expanded URDF loads. xacro text inside a comment is not an
+// element. The format is inferred from the root element (<robot> ⇒ urdf).
 //
 // Mesh references go through the resolver: package:// enters the resolver chain, bare/file/http paths go through
 // resolveUri's guard.
@@ -46,7 +47,5 @@ std::pair<std::optional<RobotModel>, std::string> parseUrdf(
     const std::string& xml, UrdfPackageResolver* resolver, const std::string& urdf_dir, bool source_is_url = false,
     const std::string& filename = {}, const UrdfParseLimits* limits = nullptr,
     const QMap<QString, QUrl>& package_url_roots = {}, bool remote_only = false);
-
-bool looksLikeXacro(const std::string& xml, const std::string& filename = {});
 
 }  // namespace pj::scene3d

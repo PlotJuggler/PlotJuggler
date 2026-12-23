@@ -220,31 +220,40 @@ JointType jointTypeFromString(const QString& type) {
   return JointType::kOther;
 }
 
-}  // namespace
-
-bool looksLikeXacro(const std::string& xml, const std::string& filename) {
-  if (!filename.empty()) {
-    const QString f = QString::fromStdString(filename);
-    if (f.endsWith(QLatin1String(".xacro"), Qt::CaseInsensitive)) {
-      return true;
+// Tag name of the first xacro element in document order, empty when there is none. Only elements count: a generated
+// URDF keeps its source's comments, a commented-out <xacro:include> among them. The document is parsed without
+// namespace processing, so the tag name carries the prefix and the prefix needs no xmlns declaration.
+QString firstXacroTag(const QDomElement& root) {
+  for (QDomElement el = root; !el.isNull();) {
+    if (el.tagName().startsWith("xacro:"_L1)) {
+      return el.tagName();
     }
+    QDomElement next = el.firstChildElement();
+    while (next.isNull() && !el.isNull()) {  // no child: the next sibling of the nearest ancestor that has one
+      next = el.nextSiblingElement();
+      if (next.isNull()) {
+        el = el.parentNode().toElement();
+      }
+    }
+    el = next;
   }
-  // A `<xacro:` element opener. An `xmlns:xacro` namespace declaration ALONE is
-  // not treated as xacro — a plain (already-expanded) URDF may legitimately
-  // carry the namespace attribute and must still parse.
-  return QString::fromStdString(xml).contains(QLatin1String("<xacro:"));
+  return {};
 }
+
+std::string xacroError(const std::string& evidence) {
+  return "Unsupported format: xacro (" + evidence +
+         "). Only a fully expanded URDF can be loaded: run `xacro robot.urdf.xacro name:=value > robot.urdf` with "
+         "the arguments your launch file passes, or record /robot_description, which holds the expanded robot.";
+}
+
+}  // namespace
 
 std::pair<std::optional<RobotModel>, std::string> parseUrdf(
     const std::string& xml, UrdfPackageResolver* resolver, const std::string& urdf_dir, bool source_is_url,
     const std::string& filename, const UrdfParseLimits* limits, const QMap<QString, QUrl>& package_url_roots,
     bool remote_only) {
-  if (looksLikeXacro(xml, filename)) {
-    return {
-        std::nullopt,
-        "Unsupported format: xacro. Expand it with the arguments your launch file passes "
-        "(`xacro robot.urdf.xacro name:=value > robot.urdf`) and load the result, or record "
-        "/robot_description: it holds the expanded robot."};
+  if (QString::fromStdString(filename).endsWith(".xacro"_L1, Qt::CaseInsensitive)) {
+    return {std::nullopt, xacroError("the file name ends in .xacro")};
   }
   if (xml.size() > kMaxUrdfBytes) {
     const double size_mib = static_cast<double>(xml.size()) / (1024.0 * 1024.0);
@@ -272,6 +281,10 @@ std::pair<std::optional<RobotModel>, std::string> parseUrdf(
   const QDomElement root = doc.documentElement();
   if (root.isNull()) {
     return {std::nullopt, "Parse error: empty document"};
+  }
+  // A xacro element is never skipped: the robot would be drawn without the part it stands for.
+  if (const QString xacro_tag = firstXacroTag(root); !xacro_tag.isEmpty()) {
+    return {std::nullopt, xacroError("found <" + xacro_tag.toStdString() + ">")};
   }
   const QString root_tag = root.tagName();
   if (root_tag != "robot"_L1) {

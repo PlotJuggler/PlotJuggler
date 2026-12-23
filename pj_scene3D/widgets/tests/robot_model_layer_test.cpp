@@ -1303,6 +1303,35 @@ TEST(RobotModelLayerTest, AutoModeAllCollisionModelPromotesToVisuals) {
   EXPECT_EQ(layer.collisionDrawCountForTest(), 0);
 }
 
+TEST(RobotModelLayerTest, FileUrdfWithCommentedOutXacroIncludeLoads) {
+  pj::scene3d::RobotModelLayer layer(PJ::ObjectTopicId{}, u"robot"_s);
+  layer.setSourceFileContent(u"box.urdf"_s, QByteArray(R"(<?xml version="1.0"?>
+<robot name="box">
+  <!-- <xacro:include filename="$(find box_description)/urdf/sensor.xacro"/> -->
+  <link name="base_link">
+    <visual><geometry><box size="0.9 0.5 0.2"/></geometry></visual>
+  </link>
+</robot>
+)"));
+  ASSERT_NE(layer.robotModel(), nullptr) << layer.statusText().toStdString();
+  EXPECT_TRUE(layer.warning().isEmpty()) << layer.warning().toStdString();
+}
+
+TEST(RobotModelLayerTest, FileUrdfWithXacroElementWarnsInsteadOfDrawingPartOfTheRobot) {
+  pj::scene3d::RobotModelLayer layer(PJ::ObjectTopicId{}, u"robot"_s);
+  layer.setSourceFileContent(u"box.urdf"_s, QByteArray(R"(<?xml version="1.0"?>
+<robot name="box">
+  <xacro:include filename="$(find box_description)/urdf/sensor.xacro"/>
+  <link name="base_link">
+    <visual><geometry><box size="0.9 0.5 0.2"/></geometry></visual>
+  </link>
+</robot>
+)"));
+  EXPECT_EQ(layer.robotModel(), nullptr);
+  EXPECT_TRUE(layer.statusText().contains("Only a fully expanded URDF"_L1)) << layer.statusText().toStdString();
+  EXPECT_EQ(layer.warning(), layer.statusText());  // the layer row shows the same reason
+}
+
 // Coordinate contract: the layer's model is link-local (prefixed link frame + <origin> x scale) and TF is applied
 // exactly once, by the view, which receives the untransformed ModelDrawCall.
 TEST(RobotModelLayerTest, DrawsKeepLinkLocalGeometryAndApplyTfOnce) {
