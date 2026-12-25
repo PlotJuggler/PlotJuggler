@@ -382,9 +382,8 @@ bool ToolboxRuntimeHost::onCreateParserIngest(
           PJ_data_source_handle_t{data_source_id}, self->object_store_,
           "toolbox-ingest-" + std::to_string(data_source_id), self->parser_ingest_deps_.register_object_parser,
           // No secondary store/engine (toolbox ingest writes straight into the
-          // primary), and no plugin-DSO keepalive — the toolbox isn't a
-          // DataSource plugin; its render parsers come from the catalog, which
-          // owns their .so lifetime and outlives every ingest context.
+          // primary). Empty keepalive is a gap: stored fetchers and payload anchors are
+          // toolbox code, but the SDK's ToolboxHandle does not expose its library.
           /*secondary_object_store=*/nullptr, /*secondary_data_engine=*/nullptr,
           /*library_keepalive=*/std::shared_ptr<void>{}, self->parser_ingest_deps_.ingest_taps);
 

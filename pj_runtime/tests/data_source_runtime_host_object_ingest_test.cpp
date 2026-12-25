@@ -407,6 +407,30 @@ TEST_F(DataSourceRuntimeHostObjectIngestTest, PureLazyFetcherReleaseRunsWhileDso
   EXPECT_FALSE(dso_mapped) << "the keepalive drops once the stored closure is destroyed";
 }
 
+// The same contract for objects a plugin pushes lazily through its object write host.
+TEST_F(DataSourceRuntimeHostObjectIngestTest, SourceLazyObjectKeepsTheLibraryMappedUntilDestroyed) {
+  bool dso_mapped = true;
+  auto library_keepalive =
+      std::shared_ptr<void>(reinterpret_cast<void*>(0x1), [&dso_mapped](void*) { dso_mapped = false; });
+  PJ::ObjectStore local_store;
+  auto local_host = std::make_unique<PJ::DataSourceRuntimeHost>(
+      engine_, catalog_, dataset_id_, source_handle_, local_store, "probe_source",
+      /*parser_registrar=*/nullptr, /*secondary_object_store=*/nullptr, /*secondary_data_engine=*/nullptr,
+      std::move(library_keepalive));
+  PJ::ServiceRegistryBuilder local_registry;
+  ASSERT_TRUE(local_host->registerServices(local_registry).has_value());
+  auto writer = PJ::sdk::ServiceRegistry(local_registry.view()).require<PJ::sdk::SourceObjectWriteHostService>();
+  ASSERT_TRUE(writer.has_value()) << writer.error();
+  const auto topic = writer->registerTopic("/camera/image", "{}");
+  ASSERT_TRUE(topic.has_value()) << topic.error();
+  ASSERT_TRUE(writer->pushLazy(*topic, 1, [] { return std::vector<uint8_t>{1}; }).has_value());
+
+  local_host.reset();
+  EXPECT_TRUE(dso_mapped);
+  local_store.clear();
+  EXPECT_FALSE(dso_mapped);
+}
+
 // A parser may register an object route and no scalar route (parser_ros does
 // for robot_description). Its parse() then has nothing to write and reports
 // the absent route as an error. That is not a failed message: under every

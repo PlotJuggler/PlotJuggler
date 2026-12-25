@@ -255,9 +255,10 @@ DataSourceRuntimeHost::DataSourceRuntimeHost(
       object_topic_parser_registrar_(std::move(parser_registrar)),
       dataset_id_(dataset_id),
       source_write_host_(engine, source_handle),
-      source_object_write_host_(object_store, dataset_id),
+      source_object_write_host_(object_store, dataset_id, library_keepalive),
       lazy_fetch_mutex_(std::make_shared<std::mutex>()),
-      library_keepalive_(std::move(library_keepalive)),
+      // Copied, not moved: source_object_write_host_ takes the parameter too, whatever the member order.
+      library_keepalive_(library_keepalive),
       ingest_taps_(std::move(ingest_taps)) {
   // The two-engine lockstep of streaming pause/resume: a plugin caching TopicHandle/FieldHandle at start() would find
   // no matching ids in the secondary after the first pause and its worker would die on the next write.

@@ -196,6 +196,73 @@ TEST(PluginDataHostObjectTest, PushLazyDestroyCallbackRunsExactlyOnceOnEviction)
   delete ctx;  // clean up the raw box we allocated in the test.
 }
 
+// The callbacks of a lazy entry are code of the plugin's library, so the entry must hold the library past the host and
+// the catalog, and let go of it only after fetch_ctx_destroy has returned.
+struct LazyLifetimeProbe {
+  std::vector<std::string> events;
+  std::shared_ptr<void> library{
+      this, [](void* p) { static_cast<LazyLifetimeProbe*>(p)->events.emplace_back("unload"); }};
+
+  static bool fetch(void* /*ctx*/, const uint8_t** out_data, uint64_t* out_size) noexcept {
+    static constexpr uint8_t kByte = 7;
+    *out_data = &kByte;
+    *out_size = 1;
+    return true;
+  }
+  static void destroy(void* ctx) noexcept {
+    static_cast<LazyLifetimeProbe*>(ctx)->events.emplace_back("destroy");
+  }
+};
+
+// Compiles against hosts that take no keepalive too: scripts/ci/fail_on_base.sh runs these tests on them.
+template <typename Host, typename Id>
+Host makeHostWithLibrary(ObjectStore& store, Id id, std::shared_ptr<void> library) {
+  if constexpr (requires { Host(store, id, std::move(library)); }) {
+    return Host(store, id, std::move(library));
+  } else {
+    return Host(store, id);
+  }
+}
+
+TEST(PluginDataHostObjectTest, SourceLazyEntryHoldsTheLibraryUntilItsContextIsDestroyed) {
+  LazyLifetimeProbe probe;
+  ObjectStore store;
+  ObjectTopicId topic{};
+  {
+    auto host_impl = makeHostWithLibrary<DatastoreSourceObjectWriteHost>(store, kDatasetId, std::move(probe.library));
+    const auto handle = *SourceObjectWriteHostView{host_impl.raw()}.registerTopic("images", "{}");
+    topic = ObjectTopicId{handle.id};
+    const auto raw = host_impl.raw();
+    PJ_error_t err{};
+    ASSERT_TRUE(raw.vtable->push_lazy(
+        raw.ctx, handle, 100, &LazyLifetimeProbe::fetch, &probe, &LazyLifetimeProbe::destroy, &err));
+  }
+  EXPECT_EQ(probe.events, std::vector<std::string>{}) << "the stored entry must keep the library";
+  EXPECT_TRUE(store.latestAt(topic, 100).has_value());
+
+  store.evictBefore(topic, 1000);
+  EXPECT_EQ(probe.events, (std::vector<std::string>{"destroy", "unload"}));
+}
+
+TEST(PluginDataHostObjectTest, ParserLazyEntryHoldsTheLibraryUntilItsContextIsDestroyed) {
+  LazyLifetimeProbe probe;
+  ObjectStore store;
+  const ObjectTopicId topic =
+      *store.registerTopic({.dataset_id = kDatasetId, .topic_name = "images", .metadata_json = "{}"});
+  {
+    auto host_impl = makeHostWithLibrary<DatastoreParserObjectWriteHost>(store, topic.id, std::move(probe.library));
+    const auto raw = host_impl.raw();
+    PJ_error_t err{};
+    ASSERT_TRUE(
+        raw.vtable->push_lazy(raw.ctx, 100, &LazyLifetimeProbe::fetch, &probe, &LazyLifetimeProbe::destroy, &err));
+  }
+  EXPECT_EQ(probe.events, std::vector<std::string>{}) << "the stored entry must keep the library";
+  EXPECT_TRUE(store.latestAt(topic, 100).has_value());
+
+  store.evictBefore(topic, 1000);
+  EXPECT_EQ(probe.events, (std::vector<std::string>{"destroy", "unload"}));
+}
+
 TEST(PluginDataHostObjectTest, PushLazyWithNullFetchFnFails) {
   Fixture f;
   const auto topic = *f.host.registerTopic("bogus", "{}");

@@ -364,8 +364,8 @@ class DataSourceRuntimeHost {
   std::unique_ptr<ServiceRegistryBuilder> registry_;  // bind()'s; heap, as the plugin holds its address
   // Shared by the lazy closures: some sources wrap readers whose deferred fetch is not safe concurrently.
   std::shared_ptr<std::mutex> lazy_fetch_mutex_;
-  // Keeps the plugin DSO mapped while any lazy payload anchor of this host lives: an anchor's release function is
-  // plugin code, and a cached ResolvedObjectEntry can outlive the extension catalog.
+  // Keeps the plugin DSO mapped while any lazy payload anchor or lazily pushed object of this host lives: their release
+  // functions are plugin code, and a cached ResolvedObjectEntry can outlive the extension catalog.
   std::shared_ptr<void> library_keepalive_;
   // Its callbacks run synchronously while cbPushMessage owns the payload anchor.
   std::shared_ptr<ObjectIngestTapRegistry> ingest_taps_;
