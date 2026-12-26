@@ -271,6 +271,18 @@ const MeshMapLayer* familyKey(
 
 }  // namespace
 
+void SceneViewWidget::setPreview(Preview preview) {
+  if (preview_ == preview) {
+    return;
+  }
+  preview_ = preview;
+  if (!preview.adaptive) {
+    interaction_timer_.stop();
+  }
+  render_mode_hdr_written_ = -1;
+  invalidateContent();
+}
+
 SceneViewWidget::SceneViewWidget(QWidget* parent) : QRhiWidget(parent) {
   // A per-view budget must fit one quint32-sized buffer (the point and pose budgets bound the sum of per-layer
   // buffers); the marker and model passes check their own.
@@ -315,6 +327,9 @@ SceneViewWidget::SceneViewWidget(QWidget* parent) : QRhiWidget(parent) {
   setMinimumSize(320, 240);
   setFocusPolicy(Qt::StrongFocus);
   setMouseTracking(true);
+  interaction_timer_.setSingleShot(true);
+  interaction_timer_.setInterval(180);
+  connect(&interaction_timer_, &QTimer::timeout, this, &SceneViewWidget::invalidateContent);
   // Qt's own failure (no QRhi for this window, e.g. its API differs from the one
   // another widget pinned the window to) reaches the log and the dock warning too.
   connect(this, &QRhiWidget::renderFailed, this, [this] {
@@ -1058,6 +1073,7 @@ struct SceneViewWidget::PreparedFrame {
     bool operator==(const ShadowKey&) const = default;
   };
 
+  float pixel_scale = 1.0F;
   bool hdr_active = false;
   bool ssao_active = false;
   bool edl_active = false;
@@ -1115,9 +1131,10 @@ void SceneViewWidget::render(QRhiCommandBuffer* command_buffer) {
   // The HDR chain renders at render_scale x the output and the present pass
   // downsamples it (SSAA); the direct fallback stays at output size.
   const QSize output_size = target->pixelSize();
+  const float scale = interaction_timer_.isActive() ? 0.7F : render_scale_;
   const QSize scaled_size(
-      std::max(1, static_cast<int>(std::lround(static_cast<float>(output_size.width()) * render_scale_))),
-      std::max(1, static_cast<int>(std::lround(static_cast<float>(output_size.height()) * render_scale_))));
+      std::max(1, static_cast<int>(std::lround(static_cast<float>(output_size.width()) * scale))),
+      std::max(1, static_cast<int>(std::lround(static_cast<float>(output_size.height()) * scale))));
   // The one owner of the frame's stage flags: HDR, SSAO and EDL here, shadows in
   // prepareFrame() once the casters are known.
   PreparedFrame& frame = *frame_;
@@ -1127,6 +1144,7 @@ void SceneViewWidget::render(QRhiCommandBuffer* command_buffer) {
     rejectHdr(scaled_size, tr("A scene pipeline has no HDR variant on this GPU"));
   }
   frame.hdr_active = ensureHdrResources(current_rhi, scaled_size);
+  frame.pixel_scale = frame.hdr_active ? scale : 1.0F;
   hdr_->state.last_active = frame.hdr_active;
   const QSize render_size = frame.hdr_active ? scaled_size : output_size;
 
@@ -1362,7 +1380,7 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
   QRhiResourceUpdateBatch* updates = rhi->nextResourceUpdateBatch();
   const RhiFrameContext context{rhi, updates, render_origin, view.view_projection, view.view};
   if (const int hdr = frame.hdr_active ? 1 : 0; hdr != render_mode_hdr_written_) {
-    const RenderModeUniforms data_render_mode{{hdr, 0, 0, 0}};
+    const RenderModeUniforms data_render_mode{{hdr, 0, preview_.preserve_colors, preview_.studio}};
     const RenderModeUniforms annotation_render_mode{{hdr, 1, 0, 0}};
     updates->updateDynamicBuffer(render_mode_uniform_buffer_, 0, kRenderModeUniformBytes, &data_render_mode);
     updates->updateDynamicBuffer(
@@ -1380,7 +1398,7 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
   last_triangle_vertex_count_ = grid_pass_->lastTriangleVertexCount();
   const bool shadows_requested = shading_params_.shadows_enabled && tf_ != nullptr;
   // A family never built (no layer of its kind since the last release) prepares nothing.
-  marker_pass_->prepare(context);
+  marker_pass_->prepare(context, preview_.preserve_colors);
   model_pass_->prepare(context, shading_params_);
 
   if (!shading_params_.shadows_enabled && shadow_->texture != nullptr) {
@@ -1430,7 +1448,7 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
     // The EDL neighbour radius is in render pixels: scale it with the supersampling.
     composite.edl_params = {
         look::kEdlStrength,
-        look::kEdlRadiusPx * render_scale_,
+        look::kEdlRadiusPx * frame.pixel_scale,
         look::kEdlMaxGap,
         frame.edl_active ? 1.0F : 0.0F,
     };
@@ -1440,7 +1458,10 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
         hdr_->depth_resolve ? 1.0F : 0.0F,
         0.0F,
     };
-    composite.grade_params = {static_cast<float>(std::clamp(composite_params_.tonemap_mode, 0, 3)), 0.0F, 0.0F, 0.0F};
+    composite.grade_params = {
+        static_cast<float>(std::clamp(composite_params_.tonemap_mode, 0, 3)),
+        preview_.cloud_edl && view.inverse_projection_valid ? 1.0F : 0.0F, preview_.preserve_colors ? 1.0F : 0.0F,
+        frame.pixel_scale};
     updates->updateDynamicBuffer(hdr_->composite_uniforms.get(), 0, kCompositeUniformBytes, &composite);
     if (frame.ssao_active && ssao_uniform_buffer_ != nullptr) {
       SsaoUniforms ssao_uniforms;
@@ -1483,17 +1504,23 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
 
   // Screen-space point sizes are in output pixels; the HDR chain renders at
   // render_scale times them.
-  const float pixel_scale = frame.hdr_active ? render_scale_ : 1.0F;
+  const float pixel_scale = frame.pixel_scale;
   point_pass_->prepare(
-      context,
-      PointRhiPass::ViewInputs{view.projection, render_size, static_cast<float>(devicePixelRatio()), pixel_scale});
+      context, PointRhiPass::ViewInputs{
+                   view.projection, render_size, static_cast<float>(devicePixelRatio()), pixel_scale,
+                   frame.hdr_active && (preview_.cloud_edl || preview_.preserve_colors), preview_.spatial_lod});
   pose_pass_->prepare(context, tf_triad_instances_, tf_triad_revision_);
-  grid_pass_->prepare(context, shadow_active);
+  grid_pass_->prepare(
+      context, shadow_active,
+      shadow_active && preview_.ground && (!grid_visible_ || grid_style_ == GridStyle::kLines) ? &render_shadow_bounds
+                                                                                               : nullptr);
   occupancy_pass_->prepare(context);
   voxel_pass_->prepare(context);
   gridmap_pass_->prepare(context, shading_params_);
   meshmap_pass_->prepare(context, shading_params_);
-  trail_pass_->prepare(context, admission.fixed_frame, render_time_, render_size, pixel_scale);
+  trail_pass_->prepare(
+      context, admission.fixed_frame, render_time_, render_size, pixel_scale,
+      frame.hdr_active && preview_.preserve_colors);
 
   frame.viewport =
       QRhiViewport(0.0F, 0.0F, static_cast<float>(render_size.width()), static_cast<float>(render_size.height()));
@@ -1659,6 +1686,9 @@ void SceneViewWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (before != camera_->state()) {
+    if (preview_.adaptive) {
+      interaction_timer_.start();
+    }
     camera_gesture_changed_ = true;
   }
   invalidateContent();
@@ -1668,6 +1698,9 @@ void SceneViewWidget::mouseMoveEvent(QMouseEvent* event) {
 void SceneViewWidget::wheelEvent(QWheelEvent* event) {
   const float ticks = static_cast<float>(event->angleDelta().y()) / 120.0F;
   const CameraState before = camera_->state();
+  if (preview_.adaptive && ticks != 0.0F) {
+    interaction_timer_.start();
+  }
   camera_->zoomToCursor(ticks, glm::vec2(event->position().x(), event->position().y()), width(), height());
   invalidateContent();
   emitPresentationIfChanged(before);

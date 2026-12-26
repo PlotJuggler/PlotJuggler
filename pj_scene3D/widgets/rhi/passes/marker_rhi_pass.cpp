@@ -752,7 +752,8 @@ void MarkerRhiPass::releaseLayerGpu(LayerGpu& gpu) {
   gpu = {};
 }
 
-void MarkerRhiPass::prepare(const RhiFrameContext& frame) {
+void MarkerRhiPass::prepare(const RhiFrameContext& frame, bool preserve_colors) {
+  preserve_colors_ = preserve_colors;
   if (!ready()) {
     return;
   }
@@ -858,6 +859,9 @@ const ScenePipeline* MarkerRhiPass::instancePipeline(const Draw& draw) const {
 bool MarkerRhiPass::submit(
     QRhiCommandBuffer* command_buffer, const Draw& draw, ScenePass pass, const ScenePipelineRegistry& registry,
     const QRhiViewport& viewport) const {
+  if (pass == ScenePass::kHdrColor && preserve_colors_) {
+    pass = ScenePass::kHdrAnnotation;
+  }
   QRhiGraphicsPipeline* pipeline = registry.resolve(instancePipeline(draw), pass);
   if (pipeline == nullptr || draw.count == 0U) {
     return false;
@@ -868,7 +872,7 @@ bool MarkerRhiPass::submit(
   if (draw.kind == Kind::kStreamLines || draw.kind == Kind::kStreamTriangles) {
     command_buffer->setGraphicsPipeline(pipeline);
     command_buffer->setViewport(viewport);
-    command_buffer->setShaderResources(annotation_bindings_);
+    command_buffer->setShaderResources(preserve_colors_ ? data_bindings_ : annotation_bindings_);
     const QRhiCommandBuffer::VertexInput input(draw.buffer, draw.offset * static_cast<quint32>(sizeof(ColorVertex)));
     command_buffer->setVertexInput(0, 1, &input);
     if (draw.kind == Kind::kStreamLines) {

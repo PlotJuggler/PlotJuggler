@@ -1660,6 +1660,7 @@ class MainWindow : public QMainWindow {
   QWidget* scene3d_config_page_ = nullptr;
 #endif
 #ifdef PJ_WITH_SCENE3D
+  bool scene3d_preview_ = false;
   class Scene3DConfigPanel* scene3d_config_panel_ = nullptr;
 #endif
 #ifdef PJ_WITH_SCENE2D

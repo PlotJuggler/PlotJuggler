@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<ui version="4.0">
+ <class>MeshViewer</class>
+ <widget class="QWidget" name="MeshViewer">
+  <property name="windowTitle"><string>Scene 3D comparison</string></property>
+  <layout class="QHBoxLayout" name="layout">
+   <item><widget class="pj::scene3d::SceneViewWidget" name="view"/></item>
+   <item>
+    <widget class="QWidget" name="controls">
+     <property name="maximumWidth"><number>250</number></property>
+     <layout class="QVBoxLayout" name="panel">
+      <item><widget class="QLabel" name="source"><property name="wordWrap"><bool>true</bool></property></widget></item>
+      <item><widget class="QPushButton" name="preview"><property name="text"><string>Preview changes (Space)</string></property><property name="checkable"><bool>true</bool></property><property name="checked"><bool>true</bool></property></widget></item>
+      <item><widget class="QCheckBox" name="studio"><property name="text"><string>Studio lighting</string></property><property name="checked"><bool>true</bool></property></widget></item>
+      <item><widget class="QCheckBox" name="ground"><property name="text"><string>Contact shadows</string></property><property name="checked"><bool>true</bool></property></widget></item>
+      <item><widget class="QCheckBox" name="edl"><property name="text"><string>Cloud depth shading</string></property><property name="checked"><bool>true</bool></property></widget></item>
+      <item><widget class="QCheckBox" name="colors"><property name="text"><string>Preserve data colours</string></property><property name="checked"><bool>true</bool></property></widget></item>
+      <item><widget class="QCheckBox" name="lod"><property name="text"><string>Spatial cloud detail</string></property><property name="checked"><bool>true</bool></property></widget></item>
+      <item><widget class="QCheckBox" name="adaptive"><property name="text"><string>Reduce resolution in motion</string></property><property name="checked"><bool>true</bool></property></widget></item>
+      <item><widget class="QCheckBox" name="grid"><property name="text"><string>Ground grid</string></property></widget></item>
+      <item><widget class="QCheckBox" name="hud"><property name="text"><string>Frame timings (P)</string></property><property name="shortcut"><string>P</string></property></widget></item>
+      <item><widget class="QPushButton" name="fit"><property name="text"><string>Fit scene</string></property></widget></item>
+      <item><widget class="QPushButton" name="save"><property name="text"><string>Save comparison…</string></property></widget></item>
+      <item><widget class="QLabel" name="status"><property name="wordWrap"><bool>true</bool></property></widget></item>
+      <item><spacer name="stretch"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>10</width><height>30</height></size></property></spacer></item>
+     </layout>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget><class>pj::scene3d::SceneViewWidget</class><extends>QWidget</extends><header>pj_scene3d_widgets/scene_view_widget.h</header></customwidget>
+ </customwidgets>
+</ui>

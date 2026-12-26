@@ -62,6 +62,7 @@ struct ScenePipeline {
   mutable bool failed = false;  // optional only: a variant could not be created
   std::unique_ptr<QRhiGraphicsPipeline> direct;
   mutable std::unique_ptr<QRhiGraphicsPipeline> hdr;
+  mutable std::unique_ptr<QRhiGraphicsPipeline> annotation;
   mutable std::unique_ptr<QRhiGraphicsPipeline> depth;
 };
 
@@ -130,6 +131,7 @@ void ScenePipelineRegistry::setVariantTargets(
 
 void ScenePipelineRegistry::releaseVariants() {
   for (const auto& pipeline : pipelines_) {
+    pipeline->annotation.reset();
     pipeline->depth.reset();
     pipeline->hdr.reset();
   }
@@ -160,7 +162,8 @@ ScenePipelineRegistry::Counts ScenePipelineRegistry::counts() const {
   for (const auto& pipeline : pipelines_) {
     ++counts.registered;
     counts.directs += pipeline->direct != nullptr ? 1 : 0;
-    counts.hdr_variants += (pipeline->hdr != nullptr ? 1 : 0) + (pipeline->depth != nullptr ? 1 : 0);
+    counts.hdr_variants += (pipeline->annotation != nullptr ? 1 : 0) + (pipeline->hdr != nullptr ? 1 : 0) +
+                           (pipeline->depth != nullptr ? 1 : 0);
   }
   return counts;
 }
@@ -181,6 +184,11 @@ QRhiGraphicsPipeline* ScenePipelineRegistry::resolve(const ScenePipeline* pipeli
         pipeline->hdr = createVariant(*pipeline, pass);
       }
       return pipeline->hdr.get();
+    case ScenePass::kHdrAnnotation:
+      if (!pipeline->annotation) {
+        pipeline->annotation = createVariant(*pipeline, pass);
+      }
+      return pipeline->annotation.get();
     case ScenePass::kDepthReplay:
       // The composite finds the background by depth: a draw that writes none leaves no coverage, so its tint over
       // the background stays ungraded and SSAO/EDL never see it.
@@ -209,7 +217,11 @@ std::unique_ptr<QRhiGraphicsPipeline> ScenePipelineRegistry::createVariant(
     desc.blend = blend;
     variant = createPipeline(rhi_, desc, depth_, 1);
   } else {
-    variant = createPipeline(rhi_, pipeline.desc, hdr_, hdr_samples_);
+    PipelineDesc desc = pipeline.desc;
+    if (pass == ScenePass::kHdrAnnotation) {
+      desc.blend = annotationAlphaBlend();
+    }
+    variant = createPipeline(rhi_, desc, hdr_, hdr_samples_);
   }
   if (variant == nullptr && pipeline.optional) {
     pipeline.failed = true;

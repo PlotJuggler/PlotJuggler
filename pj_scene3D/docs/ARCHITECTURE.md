@@ -205,8 +205,8 @@ dock therefore still blends over it. `SceneViewTestAccess::lastSubmittedLayerIds
 `ScenePipelineRegistry` owns every scene pipeline (each family's, the grid's, the TF triads'). A family registers a
 complete `PipelineDesc` with `add(desc, part)` and keeps the handle; the registry builds each variant from the one
 description through `createPipeline()`: **direct** for the widget's target, **HDR colour** and **depth replay** for
-the chain's targets. A state set in the description reaches every variant, except that the direct variant writes no
-alpha: its target is the view's output, which Qt composites by its alpha, so it keeps the clear's opaque backdrop
+the chain's targets. The **HDR annotation** variant overrides the blend for colour-preserved markers. The direct
+variant leaves the clear's opaque alpha intact because Qt composites the widget's output by its alpha
 (an annotation's alpha write would let the window show through it). `resolve(handle, pass)` returns the variant a
 `ScenePass` binds.
 
@@ -220,9 +220,9 @@ resolves no variant.
   failure state;
 - **HDR variant** (from `resolve()`): the frame is withheld before the present and the next `render()` drops the
   chain for that size (`rejectHdr`); for the rest of that frame `resolve()` returns no HDR variant and compiles none;
-- **optional** (`add(desc, part, true)`): no latch; it resolves to nullptr from then on and its family draws the
-  same thing another way from that very bind (the point list falls back to quads; the grid's shadow receiver draws
-  unshadowed cells and the view turns shadows off).
+- **optional** (`add(desc, part, true)`): the failed pipeline resolves to nullptr on subsequent binds.
+  Point lists fall back to quads. Filled cells draw without shadows and the view turns shadows off if their
+  receiver fails. Failure of the separate preview ground receiver omits only that ground shadow.
 
 A withheld frame records its uploads and keeps the target's last full frame (`keepLastFrameOrClear()`). The depth
 replay never draws a pipeline that writes no depth (translucent markers and models, occupancy, translucent grid and
@@ -279,7 +279,7 @@ backend ignores `QRhiTexture::sRGB` for uncompressed formats). `present.frag` ap
 tonemap, saturation and the sRGB encode; the knobs are `CompositeParams`, defaults in `scene_look_defaults.h`. The
 direct fallback writes display-referred colour without a grade.
 
-**HDR alpha is a tonemap-bypass marker, not coverage.** Data draws write it with the coverage-union blend
+**HDR alpha controls grading.** By default data draws write it with the coverage-union blend
 (`PJ::straightAlphaBlend`); annotations (TF triads and lines) add nothing (`annotationAlphaBlend`), so they present
 flat and vivid, and the background keeps the exact theme colour. The direct pass has no marker: its pipelines leave
 alpha opaque (see "Pipeline registry").
@@ -293,15 +293,55 @@ the resolve chain. `SceneViewTestAccess::setForceDepthReplay()` keeps the replay
 **SSAO** writes raw AO into coverage green from the depth (deterministic hemisphere kernel, `ssao_kernel.h`); the
 present blurs it and applies it scene-wide before EDL and the tonemap.
 
-**EDL** is restricted to meshes. The mask pass replays only the prepared model ranges with red-only writes and
+**Mesh EDL** uses a separate mask. The mask pass replays only the prepared model ranges with red-only writes and
 `LessOrEqual` depth tests against the scene depth, so non-mesh depth still occludes hidden meshes. The present
 darkens a mesh pixel whose neighbours are farther or not mesh, with the log-depth gap clamped (`look::kEdlMaxGap`)
 and a hue-preserving floor (`CompositeParams::edl_floor`); the radius is in device pixels scaled by
 `render_scale`.
 
+### Rendering preview
+
+Desktop Preferences → Scene 3D applies the preview to existing and future views on OK. The switch is off on
+startup. It belongs to the main window and is absent from both settings and layout XML. The standalone viewer
+uses the same `SceneViewWidget::Preview` options independently.
+
+- Model shading uses analytic warm and cool highlights with roughness-dependent widths. With shadows enabled,
+  the grid pass can receive the filtered shadow on an invisible fixed-frame z=0 plane when the grid is hidden
+  or lines only. The receiver writes no depth. Filled cells use their own shadow receiver.
+- In HDR, opaque points can write an above-one alpha tag without blending. The tag survives a single covered
+  MSAA sample. The present pass can skip colour grading and compare neighbouring cloud depths independently.
+  Cloud EDL shades the farther side of a depth break and ignores missing or non-cloud neighbours. To inspect
+  the original palette, enable colour preservation alone. Shape lighting and edge blending still apply.
+  Markers and trails use a separate HDR blend variant that bypasses grading while preserving depth replay
+  coverage. The direct path already uses display colours and has no screen-space cloud shading.
+- Spatial detail partitions eligible dense, static point clouds by their local bounds on upload. Each cell has
+  a deterministic shuffle. Camera movement selects a prefix by projected size and coalesces adjacent draw ranges
+  without uploading again. Changing this option can rebuild the buffer. Depth clouds, streaming clouds,
+  faded ranges and clouds outside the size limits in `PointRhiPass::prepare` keep their original order.
+  The partition needs a temporary packed copy and falls back to the original upload on allocation failure.
+- Camera drags and wheel zoom temporarily lower the HDR render scale. The idle timer restores the configured
+  scale. Output size, overlays, camera and layer data stay unchanged.
+
+Build just the viewer with `./build.sh --target scene3d_mesh_viewer`. From a configured desktop build:
+
+```sh
+cmake --build build --target scene3d_mesh_viewer
+viewer=build/pj_scene3D/demos/scene3d_mesh_viewer
+"$viewer" path/to/robot.urdf --root path/to/packages
+"$viewer" --cloud --field
+"$viewer" --cloud --only edl --compare build/cloud-comparison
+```
+
+With no arguments the viewer prompts for a URDF. It uses the joint origins and lifts the lowest visual to z=0.
+Space switches between the original and the checked effects. P toggles frame timings.
+**Save comparison** creates a folder with two PNGs
+from the same camera. `--compare DIR` writes `before.png` and `after.png` in DIR and exits. Use `--only studio`
+or `--only ground` on a robot, or `--only edl`, `--only colors` or `--only lod` on the synthetic terrain.
+The viewer opts into the HDR chain on software renderers unless `PJ_SCENE3D_SOFTWARE_HDR` is set explicitly.
+
 ### Presentation and overlays
 
-The scene chain renders at `render_scale` × the output (clamped to [1, 4]): every chain target, the viewport, the
+Outside adaptive camera motion the scene chain renders at `render_scale` × the output (clamped to [1, 4]): every chain target, the viewport, the
 aspect, the point-size scale, the budgets and the latches use that size, and the present downsamples. The direct
 fallback ignores the scale. `OverlayRhiPass` then draws at output resolution:
 
@@ -332,8 +372,8 @@ orchestration (`submitShadowPass`); the model family owns the depth-only caster 
 - **Light frustum** (`core/shadow_camera.h`): the casters' bounds grown to where the shadow lands on the ground
   (`extendAabbToGroundShadow`), then bounding-sphere extents (rotation-invariant), texel-snapped along a light-only
   basis so edges do not crawl.
-- **Receivers:** models and the filled-cell grid, through one lookup (`shadow_sampling.glslinc`); markers do not
-  receive. Outside the light frustum is lit; the factor multiplies only the key-light term.
+- **Receivers:** models, filled grid cells and the invisible preview ground share `shadow_sampling.glslinc`.
+  Models apply the shadow to the key light. Markers receive no shadow. Outside the light frustum is lit.
 - **Gating:** `MeshShadingParams::shadows_enabled`, a bound `TransformBuffer` and a caster with a valid fit.
 - **Reuse:** the map is rendered only when its key changes (resource generation, the model pass's shadow revision,
   the light view-projection, the render origin). An orbit keeps it; a pan or follow (a new render origin) renders it.

@@ -744,7 +744,8 @@ if(PJ_BUILD_TESTS)
     # The 3D scene panel's Settings area follows the last row clicked, a robot model row included.
     if(TARGET pj_scene3d_widgets)
         list(APPEND PJ_APP_GUI_TEST_SOURCES
-            tests/scene3d_config_panel_test.cpp)
+            tests/scene3d_config_panel_test.cpp
+            tests/preferences_scene3d_preview_test.cpp)
     endif()
 
     # Window frame: the system title bar by default, the frameless custom one

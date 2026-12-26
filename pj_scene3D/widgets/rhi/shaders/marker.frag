@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: MPL-2.0
 #version 440
 
+#extension GL_GOOGLE_include_directive : require
+#include "srgb.glslinc"
+
 layout(std140, binding = 8) uniform RenderMode {
-    ivec4 render_mode;  // x: 1 when writing the linear-light HDR target
+    ivec4 render_mode;  // x: linear HDR target, z: preserve marker colours
 };
 
 layout(location = 0) in vec4 marker_color;
 layout(location = 0) out vec4 fragment_color;
 
 void main() {
-    // Decoded marker colors are written directly into the scene target;
-    // unlike display-referred point/voxel colors, they are not
-    // linearized by the shader before the composite.
-    fragment_color = marker_color;
+    vec3 color = render_mode.x != 0 && render_mode.z != 0 ? srgbToLinear(marker_color.rgb) : marker_color.rgb;
+    fragment_color = vec4(color, marker_color.a);
 }

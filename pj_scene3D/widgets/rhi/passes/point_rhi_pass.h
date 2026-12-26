@@ -43,6 +43,7 @@ class PointRhiPass {
     Layout layout = Layout::kAttribute;
     /// kOpaque: every point, or the in-range half; kTranslucent: the faded half.
     DrawClass draw_class = DrawClass::kOpaque;
+    quint32 byte_offset = 0;
   };
 
   /// What prepare() needs beyond RhiFrameContext, all for this frame.
@@ -54,6 +55,8 @@ class PointRhiPass {
     /// pixel sizes are output pixels and scale with it, so supersampling keeps
     /// what the user sees.
     float pixel_scale = 1.0F;
+    bool tag_cloud = false;
+    bool spatial_lod = false;
   };
 
   /// Binds the view's resources; registers no pipeline: each layout and geometry pair registers with the setup's
@@ -82,7 +85,7 @@ class PointRhiPass {
   /// (lastPointBounds(), lastDepthBounds()).
   void admit(const PlaceFn& place);
   void prepare(const RhiFrameContext& frame, const ViewInputs& view);
-  /// The prepared draws of `layer` (none, one, or opaque then faded).
+  /// The prepared draws of `layer` (opaque ranges, then the optional faded half).
   [[nodiscard]] std::span<const Draw> drawsFor(const PointRenderable* layer) const {
     return findDraws(draws_, layer);
   }
@@ -91,6 +94,16 @@ class PointRhiPass {
       const QRhiViewport& viewport) const;
   void release();
 
+  /// Prepared points, counting the two halves of a faded cloud only once.
+  [[nodiscard]] std::uint64_t submittedPoints() const {
+    std::uint64_t count = 0;
+    for (const Draw& draw : draws_) {
+      if (draw.draw_class == DrawClass::kOpaque) {
+        count += draw.instance_count;
+      }
+    }
+    return count;
+  }
   [[nodiscard]] int lastPointLayerCount() const {
     return last_point_layer_count_;
   }
@@ -134,7 +147,14 @@ class PointRhiPass {
 #endif
 
  private:
+  struct Block {
+    AABB bounds;
+    quint32 first = 0;
+    quint32 count = 0;
+  };
   struct LayerGpu {
+    std::vector<Block> blocks;
+    bool spatial_requested = false;
     QRhiBuffer* instances = nullptr;
     quint32 capacity = 0;
     quint32 count = 0;
@@ -156,7 +176,9 @@ class PointRhiPass {
   /// An SRB over `uniforms` bytes [offset, offset + kPointUniformBytes) and the render mode.
   QRhiShaderResourceBindings* createLayerBindings(QRhi* rhi, QRhiBuffer* uniforms, quint32 offset) const;
   bool ensureLayerGpu(QRhi* rhi, LayerGpu& gpu);
-  bool uploadInstances(QRhi* rhi, QRhiResourceUpdateBatch* updates, PointRenderable* layer, LayerGpu& gpu);
+  bool uploadInstances(
+      QRhi* rhi, QRhiResourceUpdateBatch* updates, PointRenderable* layer, LayerGpu& gpu, bool spatial);
+  static QByteArray partition(const QByteArray& bytes, const AABB& bounds, LayerGpu& gpu);
   static void releaseLayerGpu(LayerGpu& gpu);
 
   QRhiBuffer* render_mode_uniforms_ = nullptr;   // view-owned

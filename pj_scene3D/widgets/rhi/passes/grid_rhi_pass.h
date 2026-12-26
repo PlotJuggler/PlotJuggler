@@ -62,6 +62,10 @@ class GridRhiPass {
     return registry.optionalFailed(shadow_pipeline_);
   }
 
+  [[nodiscard]] bool groundShadowReady(const ScenePipelineRegistry& registry) const {
+    return ground_visible_ && !registry.optionalFailed(ground_pipeline_);
+  }
+
   /// Rebuilds the grid and the connection vertices whose inputs (including `tf`'s
   /// revision) changed since their last build, and takes the origin offset; `tf`
   /// may be null (no connections). The next prepare() uploads what was rebuilt.
@@ -76,7 +80,7 @@ class GridRhiPass {
   /// Uploads freshly built vertices and the origin offset, and picks the cell
   /// pipeline: the shadow receiver when `shadow_active`. When a vertex buffer
   /// cannot grow, its part draws nothing until an upload succeeds.
-  void prepare(const RhiFrameContext& frame, bool shadow_active);
+  void prepare(const RhiFrameContext& frame, bool shadow_active, const AABB* ground_bounds = nullptr);
   /// Records the prelude: grid cells, grid lines, then connection lines.
   void submit(
       QRhiCommandBuffer* command_buffer, ScenePass pass, const ScenePipelineRegistry& registry,
@@ -125,6 +129,9 @@ class GridRhiPass {
   // The line pipeline with the annotation alpha blend: its HDR variant draws the
   // connections (the direct pass and depth replay use line_pipeline_'s).
   const ScenePipeline* connection_line_pipeline_ = nullptr;
+  const ScenePipeline* ground_pipeline_ = nullptr;
+  QRhiBuffer* ground_buffer_ = nullptr;
+  bool ground_visible_ = false;
   const ScenePipeline* shadow_pipeline_ = nullptr;
   // binding 3 of grid.vert/grid_cell.*: the grid's offset and line parameters,
   // and a zero offset for the connections

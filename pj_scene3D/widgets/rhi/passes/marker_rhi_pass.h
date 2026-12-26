@@ -122,7 +122,7 @@ class MarkerRhiPass {
   /// Rebuilds and uploads the admitted layers whose LayerKey changed (and the unit meshes once) and releases the GPU
   /// state of layers not admitted this frame. A layer whose buffers cannot be allocated has no draws this frame and
   /// retries the next.
-  void prepare(const RhiFrameContext& frame);
+  void prepare(const RhiFrameContext& frame, bool preserve_colors = false);
   /// The prepared ranges of `layer`, in submission order.
   [[nodiscard]] std::span<const Draw> drawsFor(const SceneEntitiesLayer* layer) const {
     return findDraws(draws_, layer);
@@ -308,6 +308,7 @@ class MarkerRhiPass {
   /// [pipeline][depth_write]
   std::array<std::array<const ScenePipeline*, 2>, kPipelineCount> pipelines_{};
   std::array<MeshGpu, 5> meshes_{};
+  bool preserve_colors_ = false;
   bool line_segments_ = false;  ///< RhiPassSetup::line_segments of initialize()
 
   std::vector<SceneEntitiesLayer*> layers_;

@@ -10,6 +10,8 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <new>
+#include <random>
 
 #include "pj_scene3d_core/cube_draw_policy.h"
 #include "pj_scene3d_core/scene_limits.h"
@@ -130,6 +132,11 @@ bool PointRhiPass::ensurePipelines(Layout layout, Geometry geometry, bool faded)
     if (pair[half] == nullptr && !attempted[half]) {
       attempted[half] = true;
       desc.depth_write = half == 0;
+      if (half == 0) {
+        desc.blend->enable = false;
+      } else {
+        desc.blend = PJ::straightAlphaBlend();
+      }
       pair[half] = registry_->add(desc, part_, optional);
     }
   }
@@ -179,7 +186,7 @@ void PointRhiPass::prepare(const RhiFrameContext& frame, const ViewInputs& view)
   const float device_width = static_cast<float>(std::max(view.device_size.width(), 1));
   const float device_height = static_cast<float>(std::max(view.device_size.height(), 1));
   const float dpr = std::max(view.device_pixel_ratio, 1.0F);
-  const float pixel_scale = std::max(view.pixel_scale, 1.0F);
+  const float pixel_scale = view.pixel_scale;
   const bool perspective = view.projection[3][3] == 0.0F;
   const glm::vec4 face_pick_eye = facePickReference(frame.view, view.projection);
   const float clip_y_up = rhiConventions(*frame.rhi).y_up_in_ndc ? 1.0F : -1.0F;
@@ -188,20 +195,30 @@ void PointRhiPass::prepare(const RhiFrameContext& frame, const ViewInputs& view)
   for (const auto& admitted : admitted_) {
     PointRenderable* layer = admitted.layer;
     LayerGpu& gpu = layer_gpu_[layer];
-    if (!ensureLayerGpu(frame.rhi, gpu) || !uploadInstances(frame.rhi, frame.updates, layer, gpu) || gpu.count == 0) {
-      continue;
-    }
+
     const std::optional<AABB> source_bounds = layer->sourceBounds();
     const PointShape shape = layer->shape();
     const bool cube = shape == PointShape::kCube;
+    const auto count = static_cast<int>(layer->pointCount());
+    // Only a colormapped field has a range to leave; 0 hides, (0, 1) fades.
+    const float outside_alpha =
+        layer->colorType() == PointColorType::kField ? std::clamp(layer->outsideRangeAlpha(), 0.0F, 1.0F) : 1.0F;
+    // Limit the temporary copy to 256 MB even with a packed colour or scalar.
+    const bool spatial = view.spatial_lod && count >= 250'000 && count <= 16'000'000 && layer->allowSpatialLod() &&
+                         source_bounds && outside_alpha >= 1.0F;
+    if (!ensureLayerGpu(frame.rhi, gpu) || !uploadInstances(frame.rhi, frame.updates, layer, gpu, spatial) ||
+        !gpu.count) {
+      continue;
+    }
+
     if (layer->isDepthCloud()) {
-      last_depth_vertex_count_ += static_cast<int>(gpu.count);
+      last_depth_vertex_count_ += count;
       ++last_depth_layer_count_;
     } else {
-      last_point_vertex_count_ += static_cast<int>(gpu.count);
+      last_point_vertex_count_ += count;
       ++last_point_layer_count_;
       if (cube) {
-        last_cube_instance_count_ += static_cast<int>(gpu.count);
+        last_cube_instance_count_ += count;
         ++last_cube_layer_count_;
       }
     }
@@ -257,9 +274,6 @@ void PointRhiPass::prepare(const RhiFrameContext& frame, const ViewInputs& view)
     }
     const bool point_list = !(cube && !sprites) && largest_px <= kPointListMaxPx * pixel_scale && pointListActive();
 
-    // Only a colormapped field has a range to leave; 0 hides, (0, 1) fades.
-    const float outside_alpha =
-        layer->colorType() == PointColorType::kField ? std::clamp(layer->outsideRangeAlpha(), 0.0F, 1.0F) : 1.0F;
     const bool faded_half = outside_alpha > 0.0F && outside_alpha < 1.0F;
 
     PointUniforms uniforms;
@@ -285,7 +299,8 @@ void PointRhiPass::prepare(const RhiFrameContext& frame, const ViewInputs& view)
     const ShapeMode shape_mode = sprites                       ? ShapeMode::kCubeSprite
                                  : shape == PointShape::kPoint ? ShapeMode::kPoint
                                                                : ShapeMode::kSphere;
-    uniforms.shape = {static_cast<std::int32_t>(shape_mode), static_cast<std::int32_t>(gpu.format), 0, 0};
+    uniforms.shape = {
+        static_cast<std::int32_t>(shape_mode), static_cast<std::int32_t>(gpu.format), view.tag_cloud ? 1 : 0, 0};
     const Layout layout = gpu.format == PointVertexFormat::kXyz ? Layout::kXyz : Layout::kAttribute;
     Geometry geometry = cube && !sprites ? Geometry::kFan : point_list ? Geometry::kPointList : Geometry::kQuad;
     // A point list this GPU could not build draws quads; the quads are also
@@ -308,7 +323,37 @@ void PointRhiPass::prepare(const RhiFrameContext& frame, const ViewInputs& view)
       uniforms.range_params = {range_minimum, range_maximum, outside_alpha, static_cast<float>(partition)};
       frame.updates->updateDynamicBuffer(
           gpu.uniforms, static_cast<quint32>(slot) * uniform_stride_, kPointUniformBytes, &uniforms);
-      draws_.push_back(Draw{layer, gpu.instances, gpu.shader_resources[slot], gpu.count, geometry, layout, draw_class});
+      const auto first_draw = draws_.size();
+      const auto append = [&](quint32 first, quint32 length) {
+        const auto offset = static_cast<quint32>(first * pointVertexStride(gpu.format));
+        if (draws_.size() > first_draw &&
+            draws_.back().byte_offset + draws_.back().instance_count * pointVertexStride(gpu.format) == offset) {
+          draws_.back().instance_count += length;
+        } else {
+          draws_.push_back(
+              Draw{layer, gpu.instances, gpu.shader_resources[slot], length, geometry, layout, draw_class, offset});
+        }
+      };
+      if (gpu.blocks.empty()) {
+        append(0, gpu.count);
+        return;
+      }
+      for (const Block& block : gpu.blocks) {
+        cloud_view.centre_bounds = block.bounds;
+        if (chooseCubeDrawMode(cloud_view, {.fan = true}) == CubeDrawMode::kSkip) {
+          continue;
+        }
+        const float w = aabbClipWRange(block.bounds, cloud_view.clip_from_cloud).first;
+        // A projected bounding square is conservative for sparse blocks. Never thin a block
+        // that crosses the eye or for which the estimate overflows.
+        const float side = aabbDiagonal(block.bounds) * pixels_per_metre / std::max(w, 0.001F);
+        const float density =
+            shape == PointShape::kPoint ? std::clamp(4.0F / (largest_px * largest_px), 0.5F, 2.0F) : 2.0F;
+        const float budget = std::max(64.0F, density * side * side);
+        const auto length =
+            w > 0 && budget < static_cast<float>(block.count) ? static_cast<quint32>(budget) : block.count;
+        append(block.first, length);
+      }
     };
     add_draw(0U, faded_half ? Partition::kInRange : Partition::kAll, DrawClass::kOpaque);
     if (faded_half) {
@@ -338,7 +383,7 @@ bool PointRhiPass::submit(
   command_buffer->setGraphicsPipeline(pipeline);
   command_buffer->setViewport(viewport);
   command_buffer->setShaderResources(draw.shader_resources);
-  const QRhiCommandBuffer::VertexInput input(draw.instances, 0);
+  const QRhiCommandBuffer::VertexInput input(draw.instances, draw.byte_offset);
   if (fan) {
     command_buffer->setVertexInput(0, 1, &input, geometry_->cube_fan_indices, 0, QRhiCommandBuffer::IndexUInt16);
     command_buffer->drawIndexed(static_cast<quint32>(kCubeFanIndices.size()), draw.instance_count);
@@ -372,13 +417,69 @@ bool PointRhiPass::ensureLayerGpu(QRhi* rhi, LayerGpu& gpu) {
   return true;
 }
 
+// Counting sort into spatial cells. An inside-out Fisher-Yates shuffle per cell
+// keeps even short prefixes distributed across raster-ordered scans.
+QByteArray PointRhiPass::partition(const QByteArray& bytes, const AABB& bounds, LayerGpu& gpu) {
+  constexpr unsigned side = 8;
+  constexpr unsigned cells = side * side * side;
+  const auto stride = pointVertexStride(gpu.format);
+  const glm::dvec3 extent = glm::dvec3(bounds.max) - glm::dvec3(bounds.min);
+  const glm::dvec3 scale = double(side) / glm::max(extent, glm::dvec3(1e-20));
+  const auto position = [](const char* record) {
+    std::array<float, 3> xyz;
+    std::memcpy(xyz.data(), record, sizeof(xyz));
+    return glm::vec3(xyz[0], xyz[1], xyz[2]);
+  };
+  const auto cell = [&](glm::dvec3 pos) {
+    const auto index = glm::uvec3(glm::clamp((pos - glm::dvec3(bounds.min)) * scale, 0.0, double(side - 1)));
+    return index.x + side * (index.y + side * index.z);
+  };
+  std::array<Block, cells> bins{};
+  for (quint32 i = 0; i < gpu.count; ++i) {
+    const char* record = bytes.constData() + stride * i;
+    const auto pos = position(record);
+    auto& block = bins[cell(pos)];
+    expandAABB(block.bounds, pos);
+    ++block.count;
+  }
+  std::array<quint32, cells> written{};
+  quint32 first = 0;
+  for (auto& block : bins) {
+    if (!block.count) {
+      continue;
+    }
+    block.first = first;
+    first += block.count;
+    gpu.blocks.push_back(block);
+  }
+  QByteArray ordered(bytes.size(), Qt::Uninitialized);
+  char* dst = ordered.data();
+  std::mt19937 random(42);
+  for (quint32 i = 0; i < gpu.count; ++i) {
+    const char* src = bytes.constData() + stride * i;
+    const auto id = cell(position(src));
+    const auto& block = bins[id];
+    const quint32 j = written[id]++;
+    const auto offset = static_cast<quint32>((static_cast<quint64>(random()) * (j + 1U)) >> 32U);
+    char* dest = dst + stride * (block.first + offset);
+    if (offset != j) {
+      std::memcpy(dst + stride * (block.first + j), dest, stride);
+    }
+    std::memcpy(dest, src, stride);
+  }
+  std::memset(dst + gpu.count * stride, 0, static_cast<std::size_t>(bytes.size()) - gpu.count * stride);
+  return ordered;
+}
+
 // Immutable, then Static once re-uploaded, never Dynamic: a cloud changes per sample, not per frame, and a Dynamic
 // buffer keeps one host-visible copy per frame in flight. Vulkan frees an Immutable buffer's staging copy after the
 // upload and keeps a Static one's for the next. The layer pads its array for upload (PJ::padForUpload()), so the
 // upload is one copy the batch shares; only the backend's staging copy remains, and a static cloud's layer may then
 // drop its own reference (onVerticesUploaded()).
-bool PointRhiPass::uploadInstances(QRhi* rhi, QRhiResourceUpdateBatch* updates, PointRenderable* layer, LayerGpu& gpu) {
-  if (gpu.uploaded_revision == layer->geometryRevision()) {
+bool PointRhiPass::uploadInstances(
+    QRhi* rhi, QRhiResourceUpdateBatch* updates, PointRenderable* layer, LayerGpu& gpu, bool spatial) {
+  if (gpu.instances && gpu.count && gpu.uploaded_revision == layer->geometryRevision() &&
+      spatial == gpu.spatial_requested) {
     return true;
   }
   if (!layer->ensureVertexBytes()) {
@@ -398,12 +499,23 @@ bool PointRhiPass::uploadInstances(QRhi* rhi, QRhiResourceUpdateBatch* updates, 
     gpu.count = 0;
     return false;
   }
-  updates->uploadStaticBuffer(gpu.instances, 0, bytes);
+  gpu.count = static_cast<quint32>(layer->pointCount());
+  gpu.blocks.clear();
+  gpu.spatial_requested = spatial;
+  QByteArray upload = bytes;
+  if (spatial) {
+    try {
+      upload = partition(bytes, *layer->sourceBounds(), gpu);
+    } catch (const std::bad_alloc&) {
+      // Keep the original order for this revision rather than retrying on each frame.
+      gpu.blocks.clear();
+    }
+  }
+  updates->uploadStaticBuffer(gpu.instances, 0, upload);
 #ifdef PJ_RHI_TEST_HOOKS
   ++upload_count_;
   uploaded_bytes_ += static_cast<std::uint64_t>(bytes.size());
 #endif
-  gpu.count = static_cast<quint32>(layer->pointCount());
   gpu.uploaded_revision = layer->geometryRevision();
   layer->onVerticesUploaded(gpu.uploaded_revision);  // after the last read of `bytes`
   return true;

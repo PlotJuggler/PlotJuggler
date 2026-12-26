@@ -17,7 +17,7 @@ layout(std140, binding = 0) uniform PointUniforms {
     float pixel_scale;       // render pixels per output pixel
     float clip_y_up;         // sign of screen-up in corrected clip y
     ivec4 modes;             // x: colour mode (0 field, 1 solid, 2 rgb), y: colormap, z: invert, w: axis or -1
-    ivec4 shape;             // x: 0 point (px size), 1 sphere, 2 cube LOD sprite; y: vertex format (0 xyz, 1 +scalar, 2 +rgba)
+    ivec4 shape;             // x: point/sphere/cube sprite, y: xyz/+scalar/+rgba, z: tag opaque cloud pixels
 };
 
 // A point's attribute as shape.y (PointVertexFormat) stores it: the scalar's bits
@@ -35,6 +35,13 @@ layout(std140, binding = 8) uniform RenderMode {
 };
 
 #include "srgb.glslinc"
+
+// Only the opaque pipeline writes this tag, with blending disabled. A quarter-covered
+// 4x MSAA pixel still resolves above ordinary alpha. The RGBA8 depth replay clamps it to 1.
+float pointAlpha(bool outside) {
+    if (outside && range_params.z < 1.0) return range_params.z;
+    return shape.z != 0 ? 8.0 : 1.0;
+}
 
 // The colour in the space the current target holds.
 vec3 toTargetSpace(vec3 display_referred) {

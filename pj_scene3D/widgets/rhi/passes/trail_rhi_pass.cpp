@@ -9,6 +9,7 @@
 
 #include "pj_scene3d_widgets/layers/poses_in_frame_layer.h"
 #include "pj_scene3d_widgets/layers/trail_layer.h"
+#include "pj_scene3d_widgets/scene_look_defaults.h"
 
 namespace pj::scene3d {
 namespace {
@@ -110,10 +111,11 @@ TrailLayer* TrailRhiPass::trailOf(const Owner& owner) {
 
 void TrailRhiPass::prepare(
     const RhiFrameContext& frame, const std::string& fixed_frame, PJ::Timepoint time, const QSize& render_size,
-    float render_scale) {
+    float render_scale, bool preserve_colors) {
   if (!ready()) {
     return;
   }
+  preserve_colors_ = preserve_colors;
   draws_.clear();
   last_trail_count_ = 0;
   last_vertex_count_ = 0;
@@ -161,6 +163,11 @@ void TrailRhiPass::prepare(
       uniforms.color = {
           static_cast<float>(color.redF()), static_cast<float>(color.greenF()), static_cast<float>(color.blueF()),
           1.0F};
+      if (preserve_colors) {
+        for (int c = 0; c < 3; ++c) {
+          uniforms.color[c] = static_cast<float>(look::srgbToLinear(uniforms.color[c]));
+        }
+      }
       uniforms.params = params;
       frame.updates->updateDynamicBuffer(gpu.uniform_buffer, offset, kUniformBytes, &uniforms);
     }
@@ -189,6 +196,10 @@ void TrailRhiPass::prepare(
 bool TrailRhiPass::submit(
     QRhiCommandBuffer* command_buffer, const Draw& draw, ScenePass pass, const ScenePipelineRegistry& registry,
     const QRhiViewport& viewport) const {
+  // Only the colour pass bypasses grading. Depth replay needs the ribbon's opaque coverage.
+  if (pass == ScenePass::kHdrColor && preserve_colors_) {
+    pass = ScenePass::kHdrAnnotation;
+  }
   QRhiGraphicsPipeline* pipeline = registry.resolve(pipeline_, pass);
   if (pipeline == nullptr) {
     return false;

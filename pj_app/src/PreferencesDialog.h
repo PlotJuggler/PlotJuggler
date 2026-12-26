@@ -33,6 +33,8 @@ class PreferencesDialog : public Dialog {
 
   // Selects the page and its nav row; call before exec().
   void showPage(int index);
+  void setRenderPreview(bool enabled);
+  [[nodiscard]] bool renderPreview() const;
 
  signals:
   // Emitted on OK after the recording and source-cache settings are written to QSettings; a running recording

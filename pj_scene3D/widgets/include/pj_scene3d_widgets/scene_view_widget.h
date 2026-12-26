@@ -7,6 +7,7 @@
 #include <QList>
 #include <QPoint>
 #include <QRhiWidget>
+#include <QTimer>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -88,6 +89,23 @@ class SceneViewWidget : public QRhiWidget {
  public:
   using GridStyle = pj::scene3d::GridStyle;
   enum class CameraModel { kOrbit, kXyOrbit, kFly, kTopDownOrtho };
+
+  struct Preview {
+    bool studio = false;
+    bool ground = false;
+    bool cloud_edl = false;
+    bool preserve_colors = false;
+    bool spatial_lod = false;
+    bool adaptive = false;
+    bool operator==(const Preview&) const = default;
+  };
+  void setPreviewEnabled(bool enabled) {
+    setPreview({enabled, enabled, enabled, enabled, enabled, enabled});
+  }
+  void setPreview(Preview preview);
+  [[nodiscard]] Preview preview() const {
+    return preview_;
+  }
 
   explicit SceneViewWidget(QWidget* parent = nullptr);
   ~SceneViewWidget() override;
@@ -559,6 +577,8 @@ class SceneViewWidget : public QRhiWidget {
 
   std::unique_ptr<OverlayRhiPass> overlay_pass_;
   CompositeParams composite_params_;
+  Preview preview_;
+  QTimer interaction_timer_;
   float render_scale_ = 1.0F;
   bool show_perf_hud_ = false;
   QElapsedTimer cpu_timer_;
