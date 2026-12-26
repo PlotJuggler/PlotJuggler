@@ -163,7 +163,7 @@ C++20, CMake + Conan, Qt pinned by `PJ_QT_VERSION` in [`versions.env`](./version
 Conan or `.qt/`): [packaging/nix/README.md](./packaging/nix/README.md).
 
 ```bash
-git submodule update --init --recursive   # one-time: fetch vendored submodules (3rdparty/Qt-Advanced-Docking, etc.)
+git submodule update --init --recursive   # one-time: fetch vendored submodules (3rdparty/Qt-Advanced-Docking, 3rdparty/splot, etc.)
 ./scripts/install_qt6.sh                  # one-time: pinned Qt into ./.qt/
 ./build.sh                                # Conan + CMake + build into build/, incremental on re-run
 ./test.sh -R '^pj_runtime_tests\.'        # headless ctest; extra args go to ctest

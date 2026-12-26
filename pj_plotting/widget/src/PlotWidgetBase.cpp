@@ -37,6 +37,7 @@
 #include <limits>
 #include <utility>
 
+#include "PlotRhiQwtScene.h"
 #include "pj_plotting/DatastoreCurveAdapter.h"
 #include "pj_plotting/PlotCurve.h"
 #include "pj_plotting/PlotLegend.h"
@@ -273,7 +274,7 @@ PlotWidgetBase::PlotWidgetBase(QWidget* parent) : QWidget(parent) {
   // The canvas is constructed before the plot exists (QwtPlot adopts its canvas during its own ctor): bind the source
   // plot now instead of resolving it from parentWidget() on every frame.
   if (rhi_canvas != nullptr) {
-    rhi_canvas->setPlot(plot_);
+    rhi_canvas->setSceneSource(plot_rhi::qwtSceneSource(plot_));
 #ifndef PJ_TARGET_WASM
     // A plot must stay usable: on a GPU failure the desktop falls back to the raster canvas (the browser keeps the
     // canvas's banner). Queued: the canvas can emit from inside its render(), and the swap deletes it.

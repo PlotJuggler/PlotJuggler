@@ -159,6 +159,7 @@ endfunction()
 function(_pj_vendored_notices output)
   _pj_notice_section("${output}" "Qt Advanced Docking System (PlotJuggler's fork)" "LGPL-2.1-or-later"
       "${CMAKE_SOURCE_DIR}/3rdparty/Qt-Advanced-Docking/LICENSE")
+  _pj_notice_section("${output}" "Splot" "Apache-2.0" "${CMAKE_SOURCE_DIR}/3rdparty/splot/LICENSE")
   _pj_notice_section("${output}" "nanocdr" "Apache-2.0" "HEADER|${CMAKE_SOURCE_DIR}/3rdparty/nanocdr/include/nanocdr/nanocdr.hpp")
   _pj_notice_section("${output}" "PlotJuggler Sans (font, derived from Noto Sans)" "OFL-1.1" "${CMAKE_SOURCE_DIR}/resources/fonts/PlotJugglerSans/OFL.txt")
   _pj_notice_section("${output}" "Material Symbols (Google; most icons in resources/svg)" "Apache-2.0"

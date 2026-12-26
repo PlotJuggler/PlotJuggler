@@ -218,6 +218,7 @@ class SnapWrapperAndLauncherTests(unittest.TestCase):
                 self.assertFalse((ctx / ".worktrees").exists(), ".worktrees must not be copied")
                 self.assertTrue((ctx / "3rdparty/Qt-Advanced-Docking/CMakeLists.txt").is_file())
                 self.assertTrue((ctx / "3rdparty/doomgeneric/LICENSE").is_file())
+                self.assertTrue((ctx / "3rdparty/splot/scene/CMakeLists.txt").is_file())
                 self.assertTrue((ctx / "snap/snapcraft.yaml").is_file())
                 snap_ver = (ctx / "snap/local/.snap-version").read_text().strip()
                 self.assertTrue(len(snap_ver) > 0)
