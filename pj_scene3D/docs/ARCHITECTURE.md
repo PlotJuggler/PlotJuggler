@@ -365,7 +365,7 @@ right-click is ignored so the host dock's menu appears. Pose triads are not pick
 The key light (`MeshShadingParams::key_light_dir`) casts directional shadows. The view owns the shadow target and
 orchestration (`submitShadowPass`); the model family owns the depth-only caster pipeline.
 
-- **Casters:** model draws only (visual robot links, hidden or not, and SceneEntities model primitives); never
+- **Casters:** model draws only (visual robot links that the colour pass draws, and SceneEntities model primitives); never
   collisions, which would double-darken, and no other family.
 - **Light frustum** (`core/shadow_camera.h`): the casters' bounds grown to where the shadow lands on the ground
   (`extendAabbToGroundShadow`), then bounding-sphere extents (rotation-invariant), texel-snapped along a light-only
