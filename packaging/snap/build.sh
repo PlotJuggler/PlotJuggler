@@ -42,8 +42,7 @@ context=$(realpath -m -- "${context}")
 case "${context}/" in "${root}/"*) fail "context must be outside checkout: ${context}" ;; esac
 
 if [[ ! -f "${root}/3rdparty/Qt-Advanced-Docking/CMakeLists.txt" || \
-      ! -f "${root}/3rdparty/doomgeneric/LICENSE" || \
-      ! -f "${root}/3rdparty/splot/scene/CMakeLists.txt" ]]; then
+      ! -f "${root}/3rdparty/doomgeneric/LICENSE" ]]; then
   fail "submodules missing; run: git submodule update --init --recursive"
 fi
 

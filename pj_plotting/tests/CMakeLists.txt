@@ -67,7 +67,7 @@ pj_add_test_runner(pj_plotting_widget_tests
         Qt6::Test
 )
 set_target_properties(pj_plotting_widget_tests PROPERTIES AUTOMOC ON)
-# plot_rhi_geometry_test reaches the canvas's private geometry and scene builders.
+# plot_rhi_geometry_test reaches the canvas's private geometry builder.
 target_include_directories(pj_plotting_widget_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../widget/src)
 
 # PlotRhiCanvas against Qwt's own rendering, on every QRhi backend of the
@@ -83,5 +83,3 @@ pj_add_test_runner(plot_rhi_render_test
     LIBS pj_plotting pj_widgets pj_resources Qt6::OpenGLWidgets Qt6::Test
     TIMEOUT 60
 )
-# A bare canvas is bound to its plot through the private PlotRhiQwtScene.h.
-target_include_directories(plot_rhi_render_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../widget/src)

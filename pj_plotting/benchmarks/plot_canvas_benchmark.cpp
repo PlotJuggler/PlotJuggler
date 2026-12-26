@@ -53,7 +53,6 @@
 #include <random>
 #include <vector>
 
-#include "PlotRhiQwtScene.h"
 #include "pj_bench_probes.h"
 #include "pj_plotting/CurveTracker.h"
 #include "pj_plotting/PlotCurve.h"
@@ -235,7 +234,7 @@ int main(int argc, char** argv) {
         bench->rhi->setSampleCount(parser.value(u"msaa"_s).toInt());
       }
       plot.setCanvas(bench->rhi);
-      bench->rhi->setSceneSource(PJ::plot_rhi::qwtSceneSource(&plot));
+      bench->rhi->setPlot(&plot);
     } else {
       bench->raster = new TimedRasterCanvas();
       bench->raster->setPaintAttribute(QwtPlotCanvas::BackingStore, false);

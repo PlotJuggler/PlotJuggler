@@ -277,18 +277,15 @@ three ways (concrete key, qualified miss clears the key, unqualified miss leaves
 ## PlotRhiCanvas
 
 The GPU plot canvas on desktop and in the browser: a `QRhiWidget` (any backend) installed as the Qwt canvas by
-`PlotWidgetBase`. Qwt owns axes, data and interaction; the canvas reads none of it directly. For every frame its scene
-source gives it a `splot::Scene` (Splot's plain description of what the canvas shows, `3rdparty/splot/scene/`): it
-renders the scene's curves, grid and markers as bounded triangle geometry and rasterises everything else with the item's
-own QPainter drawing into one texture atlas. On desktop `Preferences::use_opengl` ("GPU canvas") and `--disable-opengl`
-select the raster `QwtPlotCanvas` instead; the browser always uses this canvas.
+`PlotWidgetBase`. Qwt still owns axes, data and interaction. It renders the visible Qwt curves, grid and markers as
+bounded triangle geometry and rasterises everything else with the item's own QPainter drawing into one texture atlas. On
+desktop `Preferences::use_opengl` ("GPU canvas") and `--disable-opengl` select the raster `QwtPlotCanvas` instead; the
+browser always uses this canvas.
 
 ### Files
 
 In `widget/src/`, private to the module, namespace `PJ::plot_rhi`:
 
-- `PlotRhiQwtScene.{h,cpp}` builds the scene from a `QwtPlot`, the only file here that reads Qwt objects.
-  `PlotWidgetBase` binds it with `PlotRhiCanvas::setSceneSource(qwtSceneSource(plot))`.
 - `PlotRhiGeometry.{h,cpp}` builds the geometry layers (clipping, strokes, dashes, symbols, grids, curves, markers, the
   frame) and the curve layer's cache keys, and holds the frame budgets.
 - `PlotRhiTextAtlas.{h,cpp}` records, caches, rasterises and packs the text layers.
@@ -297,19 +294,6 @@ In `widget/src/`, private to the module, namespace `PJ::plot_rhi`:
 
 The public header carries no implementation types: the retained layers' bookkeeping sits behind one
 `plot_rhi::RetainedLayers` pointer.
-
-### The scene
-
-- **One frame.** `render()` asks the source for a scene, uses it and drops it. It holds copies of pens, scales and
-  ticks, but reads samples from the Qwt series and paints items through the `QwtPlotItem`s, so it is valid only until
-  the plot changes.
-- **Items** are the visible ones in Qwt's paint order: `SceneGrid`, `SceneCurve`, `SceneMarker` and `ScenePaintedItem`
-  (drawn with QPainter). A marker with a label gives two, its lines and symbol and then its label, under one id.
-- **Axes** are the bottom X and the left Y; a curve or marker attached to another axis is drawn against these two.
-  `splot::ScaleMap` is linear: for a log or power axis `PlotRhiQwtScene` transforms the bounds, ticks, samples,
-  baselines and marker positions, and `Scene::mapping_key` tells such axes apart.
-- **Identity.** Item ids are the `QwtPlotItem` addresses. The `SeriesData` wrappers are made anew for every frame, so
-  `SeriesData::identity()` returns the Qwt series and `contentRevision()` the `RevisionedSeries` revision.
 
 ### Backends
 
@@ -365,7 +349,7 @@ solid.
 
 ### Dirty layers
 
-Three retained vertex buffers: grid + curves + frame; the overlay (every marker: the tracker, hover and
+Three retained vertex buffers: grid + curves + frame; the overlay (every `QwtPlotMarker`: the tracker, hover and
 ride-along markers); and text.
 
 - `replot()` dirties the overlay, and the curve layer unless the data of every curve it draws (any `QwtPlotCurve`
@@ -375,10 +359,10 @@ ride-along markers); and text.
   alone, and a series re-created at a freed one's address never repeats one.
 - Inside `setOverlayOnlyReplot(true)` (what `PlotWidgetBase::replotOverlays()`, and so
   `PlotWidget::setTrackerPosition()`, wraps around one replot) only the overlay is dirtied.
-- The curve layer is rebuilt anyway when the view (size, dpr, axis bounds, maps, each grid tick list, clear or frame
-  colour), its structure (visible items, pens, brushes, styles, symbols, grid flags, data object and size) or a curve's
-  content revision changed. A map's transformation counts by type and parameter (none, `QwtLogTransform`,
-  `QwtPowerTransform`) in `Scene::mapping_key`; any other transformation rebuilds every frame.
+- The curve layer is rebuilt anyway when the view (size, dpr, axis bounds, maps, each grid tick list with its type,
+  clear or frame colour), its structure (items, visibility, pens, brushes, styles, symbols, axes, grid flags, data
+  object and size) or a curve's content revision changed. A map's transformation counts by type and parameter (none,
+  `QwtLogTransform`, `QwtPowerTransform`); any other transformation rebuilds every frame.
 - Any geometry rebuild regathers the text layers, reusing the cached rasters, and re-uploads the atlas only when the
   layer set changed (the canvas size, the truncation and the layer keys in draw order); a reused atlas still re-owns its
   quads to this build's items, so an identical replacement item keeps its text.
@@ -393,7 +377,7 @@ and text cache: no QRhi text resource survives context teardown.
 
 ### Items
 
-- **Geometry:** `QwtPlotCurve` (Lines, Sticks, Steps, Dots, `PlotCurve`'s Lines-and-Dots square dots from
+- **Geometry:** `QwtPlotCurve` (Lines, Sticks, Steps, Dots, `PlotCurve`'s Lines-and-Dots square dots read from
   `PlotCurve::dotWidth()`), `QwtPlotGrid`, `QwtPlotMarker` lines and symbols; symbols Ellipse, Rect, Diamond, the four
   triangles, Hexagon, Cross, XCross, HLine, VLine, Star1.
 - **Raster layer** (the item's own QPainter drawing, in its Z slot): `PlotLegend`, marker labels, `PlotMarkersItem`

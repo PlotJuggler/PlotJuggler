@@ -5,7 +5,3 @@
 [submodule "3rdparty/doomgeneric"]
 	path = 3rdparty/doomgeneric
 	url = https://github.com/ozkl/doomgeneric.git
-[submodule "3rdparty/splot"]
-	path = 3rdparty/splot
-	url = https://github.com/PlotJuggler/Splot.git
-	branch = qwt-parity

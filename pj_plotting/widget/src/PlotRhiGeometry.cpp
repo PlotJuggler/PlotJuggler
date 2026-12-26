@@ -3,11 +3,24 @@
 
 #include "PlotRhiGeometry.h"
 
+#include <qwt_axis.h>
+#include <qwt_plot.h>
+#include <qwt_plot_curve.h>
+#include <qwt_plot_grid.h>
+#include <qwt_plot_item.h>
+#include <qwt_plot_marker.h>
+#include <qwt_scale_div.h>
+#include <qwt_scale_map.h>
+#include <qwt_series_data.h>
+#include <qwt_symbol.h>
+#include <qwt_transform.h>
+
 #include <QLineF>
 #include <QPen>
 #include <QRectF>
 #include <QString>
 #include <QTransform>
+#include <QWidget>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -15,21 +28,17 @@
 #include <numeric>
 #include <set>
 #include <span>
+#include <typeinfo>
 #include <utility>
-#include <variant>
 
+#include "pj_plotting/PlotCurve.h"
 #include "pj_plotting/PlotSampleReducer.h"
+#include "pj_plotting/RevisionedSeries.h"
 
 using namespace Qt::StringLiterals;
 
 namespace PJ::plot_rhi {
 namespace {
-
-using splot::Scene;
-using splot::SceneCurve;
-using splot::SceneGrid;
-using splot::SceneMarker;
-using splot::SceneSymbol;
 
 constexpr int kSymbolSegments = 12;
 constexpr qreal kTau = 6.28318530717958647692;
@@ -275,7 +284,7 @@ class GeometryBuilder {
     }
   }
 
-  // Fills a convex polygon that is star-shaped around `center` (every symbol
+  // Fills a convex polygon that is star-shaped around `center` (every QwtSymbol
   // outline is) as a triangle fan, its rim pushed out by the antialiasing
   // fringe along each edge's normal.
   void addFan(const QPointF& center, const std::vector<QPointF>& ring, const QColor& color) {
@@ -740,70 +749,83 @@ class GeometryBuilder {
 };
 
 // Vertices, not indices: the frame and curve budgets count vertices.
-[[nodiscard]] std::size_t estimatedVerticesPerSample(const SceneCurve& curve) {
+[[nodiscard]] std::size_t estimatedVerticesPerSample(const QwtPlotCurve* curve) {
+  if (curve == nullptr) {
+    return 1;
+  }
   std::size_t cost = 4;
-  switch (curve.style) {
-    case SceneCurve::Style::None:
+  switch (curve->style()) {
+    case QwtPlotCurve::NoCurve:
       cost = 1;
       break;
-    case SceneCurve::Style::Lines:
+    case QwtPlotCurve::Lines:
       // Per sample the end corner pair of one segment and the start pair of
       // the next (shared on a straight join), dashed or not (the shader cuts
       // the dashes; a dashed turn adds a 3-vertex bevel).
       cost = 5;
       break;
-    case SceneCurve::Style::Sticks:
+    case QwtPlotCurve::Sticks:
       cost = 4;
       break;
-    case SceneCurve::Style::Steps:
+    case QwtPlotCurve::Steps:
       // Two segments and (asymptotically) two joins per source interval.
       cost = 10;
       break;
-    case SceneCurve::Style::Dots:
+    case QwtPlotCurve::Dots:
       // QPainter's default SquareCap turns each drawPoint into one square.
       cost = 4;
       break;
-    case SceneCurve::Style::Unsupported:
+    case QwtPlotCurve::UserCurve:
       cost = 10;
       break;
   }
-  if (curve.symbol.style != SceneSymbol::Style::None) {
+  if (const QwtSymbol* symbol = curve->symbol(); symbol != nullptr && symbol->style() != QwtSymbol::NoSymbol) {
     // The larger app-visible case: a filled 12-segment ellipse (13 vertices)
     // and its pen ring (24), or a polygon fan and its closed outline stroke.
     cost += static_cast<std::size_t>(kSymbolSegments * 4);
   }
-  if (curve.style == SceneCurve::Style::Lines && curve.dot_width > 0.0) {
+  if (const auto* plot_curve = dynamic_cast<const PlotCurve*>(curve);
+      plot_curve != nullptr && curve->style() == QwtPlotCurve::Lines && plot_curve->dotWidth() > 0.0) {
     cost += 4;
   }
   return cost;
 }
 
-// A curve with data and something to draw: a line style or a symbol.
-[[nodiscard]] bool isRenderableCurve(const SceneCurve& curve) {
-  return curve.series != nullptr && curve.series->size() > 0 &&
-         (curve.style != SceneCurve::Style::None || curve.symbol.style != SceneSymbol::Style::None);
+// A visible curve with data and something to draw: a line style or a symbol.
+[[nodiscard]] bool isRenderableCurve(const QwtPlotCurve* curve) {
+  if (curve == nullptr || !curve->isVisible() || curve->data() == nullptr || curve->dataSize() == 0) {
+    return false;
+  }
+  if (curve->style() != QwtPlotCurve::NoCurve) {
+    return true;
+  }
+  const QwtSymbol* symbol = curve->symbol();
+  return symbol != nullptr && symbol->style() != QwtSymbol::NoSymbol;
 }
 
-// The grid's enabled major and minor ticks.
-void appendGrid(GeometryBuilder& geometry, const Scene& scene, const SceneGrid& grid) {
+// The grid's enabled major and minor ticks on the bottom and left axes.
+void appendGrid(GeometryBuilder& geometry, const QwtPlot* plot, const QwtPlotGrid* grid) {
+  if (grid == nullptr || !grid->isVisible()) {
+    return;
+  }
   // Qwt's extent (QwtPlotGrid::drawLines): the canvas contents, from the first
   // to the last pixel row and column, so the dash phase starts where Qwt's does.
-  const QRectF& contents = scene.contents;
+  const QRectF contents(plot->canvas()->contentsRect());
   const qreal left = contents.left();
   const qreal right = contents.right() - 1.0;
   const qreal top = contents.top();
   const qreal bottom = contents.bottom() - 1.0;
-  const auto append_ticks = [&](Qt::Orientation axis, bool enabled, bool minor_enabled) {
+  const auto append_ticks = [&](QwtAxisId axis, bool enabled, bool minor_enabled) {
     if (!enabled) {
       return;
     }
-    const splot::ScaleMap& map = axis == Qt::Horizontal ? scene.x_map : scene.y_map;
-    const splot::ScaleDiv& division = axis == Qt::Horizontal ? scene.x_div : scene.y_div;
-    const auto append = [&](const std::vector<double>& ticks, const QPen& pen) {
-      for (double tick : ticks) {
+    const QwtScaleMap map = plot->canvasMap(axis);
+    const QwtScaleDiv& division = plot->axisScaleDiv(axis);
+    const auto append = [&](int tick_type, const QPen& pen) {
+      for (double tick : division.ticks(tick_type)) {
         const qreal pixel = map.transform(tick);
         const qreal aligned = std::round(pixel);  // the whole pixel Qwt keeps or drops
-        if (axis == Qt::Horizontal) {
+        if (QwtAxis::isXAxis(axis)) {
           if (aligned >= left && aligned <= right) {
             geometry.addLine(QPointF(pixel, top), QPointF(pixel, bottom), pen.widthF(), pen.color(), pen.style());
           }
@@ -812,14 +834,14 @@ void appendGrid(GeometryBuilder& geometry, const Scene& scene, const SceneGrid& 
         }
       }
     };
-    append(division.major, grid.major_pen);
+    append(QwtScaleDiv::MajorTick, grid->majorPen());
     if (minor_enabled) {
-      append(division.medium, grid.minor_pen);
-      append(division.minor, grid.minor_pen);
+      append(QwtScaleDiv::MediumTick, grid->minorPen());
+      append(QwtScaleDiv::MinorTick, grid->minorPen());
     }
   };
-  append_ticks(Qt::Horizontal, grid.x_major, grid.x_minor);
-  append_ticks(Qt::Vertical, grid.y_major, grid.y_minor);
+  append_ticks(QwtPlot::xBottom, grid->xEnabled(), grid->xMinEnabled());
+  append_ticks(QwtPlot::yLeft, grid->yEnabled(), grid->yMinEnabled());
 }
 
 // What the reducer kept of one curve, for the budget retries and the browser
@@ -831,25 +853,24 @@ struct CurveReductionStats {
   std::size_t dropped_runs = 0;
 };
 
-// One symbol at `point`; `fallback` colours an unsupported style drawn as a
+// One QwtSymbol at `point`; `fallback` colours an unsupported style drawn as a
 // square when the symbol has neither brush nor pen.
-void appendSymbol(GeometryBuilder& geometry, QPointF point, const SceneSymbol& symbol, const QColor& fallback) {
-  using Style = SceneSymbol::Style;
-  if (symbol.style == Style::None) {
+void appendSymbol(GeometryBuilder& geometry, QPointF point, const QwtSymbol* symbol, const QColor& fallback) {
+  if (symbol == nullptr || symbol->style() == QwtSymbol::NoSymbol) {
     return;
   }
   // Qwt draws these aliased, on whole pixels (qwt_symbol.cpp): crisp here too.
-  const bool aliased = symbol.style == Style::Rect || symbol.style == Style::Cross || symbol.style == Style::HLine ||
-                       symbol.style == Style::VLine;
+  const bool aliased = symbol->style() == QwtSymbol::Rect || symbol->style() == QwtSymbol::Cross ||
+                       symbol->style() == QwtSymbol::HLine || symbol->style() == QwtSymbol::VLine;
   if (aliased) {
     point = QPointF(std::round(point.x()), std::round(point.y()));
   }
-  const QSize size = symbol.size;
+  const QSize size = symbol->size();
   const QSizeF radii(size.width() * 0.5, size.height() * 0.5);
-  const QPen& symbol_pen = symbol.pen;
+  const QPen symbol_pen = symbol->pen();
   const bool has_pen = symbol_pen.style() != Qt::NoPen && symbol_pen.color().alpha() > 0;
-  if (symbol.style == Style::Ellipse) {
-    const QBrush& brush = symbol.brush;
+  if (symbol->style() == QwtSymbol::Ellipse) {
+    const QBrush brush = symbol->brush();
     if (brush.style() != Qt::NoBrush) {
       geometry.addEllipse(point, radii, brush.color());
     }
@@ -879,8 +900,8 @@ void appendSymbol(GeometryBuilder& geometry, QPointF point, const SceneSymbol& s
     }
   };
   std::vector<QPointF>& outline = geometry.symbolOutline();
-  switch (symbol.style) {
-    case Style::Rect: {
+  switch (symbol->style()) {
+    case QwtSymbol::Rect: {
       // The outline on pixel centres or edges, as an aliased QPainter::drawRect.
       const qreal pen_width = symbol_pen.widthF();
       outline = {
@@ -893,62 +914,61 @@ void appendSymbol(GeometryBuilder& geometry, QPointF point, const SceneSymbol& s
            geometry.snapToPixels(bottom, pen_width, Qt::Vertical)}};
       break;
     }
-    case Style::Diamond:
+    case QwtSymbol::Diamond:
       outline = {{x, top}, {right, y}, {x, bottom}, {left, y}};
       break;
-    case Style::UpTriangle:
+    case QwtSymbol::Triangle:
+    case QwtSymbol::UTriangle:
       outline = {{x, top}, {right, bottom}, {left, bottom}};
       break;
-    case Style::DownTriangle:
+    case QwtSymbol::DTriangle:
       outline = {{x, bottom}, {left, top}, {right, top}};
       break;
-    case Style::LeftTriangle:
+    case QwtSymbol::LTriangle:
       outline = {{left, y}, {right, top}, {right, bottom}};
       break;
-    case Style::RightTriangle:
+    case QwtSymbol::RTriangle:
       outline = {{right, y}, {left, bottom}, {left, top}};
       break;
-    case Style::Hexagon: {
+    case QwtSymbol::Hexagon: {
       const qreal quarter = size.height() * 0.25;
       outline = {{x, top},    {right, top + quarter},   {right, bottom - quarter},
                  {x, bottom}, {left, bottom - quarter}, {left, top + quarter}};
       break;
     }
-    case Style::Star: {
+    case QwtSymbol::Star1: {
       const qreal diagonal_x = radii.width() * kSqrtHalf;
       const qreal diagonal_y = radii.height() * kSqrtHalf;
       stroke({x - diagonal_x, y - diagonal_y}, {x + diagonal_x, y + diagonal_y});
       stroke({x - diagonal_x, y + diagonal_y}, {x + diagonal_x, y - diagonal_y});
       [[fallthrough]];
     }
-    case Style::Cross:
+    case QwtSymbol::Cross:
       stroke({left, y}, {right, y});
       stroke({x, top}, {x, bottom});
       return;
-    case Style::XCross:
+    case QwtSymbol::XCross:
       stroke({left, top}, {right, bottom});
       stroke({left, bottom}, {right, top});
       return;
-    case Style::HLine:
+    case QwtSymbol::HLine:
       stroke({left, y}, {right, y});
       return;
-    case Style::VLine:
+    case QwtSymbol::VLine:
       stroke({x, top}, {x, bottom});
       return;
-    case Style::None:
-    case Style::Ellipse:
-    case Style::Unsupported: {
+    default: {
       // Star2, path, pixmap, graphic, SVG and user symbols: a filled square
       // of the symbol size keeps the sample visible.
-      warnUnsupportedOnce(u"symbol style (drawn as a square)"_s);
+      warnUnsupportedOnce(u"QwtSymbol style %1 (drawn as a square)"_s.arg(static_cast<int>(symbol->style())));
       const QColor color =
-          symbol.brush.style() != Qt::NoBrush ? symbol.brush.color() : (has_pen ? symbol_pen.color() : fallback);
+          symbol->brush().style() != Qt::NoBrush ? symbol->brush().color() : (has_pen ? symbol_pen.color() : fallback);
       geometry.addRect(QRectF(point - QPointF(radii.width(), radii.height()), QSizeF(size)), color);
       return;
     }
   }
-  if (symbol.brush.style() != Qt::NoBrush) {
-    geometry.addFan(point, outline, symbol.brush.color());
+  if (symbol->brush().style() != Qt::NoBrush) {
+    geometry.addFan(point, outline, symbol->brush().color());
   }
   if (has_pen) {
     outline.push_back(outline.front());
@@ -960,26 +980,31 @@ void appendSymbol(GeometryBuilder& geometry, QPointF point, const SceneSymbol& s
 // "Lines and Dots" dots, then its symbols (Qwt's order). `mapped_scratch`, when
 // given, holds the mapped samples (desktop); null maps lazily (browser).
 [[nodiscard]] CurveReductionStats appendCurve(
-    GeometryBuilder& geometry, const Scene& scene, const SceneCurve& curve, QSize logical_size,
-    std::size_t sample_budget, std::size_t pixel_columns, std::vector<QPointF>* mapped_scratch) {
-  const splot::SeriesData& series = *curve.series;
-  const std::size_t count = series.size();
-  if (curve.style == SceneCurve::Style::Unsupported) {
-    warnUnsupportedOnce(u"curve style (only its symbols are drawn)"_s);
+    GeometryBuilder& geometry, const QwtPlot* plot, const QwtPlotCurve* curve, std::size_t sample_budget,
+    std::size_t pixel_columns, std::vector<QPointF>* mapped_scratch) {
+  if (curve == nullptr || !curve->isVisible() || curve->data() == nullptr) {
+    return {};
   }
-  if (curve.area_brush.style() != Qt::NoBrush) {
-    warnUnsupportedOnce(u"curve area brush (the fill is not drawn)"_s);
+  const std::size_t count = curve->dataSize();
+  if (count == 0) {
+    return {};
   }
-  if (curve.fitted) {
-    warnUnsupportedOnce(u"fitted curve (drawn unfitted)"_s);
+  if (curve->style() == QwtPlotCurve::UserCurve) {
+    warnUnsupportedOnce(u"QwtPlotCurve::UserCurve style (only its symbols are drawn)"_s);
   }
-  const splot::ScaleMap x_map = scene.x_map;
-  const splot::ScaleMap y_map = scene.y_map;
+  if (curve->brush().style() != Qt::NoBrush) {
+    warnUnsupportedOnce(u"QwtPlotCurve area brush (the fill is not drawn)"_s);
+  }
+  if (curve->testCurveAttribute(QwtPlotCurve::Fitted)) {
+    warnUnsupportedOnce(u"QwtPlotCurve::Fitted (drawn unfitted)"_s);
+  }
+  const QwtScaleMap x_map = plot->canvasMap(curve->xAxis());
+  const QwtScaleMap y_map = plot->canvasMap(curve->yAxis());
   const auto transform = [&](const QPointF& point) {
     return QPointF(x_map.transform(point.x()), y_map.transform(point.y()));
   };
   const auto map_sample = [&](std::size_t index) {
-    const QPointF sample = series.sample(index);
+    const QPointF sample = curve->sample(index);
     return finitePoint(sample)
                ? transform(sample)
                : QPointF(std::numeric_limits<qreal>::quiet_NaN(), std::numeric_limits<qreal>::quiet_NaN());
@@ -996,11 +1021,11 @@ void appendSymbol(GeometryBuilder& geometry, QPointF point, const SceneSymbol& s
     // on each side so the edge segments still cross the canvas border: only
     // that range is stored, while one pass checks the whole series is sorted.
     // Dashed pens keep the whole series: their phase is measured from the first sample.
-    const Qt::PenStyle pen_style = curve.pen.style();
+    const Qt::PenStyle pen_style = curve->pen().style();
     bool sorted = pen_style == Qt::SolidLine || pen_style == Qt::NoPen;
     if (sorted) {
       constexpr qreal kCullMargin = 32.0;
-      const qreal right = logical_size.width() + kCullMargin;
+      const qreal right = plot->canvas()->width() + kCullMargin;
       qreal previous_x = -std::numeric_limits<qreal>::infinity();
       QPointF before_view;  // the last sample left of the view
       bool storing = true;
@@ -1042,13 +1067,13 @@ void appendSymbol(GeometryBuilder& geometry, QPointF point, const SceneSymbol& s
       mapped_scratch != nullptr
           ? reducePlotSamples(std::span<const QPointF>(*mapped_scratch), sample_budget, pixel_columns)
           : reducePlotSamples(visible_count, sample_budget, pixel_columns, mapped_sample);
-  const QPen& pen = curve.pen;
+  const QPen pen = curve->pen();
   const qreal width = geometry.effectivePenWidth(pen.widthF());
   const bool dashed = !GeometryBuilder::dashPattern(pen.style()).empty();
-  const SceneCurve::Style style = curve.style;
-  if (dashed && (style == SceneCurve::Style::Lines || style == SceneCurve::Style::Steps)) {
+  const QwtPlotCurve::CurveStyle style = curve->style();
+  if (dashed && (style == QwtPlotCurve::Lines || style == QwtPlotCurve::Steps)) {
     const PlotSegmentLength segment_length =
-        style == SceneCurve::Style::Steps
+        style == QwtPlotCurve::Steps
             ? PlotSegmentLength([](const QPointF& from, const QPointF& to) {
                 return std::abs(to.x() - from.x()) + std::abs(to.y() - from.y());
               })
@@ -1080,25 +1105,25 @@ void appendSymbol(GeometryBuilder& geometry, QPointF point, const SceneSymbol& s
       finish_path();
     }
     const QPointF point = sample.point;
-    if (style == SceneCurve::Style::Dots) {
+    if (style == QwtPlotCurve::Dots) {
       geometry.addRect(QRectF(point - QPointF(width * 0.5, width * 0.5), QSizeF(width, width)), pen.color());
-    } else if (style == SceneCurve::Style::Sticks) {
+    } else if (style == QwtPlotCurve::Sticks) {
       QPointF baseline = point;
-      if (curve.orientation == Qt::Vertical) {
-        baseline.setY(y_map.transform(curve.baseline));
+      if (curve->orientation() == Qt::Vertical) {
+        baseline.setY(y_map.transform(curve->baseline()));
       } else {
-        baseline.setX(x_map.transform(curve.baseline));
+        baseline.setX(x_map.transform(curve->baseline()));
       }
       geometry.addLine(baseline, point, pen.widthF(), pen.color(), pen.style());
-    } else if (style == SceneCurve::Style::Lines) {
+    } else if (style == QwtPlotCurve::Lines) {
       append_path_point(point, sample.source_path_offset);
-    } else if (style == SceneCurve::Style::Steps) {
+    } else if (style == QwtPlotCurve::Steps) {
       if (path.points.empty()) {
         append_path_point(point, sample.source_path_offset);
         continue;
       }
       QPointF corner;
-      const bool inverted = (curve.orientation == Qt::Vertical) != curve.steps_inverted;
+      const bool inverted = (curve->orientation() == Qt::Vertical) != curve->testCurveAttribute(QwtPlotCurve::Inverted);
       if (inverted) {
         corner = QPointF(path.points.back().x(), point.y());
       } else {
@@ -1113,10 +1138,11 @@ void appendSymbol(GeometryBuilder& geometry, QPointF point, const SceneSymbol& s
   for (const StrokePath& curve_path : paths) {
     geometry.addPolyline(curve_path.points, pen.widthF(), pen.color(), pen.style(), curve_path.phase_offsets);
   }
-  // The "Lines and Dots" pass: square dots of the dot width over the line, as
-  // PlotCurve::drawCurve's SquareCap drawPoints batch paints them.
-  if (style == SceneCurve::Style::Lines && curve.dot_width > 0.0) {
-    const qreal dot = curve.dot_width;
+  // PlotCurve's "Lines and Dots" pass: square dots of the dot width over the
+  // line, as PlotCurve::drawCurve's SquareCap drawPoints batch paints them.
+  if (const auto* plot_curve = dynamic_cast<const PlotCurve*>(curve);
+      plot_curve != nullptr && style == QwtPlotCurve::Lines && plot_curve->dotWidth() > 0.0) {
+    const qreal dot = plot_curve->dotWidth();
     for (const ReducedPlotSample& sample : reduction.samples) {
       geometry.addRect(QRectF(sample.point - QPointF(dot * 0.5, dot * 0.5), QSizeF(dot, dot)), pen.color());
     }
@@ -1124,9 +1150,9 @@ void appendSymbol(GeometryBuilder& geometry, QPointF point, const SceneSymbol& s
   // QwtPlotCurve::drawSeries() draws the complete curve first and then all
   // symbols. A per-sample interleave lets a later line segment cover an earlier
   // symbol on self-intersections, which diverges from the desktop painter.
-  if (curve.symbol.style != SceneSymbol::Style::None) {
+  if (const QwtSymbol* symbol = curve->symbol(); symbol != nullptr && symbol->style() != QwtSymbol::NoSymbol) {
     for (const ReducedPlotSample& sample : reduction.samples) {
-      appendSymbol(geometry, sample.point, curve.symbol, pen.color());
+      appendSymbol(geometry, sample.point, symbol, pen.color());
     }
   }
   return {
@@ -1138,23 +1164,29 @@ void appendSymbol(GeometryBuilder& geometry, QPointF point, const SceneSymbol& s
 }
 
 // A marker's lines across the canvas contents and its symbol; its label is text.
-void appendMarker(GeometryBuilder& geometry, const Scene& scene, const SceneMarker& marker) {
-  using LineStyle = SceneMarker::LineStyle;
-  const QPointF point(scene.x_map.transform(marker.position.x()), scene.y_map.transform(marker.position.y()));
-  const QPen& line_pen = marker.line_pen;
+void appendMarker(GeometryBuilder& geometry, const QwtPlot* plot, const QwtPlotMarker* marker) {
+  if (marker == nullptr || !marker->isVisible()) {
+    return;
+  }
+  const QwtScaleMap x_map = plot->canvasMap(marker->xAxis());
+  const QwtScaleMap y_map = plot->canvasMap(marker->yAxis());
+  const QPointF point(x_map.transform(marker->xValue()), y_map.transform(marker->yValue()));
+  const QPen line_pen = marker->linePen();
   // Qwt's extent (QwtPlotMarker::drawLines): the canvas contents.
-  const QRectF& contents = scene.contents;
-  if (marker.line_style == LineStyle::VLine || marker.line_style == LineStyle::Cross) {
+  const QRectF contents(plot->canvas()->contentsRect());
+  if (marker->lineStyle() == QwtPlotMarker::VLine || marker->lineStyle() == QwtPlotMarker::Cross) {
     geometry.addLine(
         QPointF(point.x(), contents.top()), QPointF(point.x(), contents.bottom() - 1.0), line_pen.widthF(),
         line_pen.color(), line_pen.style());
   }
-  if (marker.line_style == LineStyle::HLine || marker.line_style == LineStyle::Cross) {
+  if (marker->lineStyle() == QwtPlotMarker::HLine || marker->lineStyle() == QwtPlotMarker::Cross) {
     geometry.addLine(
         QPointF(contents.left(), point.y()), QPointF(contents.right() - 1.0, point.y()), line_pen.widthF(),
         line_pen.color(), line_pen.style());
   }
-  appendSymbol(geometry, point, marker.symbol, line_pen.color());
+  if (const QwtSymbol* symbol = marker->symbol(); symbol != nullptr && symbol->style() != QwtSymbol::NoSymbol) {
+    appendSymbol(geometry, point, symbol, line_pen.color());
+  }
 }
 
 // The canvas frame the Qwt canvases draw (QFrame::Box | QFrame::Plain, line
@@ -1172,15 +1204,16 @@ void appendFrame(GeometryBuilder& geometry, QSize logical_size, const QColor& co
 }  // namespace
 
 [[nodiscard]] PlotGeometry buildCurveLayer(
-    QByteArray& sink, QByteArray& index_sink, const Scene& scene, QSize logical_size, QSize target_size,
+    QByteArray& sink, QByteArray& index_sink, const QwtPlot* plot, QSize logical_size, QSize target_size,
     std::size_t pixel_columns, const QTransform& to_clip, std::vector<QPointF>* mapped_scratch,
     const QColor& frame_color) {
   GeometryBuilder geometry(sink, index_sink, logical_size, target_size, to_clip);
   PlotGeometry geometry_stats;
   std::size_t curve_vertices = 0;
-  std::vector<const SceneCurve*> visible_curves;
-  for (const splot::SceneItem& item : scene.items) {
-    if (const auto* curve = std::get_if<SceneCurve>(&item); curve != nullptr && isRenderableCurve(*curve)) {
+  const QwtPlotItemList items = plot->itemList();
+  std::vector<const QwtPlotCurve*> visible_curves;
+  for (const QwtPlotItem* item : items) {
+    if (const auto* curve = dynamic_cast<const QwtPlotCurve*>(item); isRenderableCurve(curve)) {
       visible_curves.push_back(curve);
     }
   }
@@ -1188,81 +1221,83 @@ void appendFrame(GeometryBuilder& geometry, QSize logical_size, const QColor& co
   const std::size_t density_budget = std::max(kMinDensitySamples, pixel_columns * 4);
   const std::size_t frame_sample_budget =
       kPerCurveDensity ? density_budget * std::max<std::size_t>(1, curve_count) : density_budget;
-  for (const splot::SceneItem& item : scene.items) {
-    if (const auto* grid = std::get_if<SceneGrid>(&item); grid != nullptr) {
+  for (const QwtPlotItem* item : items) {
+    if (const auto* grid = dynamic_cast<const QwtPlotGrid*>(item)) {
       const std::size_t before = geometry.indexCount();
-      appendGrid(geometry, scene, *grid);
+      appendGrid(geometry, plot, grid);
       if (geometry.indexCount() > before) {
-        geometry_stats.item_spans.push_back({grid->id, before, geometry.indexCount() - before});
+        geometry_stats.item_spans.push_back({item, before, geometry.indexCount() - before});
       }
     }
   }
   for (std::size_t curve_index = 0; curve_index < curve_count; ++curve_index) {
-    const SceneCurve& curve = *visible_curves[curve_index];
-    const std::size_t density_share =
-        frame_sample_budget / curve_count + (curve_index < frame_sample_budget % curve_count ? 1 : 0);
-    const std::size_t vertex_share =
-        kPlannedCurveVertices / curve_count + (curve_index < kPlannedCurveVertices % curve_count ? 1 : 0);
-    // Floor at 2 so a visible curve always keeps at least its run endpoints:
-    // an unfloored share divides to 0 once curve_count exceeds the frame
-    // budget (thousands of curves), which would drop the curve to nothing
-    // with no on-screen signal. The frame vertex ceiling still bounds totals.
-    const std::size_t sample_budget =
-        std::max<std::size_t>(2, std::min(density_share, vertex_share / estimatedVerticesPerSample(curve)));
-    const std::size_t before = geometry.vertexCount();
-    const std::size_t indices_before = geometry.indexCount();
-    const bool truncated_before = geometry.truncated();
-    std::size_t attempt_budget = sample_budget;
-    std::size_t initial_retained_samples = 0;
-    CurveReductionStats reduction;
-    bool committed = false;
-    bool retried = false;
-    while (!committed) {
-      geometry.beginCurveBudget(vertex_share);
-      const CurveReductionStats attempt =
-          appendCurve(geometry, scene, curve, logical_size, attempt_budget, pixel_columns, mapped_scratch);
-      const bool limited = geometry.endCurveBudget();
-      if (!limited) {
-        reduction = attempt;
-        committed = true;
-        break;
-      }
+    const QwtPlotCurve* curve = visible_curves[curve_index];
+    if (curve != nullptr) {
+      const std::size_t density_share =
+          frame_sample_budget / curve_count + (curve_index < frame_sample_budget % curve_count ? 1 : 0);
+      const std::size_t vertex_share =
+          kPlannedCurveVertices / curve_count + (curve_index < kPlannedCurveVertices % curve_count ? 1 : 0);
+      // Floor at 2 so a visible curve always keeps at least its run endpoints:
+      // an unfloored share divides to 0 once curve_count exceeds the frame
+      // budget (thousands of curves), which would drop the curve to nothing
+      // with no on-screen signal. The frame vertex ceiling still bounds totals.
+      const std::size_t sample_budget =
+          std::max<std::size_t>(2, std::min(density_share, vertex_share / estimatedVerticesPerSample(curve)));
+      const std::size_t before = geometry.vertexCount();
+      const std::size_t indices_before = geometry.indexCount();
+      const bool truncated_before = geometry.truncated();
+      std::size_t attempt_budget = sample_budget;
+      std::size_t initial_retained_samples = 0;
+      CurveReductionStats reduction;
+      bool committed = false;
+      bool retried = false;
+      while (!committed) {
+        geometry.beginCurveBudget(vertex_share);
+        const CurveReductionStats attempt =
+            appendCurve(geometry, plot, curve, attempt_budget, pixel_columns, mapped_scratch);
+        const bool limited = geometry.endCurveBudget();
+        if (!limited) {
+          reduction = attempt;
+          committed = true;
+          break;
+        }
 
-      // Never keep a front-loaded prefix. Roll the incomplete curve back,
-      // lower the reducer budget, and rebuild a complete representation.
-      retried = true;
-      if (initial_retained_samples == 0) {
-        initial_retained_samples = attempt.retained_samples;
+        // Never keep a front-loaded prefix. Roll the incomplete curve back,
+        // lower the reducer budget, and rebuild a complete representation.
+        retried = true;
+        if (initial_retained_samples == 0) {
+          initial_retained_samples = attempt.retained_samples;
+        }
+        ++geometry_stats.budget_reduction_retries;
+        geometry_stats.budget_discarded_trial_vertices += geometry.vertexCount() - before;
+        geometry.rewind(before, indices_before, truncated_before);
+        if (attempt_budget <= 2 || attempt.retained_samples <= 2) {
+          reduction = attempt;
+          reduction.retained_samples = 0;
+          reduction.dropped_runs = reduction.input_runs;
+          ++geometry_stats.budget_limited_curves;
+          ++geometry_stats.budget_omitted_curves;
+          break;
+        }
+        attempt_budget = std::max<std::size_t>(
+            2, std::min(attempt_budget - 1, std::max<std::size_t>(2, attempt.retained_samples / 2)));
       }
-      ++geometry_stats.budget_reduction_retries;
-      geometry_stats.budget_discarded_trial_vertices += geometry.vertexCount() - before;
-      geometry.rewind(before, indices_before, truncated_before);
-      if (attempt_budget <= 2 || attempt.retained_samples <= 2) {
-        reduction = attempt;
-        reduction.retained_samples = 0;
-        reduction.dropped_runs = reduction.input_runs;
-        ++geometry_stats.budget_limited_curves;
-        ++geometry_stats.budget_omitted_curves;
-        break;
+      if (retried) {
+        ++geometry_stats.budget_reduced_curves;
+        geometry_stats.budget_dropped_samples += initial_retained_samples > reduction.retained_samples
+                                                     ? initial_retained_samples - reduction.retained_samples
+                                                     : 0;
       }
-      attempt_budget = std::max<std::size_t>(
-          2, std::min(attempt_budget - 1, std::max<std::size_t>(2, attempt.retained_samples / 2)));
+      const std::size_t curve_vertex_count = geometry.vertexCount() - before;
+      if (geometry.indexCount() > indices_before) {
+        geometry_stats.item_spans.push_back({curve, indices_before, geometry.indexCount() - indices_before});
+      }
+      curve_vertices += curve_vertex_count;
+      geometry_stats.input_samples += reduction.input_samples;
+      geometry_stats.retained_samples += reduction.retained_samples;
+      geometry_stats.input_runs += reduction.input_runs;
+      geometry_stats.dropped_runs += reduction.dropped_runs;
     }
-    if (retried) {
-      ++geometry_stats.budget_reduced_curves;
-      geometry_stats.budget_dropped_samples += initial_retained_samples > reduction.retained_samples
-                                                   ? initial_retained_samples - reduction.retained_samples
-                                                   : 0;
-    }
-    const std::size_t curve_vertex_count = geometry.vertexCount() - before;
-    if (geometry.indexCount() > indices_before) {
-      geometry_stats.item_spans.push_back({curve.id, indices_before, geometry.indexCount() - indices_before});
-    }
-    curve_vertices += curve_vertex_count;
-    geometry_stats.input_samples += reduction.input_samples;
-    geometry_stats.retained_samples += reduction.retained_samples;
-    geometry_stats.input_runs += reduction.input_runs;
-    geometry_stats.dropped_runs += reduction.dropped_runs;
   }
   const std::size_t frame_start = geometry.indexCount();
   appendFrame(geometry, logical_size, frame_color);
@@ -1273,53 +1308,79 @@ void appendFrame(GeometryBuilder& geometry, QSize logical_size, const QColor& co
 }
 
 [[nodiscard]] std::vector<ItemSpan> buildOverlayLayer(
-    QByteArray& sink, QByteArray& index_sink, const Scene& scene, QSize logical_size, QSize target_size,
+    QByteArray& sink, QByteArray& index_sink, const QwtPlot* plot, QSize logical_size, QSize target_size,
     const QTransform& to_clip) {
   GeometryBuilder geometry(sink, index_sink, logical_size, target_size, to_clip);
   std::vector<ItemSpan> spans;
-  for (const splot::SceneItem& item : scene.items) {
-    if (const auto* marker = std::get_if<SceneMarker>(&item); marker != nullptr) {
+  for (const QwtPlotItem* item : plot->itemList()) {
+    if (const auto* marker = dynamic_cast<const QwtPlotMarker*>(item)) {
       const std::size_t before = geometry.indexCount();
-      appendMarker(geometry, scene, *marker);
+      appendMarker(geometry, plot, marker);
       if (geometry.indexCount() > before) {
-        spans.push_back({marker->id, before, geometry.indexCount() - before});
+        spans.push_back({item, before, geometry.indexCount() - before});
       }
     }
   }
   return spans;
 }
 
-[[nodiscard]] std::optional<std::uint64_t> computeEnvKey(
-    const Scene& scene, QSize logical_size, QSize target_size, const QColor& frame_color) {
-  if (!scene.mapping_key.has_value()) {
-    return std::nullopt;
+namespace {
+
+// Hashes a scale map's transformation by identity: exact type plus parameters.
+// False for a transformation of any other type (a subclass included), whose
+// mapping cannot be fingerprinted reliably.
+[[nodiscard]] bool hashTransformation(std::uint64_t& key, const QwtTransform* transformation) {
+  if (transformation == nullptr || typeid(*transformation) == typeid(QwtNullTransform)) {
+    hashUInt(key, 0U);
+    return true;
   }
+  if (typeid(*transformation) == typeid(QwtLogTransform)) {
+    hashUInt(key, 1U);
+    return true;
+  }
+  if (typeid(*transformation) == typeid(QwtPowerTransform)) {
+    // The exponent is private; 2^exponent is strictly monotonic in it.
+    hashUInt(key, 2U);
+    hashDouble(key, transformation->transform(2.0));
+    return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+[[nodiscard]] std::optional<std::uint64_t> computeEnvKey(
+    const QwtPlot* plot, QSize logical_size, QSize target_size, const QColor& clear_color, const QColor& frame_color) {
   std::uint64_t key = PJ::kFnv1aOffsetBasis;
-  hashUInt(key, *scene.mapping_key);
   hashUInt(key, static_cast<std::uint64_t>(logical_size.width()));
   hashUInt(key, static_cast<std::uint64_t>(logical_size.height()));
   hashUInt(key, static_cast<std::uint64_t>(target_size.width()));
   hashUInt(key, static_cast<std::uint64_t>(target_size.height()));
-  hashUInt(key, static_cast<std::uint64_t>(scene.background.rgba()));
+  hashUInt(key, static_cast<std::uint64_t>(clear_color.rgba()));
   hashUInt(key, static_cast<std::uint64_t>(frame_color.rgba()));
-  const auto hash_axis = [&key](const splot::ScaleMap& map, const splot::ScaleDiv& division) {
-    hashDouble(key, division.lower);
-    hashDouble(key, division.upper);
-    // The grid's ticks: what a replot of unchanged curves may still have moved.
-    // Each list is prefixed by its length, so ticks moving between lists (a
-    // major tick becoming a medium one) change the key.
-    for (const std::vector<double>* ticks : {&division.minor, &division.medium, &division.major}) {
-      hashUInt(key, static_cast<std::uint64_t>(ticks->size()));
-      for (double tick : *ticks) {
+  for (QwtAxisId axis : {QwtPlot::xBottom, QwtPlot::yLeft, QwtPlot::yRight, QwtPlot::xTop}) {
+    const QwtScaleDiv& division = plot->axisScaleDiv(axis);
+    hashDouble(key, division.lowerBound());
+    hashDouble(key, division.upperBound());
+    // The grid's ticks, and the map's transformation (a log axis maps the same
+    // bounds elsewhere): what a replot of unchanged curves may still have moved.
+    // Each list is prefixed by its type and length, so ticks moving between
+    // lists (a major tick becoming a medium one) change the key.
+    for (int tick_type : {QwtScaleDiv::MinorTick, QwtScaleDiv::MediumTick, QwtScaleDiv::MajorTick}) {
+      const QList<double> ticks = division.ticks(tick_type);
+      hashUInt(key, static_cast<std::uint64_t>(tick_type));
+      hashUInt(key, static_cast<std::uint64_t>(ticks.size()));
+      for (double tick : ticks) {
         hashDouble(key, tick);
       }
     }
-    for (double bound : {map.s1(), map.s2(), map.p1(), map.p2()}) {
-      hashDouble(key, bound);
+    const QwtScaleMap map = plot->canvasMap(axis);
+    hashDouble(key, map.p1());
+    hashDouble(key, map.p2());
+    if (!hashTransformation(key, map.transformation())) {
+      return std::nullopt;
     }
-  };
-  hash_axis(scene.x_map, scene.x_div);
-  hash_axis(scene.y_map, scene.y_div);
+  }
   return key;
 }
 
@@ -1334,44 +1395,52 @@ void hashPen(std::uint64_t& key, const QPen& pen) {
 
 }  // namespace
 
-[[nodiscard]] CurveKeys computeCurveKeys(const Scene& scene) {
+[[nodiscard]] CurveKeys computeCurveKeys(const QwtPlot* plot) {
   CurveKeys keys;
   std::uint64_t& key = keys.structure;
-  for (const splot::SceneItem& item : scene.items) {
-    if (const auto* curve = std::get_if<SceneCurve>(&item); curve != nullptr) {
-      hashUInt(key, reinterpret_cast<std::uintptr_t>(curve->id));
-      hashUInt(key, curve->series != nullptr ? reinterpret_cast<std::uintptr_t>(curve->series->identity()) : 0U);
-      hashUInt(key, curve->series != nullptr ? curve->series->size() : 0U);
-      hashPen(key, curve->pen);
-      hashUInt(key, static_cast<std::uint64_t>(curve->area_brush.style()));
-      hashUInt(key, static_cast<std::uint64_t>(curve->area_brush.color().rgba()));
-      hashUInt(key, static_cast<std::uint64_t>(curve->style));
-      hashDouble(key, curve->baseline);
-      hashUInt(key, static_cast<std::uint64_t>(curve->orientation));
-      hashUInt(key, curve->steps_inverted ? 1U : 0U);
-      const SceneSymbol& symbol = curve->symbol;
-      hashUInt(key, static_cast<std::uint64_t>(symbol.style));
-      hashUInt(
-          key,
-          static_cast<std::uint64_t>(symbol.size.width()) << 32U | static_cast<std::uint32_t>(symbol.size.height()));
-      hashPen(key, symbol.pen);
-      hashUInt(key, static_cast<std::uint64_t>(symbol.brush.color().rgba()));
-      hashUInt(key, static_cast<std::uint64_t>(symbol.brush.style()));
-      hashDouble(key, curve->dot_width);
-      if (keys.content.has_value() && isRenderableCurve(*curve)) {
-        if (const std::optional<std::uint64_t> revision = curve->series->contentRevision(); revision.has_value()) {
-          hashUInt(*keys.content, *revision);
+  for (const QwtPlotItem* item : plot->itemList()) {
+    if (const auto* curve = dynamic_cast<const QwtPlotCurve*>(item)) {
+      hashUInt(key, reinterpret_cast<std::uintptr_t>(curve));
+      hashUInt(key, curve->isVisible() ? 1U : 0U);
+      hashUInt(key, reinterpret_cast<std::uintptr_t>(curve->data()));
+      hashUInt(key, curve->dataSize());
+      hashPen(key, curve->pen());
+      hashUInt(key, static_cast<std::uint64_t>(curve->brush().style()));
+      hashUInt(key, static_cast<std::uint64_t>(curve->brush().color().rgba()));
+      hashUInt(key, static_cast<std::uint64_t>(curve->style()));
+      hashUInt(key, static_cast<std::uint64_t>(curve->xAxis()) << 8U | static_cast<std::uint64_t>(curve->yAxis()));
+      hashDouble(key, curve->baseline());
+      hashUInt(key, static_cast<std::uint64_t>(curve->orientation()));
+      hashUInt(key, curve->testCurveAttribute(QwtPlotCurve::Inverted) ? 1U : 0U);
+      if (const QwtSymbol* symbol = curve->symbol(); symbol != nullptr) {
+        hashUInt(key, static_cast<std::uint64_t>(symbol->style()));
+        hashUInt(
+            key, static_cast<std::uint64_t>(symbol->size().width()) << 32U |
+                     static_cast<std::uint32_t>(symbol->size().height()));
+        hashPen(key, symbol->pen());
+        hashUInt(key, static_cast<std::uint64_t>(symbol->brush().color().rgba()));
+        hashUInt(key, static_cast<std::uint64_t>(symbol->brush().style()));
+      } else {
+        hashUInt(key, 0U);
+      }
+      if (const auto* plot_curve = dynamic_cast<const PlotCurve*>(curve)) {
+        hashDouble(key, plot_curve->dotWidth());
+      }
+      if (keys.content.has_value() && isRenderableCurve(curve)) {
+        if (const auto* series = dynamic_cast<const RevisionedSeries*>(curve->data()); series != nullptr) {
+          hashUInt(*keys.content, series->contentRevision());
         } else {
           keys.content.reset();
         }
       }
-    } else if (const auto* grid = std::get_if<SceneGrid>(&item); grid != nullptr) {
-      hashUInt(key, reinterpret_cast<std::uintptr_t>(grid->id));
-      hashPen(key, grid->major_pen);
-      hashPen(key, grid->minor_pen);
+    } else if (const auto* grid = dynamic_cast<const QwtPlotGrid*>(item)) {
+      hashUInt(key, reinterpret_cast<std::uintptr_t>(grid));
+      hashUInt(key, grid->isVisible() ? 1U : 0U);
+      hashPen(key, grid->majorPen());
+      hashPen(key, grid->minorPen());
       hashUInt(
-          key, (grid->x_major ? 1U : 0U) | (grid->y_major ? 2U : 0U) | (grid->x_minor ? 4U : 0U) |
-                   (grid->y_minor ? 8U : 0U));
+          key, (grid->xEnabled() ? 1U : 0U) | (grid->yEnabled() ? 2U : 0U) | (grid->xMinEnabled() ? 4U : 0U) |
+                   (grid->yMinEnabled() ? 8U : 0U));
     }
   }
   return keys;

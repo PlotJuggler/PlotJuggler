@@ -5,6 +5,10 @@
 
 #include <pj_widgets/GraphicsApi.h>
 #include <pj_widgets/RhiBlend.h>
+#include <qwt_plot.h>
+#include <qwt_plot_curve.h>
+#include <qwt_plot_item.h>
+#include <qwt_text.h>
 #include <rhi/qrhi.h>
 
 #include <QByteArray>
@@ -27,7 +31,6 @@
 #include <memory>
 #include <optional>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "PlotRhiGeometry.h"
@@ -65,7 +68,7 @@ struct RetainedLayers {
   std::vector<ItemSpan> text_spans;
   ItemSpan frame_span;
   // Retained native item order across the three buffers: a marker draws its line and symbol geometry and then its
-  // label before the next marker, not every label above all markers.
+  // label before the next same-Z marker, as Qwt does, not every label above all markers.
   std::vector<DrawBatch> draw_batches;
   // Text layers of the last text build, keyed by their recorded drawing (a QPicture of the item's paint, its bounds and
   // the dpr); dropped with the GPU resources.
@@ -158,8 +161,8 @@ using plot_rhi::Vertex;
 
 }  // namespace
 
-PlotRhiCanvas::PlotRhiCanvas(QWidget* parent)
-    : QRhiWidget(parent), layers_(std::make_unique<plot_rhi::RetainedLayers>()) {
+PlotRhiCanvas::PlotRhiCanvas(QwtPlot* plot, QWidget* parent)
+    : QRhiWidget(parent), plot_(plot), layers_(std::make_unique<plot_rhi::RetainedLayers>()) {
   pjPlotRhiInitResources();
   setApi(preferredGraphicsApi());
   // One sample per pixel into a colour-only target of our own: the shader antialiases the geometry and nothing uses
@@ -188,8 +191,11 @@ PlotRhiCanvas::~PlotRhiCanvas() {
   releaseResources();
 }
 
-void PlotRhiCanvas::setSceneSource(SceneSource source) {
-  scene_source_ = std::move(source);
+void PlotRhiCanvas::setPlot(QwtPlot* plot) {
+  if (plot_ == plot) {
+    return;
+  }
+  plot_ = plot;
   curves_dirty_ = true;
   overlay_dirty_ = true;
   env_key_.reset();
@@ -248,7 +254,7 @@ void PlotRhiCanvas::grabPresentedFrame(std::function<void(const QImage&)> done) 
 }
 
 void PlotRhiCanvas::replot() {
-  // Authoritative geometry-invalidation source: the plot's replot() reaches here reflectively on every semantic change
+  // Authoritative geometry-invalidation source: QwtPlot::replot() reaches here reflectively on every semantic change
   // (data, pens, items, axes). Mark dirty so the next render() rebuilds instead of reusing the retained buffers.
   replot_requested_ = replot_requested_ || !overlay_only_replot_;
   overlay_dirty_ = true;
@@ -494,10 +500,10 @@ void PlotRhiCanvas::initialize(QRhiCommandBuffer* command_buffer) {
 }
 
 bool PlotRhiCanvas::rebuildTextLayers(
-    const splot::Scene& scene, qreal device_pixel_ratio, const QTransform& to_clip, QImage& upload, qsizetype& bytes) {
+    const QwtPlot& plot, qreal device_pixel_ratio, const QTransform& to_clip, QImage& upload, qsizetype& bytes) {
   TextRasterBuild text_raster =
       text_pipeline_ != nullptr
-          ? buildTextRasters(scene, size(), device_pixel_ratio, text_raster_scratch_, layers_->text_cache)
+          ? buildTextRasters(&plot, size(), device_pixel_ratio, text_raster_scratch_, layers_->text_cache)
           : TextRasterBuild{};
   text_layer_rasterizations_ += text_raster.rasterized;
   layers_->text_cache = std::move(text_raster.cache);
@@ -653,8 +659,8 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
   if (rhi_ != rhi()) {
     initialize(command_buffer);
   }
-  const std::optional<splot::Scene> scene = scene_source_ ? scene_source_() : std::nullopt;
-  const QColor clear_color = scene.has_value() ? scene->background : QColor(Qt::transparent);
+  QwtPlot* plot = plot_;
+  const QColor clear_color = plot != nullptr ? plot->canvasBackground().color() : QColor(Qt::transparent);
   bool force_pipeline_failure = false;
 #ifdef PJ_WASM_ENABLE_INGRESS_PROBE
   force_pipeline_failure = property("pjWasmForcePipelineFailure").toBool();
@@ -671,9 +677,9 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
     reportFailure(/*emit_signal=*/true);
     return;
   }
-  if (!scene.has_value()) {
-    // No scene is a transient wiring state (setSceneSource() runs right after construction), not a GPU failure: record
-    // a clear-only pass so the frame is defined, without the failure banner or telemetry, and stay dirty so the first
+  if (plot == nullptr) {
+    // A null plot is a transient wiring state (setPlot() runs right after construction), not a GPU failure: record a
+    // clear-only pass so the frame is defined, without the failure banner or telemetry, and stay dirty so the first
     // frame after wiring rebuilds geometry.
     command_buffer->beginPass(render_target, clear_color, {1.0F, 0}, nullptr);
     command_buffer->endPass();
@@ -681,11 +687,13 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
   }
   const QSize target_size = render_target->pixelSize();
   const qreal device_pixel_ratio = renderTargetScale(size(), target_size);
+  // Qwt owns the canvas brush and QRhiWidget does not take part in Qwt's QPainter background path: read the brush back
+  // from the plot instead of assuming the platform's accelerated-surface palette.
   const auto fail_rebuild = [this, command_buffer, render_target, &clear_color]() {
     // A failed allocation or upload must not leave an old text-bearing frame on screen or hand QRhi an unrecorded
     // render callback: submit a defined clear and stay dirty. The renderFailed() onset makes a desktop PlotWidgetBase
-    // swap in the raster canvas for good; in the browser, which keeps this canvas, a later frame retries from
-    // the live plot.
+    // swap in the raster canvas for good; in the browser, which keeps this canvas, a later frame retries from live Qwt
+    // state.
     command_buffer->beginPass(render_target, clear_color, {1.0F, 0}, nullptr);
     command_buffer->endPass();
     env_key_.reset();
@@ -696,8 +704,8 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
   // overlay and text on any rebuild or an overlay-only replot. Otherwise re-draw the retained buffers without
   // rebuilding or re-uploading (compositor refreshes and expose repaints take neither branch).
   const QColor frame_color = palette().color(QPalette::WindowText);
-  const std::optional<std::uint64_t> env_key = computeEnvKey(*scene, size(), target_size, frame_color);
-  const CurveKeys curve_keys = computeCurveKeys(*scene);
+  const std::optional<std::uint64_t> env_key = computeEnvKey(plot, size(), target_size, clear_color, frame_color);
+  const CurveKeys curve_keys = computeCurveKeys(plot);
   // A full replot reuses the curve layer when every curve's content revision, the view and the structure are unchanged;
   // a curve without a revision rebuilds it.
   const bool rebuild_curves = curves_dirty_ || !env_key.has_value() || env_key != env_key_ ||
@@ -715,7 +723,7 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
     vertices_.resize(0);  // keeps the allocation
     indices_.resize(0);
     const PlotGeometry geometry = buildCurveLayer(
-        vertices_, indices_, *scene, size(), target_size, static_cast<std::size_t>(std::max(1, target_size.width())),
+        vertices_, indices_, plot, size(), target_size, static_cast<std::size_t>(std::max(1, target_size.width())),
         to_clip, kMapSamplesOnce ? &mapped_scratch_ : nullptr, frame_color);
     if (mapped_scratch_.capacity() > kRetainedMappedSamples) {
       mapped_scratch_.clear();
@@ -753,27 +761,19 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
 #ifdef PJ_TARGET_WASM
     // Content breadcrumb: emit on the first curve-bearing frame and whenever the plotted content changes. The format is
     // fixed (Playwright greps it). Browser only: a streaming desktop plot would log it every frame.
-    const splot::SceneCurve* first_curve = nullptr;
-    int curve_count = 0;
-    for (const splot::SceneItem& item : scene->items) {
-      if (const auto* curve = std::get_if<splot::SceneCurve>(&item); curve != nullptr) {
-        first_curve = first_curve != nullptr ? first_curve : curve;
-        ++curve_count;
-      }
-    }
-    const std::size_t first_size =
-        first_curve != nullptr && first_curve->series != nullptr ? first_curve->series->size() : 0;
-    if (first_size > 0) {
-      const QPointF first = first_curve->series->sample(0);
-      const QPointF last = first_curve->series->sample(first_size - 1);
+    const QwtPlotItemList curves = plot->itemList(QwtPlotItem::Rtti_PlotCurve);
+    const auto* first_curve = curves.empty() ? nullptr : dynamic_cast<const QwtPlotCurve*>(curves.front());
+    if (first_curve != nullptr && first_curve->dataSize() > 0) {
+      const QPointF first = first_curve->sample(0);
+      const QPointF last = first_curve->sample(first_curve->dataSize() - 1);
       std::uint64_t fingerprint = PJ::kFnv1aOffsetBasis;
-      hashUInt(fingerprint, static_cast<std::uint64_t>(first_size));
+      hashUInt(fingerprint, static_cast<std::uint64_t>(first_curve->dataSize()));
       hashDouble(fingerprint, first.x());
       hashDouble(fingerprint, first.y());
       hashDouble(fingerprint, last.x());
       hashDouble(fingerprint, last.y());
-      hashUInt(fingerprint, static_cast<std::uint64_t>(first_curve->pen.style()));
-      hashDouble(fingerprint, first_curve->pen.widthF());
+      hashUInt(fingerprint, static_cast<std::uint64_t>(first_curve->pen().style()));
+      hashDouble(fingerprint, first_curve->pen().widthF());
       hashUInt(fingerprint, static_cast<std::uint64_t>(geometry.curve_vertices));
       hashUInt(fingerprint, geometry.retained_samples);
       hashUInt(fingerprint, geometry.input_runs);
@@ -794,9 +794,10 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
             "budget_reduced_curves=%llu budget_reduction_retries=%llu budget_discarded_trial_vertices=%llu "
             "budget_dropped_samples=%llu budget_omitted_curves=%llu "
             "endpoints=%.9g,%.9g..%.9g,%.9g logical=%dx%d target=%dx%d clear=%s pen=%s truncated=%d",
-            curve_count, static_cast<unsigned long long>(last_vertex_count_),
-            static_cast<unsigned long long>(geometry.curve_vertices), qPrintable(first_curve->name),
-            static_cast<unsigned long long>(first_size), static_cast<unsigned long long>(geometry.retained_samples),
+            curves.size(), static_cast<unsigned long long>(last_vertex_count_),
+            static_cast<unsigned long long>(geometry.curve_vertices), qPrintable(first_curve->title().text()),
+            static_cast<unsigned long long>(first_curve->dataSize()),
+            static_cast<unsigned long long>(geometry.retained_samples),
             static_cast<unsigned long long>(geometry.input_runs),
             static_cast<unsigned long long>(geometry.dropped_runs),
             static_cast<unsigned long long>(geometry.budget_limited_curves),
@@ -806,7 +807,7 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
             static_cast<unsigned long long>(geometry.budget_dropped_samples),
             static_cast<unsigned long long>(geometry.budget_omitted_curves), first.x(), first.y(), last.x(), last.y(),
             width(), height(), target_size.width(), target_size.height(), qPrintable(clear_color.name(QColor::HexArgb)),
-            qPrintable(first_curve->pen.color().name(QColor::HexArgb)), geometry.truncated ? 1 : 0);
+            qPrintable(first_curve->pen().color().name(QColor::HexArgb)), geometry.truncated ? 1 : 0);
       }
     }
 #endif
@@ -827,8 +828,7 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
   if (rebuild_overlay) {
     overlay_vertices_.resize(0);
     overlay_indices_.resize(0);
-    layers_->overlay_spans =
-        buildOverlayLayer(overlay_vertices_, overlay_indices_, *scene, size(), target_size, to_clip);
+    layers_->overlay_spans = buildOverlayLayer(overlay_vertices_, overlay_indices_, plot, size(), target_size, to_clip);
     overlay_bytes = overlay_vertices_.size() + overlay_indices_.size();
     if (!growStaticBuffer(
             *rhi_, overlay_vertex_buffer_, overlay_vertex_buffer_capacity_, overlay_vertices_.size(),
@@ -839,9 +839,9 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
       fail_rebuild();
       return;
     }
-    retry_text_rebuild = rebuildTextLayers(*scene, device_pixel_ratio, to_clip, text_upload, text_bytes);
+    retry_text_rebuild = rebuildTextLayers(*plot, device_pixel_ratio, to_clip, text_upload, text_bytes);
 
-    // The scene lists the items in paint order. The layers live in separate GPU buffers, so retain
+    // Qwt paints items in increasing Z and stable attachment order. The layers live in separate GPU buffers, so retain
     // an explicit batch list instead of flattening every label above every marker (the playback label, hover marker and
     // XY ride-along markers can overlap).
     layers_->draw_batches.clear();
@@ -867,16 +867,10 @@ void PlotRhiCanvas::render(QRhiCommandBuffer* command_buffer) {
         append_batch(layer, *span);
       }
     };
-    for (const splot::SceneItem& item : scene->items) {
-      if (const auto* curve = std::get_if<splot::SceneCurve>(&item); curve != nullptr) {
-        append_item(Layer::Curves, layers_->curve_spans, curve->id);
-      } else if (const auto* grid = std::get_if<splot::SceneGrid>(&item); grid != nullptr) {
-        append_item(Layer::Curves, layers_->curve_spans, grid->id);
-      } else if (const auto* marker = std::get_if<splot::SceneMarker>(&item); marker != nullptr) {
-        append_item(Layer::Overlay, layers_->overlay_spans, marker->id);
-      } else if (const auto* painted = std::get_if<splot::ScenePaintedItem>(&item); painted != nullptr) {
-        append_item(Layer::Text, layers_->text_spans, painted->id);
-      }
+    for (const QwtPlotItem* item : plot->itemList()) {
+      append_item(Layer::Curves, layers_->curve_spans, item);
+      append_item(Layer::Overlay, layers_->overlay_spans, item);
+      append_item(Layer::Text, layers_->text_spans, item);
     }
     append_batch(Layer::Curves, layers_->frame_span);
 #ifdef PJ_WASM_ENABLE_INGRESS_PROBE

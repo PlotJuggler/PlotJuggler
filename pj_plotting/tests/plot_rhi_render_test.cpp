@@ -55,7 +55,6 @@
 #include <string_view>
 #include <vector>
 
-#include "PlotRhiQwtScene.h"
 #include "pj_base/builtin/plot_markers.hpp"
 #include "pj_base/builtin/plot_markers_codec.hpp"
 #include "pj_datastore/writer.hpp"
@@ -1023,7 +1022,7 @@ TEST_F(PlotRhiRenderTest, PipelineFailureShowsTheBannerAndRecoversOnInitialize) 
   auto* plot = new QwtPlot();
   auto* canvas = new PJ::PlotRhiCanvas();
   plot->setCanvas(canvas);
-  canvas->setSceneSource(PJ::plot_rhi::qwtSceneSource(plot));
+  canvas->setPlot(plot);
   plot->setCanvasBackground(QColor(20, 20, 20));
   plot->setAxisScale(QwtPlot::xBottom, 0.0, 10.0);
   plot->setAxisScale(QwtPlot::yLeft, 0.0, 10.0);
