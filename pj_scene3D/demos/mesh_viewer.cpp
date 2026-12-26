@@ -226,6 +226,7 @@ int main(int argc, char** argv) {
   view->setTransformBuffer(ctx.tf_buffer);
   view->setAxesVisible(false);
   view->setTfConnectionsVisible(false);
+  std::string floor_frame = kFloor;
   view->setTrackerTime(kTime);
   view->meshShadingParams().collisions_visible = false;
   ui.source->setText(QFileInfo(path).fileName());
@@ -257,6 +258,11 @@ int main(int argc, char** argv) {
       return 1;
     }
     const auto& model = *robot->robotModel();
+    // A link of the same name would make the lift transform a self loop, which the TF buffer refuses.
+    while (std::any_of(
+        model.links.begin(), model.links.end(), [&](const auto& link) { return link.name == floor_frame; })) {
+      floor_frame += '_';
+    }
     root = model.root_link;
     for (const auto& link : model.links) {
       if (std::none_of(
@@ -273,7 +279,7 @@ int main(int argc, char** argv) {
     view->setLayers({robot.get()});
     QObject::connect(robot.get(), &Scene3DLayer::repaintRequested, view, &SceneViewWidget::invalidateContent);
   }
-  view->setFixedFrame(kFloor);
+  view->setFixedFrame(floor_frame);
   ui.studio->setVisible(!cloud);
   ui.ground->setVisible(!cloud);
   ui.edl->setVisible(cloud);
@@ -363,7 +369,7 @@ int main(int argc, char** argv) {
         return;
       }
       const float lift = -bounds.min.z;
-      if (!ctx.tf_buffer->setTransform({kTime, kFloor, root, {{0, 0, lift}, {1, 0, 0, 0}}})) {
+      if (!ctx.tf_buffer->setTransform({kTime, floor_frame, root, {{0, 0, lift}, {1, 0, 0, 0}}})) {
         app.exit(1);
         return;
       }

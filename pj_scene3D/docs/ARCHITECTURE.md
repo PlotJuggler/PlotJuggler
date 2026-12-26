@@ -1012,11 +1012,13 @@ layer's config widget. The look knobs (tonemap, exposure, saturation, SSAO, EDL)
 
 ## Known gaps
 
-- The opaque-cloud tag shares the HDR alpha with the grade weight. A translucent draw over an opaque cloud (alpha
-  `a` leaves `8 - 7a`) and a pixel where MSAA or supersampling mixes cloud and other samples stay tagged: the
-  whole pixel bypasses the grade and takes the cloud depth shading. A separate class attachment would remove this.
-- The faded outside-range points of a field-coloured cloud draw blended and untagged: they are graded while the
-  in-range points of the same cloud are not.
+- The opaque-cloud tag shares the HDR alpha with the grade weight, and the present pass reads it as alpha above 1.
+  A translucent data draw of alpha `a` over an opaque cloud leaves `8 - 7a`, an annotation `8 (1 - a)` (still
+  tagged below `a` = 0.875), and a pixel where MSAA or supersampling mixes cloud and other samples stays tagged
+  too: the whole pixel bypasses the grade and takes the cloud depth shading. A separate class attachment would
+  remove this.
+- The faded outside-range points of a field-coloured cloud draw blended and untagged. Over the empty background
+  they stay ungraded like the rest of the cloud; over graded opaque geometry the blended colour is graded.
 - Paths, laser scans and a camera image/frustum view are not implemented; nor are heading/pose follow, saved views,
   camera sync across docks.
 - An interpolating lookup blends any two consecutive samples of an edge, however far apart: a frame republished
