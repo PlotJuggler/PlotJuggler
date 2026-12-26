@@ -2,7 +2,7 @@
 {
   description = "PlotJuggler 4 — native Linux package and development environment";
 
-  # Include the pinned submodules (ADS, Splot) in local and remote Git flake sources.
+  # Include the pinned ADS submodule in local and remote Git flake sources.
   inputs.self.submodules = true;
   # This revision supplies the Qt release required by versions.env.
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/02c087f3fe673c9e317f206a627cb6b910336dbe";

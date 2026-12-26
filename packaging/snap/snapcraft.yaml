@@ -96,10 +96,9 @@ parts:
     override-pull: |
       craftctl default
       if [ ! -f "${CRAFT_PART_SRC}/3rdparty/Qt-Advanced-Docking/CMakeLists.txt" ] || \
-         [ ! -f "${CRAFT_PART_SRC}/3rdparty/doomgeneric/LICENSE" ] || \
-         [ ! -f "${CRAFT_PART_SRC}/3rdparty/splot/scene/CMakeLists.txt" ]; then
+         [ ! -f "${CRAFT_PART_SRC}/3rdparty/doomgeneric/LICENSE" ]; then
         git -C "${CRAFT_PART_SRC}" submodule update --init --recursive -- \
-          3rdparty/Qt-Advanced-Docking 3rdparty/doomgeneric 3rdparty/splot
+          3rdparty/Qt-Advanced-Docking 3rdparty/doomgeneric
       fi
       if [ -f "${CRAFT_PART_SRC}/snap/local/.snap-version" ]; then
         version=$(head -n1 "${CRAFT_PART_SRC}/snap/local/.snap-version")

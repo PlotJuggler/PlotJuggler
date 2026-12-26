@@ -5,8 +5,8 @@
 // Usage: node scripts/wasm_source_offer.mjs [--output <dir>] [--links] [--dry-run]
 //
 // Writes the corresponding source of the browser build, which is conveyed under the GPL version 3, and the written
-// offer that names it: PlotJuggler 4 itself (the HEAD of this checkout), Qt, Qt Advanced Docking System, Splot, and
-// every dependency the build fetches (each FetchContent_Declare pin, CPython, and the Abseil that protobuf fetches). Run it
+// offer that names it: PlotJuggler 4 itself (the HEAD of this checkout), Qt, Qt Advanced Docking System, and every
+// dependency the build fetches (each FetchContent_Declare pin, CPython, and the Abseil that protobuf fetches). Run it
 // once per deployment, from a clean checkout of the built revision and after scripts/package_wasm.mjs (which replaces
 // its output directory), into <deployment>/sources, where the THIRD_PARTY_NOTICES.txt of the build points. Writes
 // ~300 MB. A pinned hash is verified (a mismatch, a missing hash, or a Qt version without hashes fails); a git pin is
@@ -26,7 +26,6 @@ import { readVersion } from './wasm_manifest.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ADS_DIRECTORY = '3rdparty/Qt-Advanced-Docking';
-const SPLOT_DIRECTORY = '3rdparty/splot';
 const ISSUES = 'https://github.com/PlotJuggler/PlotJuggler/issues';
 // protobuf fetches it in its own build, at the abseil-cpp-version of its cmake/dependencies.cmake.
 const ABSEIL = 'https://github.com/abseil/abseil-cpp.git';
@@ -177,12 +176,18 @@ export async function planSourceOffer({ qtVersion } = {}) {
     pinnedBy: 'protobuf',
     what: "Abseil, at the abseil-cpp-version in protobuf's cmake/dependencies.cmake",
   });
+  const commit = git('ls-tree', 'HEAD', ADS_DIRECTORY).split(/\s+/)[2];
+  const adsUrl = git('config', '-f', '.gitmodules', '--get', `submodule.${ADS_DIRECTORY}.url`);
   const revision = git('rev-parse', 'HEAD');
   return {
     archives,
     pj4: { name: `PlotJuggler-4-${revision.slice(0, 12)}.tar.gz`, commit: revision },
-    ads: submoduleArchive(ADS_DIRECTORY, 'Qt-Advanced-Docking-System'),
-    splot: submoduleArchive(SPLOT_DIRECTORY, 'Splot'),
+    ads: {
+      name: `Qt-Advanced-Docking-System-${commit.slice(0, 12)}.tar.gz`,
+      commit,
+      url: adsUrl,
+      tarball: `https://codeload.github.com/${githubRepository(adsUrl)}/tar.gz/${commit}`,
+    },
     revision,
     qt,
     emscripten: await readVersion('PJ_EMSCRIPTEN_VERSION'),
@@ -190,8 +195,7 @@ export async function planSourceOffer({ qtVersion } = {}) {
   };
 }
 
-export function renderSourceOffer(
-  { archives, pj4, ads, splot, revision, qt, emscripten, node }, { links = false } = {}) {
+export function renderSourceOffer({ archives, pj4, ads, revision, qt, emscripten, node }, { links = false } = {}) {
   const listing = archives.map(archive => [
     `  ${archive.name}`,
     `    ${archive.what}`,
@@ -241,11 +245,6 @@ ${links ? `  Qt Advanced Docking System, PlotJuggler's fork with its changes: th
     3rdparty/Qt-Advanced-Docking submodule commit ${ads.commit},
     also at ${ads.url.replace(/\.git$/, '')}`}
 
-${links ? `  Splot: the 3rdparty/splot submodule commit ${splot.commit} of ${splot.url.replace(/\.git$/, '')}
-    from ${splot.tarball}` : `  ${splot.name}
-    Splot: \`git archive\` of the 3rdparty/splot submodule commit ${splot.commit},
-    also at ${splot.url.replace(/\.git$/, '')}`}
-
 FFmpeg is an unmodified upstream release, compiled from its archive with configure options only. The Qt modules came
 as The Qt Company's prebuilt WebAssembly (multithread) kit, built from the archives above, with two Qt functions
 replaced at link time by modified copies (QWidgetRepaintManager::paintAndFlush and
@@ -264,7 +263,7 @@ pins everything the module is built from:
 
   - versions.env: Qt ${qt}, Emscripten ${emscripten}, Node ${node};
   - cmake/PjWasm*.cmake: the archives above, and the FFmpeg and CPython configure options;
-  - the 3rdparty/Qt-Advanced-Docking and 3rdparty/splot submodules: the commits above;
+  - the 3rdparty/Qt-Advanced-Docking submodule: the commit above;
   - .github/workflows/wasm-ci.yml: the commands that configure and build the production package; and
   - scripts/package_wasm.mjs: the packaging that turns the build into this deployment.
 
@@ -275,7 +274,7 @@ To use a modified library, build the module from that source with the library re
     install (the -DCMAKE_TOOLCHAIN_FILE and -DQT_HOST_PATH lines of wasm-ci.yml);
   - FFmpeg and every other library fetched by the build: point its URL and URL_HASH, or GIT_REPOSITORY and GIT_TAG, in
     cmake/PjWasm*.cmake (the root CMakeLists.txt for the SDK) at the modified source;
-  - Qt Advanced Docking System, Splot: replace the contents of 3rdparty/Qt-Advanced-Docking or 3rdparty/splot.
+  - Qt Advanced Docking System: replace the contents of 3rdparty/Qt-Advanced-Docking.
 
 The object files of the module are not published; they are produced by that build.
 `;
@@ -353,18 +352,6 @@ function resolveTag(repository, tag) {
   return ref[0];
 }
 
-// The source of a submodule: the commit HEAD pins, of the repository .gitmodules names.
-function submoduleArchive(directory, name) {
-  const commit = git('ls-tree', 'HEAD', directory).split(/\s+/)[2];
-  const url = git('config', '-f', '.gitmodules', '--get', `submodule.${directory}.url`);
-  return {
-    name: `${name}-${commit.slice(0, 12)}.tar.gz`,
-    commit,
-    url,
-    tarball: `https://codeload.github.com/${githubRepository(url)}/tar.gz/${commit}`,
-  };
-}
-
 function githubRepository(url) {
   const repository = url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/)?.[1];
   if (!repository) {
@@ -420,8 +407,7 @@ export async function writeSourceOffer({ output, links = false, dryRun = false, 
   const plan = await planSourceOffer();
   const names = links
     ? [plan.pj4.name, 'SOURCE-OFFER.txt']
-    : [plan.pj4.name, ...plan.archives.map(archive => archive.name), plan.ads.name, plan.splot.name,
-      'SOURCE-OFFER.txt'];
+    : [plan.pj4.name, ...plan.archives.map(archive => archive.name), plan.ads.name, 'SOURCE-OFFER.txt'];
   log(`${dryRun ? 'Would write' : 'Writing'} to ${output}:\n${names.map(name => `  ${name}`).join('\n')}\n`);
   if (dryRun) {
     return plan;
@@ -437,7 +423,6 @@ export async function writeSourceOffer({ output, links = false, dryRun = false, 
       await checkReachable(archive.url);
     }
     await checkReachable(plan.ads.tarball);
-    await checkReachable(plan.splot.tarball);
     gitArchive(ROOT, plan.pj4, output);
     await writeFile(path.join(output, 'SOURCE-OFFER.txt'), renderSourceOffer(plan, { links }));
     return plan;
@@ -455,7 +440,6 @@ export async function writeSourceOffer({ output, links = false, dryRun = false, 
   }
   gitArchive(ROOT, plan.pj4, output);
   gitArchive(path.join(ROOT, ADS_DIRECTORY), plan.ads, output);
-  gitArchive(path.join(ROOT, SPLOT_DIRECTORY), plan.splot, output);
   await writeFile(path.join(output, 'SOURCE-OFFER.txt'), renderSourceOffer(plan));
   return plan;
 }

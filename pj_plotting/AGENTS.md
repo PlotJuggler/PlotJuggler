@@ -12,8 +12,7 @@ discrete-series state strips for string, integer and bool fields and for floats 
 ```
 pj_plotting  ──►  pj_plotting_core  ──►  pj_runtime + pj_datastore + pj_base
    │                   └──►  Qwt (external, never patched: 3rdparty/qwt/README.PJ4.md)
-   └──►  pj_runtime, pj_scripting, pj_widgets, ADS (`qt_advanced_docking`), Splot's scene (`splot_scene`),
-         Qt Widgets/Gui/Xml
+   └──►  pj_runtime, pj_scripting, pj_widgets, ADS (`qt_advanced_docking`), Qt Widgets/Gui/Xml
          (private: pj_datastore, Qt6::GuiPrivate)
 ```
 
@@ -36,13 +35,14 @@ Derived series reach this module as ordinary datastore topics through the catalo
 
 ## Invariants
 
-- **Qwt is never patched.** PJ-specific behaviour lives here: `PlotScaleDraw` (fixed-notation tick labels on every axis;
-  with the date-time toggle on, a time plot's X axis swaps to `PlotTimeScaleDraw` + `PlotTimeScaleEngine`, a seconds
-  adapter over Qwt's millisecond `QwtDateScaleEngine`, through `PlotWidgetBase::setTimeLabelFormat`) and the "Lines and
-  Dots" style (`PlotCurve::drawCurve`: Lines plus one batched, pixel-weeded `QwtPointMapper` + `QwtPainter::drawPoints`
-  pass, avoiding `QwtPlotCurve::drawDots` which skips weeding under antialiasing; `PlotRhiCanvas` gets
-  `PlotCurve::dotWidth()` through its scene and draws the same dots as geometry), and a run mapped past the int range
-  drawn without Qwt's int rounding (undefined there). A patch under `3rdparty/qwt/src` breaks the pinned-release build.
+- **Qwt is never patched.** PJ-specific behaviour lives here: `PlotScaleDraw` (fixed-notation tick labels on every
+  axis; with the date-time toggle on, a time plot's X axis swaps to `PlotTimeScaleDraw` + `PlotTimeScaleEngine`, a
+  seconds adapter over Qwt's millisecond `QwtDateScaleEngine`, through `PlotWidgetBase::setTimeLabelFormat`) and the
+  "Lines and Dots" style (`PlotCurve::drawCurve`: Lines plus one batched, pixel-weeded `QwtPointMapper` +
+  `QwtPainter::drawPoints` pass, avoiding `QwtPlotCurve::drawDots` which skips weeding under antialiasing;
+  `PlotRhiCanvas` reads `PlotCurve::dotWidth()` and draws the same dots as geometry), and a run mapped past the int
+  range drawn without Qwt's int rounding (undefined there). A patch under `3rdparty/qwt/src` breaks the
+  pinned-release build.
 - **Curve adapters never decimate.** Point reduction happens at paint time (Qwt's weeding, `PlotCurve::drawCurve`, the
   canvas reducer); decimating in an adapter breaks zoom.
 - **A series the canvas should cache is a `RevisionedSeries` and calls `bumpContentRevision()` on every change** to
@@ -65,11 +65,6 @@ Derived series reach this module as ordinary datastore topics through the catalo
 - **Synchronous invalidation before dataset replacement:** curves and state adapters holding cached datastore state
   connect to `SessionManager::datasetAboutToBeReplaced` with `Qt::DirectConnection` so they clear inline before
   chunks are detached or swapped (a queued slot allows a paint to read stale data).
-- **`PlotRhiCanvas` never sees Qwt:** it draws a `splot::Scene` (`3rdparty/splot/scene/`), and only
-  `widget/src/PlotRhiQwtScene` fills one from the `QwtPlot`, every frame. Whatever a canvas must draw or notice goes
-  through the scene: a property left out of it is not drawn, and one left out of the keys (`computeEnvKey`,
-  `computeCurveKeys`) draws stale curves. Item ids and `SeriesData::identity()` are the addresses of the Qwt objects,
-  never of the per-frame wrappers, or every frame rebuilds the curve layer.
 - **Reflective `PlotRhiCanvas::replot()` slot:** `QwtPlot::replot()` invokes `QMetaObject::invokeMethod(canvas,
   "replot")` by name; renaming or changing the signature of `public slots: void replot();` compiles cleanly and
   silently breaks every GPU plot repaint.
