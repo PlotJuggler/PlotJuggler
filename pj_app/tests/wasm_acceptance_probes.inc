@@ -195,7 +195,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_recent_menu() {
         continue;
       }
       const QPoint center = menu->mapToGlobal(menu->actionGeometry(action).center());
-      qInfo("PJ_WASM_RECENT_ACTION label=%s center=%d,%d", qPrintable(action->text()), center.x(), center.y());
+      // The label as shown: the menu escapes the '&' of a name as "&&".
+      const QString label = action->text().replace("&&"_L1, "&"_L1);
+      qInfo("PJ_WASM_RECENT_ACTION label=%s center=%d,%d", qPrintable(label), center.x(), center.y());
     }
     return;
   }
