@@ -55,6 +55,7 @@ pj_add_test_runner(pj_plotting_widget_tests
         plot_widget_pending_intents_test.cpp
         plot_magnifier_clamp_test.cpp
         plot_interaction_test.cpp
+        plot_replot_order_test.cpp
         plot_state_transaction_test.cpp
         widget_state_options_test.cpp
         # Links pj_resources so :/filters/builtin_filters.luau is embedded and auto-registered: SessionManager reads it

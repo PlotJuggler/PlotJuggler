@@ -48,6 +48,10 @@ Derived series reach this module as ordinary datastore topics through the catalo
   read and restyle curves through `PlotWidgetBase::CurveInfo`, name series as `PlotSeries` / `PlotPointSeries`, and read
   the axes, the legend and the value box through the accessors of `PlotWidgetBase` and `PlotWidget`. A Qwt type outside
   ties that caller to the item the widget draws with. `CurveInfo::curve` is for this module and its render tests.
+- **The steps of a replot keep their order:** each axis takes its range and then announces it (`visibleYRangeChanged`,
+  `visibleXRangeChanged`), the curves are told the window, `beforeCanvasReplot` runs, the canvas is asked to paint.
+  Trackers sampled before the curves hold the window show the previous view. `plot_replot_order_test` fails when two
+  steps swap.
 - **Curve adapters never decimate.** Point reduction happens at paint time (Qwt's weeding, `PlotCurve::drawCurve`, the
   canvas reducer); decimating in an adapter breaks zoom.
 - **A series the canvas should cache is a `RevisionedSeries` and calls `bumpContentRevision()` on every change** to
