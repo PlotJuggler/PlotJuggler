@@ -83,6 +83,13 @@ TEST(RangeSliderTest, SetRangeNeverReportsCrossedHandles) {
   slider.setRange(200, 300);
   slider.setRange(-50, -10);
   EXPECT_EQ(signals_seen, 4);
+  // Handles inside the range: one end set alone would pass the other handle.
+  slider.setRange(0, 100);
+  slider.setLowerValue(20);
+  slider.setUpperValue(40);
+  slider.setRange(60, 90);
+  EXPECT_EQ(slider.getLowerValue(), 60);
+  EXPECT_EQ(slider.getUpperValue(), 90);
 }
 
 }  // namespace

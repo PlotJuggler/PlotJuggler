@@ -234,6 +234,29 @@ TEST(WidgetBindingRangeSlider, AppliesBoundsValuesAndTimeSpan) {
   EXPECT_TRUE(slider->floatingLabelsVisible());
 }
 
+// The time span maps onto [minimum, maximum], whatever the minimum: a handle at either end reads the same as on a
+// slider that starts at 0.
+TEST(WidgetBindingRangeSlider, TimeLabelsFollowANonZeroMinimum) {
+  qapp();
+  QWidget root;
+  auto* from_zero = new PJ::RangeSlider(Qt::Horizontal, PJ::RangeSlider::kDoubleHandles, &root);
+  from_zero->setObjectName("fromZero");
+  auto* shifted = new PJ::RangeSlider(Qt::Horizontal, PJ::RangeSlider::kDoubleHandles, &root);
+  shifted->setObjectName("shifted");
+
+  PJ::WidgetData wd;
+  wd.setRangeSliderBounds("fromZero", 0, 100);
+  wd.setRangeSliderTimeSpan("fromZero", 0, 100'000'000'000LL);
+  wd.setRangeSliderBounds("shifted", 200, 300);
+  wd.setRangeSliderTimeSpan("shifted", 0, 100'000'000'000LL);
+  PJ::applyWidgetData(&root, PJ::WidgetDataView(wd.toJson()));
+
+  EXPECT_EQ(shifted->formatHandleValue(200), from_zero->formatHandleValue(0));
+  EXPECT_EQ(shifted->formatHandleValue(250), from_zero->formatHandleValue(50));
+  EXPECT_EQ(shifted->formatHandleValue(300), from_zero->formatHandleValue(100));
+  EXPECT_NE(from_zero->formatHandleValue(0), from_zero->formatHandleValue(100));
+}
+
 // A programmatic apply never re-enters the plugin event path: the RangeSlider setters emit value-changed signals
 // (setRange even resets both handles), and connectWidgetSignals forwards every emission as a
 // rangeChanged event, which would cascade a full widget_data round trip per emission and make slider drags slow.
