@@ -234,8 +234,31 @@ TEST(WidgetBindingRangeSlider, AppliesBoundsValuesAndTimeSpan) {
   EXPECT_TRUE(slider->floatingLabelsVisible());
 }
 
+// The time span maps onto [minimum, maximum], whatever the minimum: with the handles at both ends, a slider that
+// starts at 200 paints the same labels as one that starts at 0.
+TEST(WidgetBindingRangeSlider, TimeLabelsFollowANonZeroMinimum) {
+  qapp();
+  QWidget root;
+  auto* from_zero = new PJ::RangeSlider(Qt::Horizontal, PJ::RangeSlider::kDoubleHandles, &root);
+  from_zero->setObjectName("fromZero");
+  auto* shifted = new PJ::RangeSlider(Qt::Horizontal, PJ::RangeSlider::kDoubleHandles, &root);
+  shifted->setObjectName("shifted");
+
+  PJ::WidgetData wd;
+  wd.setRangeSliderBounds("fromZero", 0, 100);
+  wd.setRangeSliderTimeSpan("fromZero", 0, 100'000'000'000LL);
+  wd.setRangeSliderBounds("shifted", 200, 300);
+  wd.setRangeSliderTimeSpan("shifted", 0, 100'000'000'000LL);
+  PJ::applyWidgetData(&root, PJ::WidgetDataView(wd.toJson()));
+
+  const QSize size(400, from_zero->minimumSizeHint().height());
+  from_zero->resize(size);
+  shifted->resize(size);
+  EXPECT_EQ(shifted->grab().toImage(), from_zero->grab().toImage());
+}
+
 // A programmatic apply never re-enters the plugin event path: the RangeSlider setters emit value-changed signals
-// (setMinimum and setMaximum even reset both handles), and connectWidgetSignals forwards every emission as a
+// (setRange even resets both handles), and connectWidgetSignals forwards every emission as a
 // rangeChanged event, which would cascade a full widget_data round trip per emission and make slider drags slow.
 TEST(WidgetBindingRangeSlider, ApplyDoesNotFireEventCallback) {
   qapp();
@@ -259,7 +282,7 @@ TEST(WidgetBindingRangeSlider, ApplyDoesNotFireEventCallback) {
 
 // Re-applying an entry whose bounds already match does not reset the handle values: the whole rangeSlider entry rides
 // every diff (values, bounds, span and markers share one key), so during a drag the bounds arrive unchanged every tick,
-// and setMinimum and setMaximum would slam both handles to the extremes.
+// and setRange would slam both handles to the extremes.
 TEST(WidgetBindingRangeSlider, UnchangedBoundsReapplyKeepsHandleValues) {
   qapp();
   QWidget root;
@@ -279,6 +302,47 @@ TEST(WidgetBindingRangeSlider, UnchangedBoundsReapplyKeepsHandleValues) {
 
   EXPECT_EQ(slider->getLowerValue(), 200);
   EXPECT_EQ(slider->getUpperValue(), 800);
+}
+
+// Bounds wholly outside the slider's current ones (a plugin whose window moved on) are applied as sent.
+TEST(WidgetBindingRangeSlider, BoundsPastTheCurrentOnesAreAppliedAsSent) {
+  qapp();
+  QWidget root;
+  auto* slider = new PJ::RangeSlider(Qt::Horizontal, PJ::RangeSlider::kDoubleHandles, &root);
+  slider->setObjectName("rangeSlider");
+
+  for (const auto& [minimum, maximum] : {std::pair{200, 300}, std::pair{600, 900}, std::pair{10, 20}}) {
+    PJ::WidgetData wd;
+    wd.setRangeSliderBounds("rangeSlider", minimum, maximum);
+    wd.setRangeSliderValues("rangeSlider", minimum + 2, maximum - 2);
+    PJ::applyWidgetData(&root, PJ::WidgetDataView(wd.toJson()));
+    EXPECT_EQ(slider->getMinimun(), minimum);
+    EXPECT_EQ(slider->getMaximun(), maximum);
+    EXPECT_EQ(slider->getLowerValue(), minimum + 2);
+    EXPECT_EQ(slider->getUpperValue(), maximum - 2);
+  }
+}
+
+// An inverted pair is stored in order, so sending it again is no change either.
+TEST(WidgetBindingRangeSlider, InvertedBoundsReapplyKeepsHandleValues) {
+  qapp();
+  QWidget root;
+  auto* slider = new PJ::RangeSlider(Qt::Horizontal, PJ::RangeSlider::kDoubleHandles, &root);
+  slider->setObjectName("rangeSlider");
+
+  PJ::WidgetData initial;
+  initial.setRangeSliderBounds("rangeSlider", 300, 200);
+  initial.setRangeSliderValues("rangeSlider", 220, 280);
+  PJ::applyWidgetData(&root, PJ::WidgetDataView(initial.toJson()));
+
+  PJ::WidgetData same_bounds;
+  same_bounds.setRangeSliderBounds("rangeSlider", 300, 200);
+  PJ::applyWidgetData(&root, PJ::WidgetDataView(same_bounds.toJson()));
+
+  EXPECT_EQ(slider->getMinimun(), 200);
+  EXPECT_EQ(slider->getMaximun(), 300);
+  EXPECT_EQ(slider->getLowerValue(), 220);
+  EXPECT_EQ(slider->getUpperValue(), 280);
 }
 
 // Real bounds changes reset the handle values (setRangeSliderValues in the same tick restores them): the

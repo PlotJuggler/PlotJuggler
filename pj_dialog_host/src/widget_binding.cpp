@@ -207,12 +207,12 @@ std::string formatDuration(std::int64_t duration_ns) {
   return std::to_string(minutes) + "m " + std::to_string(secs) + "s";
 }
 
-// Maps a slider position in [0, slider_max] onto absolute nanoseconds within [min_ns, max_ns].
-std::int64_t sliderToNs(int pos, int slider_max, std::int64_t min_ns, std::int64_t max_ns) {
-  if (slider_max <= 0) {
+// Maps a slider position in [slider_min, slider_max] onto absolute nanoseconds within [min_ns, max_ns].
+std::int64_t sliderToNs(int pos, int slider_min, int slider_max, std::int64_t min_ns, std::int64_t max_ns) {
+  if (slider_max <= slider_min) {
     return min_ns;
   }
-  const double fraction = static_cast<double>(pos) / static_cast<double>(slider_max);
+  const double fraction = (static_cast<double>(pos) - slider_min) / (static_cast<double>(slider_max) - slider_min);
   return min_ns + static_cast<std::int64_t>(fraction * static_cast<double>(max_ns - min_ns));
 }
 
@@ -2161,15 +2161,15 @@ static void applyToWidget(
   }
 
   if (auto* rs = qobject_cast<RangeSlider*>(w)) {
-    // Bounds first: setMinimum and setMaximum reset the handle values, so the values sent in the same tick are applied
-    // afterwards. Unchanged bounds are skipped: the whole rangeSlider entry rides every diff (values, bounds, span and
-    // markers share one key), so during a drag the same bounds arrive every tick, and a diff without values (only
-    // markers moved) must not slam the handles to the extremes.
-    if (auto v = view.rangeSliderMin(name); v && *v != rs->getMinimun()) {
-      rs->setMinimum(*v);
-    }
-    if (auto v = view.rangeSliderMax(name); v && *v != rs->getMaximun()) {
-      rs->setMaximum(*v);
+    // Bounds first: setRange resets the handle values, so the values sent in the same tick are applied afterwards. Both
+    // ends in one call: an end set alone past the other one swaps with it. Unchanged bounds are skipped: the whole
+    // rangeSlider entry rides every diff (values, bounds, span and markers share one key), so during a drag the same
+    // bounds arrive every tick, and a diff without values (only markers moved) must not slam the handles to the
+    // extremes. Ordered as setRange stores them, so an inverted pair is not a change on every diff.
+    const auto [minimum, maximum] = std::minmax(
+        {view.rangeSliderMin(name).value_or(rs->getMinimun()), view.rangeSliderMax(name).value_or(rs->getMaximun())});
+    if (minimum != rs->getMinimun() || maximum != rs->getMaximun()) {
+      rs->setRange(minimum, maximum);
     }
     if (auto v = view.rangeSliderLower(name)) {
       rs->setLowerValue(*v);
@@ -2184,17 +2184,18 @@ static void applyToWidget(
       const std::int64_t min_ns = span->first;
       const std::int64_t max_ns = span->second;
       if (max_ns > min_ns) {
+        const int slider_min = rs->getMinimun();
         const int slider_max = rs->getMaximun();
         rs->setShowHandleValueTooltip(false);
         rs->setFloatingLabelsVisible(true);
         rs->setMinimumHeight(rs->minimumSizeHint().height());
-        rs->setLabelFormatter([min_ns, max_ns, slider_max](double pos) -> QString {
-          std::int64_t ns = sliderToNs(static_cast<int>(pos), slider_max, min_ns, max_ns);
+        rs->setLabelFormatter([min_ns, max_ns, slider_min, slider_max](double pos) -> QString {
+          std::int64_t ns = sliderToNs(static_cast<int>(pos), slider_min, slider_max, min_ns, max_ns);
           return QString::fromStdString(formatDuration(ns - min_ns));
         });
-        rs->setCenterLabelFormatter([min_ns, max_ns, slider_max](double lo, double hi) -> QString {
-          std::int64_t lo_ns = sliderToNs(static_cast<int>(lo), slider_max, min_ns, max_ns);
-          std::int64_t hi_ns = sliderToNs(static_cast<int>(hi), slider_max, min_ns, max_ns);
+        rs->setCenterLabelFormatter([min_ns, max_ns, slider_min, slider_max](double lo, double hi) -> QString {
+          std::int64_t lo_ns = sliderToNs(static_cast<int>(lo), slider_min, slider_max, min_ns, max_ns);
+          std::int64_t hi_ns = sliderToNs(static_cast<int>(hi), slider_min, slider_max, min_ns, max_ns);
           return QString::fromStdString(formatDuration(hi_ns - lo_ns));
         });
         rs->update();

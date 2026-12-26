@@ -53,4 +53,43 @@ TEST(RangeSliderTest, ClampedToCurrentValueDoesNotEmit) {
   EXPECT_EQ(upper_spy.count(), 0);
 }
 
+// A range wholly above or below the current one lands as given, whichever way the ends move past each other.
+TEST(RangeSliderTest, SetRangeAppliesARangeThatDoesNotOverlapTheOldOne) {
+  PJ::RangeSlider slider(Qt::Horizontal, PJ::RangeSlider::kDoubleHandles);
+  const auto expect_range = [&slider](int minimum, int maximum) {
+    EXPECT_EQ(slider.getMinimun(), minimum);
+    EXPECT_EQ(slider.getMaximun(), maximum);
+    EXPECT_EQ(slider.getLowerValue(), minimum);
+    EXPECT_EQ(slider.getUpperValue(), maximum);
+  };
+  slider.setRange(200, 300);  // above the default 0..100
+  expect_range(200, 300);
+  slider.setRange(-50, -10);
+  expect_range(-50, -10);
+  slider.setRange(30, 10);  // inverted: the same range
+  expect_range(10, 30);
+}
+
+// The dialog host reads both handles on either signal: a range change never shows them crossed.
+TEST(RangeSliderTest, SetRangeNeverReportsCrossedHandles) {
+  PJ::RangeSlider slider(Qt::Horizontal, PJ::RangeSlider::kDoubleHandles);
+  int signals_seen = 0;
+  const auto check = [&slider, &signals_seen](int) {
+    ++signals_seen;
+    EXPECT_LE(slider.getLowerValue(), slider.getUpperValue());
+  };
+  QObject::connect(&slider, &PJ::RangeSlider::lowerValueChanged, &slider, check);
+  QObject::connect(&slider, &PJ::RangeSlider::upperValueChanged, &slider, check);
+  slider.setRange(200, 300);
+  slider.setRange(-50, -10);
+  EXPECT_EQ(signals_seen, 4);
+  // Handles inside the range: one end set alone would pass the other handle.
+  slider.setRange(0, 100);
+  slider.setLowerValue(20);
+  slider.setUpperValue(40);
+  slider.setRange(60, 90);
+  EXPECT_EQ(slider.getLowerValue(), 60);
+  EXPECT_EQ(slider.getUpperValue(), 90);
+}
+
 }  // namespace
