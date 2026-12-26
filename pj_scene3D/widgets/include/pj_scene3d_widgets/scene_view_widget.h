@@ -7,7 +7,6 @@
 #include <QList>
 #include <QPoint>
 #include <QRhiWidget>
-#include <QTimer>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -565,13 +564,9 @@ class SceneViewWidget : public QRhiWidget {
     bool ground = true;
     bool cloud_edl = true;
     bool preserve_colors = true;
-    bool adaptive = true;
     bool operator==(const RenderEffects&) const = default;
   };
   RenderEffects effects_;
-  // Running while a live HDR chain renders at the camera-motion scale.
-  QTimer interaction_timer_;
-  void startMotionScale();
   float render_scale_ = 1.0F;
   bool show_perf_hud_ = false;
   QElapsedTimer cpu_timer_;

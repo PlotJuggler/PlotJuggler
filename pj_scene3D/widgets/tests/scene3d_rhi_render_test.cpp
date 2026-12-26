@@ -898,37 +898,6 @@ TEST_F(Scene3dRhiRenderTest, DenseCloudKeepsEveryPointWhenZoomedOut) {
   EXPECT_EQ(pass.drawsFor(layer).front().instance_count, points.size());
 }
 
-TEST_F(Scene3dRhiRenderTest, CameraMotionRestoresFullResolution) {
-  RhiScene scene;
-  scene.addRobot(kCasterUrdf);
-  scene.frame();
-  auto* view = scene.view();
-  GRAB_OR_SKIP(full, view, "full");
-  ASSERT_TRUE(SceneViewTestAccess::stage(*view, SceneViewTestAccess::Stage::kHdr).last_active);
-  const auto drag = [view](int from_x, int to_x) {
-    QTest::mousePress(view, Qt::LeftButton, Qt::NoModifier, QPoint(from_x, 60));
-    QTest::mouseMove(view, QPoint(to_x, 60));
-    QTest::mouseRelease(view, Qt::LeftButton, Qt::NoModifier, QPoint(to_x, 60));
-  };
-  const auto hdr_size = [view] { return SceneViewTestAccess::hdrRenderSize(*view); };
-  QTimer& timer = SceneViewTestAccess::interactionTimer(*view);
-  timer.setInterval(60'000);  // the moving frame cannot race the timeout
-  drag(60, 90);
-  // Rounded as render() rounds it.
-  const auto motion = [](int pixels) { return static_cast<int>(std::lround(static_cast<float>(pixels) * 0.7F)); };
-  const QSize motion_size(motion(full.width()), motion(full.height()));
-  EXPECT_TRUE(QTest::qWaitFor([&] { return hdr_size() == motion_size; }, 3000));
-  // The timeout alone repaints at full resolution: no capture or other invalidation runs here.
-  timer.start(1);
-  EXPECT_TRUE(QTest::qWaitFor([&] { return hdr_size() == full.size(); }, 3000));
-  // A capture during the motion window is taken at full resolution.
-  timer.setInterval(60'000);
-  drag(90, 60);
-  GRAB_OR_SKIP(capture, view, "capture");
-  EXPECT_EQ(capture.size(), full.size());
-  EXPECT_EQ(hdr_size(), full.size());
-}
-
 // The full quality chain runs on a mesh + points + markers scene (HDR, SSAO, EDL and shadows, no silent fallback) and
 // the mesh casts a shadow on the grid (shadows off brightens ground pixels).
 TEST_F(Scene3dRhiRenderTest, QualityStagesActiveAndMeshCastsShadow) {

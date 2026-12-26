@@ -36,16 +36,12 @@ class SceneViewTestAccess {
  public:
   using Stage = SceneViewWidget::QualityStage;
   using RenderEffects = SceneViewWidget::RenderEffects;
-  static constexpr RenderEffects kNoEffects{false, false, false, false, false};
+  static constexpr RenderEffects kNoEffects{false, false, false, false};
 
   [[nodiscard]] static RenderEffects effects(const SceneViewWidget& view) {
     return view.effects_;
   }
   static void setEffects(SceneViewWidget& view, RenderEffects effects);
-  // Running while the HDR chain renders at the camera-motion scale.
-  [[nodiscard]] static QTimer& interactionTimer(SceneViewWidget& view) {
-    return view.interaction_timer_;
-  }
 
   // The families' own counters (lastLayerCount(), lastBounds(), ...) are read
   // through the passes below; the view's own are here.

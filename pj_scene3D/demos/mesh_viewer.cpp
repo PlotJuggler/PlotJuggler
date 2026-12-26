@@ -281,7 +281,7 @@ int main(int argc, char** argv) {
   const QString only = args.value(u"only"_s);
   if (!only.isEmpty()) {
     auto* effect = ui.controls->findChild<QCheckBox*>(only);
-    if (!effect || effect->isHidden() || effect == ui.hud || effect == ui.grid || effect == ui.adaptive) {
+    if (!effect || effect->isHidden() || effect == ui.hud || effect == ui.grid) {
       args.showHelp(1);
     }
     for (auto* box : ui.controls->findChildren<QCheckBox*>()) {
@@ -297,7 +297,6 @@ int main(int argc, char** argv) {
       effects.ground = !cloud && ui.ground->isChecked();
       effects.cloud_edl = cloud && ui.edl->isChecked();
       effects.preserve_colors = cloud && ui.colors->isChecked();
-      effects.adaptive = ui.adaptive->isChecked();
     }
     SceneViewTestAccess::setEffects(*view, effects);
   };

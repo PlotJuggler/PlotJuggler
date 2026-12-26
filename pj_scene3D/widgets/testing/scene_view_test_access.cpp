@@ -26,9 +26,6 @@ void SceneViewTestAccess::setEffects(SceneViewWidget& view, RenderEffects effect
     return;
   }
   view.effects_ = effects;
-  if (!effects.adaptive) {
-    view.interaction_timer_.stop();
-  }
   view.render_mode_hdr_written_ = -1;
   view.invalidateContent();
 }

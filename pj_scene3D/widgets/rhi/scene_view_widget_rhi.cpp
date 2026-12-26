@@ -315,9 +315,6 @@ SceneViewWidget::SceneViewWidget(QWidget* parent) : QRhiWidget(parent) {
   setMinimumSize(320, 240);
   setFocusPolicy(Qt::StrongFocus);
   setMouseTracking(true);
-  interaction_timer_.setSingleShot(true);
-  interaction_timer_.setInterval(180);
-  connect(&interaction_timer_, &QTimer::timeout, this, &SceneViewWidget::invalidateContent);
   // Qt's own failure (no QRhi for this window, e.g. its API differs from the one
   // another widget pinned the window to) reaches the log and the dock warning too.
   connect(this, &QRhiWidget::renderFailed, this, [this] {
@@ -639,17 +636,8 @@ void SceneViewWidget::setMeshShadingParams(const MeshShadingParams& params) {
   }
 }
 
-void SceneViewWidget::startMotionScale() {
-  // Only a live chain: its rejection is keyed by size, so the motion size would probe a rejected chain again on
-  // every gesture.
-  if (effects_.adaptive && hdr_->state.last_active) {
-    interaction_timer_.start();
-  }
-}
-
 void SceneViewWidget::grabPresentedFrame(std::function<void(const QImage&)> done) {
-  interaction_timer_.stop();  // a capture is at the configured scale
-  invalidateContent();        // the presented frame must be a real one (docs/TECHNICAL_NOTES.md "Qt workarounds")
+  invalidateContent();  // the presented frame must be a real one (docs/TECHNICAL_NOTES.md "Qt workarounds")
   PJ::grabPresentedFrame(*this, std::move(done));
 }
 
@@ -1128,10 +1116,9 @@ void SceneViewWidget::render(QRhiCommandBuffer* command_buffer) {
   // The HDR chain renders at render_scale x the output and the present pass
   // downsamples it (SSAA); the direct fallback stays at output size.
   const QSize output_size = target->pixelSize();
-  const float scale = interaction_timer_.isActive() && hdr_->state.last_active ? 0.7F : render_scale_;
   const QSize scaled_size(
-      std::max(1, static_cast<int>(std::lround(static_cast<float>(output_size.width()) * scale))),
-      std::max(1, static_cast<int>(std::lround(static_cast<float>(output_size.height()) * scale))));
+      std::max(1, static_cast<int>(std::lround(static_cast<float>(output_size.width()) * render_scale_))),
+      std::max(1, static_cast<int>(std::lround(static_cast<float>(output_size.height()) * render_scale_))));
   // The one owner of the frame's stage flags: HDR, SSAO and EDL here, shadows in
   // prepareFrame() once the casters are known.
   PreparedFrame& frame = *frame_;
@@ -1141,7 +1128,7 @@ void SceneViewWidget::render(QRhiCommandBuffer* command_buffer) {
     rejectHdr(scaled_size, tr("A scene pipeline has no HDR variant on this GPU"));
   }
   frame.hdr_active = ensureHdrResources(current_rhi, scaled_size);
-  frame.pixel_scale = frame.hdr_active ? scale : 1.0F;
+  frame.pixel_scale = frame.hdr_active ? render_scale_ : 1.0F;
   hdr_->state.last_active = frame.hdr_active;
   const QSize render_size = frame.hdr_active ? scaled_size : output_size;
 
@@ -1690,7 +1677,6 @@ void SceneViewWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (before != camera_->state()) {
-    startMotionScale();
     camera_gesture_changed_ = true;
   }
   invalidateContent();
@@ -1701,9 +1687,6 @@ void SceneViewWidget::wheelEvent(QWheelEvent* event) {
   const float ticks = static_cast<float>(event->angleDelta().y()) / 120.0F;
   const CameraState before = camera_->state();
   camera_->zoomToCursor(ticks, glm::vec2(event->position().x(), event->position().y()), width(), height());
-  if (before != camera_->state()) {
-    startMotionScale();
-  }
   invalidateContent();
   emitPresentationIfChanged(before);
   event->accept();
