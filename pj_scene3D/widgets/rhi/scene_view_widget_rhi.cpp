@@ -1495,13 +1495,14 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
                    frame.hdr_active && (effects_.cloud_edl || effects_.preserve_colors)});
   pose_pass_->prepare(context, tf_triad_instances_, tf_triad_revision_);
   // The ground receiver filters wider than the casters' footprint: the radius of grid_cell.frag's ground branch
-  // times 1.25 (the longest tap of shadow_sampling.glslinc's kernel), stretched on the plane by the light's slant.
-  // Without the margin the quad cuts the soft edge.
+  // times 1.25 (the longest tap of shadow_sampling.glslinc's kernel) plus its bias, stretched on the plane by the
+  // light's slant. Without the margin the quad cuts the soft edge.
   AABB ground_bounds = render_shadow_bounds;
   const float light_length = glm::length(shading_params_.key_light_dir);
   const float light_elevation = light_length > 0.0F ? std::abs(shading_params_.key_light_dir.z) / light_length : 1.0F;
-  const float ground_margin = shadow_fit.world_units_per_texel * 1.25F *
-                              std::max(5.0F, look::kShadowSoftnessTexels * 2.5F) / std::max(light_elevation, 0.1F);
+  const float ground_filter_texels =
+      1.25F * std::max(5.0F, look::kShadowSoftnessTexels * 2.5F) + look::kShadowNormalOffsetTexels;
+  const float ground_margin = shadow_fit.world_units_per_texel * ground_filter_texels / std::max(light_elevation, 0.1F);
   ground_bounds.min -= glm::vec3(ground_margin, ground_margin, 0.0F);
   ground_bounds.max += glm::vec3(ground_margin, ground_margin, 0.0F);
   grid_pass_->prepare(

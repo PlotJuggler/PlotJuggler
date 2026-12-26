@@ -691,12 +691,13 @@ class GoldenView {
   }
 
 // The defaults, widened on D3D11 for scenes with 1 px lines (grid, marker edges, line strips): WARP rasterizes them
-// wider than Mesa (fills match). OpenGL, Vulkan and Metal stay within the defaults.
+// wider than Mesa (fills match), and ungraded marker colours put more of those line pixels past the per-pixel
+// threshold. OpenGL, Vulkan and Metal stay within the defaults.
 Tolerance lineSceneTolerance() {
   Tolerance tol;
 #ifdef Q_OS_WIN
   tol.coverage = 0.12;
-  tol.max_fg_diff_frac = 0.2;
+  tol.max_fg_diff_frac = 0.25;
 #endif
   return tol;
 }

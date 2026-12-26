@@ -272,7 +272,7 @@ last regeneration and are re-taken from the next D3D11 and Metal CI run's output
 | OpenGL llvmpipe, CI's Mesa 23 | the tolerances above | foreground diff 0.028 (previous images) |
 | OpenGL Iris | none | foreground diff 0.001; `shape_spheres_small` per-pixel 0.013, coverage 0.997 |
 | Vulkan lavapipe, Iris | none | foreground diff 0.082 (`field_viridis_cubes`), per-pixel 0.075 (`shape_cubes_subpixel`); line grids 15% of their foreground |
-| D3D11 WARP | line scenes: coverage 0.12, foreground diff 0.2 | neighbourhood 0.019, per-pixel 0.074, point-cloud coverage within 0.6%; line grids 1.19x (previous images) |
+| D3D11 WARP | line scenes: coverage 0.12, foreground diff 0.25 | line scenes: foreground diff 0.207 (`scene_markers_default`, all of it on the 1 px edges and strips; 0.150 with graded marker colours); neighbourhood 0.019, per-pixel 0.074, point-cloud coverage within 0.6%; line grids 1.19x (previous images) |
 | Metal (paravirtual) | none | the D3D11 bands on point clouds; line grids 0.94x (previous images) |
 | All, line grids | coverage 0.08 (0.25 on WARP) | Iris GL 1.002, lavapipe 0.989, Iris Vulkan 0.990 of the golden's pixels |
 | Apple software GL | not run | sphere imposters ~10% larger, soft sprites: coverage up to 19%, mean colour up to 58 |

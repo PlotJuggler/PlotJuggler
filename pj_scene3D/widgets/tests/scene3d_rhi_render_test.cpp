@@ -743,7 +743,8 @@ TEST_F(Scene3dRhiRenderTest, StudioLightingAndShadowWithoutGrid) {
   SceneViewTestAccess::setEffects(*view, {});
   GRAB_OR_SKIP(shadow, view, "ground");
   EXPECT_TRUE(SceneViewTestAccess::gridPass(*view).groundShadowReady(SceneViewTestAccess::pipelines(*view)));
-  EXPECT_GT(darkenedPixels(shadow, studio), 100);
+  // A threshold a dark backdrop reaches too: the ground shadow darkens it by about 8 grey levels.
+  EXPECT_GT(darkenedPixels(shadow, studio, 4), 100);
   EXPECT_EQ(shadow.pixel(5, 5), base.pixel(5, 5));
   SceneViewTestAccess::setEffects(*view, SceneViewTestAccess::kNoEffects);
   GRAB_OR_SKIP(reset, view, "reset");
