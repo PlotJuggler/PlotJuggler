@@ -4,6 +4,7 @@
 #include "pj_plotting/PlotWidgetBase.h"
 
 #include <qwt_axis.h>
+#include <qwt_legend_data.h>
 #include <qwt_plot.h>
 #include <qwt_plot_canvas.h>
 #include <qwt_plot_curve.h>
@@ -15,6 +16,7 @@
 #include <qwt_scale_map.h>
 #include <qwt_scale_widget.h>
 #include <qwt_symbol.h>
+#include <qwt_text.h>
 
 #include <QApplication>
 #include <QDragEnterEvent>
@@ -239,6 +241,63 @@ class PlotWidgetBase::QwtPlotPimpl : public QwtPlot {
   bool zoom_enabled = true;
 };
 
+QString PlotWidgetBase::CurveInfo::title() const {
+  return curve->title().text();
+}
+
+void PlotWidgetBase::CurveInfo::setTitle(const QString& title) {
+  curve->setTitle(title);
+}
+
+QString PlotWidgetBase::CurveInfo::legendText() const {
+  return curve->legendData().first().title().text();
+}
+
+QPen PlotWidgetBase::CurveInfo::pen() const {
+  return curve->pen();
+}
+
+void PlotWidgetBase::CurveInfo::setPen(const QPen& pen) {
+  curve->setPen(pen);
+}
+
+PlotWidgetBase::CurveStyle PlotWidgetBase::CurveInfo::style() const {
+  switch (curve->style()) {
+    case QwtPlotCurve::Dots:
+      return kDots;
+    case QwtPlotCurve::Sticks:
+      return kSticks;
+    case QwtPlotCurve::Steps:
+      return curve->testCurveAttribute(QwtPlotCurve::Inverted) ? kStepsInverted : kSteps;
+    default:
+      return curve->dotWidth() > 0.0 ? kLinesAndDots : kLines;
+  }
+}
+
+bool PlotWidgetBase::CurveInfo::isVisible() const {
+  return curve->isVisible();
+}
+
+void PlotWidgetBase::CurveInfo::setVisible(bool visible) {
+  curve->setVisible(visible);
+}
+
+PlotSeries* PlotWidgetBase::CurveInfo::series() const {
+  return curve->data();
+}
+
+void PlotWidgetBase::CurveInfo::setSeries(PlotSeries* series) {
+  curve->setData(series);
+}
+
+std::optional<QPointF> PlotWidgetBase::CurveInfo::trackerDotPosition() const {
+  return marker_->isVisible() ? std::optional(marker_->value()) : std::nullopt;
+}
+
+QColor PlotWidgetBase::CurveInfo::trackerDotColor() const {
+  return marker_->symbol()->brush().color();
+}
+
 PlotWidgetBase::PlotWidgetBase(QWidget* parent) : QWidget(parent) {
   auto on_view_resized = [this](const QRectF& rect) { emit viewResized(rect); };
   auto on_event = [this](QEvent* event) {
@@ -395,7 +454,7 @@ void PlotWidgetBase::changeEvent(QEvent* event) {
 }
 
 PlotWidgetBase::CurveInfo* PlotWidgetBase::addCurve(
-    const QString& name, QwtSeriesData<QPointF>* series, QColor color, const QString& display_name) {
+    const QString& name, PlotSeries* series, QColor color, const QString& display_name) {
   if (series == nullptr || curveFromTitle(name) != nullptr) {
     delete series;
     return nullptr;
@@ -416,10 +475,13 @@ PlotWidgetBase::CurveInfo* PlotWidgetBase::addCurve(
   marker->attach(qwtPlot());
   marker->setVisible(false);
 
-  plot_->curve_list.push_back(CurveInfo{.source_name = name, .curve = curve, .marker = marker});
-  syncMarkerColor(plot_->curve_list.back());
+  CurveInfo& info = plot_->curve_list.emplace_back();
+  info.source_name = name;
+  info.curve = curve;
+  info.marker_ = marker;
+  syncMarkerColor(info);
   emit curveListChanged();
-  return &plot_->curve_list.back();
+  return &info;
 }
 
 void PlotWidgetBase::removeCurve(const QString& title) {
@@ -439,8 +501,8 @@ void PlotWidgetBase::removeCurve(const QString& title) {
 
   it->curve->detach();
   delete it->curve;
-  it->marker->detach();
-  delete it->marker;
+  it->marker_->detach();
+  delete it->marker_;
   plot_->curve_list.erase(it);
   emit curveListChanged();
 }
@@ -470,11 +532,11 @@ bool PlotWidgetBase::reorderCurves(const QStringList& source_names) {
   }
   for (const CurveInfo& info : curves) {
     info.curve->detach();
-    info.marker->detach();
+    info.marker_->detach();
   }
   for (const CurveInfo& info : curves) {
     info.curve->attach(qwtPlot());
-    info.marker->attach(qwtPlot());
+    info.marker_->attach(qwtPlot());
   }
   emit curveListChanged();
   return true;
@@ -499,6 +561,18 @@ std::list<PlotWidgetBase::CurveInfo>& PlotWidgetBase::curveList() noexcept {
 
 bool PlotWidgetBase::isEmpty() const noexcept {
   return plot_->curve_list.empty();
+}
+
+QStringList PlotWidgetBase::curvePaintOrder() const {
+  QStringList order;
+  for (const QwtPlotItem* item : plot_->itemList(QwtPlotItem::Rtti_PlotCurve)) {
+    const auto it = std::find_if(
+        curveList().begin(), curveList().end(), [item](const CurveInfo& info) { return info.curve == item; });
+    if (it != curveList().end()) {
+      order.push_back(it->source_name);
+    }
+  }
+  return order;
 }
 
 std::map<QString, QColor> PlotWidgetBase::curveColors() const {
@@ -527,14 +601,14 @@ PlotWidgetBase::CurveInfo* PlotWidgetBase::curveFromTitle(const QString& title) 
 
 void PlotWidgetBase::syncMarkerColor(const CurveInfo& info) {
   const QColor fill = info.curve->pen().color();
-  if (const QwtSymbol* symbol = info.marker->symbol(); symbol != nullptr && symbol->brush().color() == fill) {
+  if (const QwtSymbol* symbol = info.marker_->symbol(); symbol != nullptr && symbol->brush().color() == fill) {
     return;
   }
   // The fill matches the curve so multi-curve XY plots stay legible (all markers show at once; a shared colour would
   // make them unattributable). The outline uses the data-backdrop ink so the dot separates from the identically
   // coloured curve underneath.
   const auto fw_theme = theme::appTheme();
-  info.marker->setSymbol(new QwtSymbol(
+  info.marker_->setSymbol(new QwtSymbol(
       QwtSymbol::Ellipse, fill,
       QPen(theme::onSurface(theme::Surface::DataBackdrop, theme::Emphasis::Default, fw_theme)), QSize(8, 8)));
 }
@@ -705,6 +779,15 @@ void PlotWidgetBase::setLegendSize(int size) {
   replot();
 }
 
+int PlotWidgetBase::legendSize() const {
+  return plot_->legend->font().pointSize();
+}
+
+QRect PlotWidgetBase::legendEntryRect(const CurveInfo& info) const {
+  const QList<QRect> entries = plot_->legend->legendGeometries(info.curve);
+  return entries.isEmpty() ? QRect() : entries.first();
+}
+
 void PlotWidgetBase::setLegendAlignment(Qt::Alignment alignment) {
   plot_->legend->setAlignmentInCanvas(alignment);
   // The retained QRhi buffers need an explicit dirty signal after the item mutation.
@@ -736,9 +819,12 @@ void PlotWidgetBase::setCanvasAlignedToScales(bool aligned) {
   plot_->plotLayout()->setAlignCanvasToScales(aligned);
   // The internal chart padding belongs to the default (dock-hosted) mode; embedded charts sit flush against the
   // surrounding chrome.
-  const int chart_pad = aligned ? PJ::theme::space(theme::Space::Comfortable) : PJ::theme::space(theme::Space::None);
-  plot_->setContentsMargins(chart_pad, chart_pad, chart_pad, chart_pad);
+  setChartPadding(theme::space(aligned ? theme::Space::Comfortable : theme::Space::None));
   plot_->updateLayout();
+}
+
+void PlotWidgetBase::setChartPadding(int pixels) {
+  plot_->setContentsMargins(pixels, pixels, pixels, pixels);
 }
 
 void PlotWidgetBase::setZoomEnabled(bool enabled) {
@@ -766,6 +852,14 @@ void PlotWidgetBase::setSwapZoomPan(bool swapped) {
 
 QRectF PlotWidgetBase::currentBoundingRect() const {
   return plot_->canvasBoundingRect();
+}
+
+splot::ScaleMap PlotWidgetBase::scaleMap(splot::PlotView::Axis axis) const {
+  return plot_->plot_view.scaleMap(axis);
+}
+
+QWidget* PlotWidgetBase::axisWidget(splot::PlotView::Axis axis) const {
+  return plot_->axisWidget(axis == splot::PlotView::X_AXIS ? QwtPlot::xBottom : QwtPlot::yLeft);
 }
 
 QRectF PlotWidgetBase::requestedView() const {
@@ -950,26 +1044,24 @@ void PlotWidgetBase::removeAllCurves() {
   for (auto& info : plot_->curve_list) {
     info.curve->detach();
     delete info.curve;
-    info.marker->detach();
-    delete info.marker;
+    info.marker_->detach();
+    delete info.marker_;
   }
   plot_->curve_list.clear();
   emit curveListChanged();
   replot();
 }
 
-void PlotWidgetBase::setStyle(QwtPlotCurve* curve, CurveStyle style) {
+void PlotWidgetBase::setStyle(PlotCurve* curve, CurveStyle style) {
   const double width = style == kDots ? dotWidthValue(lineWidth()) : lineWidthValue(lineWidth());
   curve->setPen(curve->pen().color(), width);
   applyStyleToCurve(curve, style);
 }
 
-void PlotWidgetBase::applyStyleToCurve(QwtPlotCurve* curve, CurveStyle style) {
+void PlotWidgetBase::applyStyleToCurve(PlotCurve* curve, CurveStyle style) {
   // kLinesAndDots draws plain Lines plus dots at each sample: PlotCurve's batched drawDots pass on the QPainter
   // canvases, square dot geometry of the same width in PlotRhiCanvas.
-  if (auto* plot_curve = dynamic_cast<PlotCurve*>(curve); plot_curve != nullptr) {
-    plot_curve->setDotWidth(0.0);
-  }
+  curve->setDotWidth(0.0);
   switch (style) {
     case kLines:
       curve->setStyle(QwtPlotCurve::Lines);
@@ -977,9 +1069,7 @@ void PlotWidgetBase::applyStyleToCurve(QwtPlotCurve* curve, CurveStyle style) {
       break;
     case kLinesAndDots: {
       curve->setStyle(QwtPlotCurve::Lines);
-      if (auto* plot_curve = dynamic_cast<PlotCurve*>(curve); plot_curve != nullptr) {
-        plot_curve->setDotWidth(dotWidthValue(lineWidth()));
-      }
+      curve->setDotWidth(dotWidthValue(lineWidth()));
       curve->setSymbol(nullptr);
       break;
     }

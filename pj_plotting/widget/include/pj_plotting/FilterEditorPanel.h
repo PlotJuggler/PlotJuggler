@@ -22,7 +22,6 @@
 
 class QTimer;
 class QToolButton;
-class QwtPlotCurve;
 
 namespace Ui {
 class FilterEditorPanel;
@@ -177,11 +176,12 @@ class FilterEditorPanel : public QWidget {
   // ghost is the datastore-backed original input, dashed and faded when a transform is active; the filtered curve is
   // in-memory, refreshed through setSamples.
   struct PreviewSeries {
-    CurveDescriptor input;             // effective (original) input drawn as the ghost
-    QString source_key;                // the selected source's catalog key -> its OWN configured filter
-    QColor color;                      // the selected curve's plot colour
-    QwtPlotCurve* ghost = nullptr;     // datastore-backed source curve
-    QwtPlotCurve* filtered = nullptr;  // in-memory filtered result curve
+    CurveDescriptor input;  // effective (original) input drawn as the ghost
+    QString source_key;     // the selected source's catalog key -> its OWN configured filter
+    QColor color;           // the selected curve's plot colour
+    // Curves of preview_plot_, which keeps a CurveInfo in place until the curve is removed.
+    PlotWidgetBase::CurveInfo* ghost = nullptr;     // datastore-backed source curve
+    PlotWidgetBase::CurveInfo* filtered = nullptr;  // in-memory filtered result curve
     // Whether this source has an active transform (dashed ghost, visible filtered curve). Resolved once per
     // refreshPreview(), since processorForSource() builds a Luau VM and must not run per redraw; reused by
     // applyGhostPens().

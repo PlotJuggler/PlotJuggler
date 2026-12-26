@@ -6,12 +6,6 @@
 // and the legend agree.
 
 #include <gtest/gtest.h>
-#include <qwt_plot.h>
-#include <qwt_plot_curve.h>
-#include <qwt_plot_marker.h>
-#include <qwt_scale_map.h>
-#include <qwt_series_data.h>
-#include <qwt_text.h>
 
 #include <QApplication>
 #include <QColor>
@@ -33,7 +27,6 @@
 #include "pj_datastore/writer.hpp"
 #include "pj_plotting/CurveEditor.h"
 #include "pj_plotting/CurveTracker.h"
-#include "pj_plotting/PlotLegend.h"
 #include "pj_plotting/PlotWidget.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/SessionManager.h"
@@ -68,14 +61,6 @@ QString keyForTopic(PJ::CatalogModel& catalog, PJ::TopicId topic_id) {
   return {};
 }
 
-// Re-exposes the protected Qwt plot and legend so a test can click a real legend entry through the canvas.
-class VisibilityPlot final : public PJ::PlotWidget {
- public:
-  using PJ::PlotWidget::PlotWidget;
-  using PJ::PlotWidgetBase::legend;
-  using PJ::PlotWidgetBase::qwtPlot;
-};
-
 // Two ramp curves "kept" and "toggled" on one plot with its tracker mid-range and the box naming every curve.
 struct TrackerFixture {
   TrackerFixture() : catalog(&session) {
@@ -83,7 +68,7 @@ struct TrackerFixture {
     EXPECT_TRUE(dataset.has_value()) << (dataset.has_value() ? "" : dataset.error());
     kept = keyForTopic(catalog, addRampTopic(session, *dataset, "/kept"));
     toggled = keyForTopic(catalog, addRampTopic(session, *dataset, "/toggled"));
-    plot = std::make_unique<VisibilityPlot>(&session, &catalog);
+    plot = std::make_unique<PJ::PlotWidget>(&session, &catalog);
     plot->setTrackerParameter(PJ::CurveTracker::kValueName);
     EXPECT_NE(plot->addCurve(kept), nullptr);
     EXPECT_NE(plot->addCurve(toggled), nullptr);
@@ -92,7 +77,7 @@ struct TrackerFixture {
   }
 
   QString title(const QString& key) {
-    return plot->curveFromTitle(key)->curve->title().text();
+    return plot->curveFromTitle(key)->title();
   }
   [[nodiscard]] bool boxNames(const QString& key) {
     return plot->trackerValueBoxText().contains(title(key));
@@ -111,15 +96,15 @@ struct TrackerFixture {
   PJ::CatalogModel catalog;
   QString kept;
   QString toggled;
-  std::unique_ptr<VisibilityPlot> plot;
+  std::unique_ptr<PJ::PlotWidget> plot;
 };
 
 // The centre of `curve`'s legend entry, in canvas coordinates; the plot must be shown and painted.
-QPoint legendEntryCenter(VisibilityPlot& plot, QwtPlotItem* curve) {
-  plot.qwtPlot()->canvas()->repaint();  // computes the legend entry geometry
-  const auto geometries = plot.legend()->legendGeometries(curve);
-  EXPECT_FALSE(geometries.empty()) << "legend entry was not laid out";
-  return geometries.isEmpty() ? QPoint() : geometries.first().center();
+QPoint legendEntryCenter(PJ::PlotWidget& plot, const PJ::PlotWidgetBase::CurveInfo& curve) {
+  plot.canvasWidget()->repaint();  // computes the legend entry geometry
+  const QRect entry = plot.legendEntryRect(curve);
+  EXPECT_FALSE(entry.isEmpty()) << "legend entry was not laid out";
+  return entry.center();
 }
 
 }  // namespace
@@ -157,14 +142,14 @@ TEST(PlotCurveVisibility, DarkThemeTrackerInkReadsOnTheBackdropAndTheCurveKeepsI
   const QColor blue("#1F77B4");
   fixture.plot->onChangeCurveColor(fixture.toggled, blue);
 
-  const QColor backdrop = fixture.plot->qwtPlot()->canvasBackground().color();
+  const QColor backdrop = fixture.plot->canvasWidget()->palette().color(QPalette::Normal, QPalette::Window);
   ASSERT_LT(PJ::contrastRatio(blue, backdrop), 4.5) << "the raw colour must be the failing case";
   const std::optional<QColor> row_ink = fixture.rowInk(fixture.toggled);
   ASSERT_TRUE(row_ink.has_value()) << fixture.plot->trackerValueBoxText().toStdString();
   const QColor ink = *row_ink;
   EXPECT_GE(PJ::contrastRatio(ink, backdrop), 4.5) << ink.name().toStdString();
   EXPECT_NE(ink, blue);
-  EXPECT_EQ(fixture.plot->curveFromTitle(fixture.toggled)->curve->pen().color(), blue);
+  EXPECT_EQ(fixture.plot->curveFromTitle(fixture.toggled)->pen().color(), blue);
 }
 
 // A live theme switch redraws the tracker box in the new theme at once, not at the next cursor move.
@@ -178,7 +163,7 @@ TEST(PlotCurveVisibility, ThemeSwitchRedrawsTheTrackerBox) {
   QApplication::setPalette(dark);
   QApplication::processEvents();
 
-  const QColor backdrop = fixture.plot->qwtPlot()->canvasBackground().color();
+  const QColor backdrop = fixture.plot->canvasWidget()->palette().color(QPalette::Normal, QPalette::Window);
   ASSERT_LT(PJ::contrastRatio(blue, backdrop), 4.5) << "the canvas did not take the dark backdrop";
   const std::optional<QColor> row_ink = fixture.rowInk(fixture.toggled);
   ASSERT_TRUE(row_ink.has_value()) << fixture.plot->trackerValueBoxText().toStdString();
@@ -194,7 +179,7 @@ TEST(PlotCurveVisibility, ClockTimeToggleRedrawsTheTrackerTime) {
   ASSERT_TRUE(dataset.has_value());
   // 0..20 s: the span where the clock scale divides the axis exactly like the seconds scale.
   const QString key = keyForTopic(catalog, addRampTopic(session, *dataset, "/ramp", 1.0, 20));
-  VisibilityPlot plot(&session, &catalog);
+  PJ::PlotWidget plot(&session, &catalog);
   plot.setTrackerParameter(PJ::CurveTracker::kValueName);
   ASSERT_NE(plot.addCurve(key), nullptr);
   plot.zoomOut(false);
@@ -222,36 +207,25 @@ std::vector<BoxSpan> boxSpansAcrossTheCanvas(
   fixture.plot->resize(520, 240);
   fixture.plot->show();
   QApplication::processEvents();
-  QwtPlot* qwt = fixture.plot->qwtPlot();
-  double box_width = 0.0;
-  for (const QwtPlotItem* item : qwt->itemList(QwtPlotItem::Rtti_PlotMarker)) {
-    const auto* marker = static_cast<const QwtPlotMarker*>(item);
-    if (!marker->label().isEmpty()) {
-      box_width = marker->label().textSize().width();
-    }
-  }
+  const auto x_axis_map = [&fixture] { return fixture.plot->scaleMap(splot::PlotView::X_AXIS); };
+  const double box_width = fixture.plot->trackerValueBoxRect().width();
   EXPECT_GT(box_width, 0.0);
-  const double axes_width = qwt->width() - std::abs(qwt->canvasMap(QwtPlot::xBottom).pDist());
+  const double axes_width = fixture.plot->width() - std::abs(x_axis_map().p2() - x_axis_map().p1());
   fixture.plot->resize(static_cast<int>(canvas_per_box * box_width + axes_width), 240);
   QApplication::processEvents();
-  const QwtScaleMap x_map = qwt->canvasMap(QwtPlot::xBottom);
+  const splot::ScaleMap x_map = x_axis_map();
   *canvas_left = std::min(x_map.p1(), x_map.p2());
   *canvas_right = std::max(x_map.p1(), x_map.p2());
-  EXPECT_LT(*canvas_right - *canvas_left, 0.95 * qwt->width()) << "the axes must take part of the plot's width";
+  EXPECT_LT(*canvas_right - *canvas_left, 0.95 * fixture.plot->width())
+      << "the axes must take part of the plot's width";
 
   std::vector<BoxSpan> spans;
   for (double pixel = *canvas_left + 2.0; pixel < *canvas_right - 2.0; pixel += 1.0) {
     const double time = x_map.invTransform(pixel);
     fixture.plot->setTrackerPosition(time);
     EXPECT_TRUE(fixture.plot->trackerValueBoxVisible()) << pixel;
-    for (const QwtPlotItem* item : qwt->itemList(QwtPlotItem::Rtti_PlotMarker)) {
-      const auto* marker = static_cast<const QwtPlotMarker*>(item);
-      if (!marker->label().isEmpty()) {
-        // QwtPlotMarker::drawLabel starts a right-aligned label half a pixel plus `spacing` after its position.
-        const double left = x_map.transform(marker->xValue()) + marker->spacing() + 0.5;
-        spans.push_back({.left = left, .right = left + marker->label().textSize().width(), .line = pixel});
-      }
-    }
+    const QRectF box = fixture.plot->trackerValueBoxRect();
+    spans.push_back({.left = box.left(), .right = box.right(), .line = pixel});
   }
   return spans;
 }
@@ -284,25 +258,21 @@ TEST(PlotCurveVisibility, ValueBoxAlignsItsValuesInAColumn) {
   ASSERT_TRUE(dataset.has_value());
   const QString wide_value = keyForTopic(catalog, addRampTopic(session, *dataset, "/a", -100000.0));
   const QString long_name = keyForTopic(catalog, addRampTopic(session, *dataset, "/a_much_longer_curve_name"));
-  VisibilityPlot plot(&session, &catalog);
+  PJ::PlotWidget plot(&session, &catalog);
   plot.setTrackerParameter(PJ::CurveTracker::kValueName);
   ASSERT_NE(plot.addCurve(wide_value), nullptr);
   ASSERT_NE(plot.addCurve(long_name), nullptr);
   plot.zoomOut(false);
   plot.setTrackerPosition(5.0);
 
-  const QwtPlotMarker* box = nullptr;
-  for (const QwtPlotItem* item : plot.qwtPlot()->itemList(QwtPlotItem::Rtti_PlotMarker)) {
-    const auto* marker = static_cast<const QwtPlotMarker*>(item);
-    if (!marker->label().isEmpty()) {
-      box = marker;
-    }
-  }
-  ASSERT_NE(box, nullptr);
+  const QRectF box = plot.trackerValueBoxRect();
+  ASSERT_FALSE(box.isEmpty());
   const std::vector<PJ::ValueBoxRow> rows = plot.trackerValueBoxRows();
   ASSERT_EQ(rows.size(), 3u);  // the time, then one row per curve
 
-  const QFontMetricsF metrics(box->label().font());
+  QFont box_font = QApplication::font();
+  box_font.setPointSize(9);  // as CurveTracker::setPosition sets it
+  const QFontMetricsF metrics(box_font);
   double widest_value = 0.0;
   double widest_name = 0.0;
   double widest_row = metrics.horizontalAdvance(rows[0].text);
@@ -314,7 +284,7 @@ TEST(PlotCurveVisibility, ValueBoxAlignsItsValuesInAColumn) {
     widest_row = std::max(widest_row, metrics.horizontalAdvance(rows[row].text));
   }
   ASSERT_GT(widest_value + widest_name, widest_row + 1.0) << "the widest value and the longest name share a row";
-  EXPECT_DOUBLE_EQ(box->label().textSize().width(), std::ceil(widest_value + widest_name));
+  EXPECT_DOUBLE_EQ(box.width(), std::ceil(widest_value + widest_name));
 }
 
 // A box wider than the canvas cannot fit on either side: it keeps its first column (the time and the values) inside
@@ -354,12 +324,12 @@ TEST(PlotCurveVisibility, LegendClickIsAnUndoableVisibilityChangeThatDropsTheTra
   fixture.plot->show();
   ASSERT_TRUE(QTest::qWaitForWindowExposed(fixture.plot.get()));
   fixture.plot->replot();
-  QwtPlotItem* curve = fixture.plot->curveFromTitle(fixture.toggled)->curve;
-  const QPoint entry = legendEntryCenter(*fixture.plot, curve);
+  const PJ::PlotWidgetBase::CurveInfo* curve = fixture.plot->curveFromTitle(fixture.toggled);
+  const QPoint entry = legendEntryCenter(*fixture.plot, *curve);
   ASSERT_TRUE(fixture.boxNames(fixture.toggled)) << fixture.plot->trackerValueBoxText().toStdString();
 
   QSignalSpy undo(fixture.plot.get(), &PJ::PlotWidget::undoableChange);
-  QTest::mouseClick(fixture.plot->qwtPlot()->canvas(), Qt::LeftButton, Qt::NoModifier, entry);
+  QTest::mouseClick(fixture.plot->canvasWidget(), Qt::LeftButton, Qt::NoModifier, entry);
 
   EXPECT_FALSE(curve->isVisible());
   EXPECT_EQ(undo.count(), 1);
@@ -383,10 +353,10 @@ TEST(CurveEditorCurveVisibility, LegendClickUnchecksTheEyeAndTheEyeBringsTheCurv
   ASSERT_NE(eye, nullptr);
   ASSERT_TRUE(eye->isChecked());
 
-  QwtPlotItem* curve = fixture.plot->curveFromTitle(fixture.toggled)->curve;
+  const PJ::PlotWidgetBase::CurveInfo* curve = fixture.plot->curveFromTitle(fixture.toggled);
   QSignalSpy undo(fixture.plot.get(), &PJ::PlotWidget::undoableChange);
   QTest::mouseClick(
-      fixture.plot->qwtPlot()->canvas(), Qt::LeftButton, Qt::NoModifier, legendEntryCenter(*fixture.plot, curve));
+      fixture.plot->canvasWidget(), Qt::LeftButton, Qt::NoModifier, legendEntryCenter(*fixture.plot, *curve));
   ASSERT_FALSE(curve->isVisible());
   EXPECT_FALSE(eye->isChecked());
   EXPECT_EQ(undo.count(), 1) << "the eye follows the legend without a second undo step";
@@ -409,7 +379,7 @@ TEST(CurveEditorCurveVisibility, EyeClickIsOneUndoStep) {
 
   QSignalSpy undo(fixture.plot.get(), &PJ::PlotWidget::undoableChange);
   eye->click();
-  EXPECT_FALSE(fixture.plot->curveFromTitle(fixture.toggled)->curve->isVisible());
+  EXPECT_FALSE(fixture.plot->curveFromTitle(fixture.toggled)->isVisible());
   EXPECT_EQ(undo.count(), 1);
   EXPECT_FALSE(fixture.boxNames(fixture.toggled)) << fixture.plot->trackerValueBoxText().toStdString();
 }
@@ -434,27 +404,27 @@ TEST(PlotCurveVisibility, SourceNameWinsOverAnEarlierCurvesTitle) {
   PJ::SessionManager session;
   PJ::CatalogModel catalog(&session);
   PJ::PlotWidget plot(&session, &catalog);
-  const auto series = [] { return new QwtPointSeriesData(QVector<QPointF>{{0.0, 0.0}, {1.0, 1.0}}); };
+  const auto series = [] { return new PJ::PlotPointSeries(QVector<QPointF>{{0.0, 0.0}, {1.0, 1.0}}); };
   PJ::PlotWidget::CurveInfo* first = plot.addCurve(u"first"_s, series(), Qt::red, u"first"_s);
   PJ::PlotWidget::CurveInfo* second = plot.addCurve(u"second"_s, series(), Qt::blue, u"second"_s);
   ASSERT_NE(first, nullptr);
   ASSERT_NE(second, nullptr);
-  first->curve->setTitle(u"second"_s);
+  first->setTitle(u"second"_s);
 
   plot.setCurveVisible(second->source_name, false);
-  EXPECT_TRUE(first->curve->isVisible());
-  EXPECT_FALSE(second->curve->isVisible());
+  EXPECT_TRUE(first->isVisible());
+  EXPECT_FALSE(second->isVisible());
 }
 
-// The tracker reconciles against the curves at every replot, so a change made around PlotWidget's own setters (Qwt
-// called directly here) still reaches the value box at the next replot.
+// The tracker reconciles against the curves at every replot, so a change made around PlotWidget's own setters (on
+// the curve itself here) still reaches the value box at the next replot.
 TEST(PlotTrackerReconcile, PenAndVisibilitySetOnTheQwtCurveReachTheValueBoxAtTheNextReplot) {
   TrackerFixture fixture;
-  QwtPlotCurve* curve = fixture.plot->curveFromTitle(fixture.toggled)->curve;
+  PJ::PlotWidgetBase::CurveInfo* curve = fixture.plot->curveFromTitle(fixture.toggled);
   const QColor red(Qt::red);
   ASSERT_NE(fixture.rowInk(fixture.toggled), red);
 
-  curve->setPen(red, curve->pen().widthF());
+  curve->setPen(QPen(red, curve->pen().widthF()));
   fixture.plot->replot();
   EXPECT_EQ(fixture.rowInk(fixture.toggled).value_or(QColor()).name().toStdString(), red.name().toStdString());
 
@@ -483,7 +453,7 @@ TEST(PlotTrackerReconcile, SamplesAppendedUnderAFixedTrackerReachTheValueBox) {
   };
   append_seconds(0, 10);
   const QString key = keyForTopic(catalog, handle->topic_id);
-  VisibilityPlot plot(&session, &catalog);
+  PJ::PlotWidget plot(&session, &catalog);
   plot.setTrackerParameter(PJ::CurveTracker::kValue);
   ASSERT_NE(plot.addCurve(key), nullptr);
   plot.setZoomRectangle(QRectF(0.0, 25.0, 20.0, -25.0), false);
@@ -536,7 +506,7 @@ TEST(PlotTrackerReconcile, AHiddenPlotCatchesUpWhenShown) {
   QWidget window;
   window.resize(400, 300);
   auto* tab = new QWidget(&window);
-  auto* plot = new VisibilityPlot(&session, &catalog, tab);
+  auto* plot = new PJ::PlotWidget(&session, &catalog, tab);
   plot->setTrackerParameter(PJ::CurveTracker::kValue);
   ASSERT_NE(plot->addCurve(keyForTopic(catalog, handle->topic_id)), nullptr);
   plot->setZoomRectangle(QRectF(0.0, 25.0, 20.0, -25.0), false);

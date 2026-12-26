@@ -2,24 +2,26 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 
-#include <qwt_plot_marker.h>
-
 #include <QColor>
 #include <QElapsedTimer>
 #include <QObject>
 #include <QPointF>
 #include <QPointer>
+#include <QRectF>
 #include <QTimer>
 #include <QWidget>
 #include <optional>
 #include <vector>
 
+#include "pj_plotting/PlotSeries.h"
+
 class QwtPlot;
-class QwtPlotCurve;
+class QwtPlotMarker;
 
 namespace PJ {
 
-std::optional<QPointF> curvePointAt(const QwtPlotCurve* curve, double x);
+/// The sample of `series` nearest to `x` (its samples in x order); nullopt when null or empty.
+std::optional<QPointF> curvePointAt(const PlotSeries* series, double x);
 
 /// One row of the tracker's value box.
 struct ValueBoxRow {
@@ -46,9 +48,9 @@ class CurveTracker : public QObject {
   }
   // Whether the floating value box ("time : … / curve values") is currently
   // shown. Always hidden in kLineOnly mode.
-  [[nodiscard]] bool valueBoxVisible() const noexcept {
-    return text_marker_ != nullptr && text_marker_->isVisible();
-  }
+  [[nodiscard]] bool valueBoxVisible() const noexcept;
+  // Where the box is drawn, in canvas coordinates; empty while it is hidden.
+  [[nodiscard]] QRectF valueBoxRect() const;
   // The value box's rows: the time, then one per curve sampled at the last position (also kept while the box is
   // hidden). valueBoxText() is their text, one line each.
   [[nodiscard]] const std::vector<ValueBoxRow>& valueBoxRows() const noexcept {

@@ -12,7 +12,6 @@
 #include <QAbstractButton>
 #include <QCheckBox>
 #include <QDirIterator>
-#include <qwt_plot.h>
 #include <functional>
 #include <string>
 
@@ -671,15 +670,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_set_first_curve_dotted() {
       if (!plot->isVisible()) {
         continue;
       }
-      for (const PJ::PlotWidgetBase::CurveInfo& info : plot->curveList()) {
-        if (info.curve == nullptr) {
-          continue;
-        }
-        QPen pen = info.curve->pen();
+      for (PJ::PlotWidgetBase::CurveInfo& info : plot->curveList()) {
+        QPen pen = info.pen();
         pen.setStyle(Qt::DotLine);
-        info.curve->setPen(pen);
+        info.setPen(pen);
         plot->replot();
-        qInfo("PJ_WASM_CURVE_DOTTED title=%s", qPrintable(info.curve->title().text()));
+        qInfo("PJ_WASM_CURVE_DOTTED title=%s", qPrintable(info.title()));
         return;
       }
     }
@@ -690,24 +686,22 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_set_first_curve_dotted() {
 extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_set_extreme_offscreen_view() {
   for (QWidget* widget : QApplication::topLevelWidgets()) {
     for (auto* plot : widget->findChildren<PJ::PlotWidget*>()) {
-      const auto curve = std::find_if(
-          plot->curveList().cbegin(), plot->curveList().cend(),
-          [](const PJ::PlotWidgetBase::CurveInfo& info) { return info.curve != nullptr; });
-      if (!plot->isVisible() || curve == plot->curveList().cend()) {
+      if (!plot->isVisible() || plot->isEmpty()) {
         continue;
       }
+      PJ::PlotWidgetBase::CurveInfo& curve = plot->curveList().front();
       // The browser fixture has y={1e100, 0, 0.5}. Keep its final two samples
       // visible while the first maps far offscreen. The non-control width makes
       // the huge source phase land close to a pattern boundary. This catches
       // both an enormous absolute geometry cursor and a phase anchor whose ULP
       // is larger than the entire clipped canvas span.
-      QPen pen = curve->curve->pen();
+      QPen pen = curve.pen();
       pen.setStyle(Qt::DotLine);
       pen.setWidthF(1.4);
-      curve->curve->setPen(pen);
+      curve.setPen(pen);
       plot->setZoomRectangle(QRectF(QPointF(0.0, -1.0), QPointF(2.0, 1.0)), false);
       plot->replot();
-      qInfo("PJ_WASM_EXTREME_OFFSCREEN_VIEW title=%s", qPrintable(curve->curve->title().text()));
+      qInfo("PJ_WASM_EXTREME_OFFSCREEN_VIEW title=%s", qPrintable(curve.title()));
       return;
     }
   }
@@ -767,10 +761,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_filter_editor() {
     return;
   }
   for (const PJ::PlotWidgetBase::CurveInfo& info : preview->curveList()) {
-    if (info.curve == nullptr || info.curve->data() == nullptr) {
-      continue;
-    }
-    const auto* data = info.curve->data();
+    const auto* data = info.series();
     QStringList y_values;
     const std::size_t count = data->size();
     const std::size_t reported = std::min<std::size_t>(count, 32);
@@ -778,10 +769,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_filter_editor() {
     for (std::size_t index = 0; index < reported; ++index) {
       y_values.push_back(QString::number(data->sample(index).y(), 'g', 17));
     }
-    const QByteArray title = info.curve->title().text().toUtf8().toBase64();
+    const QByteArray title = info.title().toUtf8().toBase64();
     qInfo(
         "PJ_WASM_FILTER_PREVIEW title_b64=%s visible=%d samples=%llu y=%s truncated=%d", title.constData(),
-        info.curve->isVisible() ? 1 : 0, static_cast<unsigned long long>(count), qPrintable(y_values.join(u","_s)),
+        info.isVisible() ? 1 : 0, static_cast<unsigned long long>(count), qPrintable(y_values.join(u","_s)),
         reported < count ? 1 : 0);
   }
 }
@@ -850,13 +841,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_transform_editor() {
   const QPoint name_center = center(name);
   const QPoint function_center = center(function);
   const QPoint create_center = center(create);
-  // The host renders a plugin chart as a PlotWidget or a ChartPreviewWidget;
-  // both are Qwt plots, so read the curves off whichever QwtPlot the frame holds.
+  // The host renders this chart as a PlotWidget: the panel has the session and catalog, and the editor sends no markers.
   auto* preview_frame = open ? panel->findChild<QFrame*>(u"framePlotPreview"_s) : nullptr;
-  auto* preview = preview_frame != nullptr ? preview_frame->findChild<QwtPlot*>() : nullptr;
-  const QwtPlotItemList preview_items =
-      preview != nullptr ? preview->itemList(QwtPlotItem::Rtti_PlotCurve) : QwtPlotItemList{};
-  const int preview_curves = static_cast<int>(preview_items.size());
+  auto* preview = preview_frame != nullptr ? preview_frame->findChild<PJ::PlotWidget*>() : nullptr;
+  const int preview_curves = preview != nullptr ? static_cast<int>(preview->curveList().size()) : 0;
   qInfo(
       "PJ_WASM_TRANSFORM_EDITOR open=%d add=%d,%d source=%d,%d drop=%d,%d name=%d,%d function=%d,%d "
       "create=%d,%d create_enabled=%d source_rows=%d preview_curves=%d",
@@ -885,19 +873,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_transform_editor() {
       terminal_b64.constData(), stats.tick_count, stats.event_count, stats.diff_apply_count,
       panel_timer != nullptr && panel_timer->isActive() ? 1 : 0, dialogs_b64.constData());
 
-  for (const QwtPlotItem* item : preview_items) {
-    const auto* curve = dynamic_cast<const QwtPlotCurve*>(item);
-    if (curve == nullptr || curve->data() == nullptr) {
-      continue;
-    }
-    const auto* data = curve->data();
+  if (preview == nullptr) {
+    return;
+  }
+  for (const PJ::PlotWidgetBase::CurveInfo& info : preview->curveList()) {
+    const auto* data = info.series();
     const std::size_t count = data->size();
     const double first = count > 0 ? data->sample(0).y() : 0.0;
     const double last = count > 0 ? data->sample(count - 1).y() : 0.0;
-    const QByteArray title = curve->title().text().toUtf8().toBase64();
+    const QByteArray title = info.title().toUtf8().toBase64();
     qInfo(
         "PJ_WASM_TRANSFORM_PREVIEW title_b64=%s samples=%llu first=%.17g last=%.17g dashed=%d", title.constData(),
-        static_cast<unsigned long long>(count), first, last, curve->pen().style() == Qt::DashLine ? 1 : 0);
+        static_cast<unsigned long long>(count), first, last, info.pen().style() == Qt::DashLine ? 1 : 0);
   }
 }
 
@@ -1406,9 +1393,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_multi_plot_state() {
         continue;
       }
       for (const PJ::PlotWidgetBase::CurveInfo& info : plot->curveList()) {
-        if (info.curve != nullptr) {
-          all_curve_colors.emplace_back(info.curve->title().text(), info.curve->pen().color());
-        }
+        all_curve_colors.emplace_back(info.title(), info.pen().color());
       }
     }
     qInfo(
@@ -1434,11 +1419,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_multi_plot_state() {
       }
       QStringList titles;
       for (const PJ::PlotWidgetBase::CurveInfo& info : plot->curveList()) {
-        if (info.curve == nullptr) {
-          continue;
-        }
-        const QString title = info.curve->title().text();
-        titles.push_back(title);
+        titles.push_back(info.title());
       }
       const QPoint canvas_position = canvas->mapTo(main_window, QPoint(0, 0));
       const QRectF view = plot->currentBoundingRect();
@@ -1823,7 +1804,7 @@ void PJ::MainWindow::installWasmPlotAcceptanceProbes() {
       plot->zoomOut(/*emit_signal=*/false);
     }
     auto* canvas = plot->findChild<PlotRhiCanvas*>();
-    const QColor curve_color = added->curve->pen().color();
+    const QColor curve_color = added->pen().color();
     QTimer::singleShot(500, canvas, [canvas, curve_color]() {
       if (!wasmReadbackCanvasShown(*canvas)) {
         return;
@@ -1859,12 +1840,9 @@ void PJ::MainWindow::installWasmPlotAcceptanceProbes() {
     QStringList titles;
     std::vector<std::pair<QString, QColor>> curve_colors;
     for (const PlotWidgetBase::CurveInfo& info : plot->curveList()) {
-      if (info.curve == nullptr) {
-        continue;
-      }
-      const QString title = info.curve->title().text();
+      const QString title = info.title();
       titles.push_back(title);
-      curve_colors.emplace_back(title, info.curve->pen().color());
+      curve_colors.emplace_back(title, info.pen().color());
     }
     const QPoint canvas_position = canvas->mapTo(this, QPoint(0, 0));
     const QRectF view = plot->currentBoundingRect();

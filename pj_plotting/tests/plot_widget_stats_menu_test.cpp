@@ -5,7 +5,6 @@
 // the plot's statistics window, and absent from an XY plot, where the series are not time series.
 
 #include <gtest/gtest.h>
-#include <qwt_plot.h>
 
 #include <QApplication>
 #include <QMenu>
@@ -80,7 +79,7 @@ MenuProbe rightClick(PJ::PlotWidget& plot, const QString& click = {}) {
   });
   inspect.start();
 
-  QWidget* canvas = plot.findChild<QwtPlot*>()->canvas();
+  QWidget* canvas = plot.canvasWidget();
   const QPointF pos(10.0, 10.0);
   QMouseEvent press(
       QEvent::MouseButtonPress, pos, canvas->mapToGlobal(pos), Qt::RightButton, Qt::RightButton, Qt::NoModifier);

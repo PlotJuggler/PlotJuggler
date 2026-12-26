@@ -6,8 +6,6 @@
 #include <QtGui/private/qguiapplication_p.h>
 #include <QtGui/private/qhighdpiscaling_p.h>
 #include <qpa/qwindowsysteminterface.h>
-#include <qwt_plot_curve.h>
-#include <qwt_text.h>
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
@@ -844,9 +842,7 @@ json UiDriver::plot(const json& args) {
       const QRectF view = plot->currentBoundingRect();
       json curves = json::array();
       for (const PlotWidgetBase::CurveInfo& info : plot->curveList()) {
-        if (info.curve != nullptr) {
-          curves.push_back({{"title", info.curve->title().text().toStdString()}, {"visible", info.curve->isVisible()}});
-        }
+        curves.push_back({{"title", info.title().toStdString()}, {"visible", info.isVisible()}});
       }
       // The value box as the user reads it: one row per line, the alignment padding collapsed.
       json tracker = json::array();

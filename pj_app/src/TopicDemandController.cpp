@@ -3,8 +3,6 @@
 
 #include "TopicDemandController.h"
 
-#include <qwt_plot_curve.h>
-
 #include <QTimer>
 #include <algorithm>
 #include <utility>
@@ -98,10 +96,7 @@ void TopicDemandController::registerPlot(PlotWidget* plot) {
 void TopicDemandController::syncPlot(PlotWidget* plot) {
   std::vector<std::pair<DatasetId, QString>> current;
   for (const auto& info : plot->curveList()) {
-    if (info.curve == nullptr) {
-      continue;
-    }
-    if (const auto* xy_series = dynamic_cast<const PointSeriesXY*>(info.curve->data())) {
+    if (const auto* xy_series = dynamic_cast<const PointSeriesXY*>(info.series())) {
       appendTopicRefs(
           current, xy_series->xSource().dataset_id, xy_series->xSource().topic_name, xy_series->xSource().topic_id);
       appendTopicRefs(
@@ -300,7 +295,7 @@ QSet<QString> TopicDemandController::displayedKeys(const QWidget* root) const {
       continue;
     }
     for (const auto& info : plot->curveList()) {
-      const auto* xy_series = info.curve != nullptr ? dynamic_cast<const PointSeriesXY*>(info.curve->data()) : nullptr;
+      const auto* xy_series = dynamic_cast<const PointSeriesXY*>(info.series());
       if (xy_series != nullptr) {
         keys.insert(xy_series->xSource().name);
         keys.insert(xy_series->ySource().name);
@@ -460,15 +455,12 @@ void TopicDemandController::disownPreviewHistory(DatasetId dataset_id, const QSt
   for (const auto& [plot, topics] : plot_topics_) {
     static_cast<void>(topics);
     for (const auto& info : plot->curveList()) {
-      if (info.curve == nullptr) {
-        continue;
-      }
-      if (auto* xy = dynamic_cast<PointSeriesXY*>(info.curve->data())) {
+      if (auto* xy = dynamic_cast<PointSeriesXY*>(info.series())) {
         if (std::binary_search(topic_ids.begin(), topic_ids.end(), xy->xSource().topic_id) ||
             std::binary_search(topic_ids.begin(), topic_ids.end(), xy->ySource().topic_id)) {
           xy->onDataCleared();
         }
-      } else if (auto* adapter = dynamic_cast<DatastoreCurveAdapter*>(info.curve->data())) {
+      } else if (auto* adapter = dynamic_cast<DatastoreCurveAdapter*>(info.series())) {
         if (std::binary_search(topic_ids.begin(), topic_ids.end(), adapter->source().topic_id)) {
           adapter->onDataCleared();
         }

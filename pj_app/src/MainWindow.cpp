@@ -3,9 +3,6 @@
 
 #include "MainWindow.h"
 
-#include <qwt_plot_curve.h>
-#include <qwt_text.h>
-
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
@@ -2728,11 +2725,11 @@ void MainWindow::wasmProbeReportFilterResult() const {
     }
     ++visible_plots;
     for (const PJ::PlotWidgetBase::CurveInfo& info : plot->curveList()) {
-      if (info.curve == nullptr || info.curve->data() == nullptr || !info.curve->isVisible()) {
+      if (!info.isVisible()) {
         continue;
       }
       ++visible_curves;
-      const auto* data = info.curve->data();
+      const auto* data = info.series();
       QStringList y_values;
       const std::size_t count = data->size();
       const std::size_t reported = std::min<std::size_t>(count, 32);
@@ -2740,7 +2737,7 @@ void MainWindow::wasmProbeReportFilterResult() const {
       for (std::size_t index = 0; index < reported; ++index) {
         y_values.push_back(QString::number(data->sample(index).y(), 'g', 17));
       }
-      const QByteArray title = info.curve->title().text().toUtf8().toBase64();
+      const QByteArray title = info.title().toUtf8().toBase64();
       const QByteArray source = info.source_name.toUtf8().toBase64();
       qInfo(
           "PJ_WASM_FILTER_CURVE title_b64=%s source_b64=%s samples=%llu y=%s truncated=%d", title.constData(),
@@ -2863,7 +2860,7 @@ void MainWindow::wasmProbeReportStreamingState() const {
   PlotWidget* visible_plot = nullptr;
   PlotRhiCanvas* canvas = nullptr;
   QWidget* plot_drop_target = nullptr;
-  const QwtSeriesData<QPointF>* plotted_data = nullptr;
+  const PlotSeries* plotted_data = nullptr;
   QString plotted_title;
   quint64 vertices = 0;
   for (PlotWidget* plot : findChildren<PlotWidget*>()) {
@@ -2877,9 +2874,9 @@ void MainWindow::wasmProbeReportStreamingState() const {
       plot_drop_target = canvas;
     }
     for (const PlotWidgetBase::CurveInfo& info : plot->curveList()) {
-      if (info.curve != nullptr && info.curve->isVisible() && info.curve->data() != nullptr) {
-        plotted_data = info.curve->data();
-        plotted_title = info.curve->title().text();
+      if (info.isVisible()) {
+        plotted_data = info.series();
+        plotted_title = info.title();
         break;
       }
     }

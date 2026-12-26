@@ -6,7 +6,6 @@
 // serialization contract (never saved, always survive xmlLoadState).
 
 #include <gtest/gtest.h>
-#include <qwt_plot_curve.h>
 
 #include <QApplication>
 #include <QColor>
@@ -793,7 +792,7 @@ TEST(TabbedPlotDuplicate, CopiesCurvesOnCatalogSeries) {
     auto from_it = from->curveList().begin();
     for (const auto& info : to->curveList()) {
       EXPECT_EQ(info.source_name, from_it->source_name);
-      EXPECT_EQ(info.curve->pen().color(), from_it->curve->pen().color());
+      EXPECT_EQ(info.pen().color(), from_it->pen().color());
       ++from_it;
     }
   }

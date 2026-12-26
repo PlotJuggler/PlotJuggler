@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <gtest/gtest.h>
-#include <qwt_plot_curve.h>
 
 #include <QApplication>
 #include <QDomDocument>
@@ -1322,7 +1321,7 @@ TEST_F(MainWindowHistoryFixture, UndoOnAReusedPlotRestoresCurveOrderAndTheEditor
   editor->setPlot(plot);
   PJ::MainWindowHistoryTestPeer::resetHistory(window);
 
-  plot->curveFromTitle(keys[1])->curve->setVisible(false);
+  plot->curveFromTitle(keys[1])->setVisible(false);
   plot->removeCurve(keys[0]);
   PJ::MainWindowHistoryTestPeer::recordDiscreteState(window);
   PJ::MainWindowHistoryTestPeer::undo(window);
@@ -1361,7 +1360,7 @@ TEST_F(MainWindowHistoryFixture, DuplicateTabBindsTheEditorToTheCopyRows) {
   for (const QString& key : keys) {
     ASSERT_NE(plot->addCurve(key), nullptr);
   }
-  plot->curveFromTitle(keys[1])->curve->setVisible(false);
+  plot->curveFromTitle(keys[1])->setVisible(false);
   auto* tabbed = window.findChild<PJ::TabbedPlotWidget*>(u"tabbedPlotWidget"_s);
   ASSERT_NE(tabbed, nullptr);
   auto* editor = plotPageEditor(window);

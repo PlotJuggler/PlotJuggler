@@ -3,9 +3,6 @@
 
 #include "pj_plotting/FilterEditorPanel.h"
 
-#include <qwt_plot_curve.h>
-#include <qwt_point_data.h>
-
 #include <QAbstractItemView>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -362,7 +359,7 @@ void FilterEditorPanel::setupPreview() {
       PJ::theme::space(theme::Space::None), PJ::theme::space(theme::Space::None), PJ::theme::space(theme::Space::None),
       PJ::theme::space(theme::Space::Snug));
 
-  // A real PlotWidget (zoom, legend, tracker), not a bare QwtPlot. It reads the same datastore, so the ghost (source)
+  // A real PlotWidget (zoom, legend, tracker), not a bare chart. It reads the same datastore, so the ghost (source)
   // curve renders natively; the filtered curve is an in-memory series fed below.
   preview_plot_ = new PlotWidget(session_, catalog_, ui_->chart_preview);
   preview_plot_->setContextMenuEnabled(false);  // read-only preview: no right-click menu
@@ -603,9 +600,7 @@ void FilterEditorPanel::refreshPreview() {
     preview_set_key_ = set_key;
     for (PreviewSeries& entry : wanted) {
       // Ghost = the datastore-backed source; its dash and fade are set below.
-      if (auto* ghost = preview_plot_->addCurve(entry.input.name, entry.color); ghost != nullptr) {
-        entry.ghost = ghost->curve;
-      }
+      entry.ghost = preview_plot_->addCurve(entry.input.name, entry.color);
       // Filtered = a lazy datastore-backed curve that runs this source's filter over the input column on read. It
       // reports the input topic as its source, so PlotWidget's samplesIngested handler refreshes it on the same signal
       // as the ghost, and the "after" tracks streaming with no timer or extra wiring. The factory builds a fresh
@@ -617,9 +612,7 @@ void FilterEditorPanel::refreshPreview() {
       };
       auto* series = new FilteredCurveAdapter(session_, entry.input, std::move(factory));
       const QString filtered_key = kFilteredPreviewTitle + entry.input.name;
-      if (auto* info = preview_plot_->addCurve(filtered_key, series, entry.color, tr("filtered")); info != nullptr) {
-        entry.filtered = info->curve;
-      }
+      entry.filtered = preview_plot_->addCurve(filtered_key, series, entry.color, tr("filtered"));
     }
     preview_series_ = std::move(wanted);
   } else {
@@ -662,7 +655,7 @@ void FilterEditorPanel::refreshPreview() {
       // The adapter computes its samples lazily: mark it stale so a parameter edit (same ghost set) re-runs the filter
       // on the next paint. Streaming ingest invalidates it independently through PlotWidget's samplesIngested handler.
       // When inactive ("No Transform") the factory returns nullptr and the curve is empty, so hiding it suffices.
-      if (auto* adapter = dynamic_cast<FilteredCurveAdapter*>(entry.filtered->data()); adapter != nullptr) {
+      if (auto* adapter = dynamic_cast<FilteredCurveAdapter*>(entry.filtered->series()); adapter != nullptr) {
         adapter->invalidate();
       }
       entry.filtered->setVisible(entry_active);

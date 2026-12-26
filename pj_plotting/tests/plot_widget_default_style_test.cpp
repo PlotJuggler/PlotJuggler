@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <gtest/gtest.h>
-#include <qwt_plot_curve.h>
 
 #include <QApplication>
 #include <QDomDocument>
@@ -63,28 +62,24 @@ TEST(PlotWidgetCurveStyle, StyleAndWidthAreInheritedByNewCurves) {
   PJ::PlotWidget plot(&session, &catalog);
   auto* info_a = plot.addCurve(key_a);
   ASSERT_NE(info_a, nullptr);
-  QwtPlotCurve* curve_a = info_a->curve;  // QwtPlotCurve* is heap-stable across later addCurve() reallocs.
-  ASSERT_NE(curve_a, nullptr);
-  ASSERT_EQ(curve_a->style(), QwtPlotCurve::Lines);
+  ASSERT_EQ(info_a->style(), PJ::PlotWidgetBase::kLines);
 
   // Plot-level style change restyles the existing curve...
   plot.setDefaultStyle(PJ::PlotWidgetBase::kDots);
-  EXPECT_EQ(curve_a->style(), QwtPlotCurve::Dots);
+  EXPECT_EQ(info_a->style(), PJ::PlotWidgetBase::kDots);
   // ...and is inherited by a curve added afterwards.
   auto* info_b = plot.addCurve(key_b);
   ASSERT_NE(info_b, nullptr);
-  ASSERT_NE(info_b->curve, nullptr);
-  EXPECT_EQ(info_b->curve->style(), QwtPlotCurve::Dots);
+  EXPECT_EQ(info_b->style(), PJ::PlotWidgetBase::kDots);
 
   // Same for width: existing and new curves share the plot's line width.
   plot.setDefaultStyle(PJ::PlotWidgetBase::kLines);
   plot.setLineWidth(PJ::LineWidth::kPoints30);
   const double expected_width = PJ::lineWidthValue(PJ::LineWidth::kPoints30);
-  EXPECT_DOUBLE_EQ(curve_a->pen().widthF(), expected_width);
+  EXPECT_DOUBLE_EQ(info_a->pen().widthF(), expected_width);
   auto* info_c = plot.addCurve(key_c);
   ASSERT_NE(info_c, nullptr);
-  ASSERT_NE(info_c->curve, nullptr);
-  EXPECT_DOUBLE_EQ(info_c->curve->pen().widthF(), expected_width);
+  EXPECT_DOUBLE_EQ(info_c->pen().widthF(), expected_width);
 }
 
 // A point-only (Dots) curve draws its dots at dotWidthValue, so they are as
@@ -101,9 +96,8 @@ TEST(PlotWidgetCurveStyle, DotsUseDotWidth) {
   plot.setDefaultStyle(PJ::PlotWidgetBase::kDots);
   auto* info_a = plot.addCurve(key_a);
   ASSERT_NE(info_a, nullptr);
-  ASSERT_NE(info_a->curve, nullptr);
-  EXPECT_EQ(info_a->curve->style(), QwtPlotCurve::Dots);
-  EXPECT_DOUBLE_EQ(info_a->curve->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints10));
+  EXPECT_EQ(info_a->style(), PJ::PlotWidgetBase::kDots);
+  EXPECT_DOUBLE_EQ(info_a->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints10));
 }
 
 // Style is a plot-level property, so it is serialized once on the <plot>, never
@@ -148,12 +142,11 @@ TEST(PlotWidgetCurveStyle, XyPlotUsesPlotLevelStyle) {
 
   auto* info = plot.addCurveXY(key_x, key_y, u"x vs y"_s);
   ASSERT_NE(info, nullptr);
-  ASSERT_NE(info->curve, nullptr);
-  EXPECT_EQ(info->curve->style(), QwtPlotCurve::Sticks);  // XY uses the plot style, not forced Dots
+  EXPECT_EQ(info->style(), PJ::PlotWidgetBase::kSticks);  // XY uses the plot style, not forced Dots
 
   // A plot-level width change re-applies the plot style to every curve, XY included.
   plot.setLineWidth(PJ::LineWidth::kPoints30);
-  EXPECT_EQ(info->curve->style(), QwtPlotCurve::Sticks);
+  EXPECT_EQ(info->style(), PJ::PlotWidgetBase::kSticks);
 }
 
 // Older PJ4 layouts kept the plot-level line_width at the stale default and stored
@@ -206,8 +199,8 @@ TEST(PlotWidgetCurveStyle, MultipleXyCurvesCarryAliasAndDots) {
   ASSERT_EQ(plot.curveList().size(), 2U);
   EXPECT_EQ(c1->source_name, u"x vs y"_s);
   EXPECT_EQ(c2->source_name, u"x vs z"_s);
-  EXPECT_EQ(c1->curve->style(), QwtPlotCurve::Dots);  // both inherit the plot style
-  EXPECT_EQ(c2->curve->style(), QwtPlotCurve::Dots);
+  EXPECT_EQ(c1->style(), PJ::PlotWidgetBase::kDots);  // both inherit the plot style
+  EXPECT_EQ(c2->style(), PJ::PlotWidgetBase::kDots);
 
   // Save: each XY curve persists its alias (name attr).
   QDomDocument doc;
@@ -244,9 +237,8 @@ TEST(PlotWidgetCurveStyle, XyLoadRestoresAliasWithoutDialog) {
 
   auto* loaded = plot.applyCurveElement(xy_el);
   ASSERT_NE(loaded, nullptr);
-  ASSERT_NE(loaded->curve, nullptr);
   EXPECT_EQ(loaded->source_name, u"my alias"_s);
-  EXPECT_EQ(loaded->curve->style(), QwtPlotCurve::Dots);  // inherits the plot style
+  EXPECT_EQ(loaded->style(), PJ::PlotWidgetBase::kDots);  // inherits the plot style
 }
 
 // The empty-plot canvas paints the Data Backdrop surface for the ACTIVE theme,

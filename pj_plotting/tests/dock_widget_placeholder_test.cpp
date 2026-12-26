@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <gtest/gtest.h>
-#include <qwt_plot_curve.h>
-#include <qwt_text.h>
 
 #include <QAction>
 #include <QApplication>
@@ -1040,16 +1038,14 @@ TEST(DockWidgetPlaceholderTest, CurveListChangedSeesDisplayTitleAfterCatalogKeyA
   QStringList observed_titles;
   QObject::connect(&plot, &PJ::PlotWidget::curveListChanged, &plot, [&]() {
     for (const auto& info : plot.curveList()) {
-      if (info.curve != nullptr) {
-        observed_titles << info.curve->title().text();
-      }
+      observed_titles << info.title();
     }
   });
 
   const auto* info = plot.addCurve(curves[0].name);
   ASSERT_NE(info, nullptr);
   EXPECT_EQ(info->source_name, curves[0].name);
-  EXPECT_EQ(info->curve->title().text(), u"imu/accel/value"_s);
+  EXPECT_EQ(info->title(), u"imu/accel/value"_s);
   EXPECT_EQ(observed_titles, QStringList{u"imu/accel/value"_s});
 }
 

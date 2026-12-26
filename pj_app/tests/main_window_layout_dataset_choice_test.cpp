@@ -7,7 +7,6 @@
 // dataset and says so. Its references are never left ambiguous. A failure here is a contract break.
 
 #include <gtest/gtest.h>
-#include <qwt_plot_curve.h>
 
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -269,7 +268,7 @@ class LayoutDatasetChoiceTest : public ::testing::Test {
     for (const auto& curve : plot->curveList()) {
       const auto item = catalog.itemDescriptor(curve.source_name);
       found.push_back(
-          (item.has_value() ? QString::number(item->dataset_id) : u"?"_s) + u':' + curve.curve->pen().color().name());
+          (item.has_value() ? QString::number(item->dataset_id) : u"?"_s) + u':' + curve.pen().color().name());
     }
     return found;
   }

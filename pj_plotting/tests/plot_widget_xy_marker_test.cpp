@@ -6,9 +6,6 @@
 // sample at the current time. A time-series plot must NOT show these markers.
 
 #include <gtest/gtest.h>
-#include <qwt_plot_curve.h>
-#include <qwt_plot_marker.h>
-#include <qwt_symbol.h>
 
 #include <QApplication>
 #include <QColor>
@@ -16,6 +13,7 @@
 #include <QtGlobal>
 #include <array>
 #include <memory>
+#include <optional>
 #include <string_view>
 
 #include "pj_datastore/writer.hpp"
@@ -54,6 +52,13 @@ QString keyForTopic(PJ::CatalogModel& catalog, PJ::TopicId topic_id) {
   return {};
 }
 
+void expectMarkerAt(const PJ::PlotWidgetBase::CurveInfo& info, double x, double y) {
+  const std::optional<QPointF> position = info.trackerDotPosition();
+  ASSERT_TRUE(position.has_value()) << "the marker is hidden";
+  EXPECT_DOUBLE_EQ(position->x(), x);
+  EXPECT_DOUBLE_EQ(position->y(), y);
+}
+
 }  // namespace
 
 // The XY marker follows the cursor: it appears on the (x,y) sample at-or-before
@@ -72,29 +77,22 @@ TEST(PlotWidgetXyMarker, MarkerRidesCurveWithTracker) {
   plot.setModeXY(true);
   auto* info = plot.addCurveXY(key_x, key_y, u"y vs x"_s);
   ASSERT_NE(info, nullptr);
-  ASSERT_NE(info->marker, nullptr);
 
   // Cursor exactly on t = 2s -> the pair (x=20, y=200).
   plot.setTrackerPosition(2.0);
-  EXPECT_TRUE(info->marker->isVisible());
-  EXPECT_DOUBLE_EQ(info->marker->value().x(), 20.0);
-  EXPECT_DOUBLE_EQ(info->marker->value().y(), 200.0);
+  expectMarkerAt(*info, 20.0, 200.0);
 
   // Between samples -> the most recent at-or-before (t = 2s).
   plot.setTrackerPosition(2.5);
-  EXPECT_TRUE(info->marker->isVisible());
-  EXPECT_DOUBLE_EQ(info->marker->value().x(), 20.0);
-  EXPECT_DOUBLE_EQ(info->marker->value().y(), 200.0);
+  expectMarkerAt(*info, 20.0, 200.0);
 
   // Last sample.
   plot.setTrackerPosition(3.0);
-  EXPECT_TRUE(info->marker->isVisible());
-  EXPECT_DOUBLE_EQ(info->marker->value().x(), 30.0);
-  EXPECT_DOUBLE_EQ(info->marker->value().y(), 300.0);
+  expectMarkerAt(*info, 30.0, 300.0);
 
   // Before the first sample -> nothing to show, marker hidden.
   plot.setTrackerPosition(0.5);
-  EXPECT_FALSE(info->marker->isVisible());
+  EXPECT_FALSE(info->trackerDotPosition().has_value());
 }
 
 // A hidden curve carries no marker even when the cursor is over a valid sample.
@@ -110,11 +108,10 @@ TEST(PlotWidgetXyMarker, HiddenCurveHidesMarker) {
   plot.setModeXY(true);
   auto* info = plot.addCurveXY(key_x, key_y, u"y vs x"_s);
   ASSERT_NE(info, nullptr);
-  ASSERT_NE(info->curve, nullptr);
-  info->curve->setVisible(false);
+  info->setVisible(false);
 
   plot.setTrackerPosition(2.0);
-  EXPECT_FALSE(info->marker->isVisible());
+  EXPECT_FALSE(info->trackerDotPosition().has_value());
 }
 
 // The time-series tracker path must never reveal the per-curve markers (they are
@@ -130,10 +127,9 @@ TEST(PlotWidgetXyMarker, TimeSeriesLeavesMarkerHidden) {
   PJ::PlotWidget plot(&session, &catalog);
   auto* info = plot.addCurve(key);
   ASSERT_NE(info, nullptr);
-  ASSERT_NE(info->marker, nullptr);
 
   plot.setTrackerPosition(2.0);
-  EXPECT_FALSE(info->marker->isVisible());
+  EXPECT_FALSE(info->trackerDotPosition().has_value());
 }
 
 namespace {
@@ -153,7 +149,7 @@ struct XyMarkerFixture {
   }
 
   [[nodiscard]] QColor markerColor() const {
-    return info->marker->symbol()->brush().color();
+    return info->trackerDotColor();
   }
 
   PJ::SessionManager session;
@@ -169,15 +165,13 @@ struct XyMarkerFixture {
 // Hiding or showing an XY curve while the cursor rests (no seek follows) moves its marker with it.
 TEST(PlotWidgetXyMarker, HidingAndShowingAPausedCurveTakesItsMarkerAlong) {
   XyMarkerFixture fixture;
-  ASSERT_TRUE(fixture.info->marker->isVisible());
+  ASSERT_TRUE(fixture.info->trackerDotPosition().has_value());
 
   fixture.plot->setCurveVisible(u"y vs x"_s, false);
-  EXPECT_FALSE(fixture.info->marker->isVisible());
+  EXPECT_FALSE(fixture.info->trackerDotPosition().has_value());
 
   fixture.plot->setCurveVisible(u"y vs x"_s, true);
-  EXPECT_TRUE(fixture.info->marker->isVisible());
-  EXPECT_DOUBLE_EQ(fixture.info->marker->value().x(), 20.0);
-  EXPECT_DOUBLE_EQ(fixture.info->marker->value().y(), 200.0);
+  expectMarkerAt(*fixture.info, 20.0, 200.0);
 }
 
 // The dot is filled with its curve's colour, also after the curve is recoloured.
@@ -193,16 +187,16 @@ TEST(PlotWidgetXyMarker, RecolouringACurveRecoloursItsMarker) {
 // A layout restore (an undo) that flips a kept XY curve's visibility and colour updates its marker too.
 TEST(PlotWidgetXyMarker, RestoringACurvesVisibilityAndColourUpdatesItsMarker) {
   XyMarkerFixture fixture;
-  const QColor original = fixture.info->curve->pen().color();
+  const QColor original = fixture.info->pen().color();
   QDomDocument doc;
   QDomElement saved = fixture.plot->xmlSaveState(doc);
   fixture.plot->stampLiveCurveKeys(saved);
 
   fixture.plot->onChangeCurveColor(u"y vs x"_s, QColor(Qt::red));
   fixture.plot->setCurveVisible(u"y vs x"_s, false);
-  ASSERT_FALSE(fixture.info->marker->isVisible());
+  ASSERT_FALSE(fixture.info->trackerDotPosition().has_value());
 
   ASSERT_TRUE(fixture.plot->xmlLoadState(saved));
-  EXPECT_TRUE(fixture.info->marker->isVisible());
+  EXPECT_TRUE(fixture.info->trackerDotPosition().has_value());
   EXPECT_EQ(fixture.markerColor(), original);
 }

@@ -5,8 +5,6 @@
 // series. The numbers come from computeCurveStats (curve_stats_test); this suite pins what the panel does with them.
 
 #include <gtest/gtest.h>
-#include <qwt_plot_curve.h>
-#include <qwt_text.h>
 
 #include <QApplication>
 #include <QComboBox>
@@ -114,7 +112,7 @@ TEST_F(PlotStatsPanelTest, WholeSeriesFillsEveryColumnOfTheCurveRow) {
   range()->setCurrentIndex(kWholeSeriesIndex);  // refreshes
 
   ASSERT_EQ(table()->rowCount(), 1);
-  EXPECT_EQ(cell(0, kName), plot_->curveList().front().curve->title().text());
+  EXPECT_EQ(cell(0, kName), plot_->curveList().front().title());
   EXPECT_EQ(cell(0, kCount), u"5"_s);
   EXPECT_EQ(cell(0, kMin), u"1"_s);
   EXPECT_EQ(cell(0, kMax), u"5"_s);
@@ -154,7 +152,7 @@ TEST_F(PlotStatsPanelTest, AWindowWithNoSampleShowsDashesNotZeros) {
 }
 
 TEST_F(PlotStatsPanelTest, AHiddenCurveStaysListedAndSaysSo) {
-  plot_->curveList().front().curve->setVisible(false);
+  plot_->curveList().front().setVisible(false);
 
   panel_->refresh();
   ASSERT_EQ(table()->rowCount(), 1);

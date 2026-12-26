@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <gtest/gtest.h>
-#include <qwt_plot_curve.h>
 
 #include <QColor>
 #include <QDomDocument>
@@ -43,7 +42,7 @@ std::string hex(const QColor& color) {
 }
 
 std::string colorOf(const PJ::PlotWidget::CurveInfo* info) {
-  return info != nullptr && info->curve != nullptr ? hex(info->curve->pen().color()) : std::string();
+  return info != nullptr ? hex(info->pen().color()) : std::string();
 }
 
 // The palette is a code constant: measure its period instead of repeating it here.

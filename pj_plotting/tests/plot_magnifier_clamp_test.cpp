@@ -8,44 +8,40 @@
 // An XY plot's X is a data value with no such quantization, so it is not clamped.
 
 #include <gtest/gtest.h>
-#include <qwt_plot.h>
-#include <qwt_scale_div.h>
 
 #include <QApplication>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QRectF>
 #include <QWheelEvent>
+#include <QWidget>
 #include <QtGlobal>
+#include <array>
 #include <cmath>
 
 #include "pj_plotting/PlotMagnifier.h"
 #include "pj_plotting/PlotWidget.h"
-#include "pj_plotting/QwtPlotView.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/SessionManager.h"
 
 namespace {
 
-// Exercise the canvas event-filter chain, which also supplies its default zoom mode.
-class AxisKeyPlot final : public PJ::PlotWidget {
- public:
-  using PJ::PlotWidget::PlotWidget;
-  using PJ::PlotWidgetBase::qwtPlot;
-};
+// The span of an axis of `plot`.
+double axisSpan(const PJ::PlotWidget& plot, splot::PlotView::Axis axis) {
+  const splot::ScaleMap map = plot.scaleMap(axis);
+  return map.s2() - map.s1();
+}
 
+// The PlotMagnifierKeys tests exercise the canvas event-filter chain, which also supplies the default zoom mode.
 TEST(PlotMagnifierKeys, HeldAxisKeySurvivesTheCanvasWheelFilter) {
   PJ::SessionManager session;
   PJ::CatalogModel catalog(&session);
-  AxisKeyPlot widget(&session, &catalog);
-  QwtPlot* plot = widget.qwtPlot();
+  PJ::PlotWidget widget(&session, &catalog);
   widget.resize(800, 400);
   for (const auto key : {Qt::Key_X, Qt::Key_Y}) {
-    plot->setAxisScale(QwtPlot::xBottom, 0.0, 10.0);
-    plot->setAxisScale(QwtPlot::yLeft, 0.0, 10.0);
-    plot->updateAxes();
-    plot->replot();
-    QWidget* canvas = plot->canvas();
+    widget.setZoomRectangle(QRectF(0.0, 0.0, 10.0, 10.0), /*emit_signal=*/false);
+    widget.replot();
+    QWidget* canvas = widget.canvasWidget();
     QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
     QApplication::sendEvent(canvas, &press);
     const QPointF pos(canvas->width() / 2.0, canvas->height() / 2.0);
@@ -53,9 +49,8 @@ TEST(PlotMagnifierKeys, HeldAxisKeySurvivesTheCanvasWheelFilter) {
         pos, canvas->mapToGlobal(pos.toPoint()), {}, QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase,
         false);
     QApplication::sendEvent(canvas, &wheel);
-    plot->updateAxes();
-    const double x_span = plot->axisScaleDiv(QwtPlot::xBottom).range();
-    const double y_span = plot->axisScaleDiv(QwtPlot::yLeft).range();
+    const double x_span = axisSpan(widget, splot::PlotView::X_AXIS);
+    const double y_span = axisSpan(widget, splot::PlotView::Y_AXIS);
     if (key == Qt::Key_X) {
       EXPECT_NE(x_span, 10.0);
       EXPECT_DOUBLE_EQ(y_span, 10.0);
@@ -71,24 +66,20 @@ TEST(PlotMagnifierKeys, HeldAxisKeySurvivesTheCanvasWheelFilter) {
 TEST(PlotMagnifierKeys, HoveredPlotUsesHeldKeyRegardlessOfFocusAndResetsAfterReleaseOrDeactivation) {
   PJ::SessionManager session;
   PJ::CatalogModel catalog(&session);
-  AxisKeyPlot widget(&session, &catalog);
+  PJ::PlotWidget widget(&session, &catalog);
   widget.resize(800, 400);
   QLineEdit focused;
-  QwtPlot* plot = widget.qwtPlot();
-  QWidget* canvas = plot->canvas();
+  QWidget* canvas = widget.canvasWidget();
   const auto wheel_and_expect = [&](bool zoom_x, bool zoom_y) {
-    plot->setAxisScale(QwtPlot::xBottom, 0.0, 10.0);
-    plot->setAxisScale(QwtPlot::yLeft, 0.0, 10.0);
-    plot->updateAxes();
-    plot->replot();
+    widget.setZoomRectangle(QRectF(0.0, 0.0, 10.0, 10.0), /*emit_signal=*/false);
+    widget.replot();
     const QPointF pos(canvas->width() / 2.0, canvas->height() / 2.0);
     QWheelEvent wheel(
         pos, canvas->mapToGlobal(pos.toPoint()), {}, QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase,
         false);
     QApplication::sendEvent(canvas, &wheel);
-    plot->updateAxes();
-    EXPECT_EQ(plot->axisScaleDiv(QwtPlot::xBottom).range() != 10.0, zoom_x);
-    EXPECT_EQ(plot->axisScaleDiv(QwtPlot::yLeft).range() != 10.0, zoom_y);
+    EXPECT_EQ(axisSpan(widget, splot::PlotView::X_AXIS) != 10.0, zoom_x);
+    EXPECT_EQ(axisSpan(widget, splot::PlotView::Y_AXIS) != 10.0, zoom_y);
   };
   QKeyEvent press(QEvent::KeyPress, Qt::Key_X, Qt::NoModifier, QStringLiteral("x"));
   QApplication::sendEvent(&focused, &press);
@@ -109,49 +100,62 @@ TEST(PlotMagnifierKeys, HoveredPlotUsesHeldKeyRegardlessOfFocusAndResetsAfterRel
   wheel_and_expect(true, true);
 }
 
-// A QwtPlot whose canvas carries a PlotMagnifier, framed on a realistic ~1 s
-// window at epoch scale (so the clamp's ns-domain floor is the interesting bound,
-// not a coordinate-precision artifact).
+// A plot of two axes over a bare canvas: all a PlotMagnifier sees of one.
+class CanvasView final : public splot::PlotView {
+ public:
+  CanvasView(double x1, double x2, double y1, double y2) {
+    canvas_.resize(800, 400);
+    maps_[X_AXIS].setPaintInterval(0.0, canvas_.width());
+    maps_[Y_AXIS].setPaintInterval(canvas_.height(), 0.0);
+    setRange(X_AXIS, x1, x2);
+    setRange(Y_AXIS, y1, y2);
+  }
+
+  [[nodiscard]] QWidget* canvas() const override {
+    return &canvas_;
+  }
+  [[nodiscard]] splot::ScaleMap scaleMap(Axis axis) const override {
+    return maps_[axis];
+  }
+  void setRange(Axis axis, double v1, double v2) override {
+    maps_[axis].setScaleInterval(v1, v2);
+  }
+  [[nodiscard]] bool autoReplot() const override {
+    return false;
+  }
+  void setAutoReplot(bool /*on*/) override {}
+  void replot() override {}
+
+ private:
+  mutable QWidget canvas_;
+  std::array<splot::ScaleMap, 2> maps_;
+};
+
+// A plot whose canvas carries a PlotMagnifier, framed on a realistic ~1 s window
+// (so the clamp's ns-domain floor is the interesting bound, not a
+// coordinate-precision artifact).
 struct MagnifierFixture {
-  QwtPlot plot;
-  PJ::QwtPlotView view{&plot};
+  CanvasView view{0.0, 1.0, -1.0, 1.0};  // 1 s window
   PJ::PlotMagnifier magnifier{&view};
 
-  MagnifierFixture() {
-    plot.resize(800, 400);
-    plot.setAxisScale(QwtPlot::xBottom, 0.0, 1.0);  // 1 s window
-    plot.setAxisScale(QwtPlot::yLeft, -1.0, 1.0);
-    plot.updateAxes();
-    plot.replot();
-  }
-
-  // In the live widget the magnifier's rescaled() signal drives a replot, which is
-  // what makes canvasMap (the input to the NEXT rescale) reflect the applied scale.
-  // Mirror that here: rescale, then updateAxes+replot so a subsequent rescale reads
-  // the just-zoomed window rather than a stale map.
   void zoomX(double factor) {
     magnifier.rescale(factor, PJ::PlotMagnifier::kXAxis);
-    plot.updateAxes();
-    plot.replot();
   }
 
-  [[nodiscard]] double xWidth() {
-    plot.updateAxes();
-    const QwtScaleDiv& div = plot.axisScaleDiv(QwtPlot::xBottom);
-    return std::abs(div.upperBound() - div.lowerBound());
+  [[nodiscard]] double xWidth() const {
+    const splot::ScaleMap map = view.scaleMap(splot::PlotView::X_AXIS);
+    return std::abs(map.s2() - map.s1());
   }
 
   // Plant the zoom center at the axis midpoint by sending one wheel notch at the
   // canvas center (widgetWheelEvent sets mouse_position_ from that pixel).
   void plantMouseAtCenter() {
-    QWidget* canvas = plot.canvas();
+    QWidget* canvas = view.canvas();
     const QPointF pos(canvas->width() / 2.0, canvas->height() / 2.0);
     QWheelEvent event(
         pos, canvas->mapToGlobal(pos.toPoint()), QPoint(0, 0), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
         Qt::NoScrollPhase, false);
     QApplication::sendEvent(canvas, &event);
-    plot.updateAxes();
-    plot.replot();
   }
 };
 
@@ -205,20 +209,18 @@ TEST(PlotMagnifierClamp, WheelZoomBeyondTheDataKeepsAForwardWindow) {
   fixture.magnifier.setTimeXAxis(true);
   fixture.magnifier.setDefaultMode(PJ::PlotMagnifier::kXAxis);
   fixture.magnifier.setAxisLimits(splot::PlotView::X_AXIS, 0.0, 1.0);  // the data spans 0..1 s
-  fixture.plot.setAxisScale(QwtPlot::xBottom, 1.5, 3.0);               // the view lies after it
-  fixture.plot.updateAxes();
-  fixture.plot.replot();
+  fixture.view.setRange(splot::PlotView::X_AXIS, 1.5, 3.0);            // the view lies after it
 
   fixture.plantMouseAtCenter();  // one notch in, centered at 2.25 s
-  const QwtScaleDiv& zoomed = fixture.plot.axisScaleDiv(QwtPlot::xBottom);
-  EXPECT_LT(zoomed.lowerBound(), zoomed.upperBound()) << "the X axis folded";
+  const splot::ScaleMap zoomed = fixture.view.scaleMap(splot::PlotView::X_AXIS);
+  EXPECT_LT(zoomed.s1(), zoomed.s2()) << "the X axis folded";
   // One notch zooms in by the wheel factor (0.9): the window shrinks, and only by that much.
-  EXPECT_NEAR(zoomed.upperBound() - zoomed.lowerBound(), 1.5 * 0.9, 1e-6);
+  EXPECT_NEAR(zoomed.s2() - zoomed.s1(), 1.5 * 0.9, 1e-6);
 
   fixture.zoomX(0.01);  // and zooming back out reaches the data again
-  const QwtScaleDiv& out = fixture.plot.axisScaleDiv(QwtPlot::xBottom);
-  EXPECT_LT(out.lowerBound(), 1.0);
-  EXPECT_LT(out.lowerBound(), out.upperBound());
+  const splot::ScaleMap out = fixture.view.scaleMap(splot::PlotView::X_AXIS);
+  EXPECT_LT(out.s1(), 1.0);
+  EXPECT_LT(out.s1(), out.s2());
 }
 
 // Zooming OUT on a time axis is never affected by the floor.
@@ -236,24 +238,18 @@ TEST(PlotMagnifierClamp, ZoomOutUnaffectedByFloor) {
 // double's ULP at 1.6e9 s is ~2.4e-7 s -- so a fixed-floor clamp collapses the
 // window to a single value. The ULP-aware floor must keep the edges distinct.
 //
-// qwt's axisScaleDiv masks a degenerate (zero-width) scale, so the faithful
-// observable is the rescaled() signal's rect (raw clamped v1/v2). The zoom
+// The observable is the rescaled() signal's rect (the raw clamped edges). The zoom
 // re-centers on the magnifier's mouse_position_, which defaults to (0,0); to keep
 // the zoomed window AT epoch scale we drive a real wheel event whose canvas
 // position maps to the axis midpoint (~1.6e9 s) before reading the emitted rect.
 struct EpochMagnifierFixture {
-  QwtPlot plot;
-  PJ::QwtPlotView view{&plot};
+  CanvasView view{1.6e9, 1.6e9 + 1.0, -1.0, 1.0};  // [1.6e9, 1.6e9+1] s
   PJ::PlotMagnifier magnifier{&view};
   QRectF last_rect;
 
   EpochMagnifierFixture() {
-    plot.resize(800, 400);
-    plot.setAxisScale(QwtPlot::xBottom, 1.6e9, 1.6e9 + 1.0);  // [1.6e9, 1.6e9+1] s
-    plot.setAxisScale(QwtPlot::yLeft, -1.0, 1.0);
-    plot.updateAxes();
-    plot.replot();
-    QObject::connect(&magnifier, &PJ::PlotMagnifier::rescaled, &plot, [this](const QRectF& rect) { last_rect = rect; });
+    QObject::connect(
+        &magnifier, &PJ::PlotMagnifier::rescaled, view.canvas(), [this](const QRectF& rect) { last_rect = rect; });
   }
 
   // Plant the magnifier's zoom center at the axis midpoint (~1.6e9 s) by sending
@@ -262,19 +258,15 @@ struct EpochMagnifierFixture {
   // AROUND epoch scale, which is what makes the ns floor's ULP-awareness matter.
   void zoomX(double factor) {
     magnifier.rescale(factor, PJ::PlotMagnifier::kXAxis);
-    plot.updateAxes();
-    plot.replot();
   }
 
   void plantMouseAtCenter() {
-    QWidget* canvas = plot.canvas();
+    QWidget* canvas = view.canvas();
     const QPointF pos(canvas->width() / 2.0, canvas->height() / 2.0);
     QWheelEvent event(
         pos, canvas->mapToGlobal(pos.toPoint()), QPoint(0, 0), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
         Qt::NoScrollPhase, false);
     QApplication::sendEvent(canvas, &event);
-    plot.updateAxes();
-    plot.replot();
   }
 };
 
@@ -302,9 +294,9 @@ TEST(PlotMagnifierClamp, EpochScaleZoomKeepsEdgesDistinct) {
 TEST(PlotMagnifierClamp, BoundsCannotUndercutFloor) {
   MagnifierFixture fixture;
   QRectF last_rect;
-  QObject::connect(&fixture.magnifier, &PJ::PlotMagnifier::rescaled, &fixture.plot, [&last_rect](const QRectF& rect) {
-    last_rect = rect;
-  });
+  QObject::connect(
+      &fixture.magnifier, &PJ::PlotMagnifier::rescaled, fixture.view.canvas(),
+      [&last_rect](const QRectF& rect) { last_rect = rect; });
   fixture.magnifier.setTimeXAxis(true);
   fixture.magnifier.setDefaultMode(PJ::PlotMagnifier::kXAxis);
   // Zoom center at the axis midpoint (0.5), then cap the upper bound a hair ABOVE it

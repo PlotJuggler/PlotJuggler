@@ -5,6 +5,7 @@
 
 #include <qwt_plot.h>
 #include <qwt_plot_curve.h>
+#include <qwt_plot_marker.h>
 #include <qwt_scale_map.h>
 #include <qwt_symbol.h>
 #include <qwt_text.h>
@@ -56,7 +57,7 @@ constexpr double kLabelSnapJumpPx = 20.0;
 }
 
 [[nodiscard]] std::optional<QPointF> referencePointAt(const QwtPlotCurve* curve, std::optional<QPointF> reference) {
-  return reference.has_value() ? curvePointAt(curve, reference->x()) : std::nullopt;
+  return reference.has_value() ? curvePointAt(curve->data(), reference->x()) : std::nullopt;
 }
 
 // Opt-in companion to the legend diagnostics (PJ_PLOT_TEXT_DEBUG=1): report the
@@ -197,7 +198,7 @@ void CurveTracker::setPosition(const QPointF& tracker_position) {
           QPen(theme::outline(theme::OutlineRole::Default, theme::OutlineState::Rest, fw_theme)), QSize(5, 5)));
     }
 
-    const auto maybe_point = curvePointAt(curve, tracker_position.x());
+    const auto maybe_point = curvePointAt(curve->data(), tracker_position.x());
     if (!maybe_point.has_value()) {
       point_marker->setVisible(false);
       continue;
@@ -320,6 +321,23 @@ QString CurveTracker::valueBoxText() const {
   return lines.join(u'\n');
 }
 
+bool CurveTracker::valueBoxVisible() const noexcept {
+  return text_marker_ != nullptr && text_marker_->isVisible();
+}
+
+QRectF CurveTracker::valueBoxRect() const {
+  if (!valueBoxVisible()) {
+    return {};
+  }
+  // QwtPlotMarker::drawLabel starts a right-aligned label half a pixel plus `spacing` after its position and centres
+  // it on the value.
+  const QSizeF size = text_marker_->label().textSize();
+  const double left =
+      plot_->canvasMap(QwtPlot::xBottom).transform(text_marker_->xValue()) + text_marker_->spacing() + 0.5;
+  const double center_y = plot_->canvasMap(QwtPlot::yLeft).transform(text_marker_->yValue());
+  return {QPointF(left, center_y - 0.5 * size.height()), size};
+}
+
 double CurveTracker::valueBoxY() const {
   return text_marker_->yValue();
 }
@@ -369,19 +387,19 @@ void CurveTracker::setReferencePosition(std::optional<QPointF> reference_pos) {
   redraw();
 }
 
-std::optional<QPointF> curvePointAt(const QwtPlotCurve* curve, double x) {
-  if (curve == nullptr || curve->dataSize() == 0) {
+std::optional<QPointF> curvePointAt(const PlotSeries* series, double x) {
+  if (series == nullptr || series->size() == 0) {
     return std::nullopt;
   }
-  if (curve->dataSize() == 1) {
-    return curve->sample(0);
+  if (series->size() == 1) {
+    return series->sample(0);
   }
 
   std::size_t low = 0;
-  std::size_t high = curve->dataSize();
+  std::size_t high = series->size();
   while (low < high) {
     const std::size_t mid = low + (high - low) / 2;
-    if (curve->sample(mid).x() <= x) {
+    if (series->sample(mid).x() <= x) {
       low = mid + 1;
     } else {
       high = mid;
@@ -389,14 +407,14 @@ std::optional<QPointF> curvePointAt(const QwtPlotCurve* curve, double x) {
   }
 
   if (low == 0) {
-    return curve->sample(0);
+    return series->sample(0);
   }
-  if (low >= curve->dataSize()) {
-    return curve->sample(curve->dataSize() - 1);
+  if (low >= series->size()) {
+    return series->sample(series->size() - 1);
   }
 
-  const QPointF left = curve->sample(low - 1);
-  const QPointF right = curve->sample(low);
+  const QPointF left = series->sample(low - 1);
+  const QPointF right = series->sample(low);
   const double middle_x = (left.x() + right.x()) * 0.5;
   return x < middle_x ? left : right;
 }

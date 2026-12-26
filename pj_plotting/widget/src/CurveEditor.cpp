@@ -3,9 +3,6 @@
 
 #include "pj_plotting/CurveEditor.h"
 
-#include <qwt_plot_curve.h>
-#include <qwt_text.h>
-
 #include <QAbstractItemView>
 #include <QDropEvent>
 #include <QEvent>
@@ -248,9 +245,7 @@ CurveEditor::CurveEditor(QWidget* parent) : QWidget(parent), ui_(new Ui::CurveEd
     // Snapshot the names first: removeCurve fires curveListChanged, which mutates the list being iterated.
     QStringList names;
     for (const auto& info : plot_->curveList()) {
-      if (info.curve != nullptr) {
-        names << info.source_name;
-      }
+      names << info.source_name;
     }
     for (const QString& name : names) {
       plot_->removeCurve(name);
@@ -431,12 +426,7 @@ void CurveEditor::refresh() {
   }
 
   for (const auto& info : plot_->curveList()) {
-    if (info.curve == nullptr) {
-      continue;
-    }
-    appendRow(
-        info.source_name, info.curve->title().text(), info.curve->pen().color(), info.curve->isVisible(),
-        info.show_markers);
+    appendRow(info.source_name, info.title(), info.pen().color(), info.isVisible(), info.show_markers);
   }
 
   // Up to two marker-scope rows per dataset (Dataset, then Global), each only when its object topic exists on this
@@ -624,7 +614,7 @@ void CurveEditor::onSwatchClicked(const QString& curve_name, QPushButton* swatch
     return;
   }
   const auto* info = plot_->curveFromTitle(curve_name);
-  const QColor current = (info != nullptr && info->curve != nullptr) ? info->curve->pen().color() : QColor(Qt::white);
+  const QColor current = info != nullptr ? info->pen().color() : QColor(Qt::white);
 
   active_color_curve_ = curve_name;
 

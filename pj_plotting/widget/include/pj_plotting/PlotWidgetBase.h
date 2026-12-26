@@ -2,11 +2,11 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 
-#include <qwt_series_data.h>
-
 #include <QColor>
+#include <QPen>
 #include <QPointF>
 #include <QPointer>
+#include <QRect>
 #include <QRectF>
 #include <QStringList>
 #include <QWidget>
@@ -18,20 +18,23 @@
 #include <vector>
 
 #include "pj_base/types.hpp"
+#include "pj_plotting/PlotSeries.h"
 #include "pj_widgets/TimeFormat.h"
+#include "splot/interaction/plot_view.h"
 
 class QDragEnterEvent;
 class QDragLeaveEvent;
 class QDropEvent;
 class QwtPlot;
-class QwtPlotCurve;
 class QwtPlotMarker;
 
 namespace PJ {
 
+class PlotCurve;
 class PlotLegend;
 class PlotMagnifier;
 class PlotPanner;
+class PlotWidget;
 class PlotZoomer;
 
 enum class LineWidth { kPoints10 = 0, kPoints15 = 1, kPoints20 = 2, kPoints30 = 3 };
@@ -46,20 +49,44 @@ class PlotWidgetBase : public QWidget {
 
   struct CurveInfo {
     QString source_name;
-    QwtPlotCurve* curve = nullptr;
-    QwtPlotMarker* marker = nullptr;
+    // The plot item that draws the curve, never null: for the plot widget family. Others use the accessors below.
+    PlotCurve* curve = nullptr;
     // Whether this curve contributes its own per-series marker set to the overlay. A dataset's Dataset and Global
     // marker scopes are separate, gated only by PlotWidget::setDatasetMarkerScopeVisible (the CurveEditor's
     // pseudo-rows), never by a curve's flag. Toggled per row in CurveEditor.
     bool show_markers = true;
+
+    // The setters below only change what the next replot draws: no replot, signal or undo step, which the plot's own
+    // setters (setCurveVisible, PlotWidget::onChangeCurveColor) add.
+    [[nodiscard]] QString title() const;
+    void setTitle(const QString& title);
+    // The title with the suffix PlotWidget::setSeriesStatus adds.
+    [[nodiscard]] QString legendText() const;
+    [[nodiscard]] QPen pen() const;
+    void setPen(const QPen& pen);
+    [[nodiscard]] CurveStyle style() const;
+    [[nodiscard]] bool isVisible() const;
+    void setVisible(bool visible);
+    // Never null; owned by the curve.
+    [[nodiscard]] PlotSeries* series() const;
+    // Takes ownership and deletes the previous series.
+    void setSeries(PlotSeries* series);
+
+    // The dot that rides an XY curve at the playback cursor: its position, nullopt while hidden, and its fill.
+    [[nodiscard]] std::optional<QPointF> trackerDotPosition() const;
+    [[nodiscard]] QColor trackerDotColor() const;
+
+   private:
+    friend class PlotWidgetBase;
+    friend class PlotWidget;
+    QwtPlotMarker* marker_ = nullptr;
   };
 
   explicit PlotWidgetBase(QWidget* parent = nullptr);
   ~PlotWidgetBase() override;
 
   virtual CurveInfo* addCurve(
-      const QString& name, QwtSeriesData<QPointF>* series, QColor color = Qt::transparent,
-      const QString& display_name = {});
+      const QString& name, PlotSeries* series, QColor color = Qt::transparent, const QString& display_name = {});
   virtual void removeCurve(const QString& title);
   // Moves the curves `source_names` names to the front, in that order; the others follow in their current order and
   // names not plotted are skipped. The curves and their markers are re-attached in the new order, since Qwt draws and
@@ -73,6 +100,8 @@ class PlotWidgetBase : public QWidget {
   [[nodiscard]] const std::list<CurveInfo>& curveList() const noexcept;
   [[nodiscard]] std::list<CurveInfo>& curveList() noexcept;
   [[nodiscard]] bool isEmpty() const noexcept;
+  // The source names of the curves in the order they are painted and listed in the legend.
+  [[nodiscard]] QStringList curvePaintOrder() const;
   // Keyed by each curve's stable source_name (the catalog key, == CurveDescriptor::name), not its display title, so a
   // caller can match a plotted curve's colour to a descriptor (the Filter Editor matches its sources to plot colours).
   [[nodiscard]] std::map<QString, QColor> curveColors() const;
@@ -120,9 +149,12 @@ class PlotWidgetBase : public QWidget {
   void setTimeLabelFormat(TimeLabelFormat format);
 
   void setLegendSize(int size);
+  [[nodiscard]] int legendSize() const;
   void setLegendAlignment(Qt::Alignment alignment);
   void setLegendVisible(bool visible);
   [[nodiscard]] bool legendVisible() const noexcept;
+  // The legend entry of `info`, in canvas coordinates; empty until the legend was painted.
+  [[nodiscard]] QRect legendEntryRect(const CurveInfo& info) const;
 
   void setGridVisible(bool visible);
   [[nodiscard]] bool gridVisible() const noexcept;
@@ -131,12 +163,19 @@ class PlotWidgetBase : public QWidget {
   // axis label, and the chart keeps its internal padding. False makes the canvas fill to the widget's top edge with no
   // padding, for embedded charts that sit flush against surrounding chrome (a toolbox banner).
   void setCanvasAlignedToScales(bool aligned);
+  // The padding between the widget's edge and the axes, painted as chart surface; setCanvasAlignedToScales() resets it.
+  void setChartPadding(int pixels);
 
   void setZoomEnabled(bool enabled);
   [[nodiscard]] bool isZoomEnabled() const noexcept;
   void setSwapZoomPan(bool swapped);
 
   [[nodiscard]] QRectF currentBoundingRect() const;
+  // The map of the bottom X or left Y axis between plot units and canvas coordinates; its scale interval is the range
+  // currentBoundingRect() reports.
+  [[nodiscard]] splot::ScaleMap scaleMap(splot::PlotView::Axis axis) const;
+  // The widget that draws the bottom X or left Y axis; it receives the wheel that zooms that axis alone.
+  [[nodiscard]] QWidget* axisWidget(splot::PlotView::Axis axis) const;
   // The view to persist: for an XY plot keeping its ratio, the range last asked for, before the fit widened one axis
   // to the canvas shape (saving the widened axes would widen again at every load under another window shape);
   // otherwise currentBoundingRect().
@@ -171,7 +210,7 @@ class PlotWidgetBase : public QWidget {
   // failure) gets it too.
   void installHoverFilter(QObject* filter);
 
-  // The Qwt canvas widget: the plot area proper, without axes and legend. Overlays that must stay inside the plotted
+  // The canvas widget: the plot area proper, without axes and legend. Overlays that must stay inside the plotted
   // region (the model-tab watermark) anchor to its geometry. Not stable: a failed GPU canvas is replaced by the raster
   // one, so do not cache it.
   [[nodiscard]] QWidget* canvasWidget() const;
@@ -200,10 +239,10 @@ class PlotWidgetBase : public QWidget {
   virtual void beforeCanvasReplot() {}
   class QwtPlotPimpl;
 
-  void setStyle(QwtPlotCurve* curve, CurveStyle style);
+  void setStyle(PlotCurve* curve, CurveStyle style);
   // Maps a CurveStyle onto the Qwt style/symbol/attribute triple without touching the pen, so a caller that manages pen
   // width separately (per-curve width) can restyle a curve non-destructively.
-  void applyStyleToCurve(QwtPlotCurve* curve, CurveStyle style);
+  void applyStyleToCurve(PlotCurve* curve, CurveStyle style);
   QColor nextColor();
   // plot_xml::freePaletteIndex over this plot's curves: their own pens decide, so a colour restored from a layout or
   // picked by the user counts like an auto-assigned one. Each draw advances the caller's counter, so a session-wide

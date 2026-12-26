@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <gtest/gtest.h>
-#include <qwt_plot_curve.h>
-#include <qwt_text.h>
 
 #include <QApplication>
 #include <QCoreApplication>
@@ -449,8 +447,8 @@ TEST(FilterEditorPanelTest, ReactiveDisplayChangeKeepsGhostDashed) {
   const QString kFilteredPrefix = u"__filter_preview__"_s;
   const auto ghostPenStyle = [&]() -> Qt::PenStyle {
     for (const auto& info : preview->curveList()) {
-      if (info.curve != nullptr && !info.source_name.startsWith(kFilteredPrefix)) {
-        return info.curve->pen().style();
+      if (!info.source_name.startsWith(kFilteredPrefix)) {
+        return info.pen().style();
       }
     }
     return Qt::NoPen;
@@ -533,7 +531,7 @@ TEST(FilterEditorPanelTest, PreviewFilteredCurveSharesGhostOffsetAcrossT0Toggle)
   const auto firstX = [&](bool filtered) -> double {
     for (const auto& info : preview->curveList()) {
       if (info.source_name.startsWith(kFilteredPrefix) == filtered) {
-        return info.curve->data()->sample(0).x();
+        return info.series()->sample(0).x();
       }
     }
     ADD_FAILURE() << (filtered ? "filtered" : "ghost") << " preview curve missing";
@@ -599,8 +597,8 @@ TEST(FilterEditorPanelTest, PreviewUsesPerSourceConfigInMultiSelect) {
   double a_first_y = 999.0;
   for (const auto& info : preview->curveList()) {
     if (info.source_name == a_filtered_key) {
-      ASSERT_GT(info.curve->data()->size(), 0U);
-      a_first_y = info.curve->data()->sample(0).y();
+      ASSERT_GT(info.series()->size(), 0U);
+      a_first_y = info.series()->sample(0).y();
       break;
     }
   }
@@ -681,13 +679,13 @@ TEST(FilterEditorPanelTest, PreviewGhostUsesProvidedSourceColor) {
   auto* preview = panel.findChild<PJ::PlotWidget*>();
   ASSERT_NE(preview, nullptr);
 
-  QwtPlotCurve* ghost = nullptr;
+  const PJ::PlotWidgetBase::CurveInfo* ghost = nullptr;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   while (std::chrono::steady_clock::now() < deadline && ghost == nullptr) {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     for (const auto& info : preview->curveList()) {
       if (info.source_name == source.name) {
-        ghost = info.curve;
+        ghost = &info;
       }
     }
   }
@@ -852,23 +850,23 @@ TEST(FilterEditorPanelTest, PreviewCoversFullSeries) {
   series_list->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
 
   // Pump the debounced preview refresh until the filtered curve is populated.
-  QwtPlotCurve* filtered = nullptr;
+  const PJ::PlotWidgetBase::CurveInfo* filtered = nullptr;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   while (std::chrono::steady_clock::now() < deadline) {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     filtered = nullptr;
     for (const auto& info : preview->curveList()) {
       if (info.source_name.startsWith("__filter_preview__"_L1)) {
-        filtered = info.curve;
+        filtered = &info;
         break;
       }
     }
-    if (filtered != nullptr && filtered->dataSize() >= static_cast<std::size_t>(kCount)) {
+    if (filtered != nullptr && filtered->series()->size() >= static_cast<std::size_t>(kCount)) {
       break;
     }
   }
   ASSERT_NE(filtered, nullptr);
-  EXPECT_EQ(filtered->dataSize(), static_cast<std::size_t>(kCount));  // whole series, not capped
+  EXPECT_EQ(filtered->series()->size(), static_cast<std::size_t>(kCount));  // whole series, not capped
 }
 
 // With No Transform selected the source is drawn as its plain solid self (not a faded dashed "ghost") and no filtered
@@ -885,8 +883,8 @@ TEST(FilterEditorPanelTest, NoTransformShowsPlainSourceNotGhost) {
   ASSERT_NE(preview, nullptr);
 
   // Default is No Transform; pump the preview refresh until the source is drawn.
-  QwtPlotCurve* ghost = nullptr;
-  QwtPlotCurve* filtered = nullptr;
+  const PJ::PlotWidgetBase::CurveInfo* ghost = nullptr;
+  const PJ::PlotWidgetBase::CurveInfo* filtered = nullptr;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   while (std::chrono::steady_clock::now() < deadline) {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
@@ -894,9 +892,9 @@ TEST(FilterEditorPanelTest, NoTransformShowsPlainSourceNotGhost) {
     filtered = nullptr;
     for (const auto& info : preview->curveList()) {
       if (info.source_name == source.name) {
-        ghost = info.curve;
+        ghost = &info;
       } else if (info.source_name.startsWith("__filter_preview__"_L1)) {
-        filtered = info.curve;
+        filtered = &info;
       }
     }
     if (ghost != nullptr) {
@@ -932,33 +930,33 @@ TEST(FilterEditorPanelTest, FilteredCurveLegendUsesAlias) {
   selectTransform(transform_list, u"absolute"_s);
   series_list->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
 
-  QwtPlotCurve* filtered = nullptr;
+  const PJ::PlotWidgetBase::CurveInfo* filtered = nullptr;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   while (std::chrono::steady_clock::now() < deadline) {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     filtered = nullptr;
     for (const auto& info : preview->curveList()) {
       if (info.source_name.startsWith("__filter_preview__"_L1)) {
-        filtered = info.curve;
+        filtered = &info;
         break;
       }
     }
-    if (filtered != nullptr && filtered->dataSize() > 0) {
+    if (filtered != nullptr && filtered->series()->size() > 0) {
       break;
     }
   }
   ASSERT_NE(filtered, nullptr);
   const QString alias_text = alias->text();
-  ASSERT_FALSE(alias_text.isEmpty());               // auto-alias was filled in
-  EXPECT_EQ(filtered->title().text(), alias_text);  // legend uses the alias
-  EXPECT_NE(filtered->title().text(), u"filtered"_s);
+  ASSERT_FALSE(alias_text.isEmpty());        // auto-alias was filled in
+  EXPECT_EQ(filtered->title(), alias_text);  // legend uses the alias
+  EXPECT_NE(filtered->title(), u"filtered"_s);
 
   // A catalog change retitles the plot's own curves, never the preview's filtered one.
   addSource(session, catalog, *dataset, "/y");
   for (int i = 0; i < 5; ++i) {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
   }
-  EXPECT_EQ(filtered->title().text(), alias_text);
+  EXPECT_EQ(filtered->title(), alias_text);
 }
 
 // "Copy into all others" stamps the visible filter onto every source, so each series shows (and would apply) it.
@@ -1037,7 +1035,7 @@ TEST(FilterEditorPanelTest, AutoZoomRefitsOnTransformChange) {
   // An empty preview frames a placeholder range (+-1.05), so wait for samples before reading the extent.
   const auto has_samples = [&] {
     return std::any_of(preview->curveList().begin(), preview->curveList().end(), [](const auto& info) {
-      return info.curve != nullptr && info.curve->dataSize() > 0;
+      return info.series()->size() > 0;
     });
   };
 
@@ -1093,7 +1091,7 @@ TEST(FilterEditorPanelTest, PreviewFilteredCurveTracksStreamingIngest) {
   const auto filtered_size = [&]() -> std::size_t {
     for (const auto& info : preview->curveList()) {
       if (info.source_name.startsWith(kFilteredPrefix)) {
-        return info.curve->data()->size();
+        return info.series()->size();
       }
     }
     return 0U;

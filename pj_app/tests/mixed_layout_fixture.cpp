@@ -3,8 +3,6 @@
 
 #include "mixed_layout_fixture.h"
 
-#include <qwt_plot_curve.h>
-
 #include <QDomDocument>
 #include <QPen>
 #include <cstdint>
@@ -95,7 +93,7 @@ PJ::PlotWidget* MixedLayout::createPlot(int curves, int samples) {
     }
     auto* info = plot->addCurve(curve.name, kCurveColour);
     require(info != nullptr, "plot curve");
-    info->curve->setPen(QPen(kCurveColour, 3.0));
+    info->setPen(QPen(kCurveColour, 3.0));
   }
   plot->setGridVisible(false);
   plot->setLegendVisible(false);

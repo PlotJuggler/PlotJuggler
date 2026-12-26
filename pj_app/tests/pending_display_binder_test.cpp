@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <gtest/gtest.h>
-#include <qwt_plot.h>
-#include <qwt_plot_curve.h>
 
 #include <QApplication>
 #include <QColor>
@@ -127,12 +125,6 @@ std::vector<std::string> curveOrder(const PJ::PlotWidget& plot) {
 std::string keyOf(PJ::CatalogModel& catalog, const SeriesPath& path) {
   return catalog.resolveCurveKey(path).value_or(QString()).toStdString();
 }
-
-// Exposes the Qwt plot: its attach order is the draw and legend order.
-struct InspectablePlot : PJ::PlotWidget {
-  using PJ::PlotWidget::PlotWidget;
-  using PJ::PlotWidgetBase::qwtPlot;
-};
 
 QHash<QString, PJ::PlotWidget*> indexByStateId(PJ::PlotWidget& plot) {
   QHash<QString, PJ::PlotWidget*> plots;
@@ -358,7 +350,7 @@ TEST(PendingDisplayBinderTest, LateXyHalvesKeepTheirIndependentDatasetIdentities
   ASSERT_NE(addScalarTopic(app_session, *dataset_b, "/y"), 0U);
   EXPECT_EQ(binder.flush(QSet<QString>{u"/y"_s}), 1);
   ASSERT_EQ(plot.curveList().size(), 1U);
-  const auto* series = dynamic_cast<const PJ::PointSeriesXY*>(plot.curveList().front().curve->data());
+  const auto* series = dynamic_cast<const PJ::PointSeriesXY*>(plot.curveList().front().series());
   ASSERT_NE(series, nullptr);
   EXPECT_EQ(series->xSource().dataset_id, *dataset_a);
   EXPECT_EQ(series->ySource().dataset_id, *dataset_b);
@@ -407,11 +399,10 @@ TEST(PendingDisplayBinderTest, CollectsUnresolvedCurvesAndBindsThemWhenTopicArri
   ASSERT_TRUE(late_key.has_value());
   PJ::PlotWidget::CurveInfo* info = plot.curveFromTitle(*late_key);
   ASSERT_NE(info, nullptr);
-  ASSERT_NE(info->curve, nullptr);
-  EXPECT_EQ(info->curve->pen().color(), QColor(u"#123456"_s));
-  EXPECT_EQ(info->curve->style(), QwtPlotCurve::Dots);
-  EXPECT_DOUBLE_EQ(info->curve->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints30));
-  EXPECT_FALSE(info->curve->isVisible());
+  EXPECT_EQ(info->pen().color(), QColor(u"#123456"_s));
+  EXPECT_EQ(info->style(), PJ::PlotWidgetBase::kDots);
+  EXPECT_DOUBLE_EQ(info->pen().widthF(), PJ::dotWidthValue(PJ::LineWidth::kPoints30));
+  EXPECT_FALSE(info->isVisible());
 
   EXPECT_EQ(binder.flush(QSet<QString>{late.topic}), 0);
   EXPECT_EQ(plot.curveList().size(), 2U);
@@ -435,7 +426,7 @@ TEST(PendingDisplayBinderTest, CurvesBindingOutOfOrderKeepTheSavedOrderAndWindow
   const SeriesPath first{u"/first"_s, u"value"_s, dataset_a, u"a.mcap"_s};
   const SeriesPath second{u"/second"_s, u"value"_s, dataset_b, u"b.csv"_s};
   QDomDocument doc;
-  InspectablePlot plot(&app_session.sessionManager(), &catalog);
+  PJ::PlotWidget plot(&app_session.sessionManager(), &catalog);
   QDomElement plot_element = addPlot(doc, plot.stateId(), u"TimeSeries"_s);
   addRange(doc, plot_element, 110 * kSecond, 190 * kSecond);
   addTimeSeriesCurve(doc, plot_element, first);
@@ -458,10 +449,10 @@ TEST(PendingDisplayBinderTest, CurvesBindingOutOfOrderKeepTheSavedOrderAndWindow
   ASSERT_FALSE(first_key.empty());
   ASSERT_FALSE(second_key.empty());
   EXPECT_EQ(curveOrder(plot), (std::vector<std::string>{first_key, second_key}));
-  const QwtPlotItemList attached = plot.qwtPlot()->itemList(QwtPlotItem::Rtti_PlotCurve);
-  ASSERT_EQ(attached.size(), 2);
-  EXPECT_EQ(attached.front(), plot.curveList().front().curve);
-  EXPECT_EQ(attached.back(), plot.curveList().back().curve);
+  const QStringList painted = plot.curvePaintOrder();
+  ASSERT_EQ(painted.size(), 2);
+  EXPECT_EQ(painted.front(), plot.curveList().front().source_name);
+  EXPECT_EQ(painted.back(), plot.curveList().back().source_name);
   // flush reordered before re-applying the window: the saved window, in /first's display frame, before any drain.
   EXPECT_NEAR(plot.currentBoundingRect().left(), 10.0, 1e-6);
   EXPECT_NEAR(plot.currentBoundingRect().right(), 90.0, 1e-6);

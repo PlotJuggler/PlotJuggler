@@ -6,8 +6,6 @@
 // re-fit the saved range, not the already-widened view, or the zoom creeps outward on every save and restart.
 
 #include <gtest/gtest.h>
-#include <qwt_plot.h>
-#include <qwt_plot_canvas.h>
 
 #include <QApplication>
 #include <QDomDocument>
@@ -58,7 +56,7 @@ void resizeAndSettle(QWidget& widget, int width, int height) {
 // the data without skewing it.
 void expectCanvasShape(PJ::PlotWidget& plot) {
   const QRectF extent = plot.maxZoomRect().normalized();
-  const QSizeF area = plot.findChild<QwtPlot*>()->canvas()->contentsRect().size();
+  const QSizeF area = plot.canvasWidget()->contentsRect().size();
   EXPECT_NEAR(extent.width() / extent.height(), area.width() / area.height(), 0.01 * area.width() / area.height())
       << "the zoom-out extent does not have the canvas shape " << area.width() << "x" << area.height();
 }
@@ -163,7 +161,7 @@ TEST(PlotWidgetXyKeepRatio, FitMatchesTheCanvasAcrossATickStepBoundary) {
   resizeAndSettle(plot, 900, 600);
   plot.show();
   QApplication::processEvents();
-  const auto* canvas = plot.findChild<QwtPlot*>()->canvas();
+  const auto* canvas = plot.canvasWidget();
 
   // Half-widths whose fitted Y half-height sweeps across 2, where the tick step goes from 0.5 to 1.
   for (int step = 0; step <= 40; ++step) {

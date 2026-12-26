@@ -3,9 +3,6 @@
 
 #include "pj_plotting/PlotStatsPanel.h"
 
-#include <qwt_plot_curve.h>
-#include <qwt_text.h>
-
 #include <QComboBox>
 #include <QHeaderView>
 #include <QPushButton>
@@ -54,8 +51,8 @@ Row readRow(
     const PlotWidgetBase::CurveInfo& info, SessionManager& session, const CatalogModel& catalog, bool whole_series,
     double x0, double x1) {
   Row row;
-  row.name = info.curve != nullptr ? info.curve->title().text() : info.source_name;
-  row.hidden = info.curve != nullptr && !info.curve->isVisible();
+  row.name = info.title();
+  row.hidden = !info.isVisible();
 
   const auto descriptor = catalog.curveDescriptor(info.source_name);
   if (!descriptor.has_value()) {

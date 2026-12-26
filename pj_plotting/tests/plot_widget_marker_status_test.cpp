@@ -6,9 +6,6 @@
 // repaints only when the note changes.
 
 #include <gtest/gtest.h>
-#include <qwt_legend_data.h>
-#include <qwt_plot_curve.h>
-#include <qwt_text.h>
 
 #include <QApplication>
 #include <QEvent>
@@ -226,8 +223,8 @@ TEST_F(PlotWidgetTest, TheNoteStaysClearOfALeftAlignedLegend) {
 // its host reports it; the curve's title, its identity, stays; a series of another dataset, or none, says nothing.
 TEST_F(PlotWidgetTest, UncomputedSeriesLegendSaysSo) {
   const PJ::PlotWidgetBase::CurveInfo& info = plot_.curveList().front();
-  const auto legend = [&] { return info.curve->legendData().front().title().text(); };
-  const QString title = info.curve->title().text();
+  const auto legend = [&] { return info.legendText(); };
+  const QString title = info.title();
   ASSERT_EQ(legend(), title);
 
   plot_.setSeriesStatus({PJ::SeriesCurveStatus{.dataset_id = dataset_, .topic_name = u"/imu/x"_s}});
@@ -235,7 +232,7 @@ TEST_F(PlotWidgetTest, UncomputedSeriesLegendSaysSo) {
   plot_.setSeriesStatus(
       {PJ::SeriesCurveStatus{.dataset_id = dataset_, .topic_name = u"/imu/x"_s, .computing_percent = 34}});
   EXPECT_EQ(legend(), title + u" (computing 34%)"_s);
-  EXPECT_EQ(info.curve->title().text(), title);
+  EXPECT_EQ(info.title(), title);
   EXPECT_EQ(plot_.curveFromTitle(title), &info);
 
   plot_.setSeriesStatus({PJ::SeriesCurveStatus{.dataset_id = dataset_ + 1, .topic_name = u"/imu/x"_s}});

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <gtest/gtest.h>
-#include <qwt_plot_curve.h>
 
 #include <QApplication>
 #include <QDomDocument>
@@ -1095,7 +1094,7 @@ TEST_F(TopicDemandControllerTest, XyPlotDropsPreviewCacheBeforeHistoryIsDisowned
   // addCurveXY then immediately reads the series again while resetting trackers.
   auto* info = plot.addCurveXY(x_key, y_key, u"live xy"_s);
   ASSERT_NE(info, nullptr);
-  EXPECT_EQ(info->curve->dataSize(), 0U);
+  EXPECT_EQ(info->series()->size(), 0U);
 
   auto writer = session.dataEngine().createWriter();
   const auto x = catalog.curveDescriptor(x_key);
@@ -1109,8 +1108,8 @@ TEST_F(TopicDemandControllerTest, XyPlotDropsPreviewCacheBeforeHistoryIsDisowned
     ASSERT_TRUE(writer.finishRow(source.topic_id).has_value());
   }
   EXPECT_FALSE(session.commitChunks(writer.flushAll()).empty());
-  ASSERT_EQ(info->curve->dataSize(), 1U);
-  EXPECT_EQ(info->curve->sample(0), QPointF(42.0, 42.0));
+  ASSERT_EQ(info->series()->size(), 1U);
+  EXPECT_EQ(info->series()->sample(0), QPointF(42.0, 42.0));
 }
 
 TEST_F(TopicDemandControllerTest, SameTopicXyPreviewResumesWithFreshSamples) {
@@ -1138,14 +1137,14 @@ TEST_F(TopicDemandControllerTest, SameTopicXyPreviewResumesWithFreshSamples) {
   controller_->registerPlot(&plot);
   auto* info = plot.addCurveXY(*x, *y, u"same topic"_s);
   ASSERT_NE(info, nullptr);
-  EXPECT_EQ(info->curve->dataSize(), 0U);
+  EXPECT_EQ(info->series()->size(), 0U);
   ASSERT_TRUE(writer.beginRow(*topic, 200).has_value());
   writer.set(*topic, 0, 3.0);
   writer.set(*topic, 1, 4.0);
   ASSERT_TRUE(writer.finishRow(*topic).has_value());
   EXPECT_FALSE(session.commitChunks(writer.flushAll()).empty());
-  ASSERT_EQ(info->curve->dataSize(), 1U);
-  EXPECT_EQ(info->curve->sample(0), QPointF(3.0, 4.0));
+  ASSERT_EQ(info->series()->size(), 1U);
+  EXPECT_EQ(info->series()->sample(0), QPointF(3.0, 4.0));
 }
 
 TEST_F(TopicDemandControllerTest, RealHoldArrivingDuringPreviewCancelsTheDisown) {

@@ -7,7 +7,7 @@
 
 namespace PJ {
 
-// A plot series (a QwtSeriesData) whose served samples change only together with contentRevision(): every path that
+// A plot series (a PlotSeries) whose served samples change only together with contentRevision(): every path that
 // can change what size()/sample() return, a new rect of interest included, bumps it first. Canvases keep retained
 // geometry across a replot of unchanged data on it; a series without it is rebuilt on every replot. Implemented by
 // the PJ-owned adapters.

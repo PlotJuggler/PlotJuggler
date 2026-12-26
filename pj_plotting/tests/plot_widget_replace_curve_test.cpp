@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <gtest/gtest.h>
-#include <qwt_plot_curve.h>
 
 #include <QApplication>
 #include <QColor>
@@ -76,8 +75,7 @@ TEST(PlotWidgetReplaceCurve, OutputInheritsSourceColourAndReplacesSource) {
   ASSERT_EQ(plot.curveList().size(), 1U);
   const auto& only = plot.curveList().front();
   EXPECT_EQ(only.source_name, out_key);
-  ASSERT_NE(only.curve, nullptr);
-  EXPECT_EQ(only.curve->pen().color(), chosen);
+  EXPECT_EQ(only.pen().color(), chosen);
 }
 
 // A source not currently plotted is just added (no spurious removal/crash).

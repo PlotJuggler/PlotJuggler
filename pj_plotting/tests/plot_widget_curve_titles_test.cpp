@@ -6,14 +6,11 @@
 // curve keeps its key, the view stays where it was, and no curve-list change or undo step is reported.
 
 #include <gtest/gtest.h>
-#include <qwt_interval.h>
-#include <qwt_plot.h>
-#include <qwt_plot_curve.h>
-#include <qwt_text.h>
 
 #include <QCoreApplication>
 #include <QSignalSpy>
 #include <QString>
+#include <array>
 #include <memory>
 #include <string_view>
 
@@ -53,19 +50,13 @@ QString keyForTopic(PJ::CatalogModel& catalog, PJ::TopicId topic_id) {
   return {};
 }
 
-class TitlesPlot final : public PJ::PlotWidget {
- public:
-  using PJ::PlotWidget::PlotWidget;
-  using PJ::PlotWidgetBase::qwtPlot;
-};
-
 // Dataset "a.ulg" with kTopic plotted on its own; a second dataset loads on demand.
 struct TitlesFixture {
   TitlesFixture() : catalog(&session) {
     run_a = *session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "a.ulg"});
     key_a = keyForTopic(catalog, addRampTopic(session, run_a, kTopic));
     bare = PJ::curveDisplayName(*catalog.curveDescriptor(key_a));
-    plot = std::make_unique<TitlesPlot>(&session, &catalog);
+    plot = std::make_unique<PJ::PlotWidget>(&session, &catalog);
     plot->setTrackerParameter(PJ::CurveTracker::kValueName);
     EXPECT_NE(plot->addCurve(key_a), nullptr);
     plot->zoomOut(false);
@@ -82,7 +73,7 @@ struct TitlesFixture {
 
   QString title(const QString& key) {
     const PJ::PlotWidgetBase::CurveInfo* info = plot->curveFromTitle(key);
-    return info != nullptr ? info->curve->title().text() : QString{};
+    return info != nullptr ? info->title() : QString{};
   }
 
   PJ::SessionManager session;
@@ -91,7 +82,7 @@ struct TitlesFixture {
   PJ::DatasetId run_b = 0;
   QString key_a;
   QString bare;
-  std::unique_ptr<TitlesPlot> plot;
+  std::unique_ptr<PJ::PlotWidget> plot;
 };
 
 }  // namespace
@@ -154,16 +145,19 @@ TEST(PlotWidgetCurveTitles, RelabellingADatasetRetitlesItsCurve) {
 // The title is display only: the view, the curve list and the undo history do not move.
 TEST(PlotWidgetCurveTitles, ARetitleLeavesTheViewTheCurveListAndTheHistoryAlone) {
   TitlesFixture fixture;
-  const QwtInterval x_before = fixture.plot->qwtPlot()->axisInterval(QwtPlot::xBottom);
-  const QwtInterval y_before = fixture.plot->qwtPlot()->axisInterval(QwtPlot::yLeft);
+  const auto view_edges = [&fixture] {
+    const splot::ScaleMap x = fixture.plot->scaleMap(splot::PlotView::X_AXIS);
+    const splot::ScaleMap y = fixture.plot->scaleMap(splot::PlotView::Y_AXIS);
+    return std::array{x.s1(), x.s2(), y.s1(), y.s2()};
+  };
+  const auto view_before = view_edges();
   QSignalSpy list_changed(fixture.plot.get(), &PJ::PlotWidgetBase::curveListChanged);
   QSignalSpy undoable(fixture.plot.get(), &PJ::PlotWidget::undoableChange);
 
   fixture.loadSecond("b.ulg");
 
   ASSERT_EQ(fixture.title(fixture.key_a), fixture.bare + u" [a.ulg]"_s);
-  EXPECT_EQ(fixture.plot->qwtPlot()->axisInterval(QwtPlot::xBottom), x_before);
-  EXPECT_EQ(fixture.plot->qwtPlot()->axisInterval(QwtPlot::yLeft), y_before);
+  EXPECT_EQ(view_edges(), view_before);
   EXPECT_EQ(list_changed.count(), 0);
   EXPECT_EQ(undoable.count(), 0);
   EXPECT_EQ(fixture.plot->curveList().front().source_name, fixture.key_a);
@@ -176,7 +170,7 @@ TEST(PlotWidgetCurveTitles, AnXYCurveKeepsItsAlias) {
   const PJ::DatasetId run_a = *session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "a.ulg"});
   const QString x_a = keyForTopic(catalog, addRampTopic(session, run_a, "/x"));
   const QString y_a = keyForTopic(catalog, addRampTopic(session, run_a, "/y"));
-  TitlesPlot plot(&session, &catalog);
+  PJ::PlotWidget plot(&session, &catalog);
   plot.setModeXY(true);
   ASSERT_NE(plot.addCurveXY(x_a, y_a, u"path"_s), nullptr);
 
@@ -186,7 +180,7 @@ TEST(PlotWidgetCurveTitles, AnXYCurveKeepsItsAlias) {
   QCoreApplication::processEvents();
 
   ASSERT_EQ(plot.curveList().size(), 1U);
-  EXPECT_EQ(plot.curveList().front().curve->title().text(), u"path"_s);
+  EXPECT_EQ(plot.curveList().front().title(), u"path"_s);
 }
 
 // A stream dataset is "[stream] <label>": its title is bracketed once.

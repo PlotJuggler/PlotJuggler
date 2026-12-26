@@ -13,8 +13,6 @@
 #include <pj_widgets/RangeSlider.h>
 #include <pj_widgets/SvgUtil.h>
 #include <pj_widgets/ToggleSwitch.h>
-#include <qwt_plot_curve.h>
-#include <qwt_point_data.h>
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -2289,7 +2287,7 @@ static void applyToWidget(
         // plot editor.
         auto* plot = frame->findChild<PJ::PlotWidget*>();
         if (!plot) {
-          // Flush: breathing room comes from padding inside the chart (contentsMargins below), which the plot paints in
+          // Flush: breathing room comes from padding inside the chart (setChartPadding below), which the plot paints in
           // its own Data-surface background.
           auto* layout = ensureFlushFrameLayout(frame);
           plot = new PJ::PlotWidget(&session->sessionManager(), catalog, frame);
@@ -2299,13 +2297,7 @@ static void applyToWidget(
           plot->setGridVisible(true);
           // The canvas fills to the plot's top edge instead of reserving Qwt's top-axis-label margin.
           plot->setCanvasAlignedToScales(false);
-          // QwtPlot lays its axes out inside contentsRect, so these margins are Data-toned internal padding, not a hole
-          // onto the panel backdrop.
-          if (auto* qwt = plot->findChild<QwtPlot*>()) {
-            qwt->setContentsMargins(
-                theme::space(theme::Space::Comfortable), theme::space(theme::Space::Comfortable),
-                theme::space(theme::Space::Comfortable), theme::space(theme::Space::Comfortable));
-          }
+          plot->setChartPadding(theme::space(theme::Space::Comfortable));
           layout->addWidget(plot);
         }
         if (series_data) {
@@ -2330,7 +2322,7 @@ static void applyToWidget(
               }
               const QString label = QString::fromStdString(s.label);
               plot->PlotWidgetBase::addCurve(
-                  label, new QwtPointSeriesData(), color.isValid() ? color : Qt::transparent, label);
+                  label, new PlotPointSeries(), color.isValid() ? color : Qt::transparent, label);
             }
             frame->setProperty("_chart_set_key", new_set_key);
             // The user-zoom flag is reset, so autozoom applies to the new series set.
@@ -2339,7 +2331,7 @@ static void applyToWidget(
 
           // Samples are updated on the existing curves.
           {
-            const auto& curve_list = plot->curveList();
+            auto& curve_list = plot->curveList();
             auto curve_it = curve_list.begin();
             std::size_t i = 0;
             while (curve_it != curve_list.end() && i < series_data->size()) {
@@ -2349,9 +2341,7 @@ static void applyToWidget(
               for (const auto& p : s.points) {
                 pts.append(QPointF(p.first, p.second));
               }
-              auto* pts_data = new QwtPointSeriesData();
-              pts_data->setSamples(pts);
-              curve_it->curve->setData(pts_data);
+              curve_it->setSeries(new PlotPointSeries(pts));
               ++curve_it;
               ++i;
             }
@@ -2368,14 +2358,14 @@ static void applyToWidget(
           // and TransformEditorPanel show it), and applying it after the grid config makes it win over the curve's base
           // pen.
           {
-            const auto& curve_list = plot->curveList();
+            auto& curve_list = plot->curveList();
             auto curve_it = curve_list.begin();
             std::size_t i = 0;
             while (curve_it != curve_list.end() && i < series_data->size()) {
-              if (curve_it->curve != nullptr && (*series_data)[i].dashed) {
-                QPen pen = curve_it->curve->pen();
+              if ((*series_data)[i].dashed) {
+                QPen pen = curve_it->pen();
                 pen.setStyle(Qt::DashLine);
-                curve_it->curve->setPen(pen);
+                curve_it->setPen(pen);
               }
               ++curve_it;
               ++i;

@@ -468,7 +468,7 @@ void PlotWidget::autoZoomPlotVertically() {
   if (!std::isfinite(range_y.min) || !std::isfinite(range_y.max) || range_y.min >= range_y.max) {
     return;
   }
-  setAxisScale(QwtPlot::yLeft, range_y.min, range_y.max);
+  setAxisScale(splot::PlotView::Y_AXIS, range_y.min, range_y.max);
   replot();
 }
 
@@ -645,10 +645,6 @@ void PlotWidget::setSeriesStatus(std::vector<SeriesCurveStatus> statuses) {
 void PlotWidget::applySeriesStatus() {
   bool changed = false;
   for (const CurveInfo& info : curveList()) {
-    auto* curve = dynamic_cast<PlotCurve*>(info.curve);
-    if (curve == nullptr) {
-      continue;
-    }
     QString suffix;
     const std::optional<CatalogItem> item =
         series_status_.empty() || catalog_ == nullptr ? std::nullopt : catalog_->itemDescriptor(info.source_name);
@@ -657,7 +653,7 @@ void PlotWidget::applySeriesStatus() {
         suffix = status.computing_percent ? tr("computing %1%").arg(*status.computing_percent) : tr("not computed");
       }
     }
-    changed = curve->setLegendSuffix(suffix) || changed;
+    changed = info.curve->setLegendSuffix(suffix) || changed;
   }
   if (changed) {
     replot();
@@ -670,8 +666,8 @@ void PlotWidget::setZoomRectangle(QRectF rect, bool emit_signal) {
     // the requested zoom level and re-impose the canvas aspect ratio so the XY shape stays 1:1.
     applyRectKeepingRatio(rect);
   } else {
-    setAxisScale(QwtPlot::yLeft, rect.bottom(), rect.top());
-    setAxisScale(QwtPlot::xBottom, rect.left(), rect.right());
+    setAxisScale(splot::PlotView::Y_AXIS, rect.bottom(), rect.top());
+    setAxisScale(splot::PlotView::X_AXIS, rect.left(), rect.right());
     qwtPlot()->updateAxes();
   }
 
@@ -730,6 +726,10 @@ CurveTracker::Parameter PlotWidget::trackerParameter() const noexcept {
 
 bool PlotWidget::trackerValueBoxVisible() const noexcept {
   return tracker_ != nullptr && tracker_->valueBoxVisible();
+}
+
+QRectF PlotWidget::trackerValueBoxRect() const {
+  return tracker_ != nullptr ? tracker_->valueBoxRect() : QRectF();
 }
 
 bool PlotWidget::trackerValueBoxGliding() const noexcept {
@@ -867,7 +867,7 @@ void PlotWidget::showPointValues(QPoint paint_point) {
     if (curve == nullptr || !curve->isVisible()) {
       continue;
     }
-    const auto maybe_point = curvePointAt(curve, mouse_in_plot.x());
+    const auto maybe_point = curvePointAt(curve->data(), mouse_in_plot.x());
     if (!maybe_point) {
       continue;
     }
@@ -1494,7 +1494,7 @@ void PlotWidget::updateXYMarkers(double display_time_sec) {
   // An XY plot has no time axis, so the vertical-line tracker is meaningless: each curve's marker rides along the
   // parametric curve, on the (x, y) sample at the current time.
   for (CurveInfo& info : curveList()) {
-    if (info.marker == nullptr || info.curve == nullptr) {
+    if (info.marker_ == nullptr || info.curve == nullptr) {
       continue;
     }
     syncMarkerColor(info);
@@ -1504,10 +1504,10 @@ void PlotWidget::updateXYMarkers(double display_time_sec) {
       point = series->sampleFromTime(display_time_sec);
     }
     if (point.has_value() && info.curve->isVisible()) {
-      info.marker->setValue(*point);
-      info.marker->setVisible(true);
+      info.marker_->setValue(*point);
+      info.marker_->setVisible(true);
     } else {
-      info.marker->setVisible(false);
+      info.marker_->setVisible(false);
     }
   }
 }
@@ -2287,11 +2287,11 @@ void PlotWidget::launchFilterEditor() {
   emit filterEditorRequested(std::move(sources), this);
 }
 
-void PlotWidget::setAxisScale(QwtAxisId axis_id, double min, double max) {
+void PlotWidget::setAxisScale(splot::PlotView::Axis axis, double min, double max) {
   if (min > max) {
     std::swap(min, max);
   }
-  qwtPlot()->setAxisScale(axis_id, min, max);
+  qwtPlot()->setAxisScale(axis == splot::PlotView::X_AXIS ? QwtPlot::xBottom : QwtPlot::yLeft, min, max);
 }
 
 std::optional<DisplayOffset> PlotWidget::representativeDisplayOffset() const {

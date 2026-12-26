@@ -2,8 +2,6 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 
-#include <qwt_axis_id.h>
-
 #include <QAction>
 #include <QColor>
 #include <QDomDocument>
@@ -33,6 +31,7 @@ class QDragEnterEvent;
 class QDragLeaveEvent;
 class QDropEvent;
 class QMimeData;
+class QwtPlotMarker;
 
 namespace PJ {
 
@@ -139,6 +138,8 @@ class PlotWidget : public PlotWidgetBase {
   // The value box's rows (CurveTracker::valueBoxRows), and their text, one line each.
   [[nodiscard]] std::vector<ValueBoxRow> trackerValueBoxRows() const;
   [[nodiscard]] QString trackerValueBoxText() const;
+  // Where the value box is drawn, in canvas coordinates; empty while it is hidden.
+  [[nodiscard]] QRectF trackerValueBoxRect() const;
   [[nodiscard]] bool trackerValueBoxGliding() const noexcept;
   // Sets, or clears with nullopt, a blue reference line; while set, the red playback tracker shows values as deltas
   // from this X. No-op on XY plots.
@@ -298,6 +299,11 @@ class PlotWidget : public PlotWidgetBase {
   void changeEvent(QEvent* event) override;
   // Catches up the trackers a hidden plot skipped (beforeCanvasReplot): a raster canvas does not replot on show.
   void showEvent(QShowEvent* event) override;
+  // Re-samples the trackers when trackerInputs() differs from the last re-sample's. Here, not where an input changes: a
+  // curve just added has no window yet, and sampling it would copy its whole series. Skipped, the inputs left
+  // unrecorded, while the plot is hidden in a shown window (another tab, a closed dock): every non-live commit replots
+  // every plot. showEvent catches up.
+  void beforeCanvasReplot() override;
 
  private slots:
   // Copies this plot's XML state to the widget clipboard.
@@ -316,11 +322,6 @@ class PlotWidget : public PlotWidgetBase {
   // XY plots: puts each curve's marker on its sample at `display_time_sec`, shown only for a visible curve and filled
   // with the curve's current colour. Does not replot.
   void updateXYMarkers(double display_time_sec);
-  // Re-samples the trackers when trackerInputs() differs from the last re-sample's. Here, not where an input changes: a
-  // curve just added has no window yet, and sampling it would copy its whole series. Skipped, the inputs left
-  // unrecorded, while the plot is hidden in a shown window (another tab, a closed dock): every non-live commit replots
-  // every plot. showEvent catches up.
-  void beforeCanvasReplot() override;
   // Everything redrawTrackers() reads that a replot can change: both canvas maps, the X label format, and per curve its
   // identity, content revision, visibility, pen colour and title. A curve whose data is not a RevisionedSeries gets a
   // fresh value each call, so the trackers re-sample at every replot, as the GPU canvas rebuilds such a curve.
@@ -353,7 +354,7 @@ class PlotWidget : public PlotWidgetBase {
   void rebindClipboardCurveKeys(QDomElement& plot_element) const;
   // Opens the Filter Editor scoped to this plot's curves; on Save the filtered curves are added to this plot.
   void launchFilterEditor();
-  void setAxisScale(QwtAxisId axis_id, double min, double max);
+  void setAxisScale(splot::PlotView::Axis axis, double min, double max);
   // The per-dataset display offset of this plot's time axis: that of the first datastore-backed curve's dataset. The
   // axis is shared across curves; usually they share a dataset, and when they do not the first one represents them, the
   // same rule at save and load so the absolute <-> display round trip is stable. nullopt without a session or a

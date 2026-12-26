@@ -14,7 +14,6 @@
 // out far enough to reach the moved curve).
 
 #include <gtest/gtest.h>
-#include <qwt_plot.h>
 
 #include <QApplication>
 #include <QDomDocument>
@@ -178,7 +177,7 @@ TEST(PlotWidgetMaxZoomOffset, WheelOutStopsAtTheShownCurvesAfterAHide) {
   fixture.plot.zoomOut(/*emit_signal=*/false);
   fixture.plot.setCurveVisible(fixture.plot.curveList().back().source_name, false);
 
-  QWidget* canvas = fixture.plot.findChild<QwtPlot*>()->canvas();
+  QWidget* canvas = fixture.plot.canvasWidget();
   for (int notch = 0; notch < 5; ++notch) {
     const QPointF pos(canvas->width() / 2.0, canvas->height() / 2.0);
     QWheelEvent wheel(

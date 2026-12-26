@@ -5,13 +5,6 @@
 // legend) and the interaction tools share the events.
 
 #include <gtest/gtest.h>
-#include <qwt_plot.h>
-#include <qwt_plot_canvas.h>
-#include <qwt_plot_curve.h>
-#include <qwt_scale_div.h>
-#include <qwt_scale_map.h>
-#include <qwt_scale_widget.h>
-#include <qwt_series_data.h>
 
 #include <QApplication>
 #include <QKeyEvent>
@@ -21,7 +14,6 @@
 #include <QWheelEvent>
 #include <memory>
 
-#include "pj_plotting/PlotLegend.h"
 #include "pj_plotting/PlotRhiCanvas.h"
 #include "pj_plotting/PlotWidgetBase.h"
 
@@ -31,9 +23,8 @@ namespace {
 
 class TestPlot final : public PJ::PlotWidgetBase {
  public:
-  using PJ::PlotWidgetBase::legend;
+  using PJ::PlotWidgetBase::applyRectToAxes;
   using PJ::PlotWidgetBase::PlotWidgetBase;
-  using PJ::PlotWidgetBase::qwtPlot;
 };
 
 class PlotInteraction : public ::testing::Test {
@@ -51,7 +42,7 @@ class PlotInteraction : public ::testing::Test {
   void create(bool gpu_canvas) {
     PJ::PlotWidgetBase::setGpuCanvasDisabledOverride(!gpu_canvas);
     plot_ = std::make_unique<TestPlot>();
-    curve_ = plot_->addCurve(u"ramp"_s, new QwtPointSeriesData({{0.0, 0.0}, {100.0, 100.0}}), Qt::red)->curve;
+    curve_ = plot_->addCurve(u"ramp"_s, new PJ::PlotPointSeries({{0.0, 0.0}, {100.0, 100.0}}), Qt::red);
     plot_->resize(800, 400);
   }
 
@@ -62,24 +53,19 @@ class PlotInteraction : public ::testing::Test {
   }
 
   void setView(const QRectF& view) {
-    qwt().setAxisScale(QwtPlot::xBottom, view.left(), view.right());
-    qwt().setAxisScale(QwtPlot::yLeft, view.top(), view.bottom());
-    qwt().updateAxes();  // puts the scales above into the canvas maps, which the zoom base is read from
-    plot_->replot();     // not QwtPlot's: this one makes the view the zoom base
+    plot_->applyRectToAxes(view);
+    plot_->replot();
   }
 
-  [[nodiscard]] QwtPlot& qwt() {
-    return *plot_->qwtPlot();
-  }
   [[nodiscard]] QWidget& canvas() {
-    return *qwt().canvas();
+    return *plot_->canvasWidget();
   }
 
   // Shown ranges, top() being the lower Y bound.
   [[nodiscard]] QRectF view() {
-    const QwtScaleDiv& x = qwt().axisScaleDiv(QwtPlot::xBottom);
-    const QwtScaleDiv& y = qwt().axisScaleDiv(QwtPlot::yLeft);
-    return {x.lowerBound(), y.lowerBound(), x.range(), y.range()};
+    const splot::ScaleMap x = plot_->scaleMap(splot::PlotView::X_AXIS);
+    const splot::ScaleMap y = plot_->scaleMap(splot::PlotView::Y_AXIS);
+    return {x.s1(), y.s1(), x.s2() - x.s1(), y.s2() - y.s1()};
   }
 
   void mouse(
@@ -114,9 +100,9 @@ class PlotInteraction : public ::testing::Test {
   // The centre of the legend entry of the curve.
   [[nodiscard]] QPoint legendEntry() {
     canvas().repaint();  // computes the legend entry geometry
-    const auto geometries = plot_->legend()->legendGeometries(curve_);
-    EXPECT_FALSE(geometries.empty()) << "legend entry was not laid out";
-    return geometries.empty() ? QPoint() : geometries.first().center();
+    const QRect entry = plot_->legendEntryRect(*curve_);
+    EXPECT_FALSE(entry.isEmpty()) << "legend entry was not laid out";
+    return entry.center();
   }
 
   void expectDragPans(Qt::MouseButton button, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
@@ -140,10 +126,10 @@ class PlotInteraction : public ::testing::Test {
 
     plot_->setLegendSize(9);
     wheel(legendEntry(), 120, Qt::ControlModifier);
-    EXPECT_EQ(plot_->legend()->font().pointSize(), 10);
+    EXPECT_EQ(plot_->legendSize(), 10);
 
     const QRectF before_axis_wheel = view();
-    QWidget& x_axis = *qwt().axisWidget(QwtPlot::xBottom);
+    QWidget& x_axis = *plot_->axisWidget(splot::PlotView::X_AXIS);
     wheelOn(x_axis, x_axis.rect().center(), 120);
     const QRectF before_wheel = view();
     EXPECT_LT(before_wheel.width(), before_axis_wheel.width());
@@ -166,7 +152,7 @@ class PlotInteraction : public ::testing::Test {
   }
 
   std::unique_ptr<TestPlot> plot_;
-  QwtPlotCurve* curve_ = nullptr;
+  const PJ::PlotWidgetBase::CurveInfo* curve_ = nullptr;
 };
 
 TEST_F(PlotInteraction, LegendOwnsItsEvents) {
@@ -189,8 +175,8 @@ TEST_F(PlotInteraction, LegendOwnsItsEventsAfterZoomIsEnabledAgain) {
 
 TEST_F(PlotInteraction, LeftDragShowsTheDrawnRectangle) {
   show();
-  const QwtScaleMap x = qwt().canvasMap(QwtPlot::xBottom);
-  const QwtScaleMap y = qwt().canvasMap(QwtPlot::yLeft);
+  const splot::ScaleMap x = plot_->scaleMap(splot::PlotView::X_AXIS);
+  const splot::ScaleMap y = plot_->scaleMap(splot::PlotView::Y_AXIS);
   const QPoint from(100, 60);
   const QPoint to(400, 200);
   drag(from, to, Qt::LeftButton);
@@ -260,7 +246,7 @@ TEST_F(PlotInteraction, ToolsAndFilterOrderSurviveTheRasterFallback) {
   auto* failed = qobject_cast<PJ::PlotRhiCanvas*>(&canvas());
   ASSERT_NE(failed, nullptr);
   emit failed->renderFailed();  // before the plot is shown: no GPU is needed
-  ASSERT_TRUE(QTest::qWaitFor([this] { return qobject_cast<QwtPlotCanvas*>(&canvas()) != nullptr; }));
+  ASSERT_TRUE(QTest::qWaitFor([this] { return qobject_cast<PJ::PlotRhiCanvas*>(&canvas()) == nullptr; }));
   show();
   expectToolsWork();
   expectLegendOwnsItsEvents();

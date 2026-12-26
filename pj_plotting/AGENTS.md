@@ -18,7 +18,8 @@ pj_plotting  ──►  pj_plotting_core  ──►  pj_runtime + pj_datastore +
 ```
 
 - `core/` (no Qt Widgets): `CurveStats` (a curve's statistics over the visible range or the whole series, read from the
-  datastore for `PlotStatsPanel`), `DatastoreCurveAdapter` (a `QwtSeriesData<QPointF>` over `pj_datastore::DataReader`),
+  datastore for `PlotStatsPanel`), `PlotSeries.h` (`PlotSeries`, the samples of a curve, and the list-backed
+  `PlotPointSeries`), `DatastoreCurveAdapter` (a `PlotSeries` over `pj_datastore::DataReader`),
   `FilteredCurveAdapter` (a `proc::DataProcessor`'s output: the Filter Editor preview), `PointSeriesXY`,
   `StateSeriesAdapter`, `RevisionedSeries.h` (the content-revision contract the canvas caches on), `PlotXml.h` (the
   plot-XML vocabulary shared with `pj_app`'s layout passes).
@@ -43,6 +44,10 @@ Derived series reach this module as ordinary datastore topics through the catalo
   pass, avoiding `QwtPlotCurve::drawDots` which skips weeding under antialiasing; `PlotRhiCanvas` gets
   `PlotCurve::dotWidth()` through its scene and draws the same dots as geometry), and a run mapped past the int range
   drawn without Qwt's int rounding (undefined there). A patch under `3rdparty/qwt/src` breaks the pinned-release build.
+- **Only this module names Qwt** (and `ChartPreviewWidget` in `pj_dialog_host`): other modules and the behaviour tests
+  read and restyle curves through `PlotWidgetBase::CurveInfo`, name series as `PlotSeries` / `PlotPointSeries`, and read
+  the axes, the legend and the value box through the accessors of `PlotWidgetBase` and `PlotWidget`. A Qwt type outside
+  ties that caller to the item the widget draws with. `CurveInfo::curve` is for this module and its render tests.
 - **Curve adapters never decimate.** Point reduction happens at paint time (Qwt's weeding, `PlotCurve::drawCurve`, the
   canvas reducer); decimating in an adapter breaks zoom.
 - **A series the canvas should cache is a `RevisionedSeries` and calls `bumpContentRevision()` on every change** to

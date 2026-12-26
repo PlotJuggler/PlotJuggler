@@ -6,7 +6,7 @@ invariants; each header's doc-comment owns its API contract; measurements and pl
 
 ## Core adapters
 
-- **`DatastoreCurveAdapter`** bridges `QwtSeriesData<QPointF>` consumers to `pj_datastore::DataReader`. It serves a
+- **`DatastoreCurveAdapter`** bridges `PlotSeries` consumers to `pj_datastore::DataReader`. It serves a
   materialized window of plain values (no `TopicChunk` pointer, so retention can free chunks without touching it): the
   visible span widened by one span per side plus one guard sample strictly outside each end. Zoom and pan steps inside
   the window re-narrow it by binary search; a commit that only appended in order, or raised the retention floor, is
@@ -193,27 +193,27 @@ Every interactive change of a curve's visibility goes through one function, `Plo
 depends on the visible set: it emits `curveVisibilityChanged(source_name, visible)` (the curve editor re-checks that
 row's eye, as `curveColorChanged` does for the swatch) and emits `undoableChange`. A call that changes nothing is a no-op
 with no undo step, which also stops the editor's eye, re-checked by the signal, from calling back into the plot. Calling
-`QwtPlotCurve::setVisible` directly leaves the editor and the undo history out of date (the tracker follows at the next
+`CurveInfo::setVisible` directly leaves the editor and the undo history out of date (the tracker follows at the next
 replot). `onChangeCurveColor` likewise emits `curveColorChanged`; its caller (the editor's picker) emits the undo step.
 
 - **Trackers reconcile at every replot.** `beforeCanvasReplot` builds `PlotWidget::trackerInputs()`, a key of what the
   trackers read (both canvas maps, the X label format, and per curve its identity, `RevisionedSeries` content revision,
   visibility, pen colour and title), and re-samples (`redrawTrackers`) when it differs from the last re-sample's. No
   path has to announce a change: a curve added or removed, a zoom, a recolour, a restore, new samples under a still
-  cursor and a direct Qwt call all reach the value box at the next replot. Not at once: a curve just added has no window
+  cursor and a direct `CurveInfo` call all reach the value box at the next replot. Not at once: a curve just added has no window
   yet, and sampling it would copy its whole series. What the key leaves out re-samples itself: the cursor
   (`setTrackerPosition`), the reference, the display parameter, the theme (`changeEvent`), the value precision (the
   shell re-seeds on `valuePrecisionChanged`) and the enabled state
   (`setTrackerEnabled` clears the recorded key: enabling shows the box and every dot before they are sampled, so a
   restore that leaves the key equal would keep a box with nothing in view). A curve whose data is not a
-  `RevisionedSeries` (a plugin dialog's chart preview, plain `QwtPointSeriesData` from `pj_dialog_host`) re-samples at
+  `RevisionedSeries` (a plugin dialog's chart preview, a `PlotPointSeries` from `pj_dialog_host`) re-samples at
   every replot.
 - **A hidden plot in a shown window skips the reconcile** (another tab, a closed dock): every non-live commit replots
   every plot, and re-sampling the hidden ones cost more than the commit itself (TECHNICAL_NOTES "Tracker reconcile
   key"). It leaves the recorded key alone, and `PlotWidget::showEvent` replots the overlays when the key moved: the raster
   canvas does not replot on show. A plot whose window was never shown (tests) always reconciles. The MCP `ui_plot`
   tool reads visible plots only.
-- **XY markers ride the same pass.** An XY plot has no tracker line: each curve's dot (`CurveInfo::marker`) is placed on
+- **XY markers ride the same pass.** An XY plot has no tracker line: each curve's dot (`CurveInfo::trackerDotPosition`) is placed on
   the sample at the last tracker time by `updateXYMarkers`, which `setTrackerPosition` and the reconcile pass
   (`redrawTrackers`) both run. It reads the curve's visibility and pen at that moment (the fill follows the pen through
   `PlotWidgetBase::syncMarkerColor`), so a hide, a recolour or a restore needs no refresh of its own.
