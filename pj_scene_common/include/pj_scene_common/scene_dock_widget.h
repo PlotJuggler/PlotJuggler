@@ -252,6 +252,7 @@ class SceneDockWidget : public QWidget, public IDataWidget, public IObjectViewer
   /// layer additions, without driving the layers (the caller already did). Absolute ns.
   void noteTrackerTime(int64_t time_ns) {
     last_tracker_ = PJ::fromRaw(time_ns);
+    last_tick_display_s_.reset();
   }
 
   /// The range the dock clamps the tracker to and folds into the live edge for `layer`: a derived topic's inputs'
@@ -446,6 +447,14 @@ class SceneDockWidget : public QWidget, public IDataWidget, public IObjectViewer
   // Datasets named by the layout being restored, in document order; emptied by settleRestoreDataset.
   std::vector<SavedDataset> saved_datasets_;
   std::optional<PJ::Timepoint> last_tracker_;
+  // The display seconds last_tracker_ was converted from; empty when it came from noteTrackerTime instead.
+  std::optional<double> last_tick_display_s_;
+  // Converts the last tick again, true when the tracker time moved. The dataset the dock shows and its layers'
+  // ranges decide the conversion: a tick taken before them (a view made empty while paused) was converted with no
+  // display offset, and clamped to the layers of that moment.
+  bool reconvertLastTick();
+  // Display seconds as the dock's absolute, range-clamped tracker time, with representativeDatasetId()'s offset.
+  [[nodiscard]] PJ::Timepoint absoluteTrackerTime(double display_seconds) const;
   QWidget* scene_view_ = nullptr;
   /// The presentation of each derived layer that shows something beside its geometry, by topicKey.
   std::unordered_map<int64_t, DerivedTopicPresentation> derived_presentations_;

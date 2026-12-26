@@ -507,7 +507,8 @@ Trails have no per-view budget and add nothing to the scene bounds.
 
 The dock owns them (`Scene3DDockWidget::updateSceneBounds`): the union of every layer's `worldBounds()` placed as the
 view places the layer, hidden layers included, unresolvable ones skipped, recomputed on every layer-set change and
-`refreshView()`. The view forwards them to the camera for near/far, zoom limits and Fly speed. Point clouds, depth clouds, occupancy grids, voxel grids, grid maps and mesh maps report bounds; a robot does not,
+`refreshView()`. A layer whose extent is first known in the paint that rebuilds it (occupancy and voxel grids) emits
+`repaintRequested` when its bounds change there, because a paused view gets no tick after that paint. The view forwards them to the camera for near/far, zoom limits and Fly speed. Point clouds, depth clouds, occupancy grids, voxel grids, grid maps and mesh maps report bounds; a robot does not,
 because its links move with TF and would pull the camera as joints move. A hidden cloud or voxel grid releases its data
 but keeps its bounds. `SceneViewWidget::setSceneBounds()` itself never moves the camera; the dock only auto-fits when
 `Scene3DDockWidget::frameInitialContent()` is armed (e.g. plugin-adopted views), switching to the first visible
@@ -1019,6 +1020,11 @@ layer's config widget. The look knobs (tonemap, exposure, saturation, SSAO, EDL)
   remove this.
 - The faded outside-range points of a field-coloured cloud draw blended and untagged. Over the empty background
   they stay ungraded like the rest of the cloud; over graded opaque geometry the blended colour is graded.
+- First-content framing reads `worldBounds()`: a pose array, a robot or scene entities dropped on an empty view
+  report none, so the view keeps its default frame and camera. A point cloud or mesh map is framed on the sample its
+  attach decoded, which can differ from the one at the playhead.
+- `OccupancyGridLayer::worldBounds()` ignores the grid origin's rotation, which the renderer applies: a rotated grid is
+  framed off its drawn position.
 - Paths, laser scans and a camera image/frustum view are not implemented; nor are heading/pose follow, saved views,
   camera sync across docks.
 - An interpolating lookup blends any two consecutive samples of an edge, however far apart: a frame republished

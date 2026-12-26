@@ -448,7 +448,12 @@ bool VoxelGridLayer::prepareForRender(std::uint64_t remaining_view_voxels) {
     uploaded_field_setting_ = kNoFieldSetting;
     tracker_dirty_ = true;
   }
+  const std::optional<AABB> bounds_before = worldBounds();
   const bool changed = drainPendingUpdate();
+  if (worldBounds() != bounds_before) {
+    // As for an occupancy grid: the paint is the first to know the extent, and the dock re-reads it on this signal.
+    emit repaintRequested();
+  }
   if (!hasVolume() || voxelCount() <= remaining_view_voxels) {
     return changed;
   }

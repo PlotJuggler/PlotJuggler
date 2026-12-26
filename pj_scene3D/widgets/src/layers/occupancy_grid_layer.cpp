@@ -547,7 +547,13 @@ bool OccupancyGridLayer::prepareForRender(std::uint64_t remaining_view_cells) {
     base_cache_uid_ = {};
     tracker_dirty_ = true;
   }
+  const std::optional<AABB> bounds_before = worldBounds();
   const bool changed = drainPendingUpdate();
+  if (worldBounds() != bounds_before) {
+    // The paint is the first to know the grid's extent, and a paused view gets no tick after it: the dock re-reads
+    // the bounds (camera reach, first-content framing) on this signal, as it does for the other families.
+    emit repaintRequested();
+  }
   const std::uint64_t cells = static_cast<std::uint64_t>(grid().width) * grid().height;
   if (grid().empty() || cells <= remaining_view_cells) {
     return changed;

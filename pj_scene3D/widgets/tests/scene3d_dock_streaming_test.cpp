@@ -345,6 +345,72 @@ TEST(Scene3DDockStreaming, TfOnlyDockTrackerTimeRecoversAbsoluteOffset) {
   EXPECT_EQ(*ns, kBaseNs);
 }
 
+// A view made empty while paused gets its tick before it shows a dataset, so that tick converts with a zero offset.
+// The first layer names the dataset: the playhead it is seeded and placed at is the dataset's, not 1970.
+TEST(Scene3DDockStreaming, LayerAddedAfterThePausedTickIsSeededAtThePlayhead) {
+  static constexpr int64_t kBaseNs = 1'700'000'000'000'000'000LL;
+  static constexpr int64_t kSecNs = 1'000'000'000LL;
+
+  PJ::SessionManager session;
+  PJ::TransformService transform_service(session);
+  PJ::ObjectStore& store = session.objectStore();
+  const auto domain = session.dataEngine().createTimeDomain("cloud_file");
+  ASSERT_TRUE(domain.has_value()) << domain.error();
+  const auto ds =
+      session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "cloud_file", .time_domain_id = *domain});
+  ASSERT_TRUE(ds.has_value()) << ds.error();
+
+  PJ::ObjectTopicDescriptor desc;
+  desc.dataset_id = *ds;
+  desc.topic_name = "/cloud";
+  const auto cloud = store.registerTopic(desc);
+  ASSERT_TRUE(cloud.has_value());
+  ASSERT_TRUE(store.pushOwned(*cloud, kBaseNs, std::vector<uint8_t>{0x00}).has_value());
+  ASSERT_TRUE(store.pushOwned(*cloud, kBaseNs + 10 * kSecNs, std::vector<uint8_t>{0x00}).has_value());
+  session.setUseTimeOffset(true);
+
+  PJ::Scene3DDockWidget dock;
+  dock.setSessionManager(&session);
+  dock.setTransformService(&transform_service);
+  dock.onTrackerTime(3.0);
+
+  ASSERT_TRUE(dock.addTopic(*cloud, PJ::sdk::BuiltinObjectType::kPointCloud, u"/cloud"_s));
+  ASSERT_EQ(dock.layers().size(), 1u);
+  EXPECT_EQ(dock.lastTrackerNsForTest(), std::optional<int64_t>(kBaseNs + 3 * kSecNs));
+}
+
+// The same tick before a TF topic, which binds the dataset with no layer.
+TEST(Scene3DDockStreaming, TfAddedAfterThePausedTickMovesTheViewToThePlayhead) {
+  static constexpr int64_t kBaseNs = 1'700'000'000'000'000'000LL;
+  static constexpr int64_t kSecNs = 1'000'000'000LL;
+
+  PJ::SessionManager session;
+  PJ::TransformService transform_service(session);
+  PJ::ObjectStore& store = session.objectStore();
+  const auto domain = session.dataEngine().createTimeDomain("tf_file");
+  ASSERT_TRUE(domain.has_value()) << domain.error();
+  const auto ds =
+      session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "tf_file", .time_domain_id = *domain});
+  ASSERT_TRUE(ds.has_value()) << ds.error();
+
+  PJ::ObjectTopicDescriptor desc;
+  desc.dataset_id = *ds;
+  desc.topic_name = "/tf";
+  const auto tf_topic = store.registerTopic(desc);
+  ASSERT_TRUE(tf_topic.has_value());
+  ASSERT_TRUE(store.pushOwned(*tf_topic, kBaseNs, std::vector<uint8_t>{0x00}).has_value());
+  session.setUseTimeOffset(true);
+
+  PJ::Scene3DDockWidget dock;
+  dock.setSessionManager(&session);
+  dock.setTransformService(&transform_service);
+  dock.onTrackerTime(3.0);
+
+  ASSERT_TRUE(dock.addTopic(*tf_topic, PJ::sdk::BuiltinObjectType::kFrameTransforms, u"/tf"_s));
+  ASSERT_TRUE(dock.layers().empty());
+  EXPECT_EQ(dock.lastTrackerNsForTest(), std::optional<int64_t>(kBaseNs + 3 * kSecNs));
+}
+
 // Guard: with the toggle OFF the absolute path is unchanged — displayOffset(1) == 0,
 // so onTrackerTime(5.0) yields exactly 5e9 ns (integer ns, no double drift).
 TEST(Scene3DDockStreaming, TfOnlyDockTrackerTimeToggleOffIsRawSeconds) {
