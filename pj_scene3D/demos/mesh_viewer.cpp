@@ -141,24 +141,24 @@ bool savePair(const QDir& dir, const QImage& before, const QImage& after) {
 }
 
 void capture(Ui::MeshViewer& ui, const QString& dir, bool quit) {
-  const auto selected = ui.view->preview();
+  const auto selected = SceneViewTestAccess::effects(*ui.view);
   const bool hud = ui.view->showPerfHud();
   ui.controls->setEnabled(false);
   ui.view->setEnabled(false);
   ui.view->setShowPerfHud(false);
-  ui.view->setPreview({});
+  SceneViewTestAccess::setEffects(*ui.view, SceneViewTestAccess::kNoEffects);
   ui.view->grabPresentedFrame([&ui, dir, selected, hud, quit](const QImage& before) {
     const bool drawn = !SceneViewTestAccess::lastSubmittedLayerIds(*ui.view).empty();
     const auto full = SceneViewTestAccess::pointPass(*ui.view).submittedPoints();
-    ui.view->setPreview(selected);
+    SceneViewTestAccess::setEffects(*ui.view, selected);
     ui.view->grabPresentedFrame([&ui, dir, before, hud, quit, full, drawn](const QImage& after) {
-      const auto preview = ui.view->preview();
+      const auto effects = SceneViewTestAccess::effects(*ui.view);
       const auto active = [&](SceneViewTestAccess::Stage stage) {
         return SceneViewTestAccess::stage(*ui.view, stage).last_active;
       };
       const bool available =
-          (!(preview.cloud_edl || preview.preserve_colors) || active(SceneViewTestAccess::Stage::kHdr)) &&
-          (!preview.ground ||
+          (!(effects.cloud_edl || effects.preserve_colors) || active(SceneViewTestAccess::Stage::kHdr)) &&
+          (!effects.ground ||
            (active(SceneViewTestAccess::Stage::kShadow) &&
             SceneViewTestAccess::gridPass(*ui.view).groundShadowReady(SceneViewTestAccess::pipelines(*ui.view))));
       const bool ok = available && drawn && !SceneViewTestAccess::lastSubmittedLayerIds(*ui.view).empty() &&
@@ -302,7 +302,7 @@ int main(int argc, char** argv) {
   const auto update = [&] {
     view->setGridVisible(ui.grid->isChecked());
     view->setShowPerfHud(ui.hud->isChecked());
-    SceneViewWidget::Preview effects;
+    auto effects = SceneViewTestAccess::kNoEffects;
     if (ui.preview->isChecked()) {
       effects.studio = !cloud && ui.studio->isChecked();
       effects.ground = !cloud && ui.ground->isChecked();
@@ -311,7 +311,7 @@ int main(int argc, char** argv) {
       effects.spatial_lod = cloud && ui.lod->isChecked();
       effects.adaptive = ui.adaptive->isChecked();
     }
-    view->setPreview(effects);
+    SceneViewTestAccess::setEffects(*view, effects);
   };
   for (auto* box : ui.controls->findChildren<QCheckBox*>()) {
     QObject::connect(box, &QCheckBox::toggled, view, update);

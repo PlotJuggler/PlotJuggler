@@ -52,9 +52,6 @@ page to the focused dock of its kind, or to nothing, and shows that page; the pl
 added, and a plot added while it holds none, even while another page shows; the dock owns the state and the page turns
 gestures into dock calls. The plot, strip and Custom Widget pages also take `chromeMetricsChanged`.
 
-On desktop, `MainWindow::bindScenePreferences` applies the session-only rendering preview to open Scene3D views
-on OK. New docks inherit it when the view is created. See [Rendering preview](../../pj_scene3D/docs/ARCHITECTURE.md#rendering-preview).
-
 The Scene2D and Scene3D pages read what they list from the bound dock instead of applying each change notice: when the
 page is shown, and once per event-loop turn after any dock layer signal, the page builds a key of what it would show
 (each layer's id, name, visibility, warning and status in draw order), compares it with the last one and applies only

@@ -63,7 +63,8 @@ resource; the dock (`Scene3DDockWidget`, an `IDataWidget` on `pj_scene_common`'s
 
 - `core/` (no Qt, no GPU; public links `glm`, `pj_base`, `nlohmann_json`, `pj_tf`): cameras, frame picking and
   connection lines over `pj_tf`, object placement (`tf/object_placement.h`), the occupancy and mesh-map
-  reconstructors, point-cloud conversion and codecs, depth back-projection, `scene_limits.h`, trail sampling, the
+  reconstructors, point-cloud conversion and codecs,
+  `pointcloud_sampling.h` (packed spatial blocks and view-dependent prefixes), depth back-projection, `scene_limits.h`, trail sampling, the
   grid-map, mesh-map and voxel views, the shadow camera.
 - `widgets/include/pj_scene3d_widgets/`: `Scene3DDockWidget.h`, `scene_view_widget.h`, `scene3d_layer.h` (the layer
   contract), `point_renderable.h`, `model_renderable.h`, `resolve_object.h`, `latest_wins_worker.h`,
@@ -73,10 +74,10 @@ resource; the dock (`Scene3DDockWidget`, an `IDataWidget` on `pj_scene_common`'s
   `object_topic_metadata.h`, `grid_geometry.h`, `marker_geometry.h`, `cube_mesh.h`, `ssao_kernel.h`, `layers/*.h`.
 - `widgets/rhi/`: the view, `rhi_scene_pass.h` (the pass vocabulary and frame contract), one class per family in
   `passes/`, shaders and committed `.qsb` packs in `shaders/`; the shared cube GLSL in `widgets/shaders/cube/`.
-- `widgets/testing/`: `SceneViewTestAccess`, the only way tests, benchmarks and browser probes read the view's
+- `widgets/testing/`: `SceneViewTestAccess`, the only way demos, tests, benchmarks and browser probes read the view's
   internals.
 - `demos/` (`PJ_BUILD_DEMOS`): `scene3d_mesh_viewer` for interactive and batch URDF and point-cloud comparisons
-  (see “Rendering preview” in [ARCHITECTURE.md](docs/ARCHITECTURE.md)), point-cloud conversion and topology
+  (see “Rendering effects and comparison viewer” in [ARCHITECTURE.md](docs/ARCHITECTURE.md)), point-cloud conversion and topology
   benchmarks, the line clip's GPU cost
   (`line_clip_rhi_benchmark`). `wasm_probe/`: an opt-in browser
   capability probe, not product code.

@@ -205,7 +205,7 @@ dock therefore still blends over it. `SceneViewTestAccess::lastSubmittedLayerIds
 `ScenePipelineRegistry` owns every scene pipeline (each family's, the grid's, the TF triads'). A family registers a
 complete `PipelineDesc` with `add(desc, part)` and keeps the handle; the registry builds each variant from the one
 description through `createPipeline()`: **direct** for the widget's target, **HDR colour** and **depth replay** for
-the chain's targets. The **HDR annotation** variant overrides the blend for colour-preserved markers. The direct
+the chain's targets. The **HDR annotation** variant overrides the blend for markers and trails. The direct
 variant leaves the clear's opaque alpha intact because Qt composites the widget's output by its alpha
 (an annotation's alpha write would let the window show through it). `resolve(handle, pass)` returns the variant a
 `ScenePass` binds.
@@ -222,7 +222,7 @@ resolves no variant.
   chain for that size (`rejectHdr`); for the rest of that frame `resolve()` returns no HDR variant and compiles none;
 - **optional** (`add(desc, part, true)`): the failed pipeline resolves to nullptr on subsequent binds.
   Point lists fall back to quads. Filled cells draw without shadows and the view turns shadows off if their
-  receiver fails. Failure of the separate preview ground receiver omits only that ground shadow.
+  receiver fails. Failure of the separate ground receiver omits only that ground shadow.
 
 A withheld frame records its uploads and keeps the target's last full frame (`keepLastFrameOrClear()`). The depth
 replay never draws a pipeline that writes no depth (translucent markers and models, occupancy, translucent grid and
@@ -279,10 +279,10 @@ backend ignores `QRhiTexture::sRGB` for uncompressed formats). `present.frag` ap
 tonemap, saturation and the sRGB encode; the knobs are `CompositeParams`, defaults in `scene_look_defaults.h`. The
 direct fallback writes display-referred colour without a grade.
 
-**HDR alpha controls grading.** By default data draws write it with the coverage-union blend
-(`PJ::straightAlphaBlend`); annotations (TF triads and lines) add nothing (`annotationAlphaBlend`), so they present
-flat and vivid, and the background keeps the exact theme colour. The direct pass has no marker: its pipelines leave
-alpha opaque (see "Pipeline registry").
+**HDR alpha controls grading.** Most data draws write it with the coverage-union blend
+(`PJ::straightAlphaBlend`). Annotations (TF triads and lines, markers and trails) add nothing
+(`annotationAlphaBlend`), preserving display colours. Opaque points use a separate tag for cloud depth shading.
+The direct pass leaves alpha opaque (see "Pipeline registry").
 
 **Depth resolve or replay.** Where QRhi reports `ResolveDepthStencil` and multisample textures (desktop OpenGL from
 4.3, Vulkan, Metal) the HDR pass resolves its depth and the coverage pass is only a clear. Elsewhere (D3D11, WebGL2,
@@ -299,11 +299,11 @@ darkens a mesh pixel whose neighbours are farther or not mesh, with the log-dept
 and a hue-preserving floor (`CompositeParams::edl_floor`); the radius is in device pixels scaled by
 `render_scale`.
 
-### Rendering preview
+### Rendering effects and comparison viewer
 
-Desktop Preferences → Scene 3D applies the preview to existing and future views on OK. The switch is off on
-startup. It belongs to the main window and is absent from both settings and layout XML. The standalone viewer
-uses the same `SceneViewWidget::Preview` options independently.
+Every Scene3D view uses the same rendering defaults. Only the standalone comparison viewer and renderer tests
+override individual effects through `SceneViewTestAccess`. The app stores no rendering-effect switch in preferences
+or layout XML.
 
 - Model shading uses analytic warm and cool highlights with roughness-dependent widths. With shadows enabled,
   the grid pass can receive the filtered shadow on an invisible fixed-frame z=0 plane when the grid is hidden
@@ -311,13 +311,14 @@ uses the same `SceneViewWidget::Preview` options independently.
 - In HDR, opaque points can write an above-one alpha tag without blending. The tag survives a single covered
   MSAA sample. The present pass can skip colour grading and compare neighbouring cloud depths independently.
   Cloud EDL shades the farther side of a depth break and ignores missing or non-cloud neighbours. To inspect
-  the original palette, enable colour preservation alone. Shape lighting and edge blending still apply.
+  the original palette in the viewer, use `--only colors`. Shape lighting and edge blending still apply.
   Markers and trails use a separate HDR blend variant that bypasses grading while preserving depth replay
   coverage. The direct path already uses display colours and has no screen-space cloud shading.
-- Spatial detail partitions eligible dense, static point clouds by their local bounds on upload. Each cell has
-  a deterministic shuffle. Camera movement selects a prefix by projected size and coalesces adjacent draw ranges
-  without uploading again. Changing this option can rebuild the buffer. Depth clouds, streaming clouds,
-  faded ranges and clouds outside the size limits in `PointRhiPass::prepare` keep their original order.
+- `pointcloud_sampling.h` partitions dense clouds into spatial blocks on upload. Shuffling within each block
+  keeps raster scans distributed even when drawing a short prefix. The core chooses the prefix from the projected
+  bounds and sprite size. `PointRhiPass` combines adjacent ranges without re-uploading on camera movement.
+  Depth clouds, layers identified as streaming, faded fields and clouds outside the size limits in
+  `PointRhiPass::prepare` keep their original order. A first sample or a long gap can qualify for sampling.
   The partition needs a temporary packed copy and falls back to the original upload on allocation failure.
 - Camera drags and wheel zoom temporarily lower the HDR render scale. The idle timer restores the configured
   scale. Output size, overlays, camera and layer data stay unchanged.
@@ -333,7 +334,7 @@ viewer=build/pj_scene3D/demos/scene3d_mesh_viewer
 ```
 
 With no arguments the viewer prompts for a URDF. It uses the joint origins and lifts the lowest visual to z=0.
-Space switches between the original and the checked effects. P toggles frame timings.
+Space switches between rendering with no effects and the checked effects. P toggles frame timings.
 **Save comparison** creates a folder with two PNGs
 from the same camera. `--compare DIR` writes `before.png` and `after.png` in DIR and exits. Use `--only studio`
 or `--only ground` on a robot, or `--only edl`, `--only colors` or `--only lod` on the synthetic terrain.
@@ -372,7 +373,7 @@ orchestration (`submitShadowPass`); the model family owns the depth-only caster 
 - **Light frustum** (`core/shadow_camera.h`): the casters' bounds grown to where the shadow lands on the ground
   (`extendAabbToGroundShadow`), then bounding-sphere extents (rotation-invariant), texel-snapped along a light-only
   basis so edges do not crawl.
-- **Receivers:** models, filled grid cells and the invisible preview ground share `shadow_sampling.glslinc`.
+- **Receivers:** models, filled grid cells and the invisible ground share `shadow_sampling.glslinc`.
   Models apply the shadow to the key light. Markers receive no shadow. Outside the light frustum is lit.
 - **Gating:** `MeshShadingParams::shadows_enabled`, a bound `TransformBuffer` and a caster with a valid fit.
 - **Reuse:** the map is rendered only when its key changes (resource generation, the model pass's shadow revision,
@@ -502,8 +503,8 @@ opaque/translucent triangle and line pipelines. A frame allocates every buffer i
 recording any upload; the row warning clears only after an upload succeeded.
 
 **Trails (`TrailRhiPass`).** One Static ribbon buffer per trail owner, re-uploaded on a rebuild or a render-origin
-change, plus a past/future colour uniform. Colours are written unlinearized. Trails have no per-view budget and add
-nothing to the scene bounds.
+change, plus a past/future colour uniform. HDR converts sRGB to linear before the annotation blend.
+Trails have no per-view budget and add nothing to the scene bounds.
 
 ### Scene bounds
 

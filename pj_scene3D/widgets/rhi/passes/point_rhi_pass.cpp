@@ -8,10 +8,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstring>
 #include <limits>
 #include <new>
-#include <random>
 
 #include "pj_scene3d_core/cube_draw_policy.h"
 #include "pj_scene3d_core/scene_limits.h"
@@ -338,21 +336,11 @@ void PointRhiPass::prepare(const RhiFrameContext& frame, const ViewInputs& view)
         append(0, gpu.count);
         return;
       }
-      for (const Block& block : gpu.blocks) {
-        cloud_view.centre_bounds = block.bounds;
-        if (chooseCubeDrawMode(cloud_view, {.fan = true}) == CubeDrawMode::kSkip) {
-          continue;
+      for (const auto& block : gpu.blocks) {
+        const auto length = sampledPointCount(block, cloud_view, shape == PointShape::kPoint ? largest_px : 0.0F);
+        if (length > 0) {
+          append(block.first, length);
         }
-        const float w = aabbClipWRange(block.bounds, cloud_view.clip_from_cloud).first;
-        // A projected bounding square is conservative for sparse blocks. Never thin a block
-        // that crosses the eye or for which the estimate overflows.
-        const float side = aabbDiagonal(block.bounds) * pixels_per_metre / std::max(w, 0.001F);
-        const float density =
-            shape == PointShape::kPoint ? std::clamp(4.0F / (largest_px * largest_px), 0.5F, 2.0F) : 2.0F;
-        const float budget = std::max(64.0F, density * side * side);
-        const auto length =
-            w > 0 && budget < static_cast<float>(block.count) ? static_cast<quint32>(budget) : block.count;
-        append(block.first, length);
       }
     };
     add_draw(0U, faded_half ? Partition::kInRange : Partition::kAll, DrawClass::kOpaque);
@@ -417,60 +405,6 @@ bool PointRhiPass::ensureLayerGpu(QRhi* rhi, LayerGpu& gpu) {
   return true;
 }
 
-// Counting sort into spatial cells. An inside-out Fisher-Yates shuffle per cell
-// keeps even short prefixes distributed across raster-ordered scans.
-QByteArray PointRhiPass::partition(const QByteArray& bytes, const AABB& bounds, LayerGpu& gpu) {
-  constexpr unsigned side = 8;
-  constexpr unsigned cells = side * side * side;
-  const auto stride = pointVertexStride(gpu.format);
-  const glm::dvec3 extent = glm::dvec3(bounds.max) - glm::dvec3(bounds.min);
-  const glm::dvec3 scale = double(side) / glm::max(extent, glm::dvec3(1e-20));
-  const auto position = [](const char* record) {
-    std::array<float, 3> xyz;
-    std::memcpy(xyz.data(), record, sizeof(xyz));
-    return glm::vec3(xyz[0], xyz[1], xyz[2]);
-  };
-  const auto cell = [&](glm::dvec3 pos) {
-    const auto index = glm::uvec3(glm::clamp((pos - glm::dvec3(bounds.min)) * scale, 0.0, double(side - 1)));
-    return index.x + side * (index.y + side * index.z);
-  };
-  std::array<Block, cells> bins{};
-  for (quint32 i = 0; i < gpu.count; ++i) {
-    const char* record = bytes.constData() + stride * i;
-    const auto pos = position(record);
-    auto& block = bins[cell(pos)];
-    expandAABB(block.bounds, pos);
-    ++block.count;
-  }
-  std::array<quint32, cells> written{};
-  quint32 first = 0;
-  for (auto& block : bins) {
-    if (!block.count) {
-      continue;
-    }
-    block.first = first;
-    first += block.count;
-    gpu.blocks.push_back(block);
-  }
-  QByteArray ordered(bytes.size(), Qt::Uninitialized);
-  char* dst = ordered.data();
-  std::mt19937 random(42);
-  for (quint32 i = 0; i < gpu.count; ++i) {
-    const char* src = bytes.constData() + stride * i;
-    const auto id = cell(position(src));
-    const auto& block = bins[id];
-    const quint32 j = written[id]++;
-    const auto offset = static_cast<quint32>((static_cast<quint64>(random()) * (j + 1U)) >> 32U);
-    char* dest = dst + stride * (block.first + offset);
-    if (offset != j) {
-      std::memcpy(dst + stride * (block.first + j), dest, stride);
-    }
-    std::memcpy(dest, src, stride);
-  }
-  std::memset(dst + gpu.count * stride, 0, static_cast<std::size_t>(bytes.size()) - gpu.count * stride);
-  return ordered;
-}
-
 // Immutable, then Static once re-uploaded, never Dynamic: a cloud changes per sample, not per frame, and a Dynamic
 // buffer keeps one host-visible copy per frame in flight. Vulkan frees an Immutable buffer's staging copy after the
 // upload and keeps a Static one's for the next. The layer pads its array for upload (PJ::padForUpload()), so the
@@ -505,7 +439,14 @@ bool PointRhiPass::uploadInstances(
   QByteArray upload = bytes;
   if (spatial) {
     try {
-      upload = partition(bytes, *layer->sourceBounds(), gpu);
+      QByteArray ordered(bytes.size(), Qt::Uninitialized);
+      const auto size = gpu.count * pointVertexStride(gpu.format);
+      gpu.blocks = partitionPointCloud(
+          std::as_bytes(std::span(bytes.constData(), size)), gpu.format, *layer->sourceBounds(),
+          std::as_writable_bytes(std::span(ordered.data(), static_cast<std::size_t>(ordered.size()))));
+      if (!gpu.blocks.empty()) {
+        upload = std::move(ordered);
+      }
     } catch (const std::bad_alloc&) {
       // Keep the original order for this revision rather than retrying on each frame.
       gpu.blocks.clear();

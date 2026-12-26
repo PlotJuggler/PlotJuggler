@@ -29,12 +29,19 @@ class VoxelRhiPass;
 struct QualityStageState;
 
 // Test-only access to a SceneViewWidget's internals through the view's friendship: what the last submitted frame
-// drew, the state of its quality stages, and the test overrides. Linked only by tests, benchmarks and browser
+// drew, the state of its quality stages, and the test overrides. Linked only by tests, demos, benchmarks and browser
 // acceptance probes (target pj_scene3d_widgets_testing), which builds without PJ_RHI_TEST_HOOKS too. Reads observe;
 // the setters change the view as a failure or an option would and invalidate its content.
 class SceneViewTestAccess {
  public:
   using Stage = SceneViewWidget::QualityStage;
+  using RenderEffects = SceneViewWidget::RenderEffects;
+  static constexpr RenderEffects kNoEffects{false, false, false, false, false, false};
+
+  [[nodiscard]] static RenderEffects effects(const SceneViewWidget& view) {
+    return view.effects_;
+  }
+  static void setEffects(SceneViewWidget& view, RenderEffects effects);
 
   // The families' own counters (lastLayerCount(), lastBounds(), ...) are read
   // through the passes below; the view's own are here.

@@ -729,35 +729,35 @@ QByteArray boxUrdf(glm::vec3 centre, float side) {
              .toUtf8();
 }
 
-TEST_F(Scene3dRhiRenderTest, PreviewLightingAndShadowWithoutGrid) {
+TEST_F(Scene3dRhiRenderTest, StudioLightingAndShadowWithoutGrid) {
   RhiScene scene;
   scene.addRobot(kCasterUrdf);
   scene.frame();
   auto* view = scene.view();
   view->setGridVisible(false);
+  SceneViewTestAccess::setEffects(*view, SceneViewTestAccess::kNoEffects);
   GRAB_OR_SKIP(base, view, "base");
-  view->setPreview({.studio = true});
+  SceneViewTestAccess::setEffects(*view, {.ground = false});
   GRAB_OR_SKIP(studio, view, "studio");
   EXPECT_GT(diffMask(base, studio, 6).count, 100);
-  view->setPreview({.studio = true, .ground = true});
+  SceneViewTestAccess::setEffects(*view, {});
   GRAB_OR_SKIP(shadow, view, "ground");
   EXPECT_TRUE(SceneViewTestAccess::gridPass(*view).groundShadowReady(SceneViewTestAccess::pipelines(*view)));
   EXPECT_GT(darkenedPixels(shadow, studio), 100);
   EXPECT_EQ(shadow.pixel(5, 5), base.pixel(5, 5));
-  view->setPreview({});
+  SceneViewTestAccess::setEffects(*view, SceneViewTestAccess::kNoEffects);
   GRAB_OR_SKIP(reset, view, "reset");
   EXPECT_FALSE(SceneViewTestAccess::gridPass(*view).groundShadowReady(SceneViewTestAccess::pipelines(*view)));
   EXPECT_EQ(diffMask(base, reset, 3).count, 0);
 }
 
-TEST_F(Scene3dRhiRenderTest, PreviewMarkerColourSurvivesBothDepthPaths) {
+TEST_F(Scene3dRhiRenderTest, MarkerColourSurvivesBothDepthPaths) {
   RhiScene scene;
   const glm::vec3 centre{0, 0, 1};
   scene.addEntities({cubeEntity("marker", centre, 1.0F, {47, 106, 175, 255})});
   scene.frame();
   auto* view = scene.view();
   view->setGridVisible(false);
-  view->setPreview({.preserve_colors = true});
   GRAB_OR_SKIP(normal, view, "normal");
   ASSERT_TRUE(SceneViewTestAccess::stage(*view, SceneViewTestAccess::Stage::kHdr).last_active);
   const auto point = project(*view, centre, normal.size());
@@ -783,7 +783,6 @@ TEST_F(Scene3dRhiRenderTest, PreservedTrailStillCoversDepthBehindTranslucentMesh
   auto* view = scene.view();
   view->setGridVisible(false);
   view->meshShadingParams().mesh_opacity = 0.6F;
-  view->setPreview({.preserve_colors = true});
   SceneViewTestAccess::setForceDepthReplay(*view, true);
   GRAB_OR_SKIP(adopt, view, "adopt");
   view->compositeParams().tonemap_mode = 0;
@@ -797,7 +796,7 @@ TEST_F(Scene3dRhiRenderTest, PreservedTrailStillCoversDepthBehindTranslucentMesh
   EXPECT_GT(channelDeltaSum(meanColor(plain, centre).rgb(), meanColor(graded, centre).rgb()), 5);
 }
 
-TEST_F(Scene3dRhiRenderTest, CloudPreviewPreservesSwatchAndEnhancesDepthBreaks) {
+TEST_F(Scene3dRhiRenderTest, CloudPreservesSwatchAndEnhancesDepthBreaks) {
   RhiScene scene;
   std::vector<glm::vec3> points;
   for (int i = -60; i <= 60; ++i) {
@@ -816,18 +815,18 @@ TEST_F(Scene3dRhiRenderTest, CloudPreviewPreservesSwatchAndEnhancesDepthBreaks) 
   scene.frame();
   auto* view = scene.view();
   view->setGridVisible(false);
-  view->setPreview({.preserve_colors = true});
+  SceneViewTestAccess::setEffects(*view, {.cloud_edl = false});
   GRAB_OR_SKIP(colors, view, "colors");
   const auto sample = project(*view, {-1.0F, -0.5F, 0.5F}, colors.size());
   EXPECT_LE(channelDeltaSum(meanColor(colors, sample).rgb(), swatch.rgb()), 5);
-  view->setPreview({.cloud_edl = true, .preserve_colors = true});
+  SceneViewTestAccess::setEffects(*view, {});
   GRAB_OR_SKIP(depth, view, "depth");
   EXPECT_GT(darkenedPixels(depth, colors), 40);
   EXPECT_EQ(darkenedPixels(depth, colors, 42), 0) << "cloud depth breaks should not form dark outlines";
   EXPECT_EQ(colors.pixel(5, 5), depth.pixel(5, 5));
 }
 
-TEST_F(Scene3dRhiRenderTest, SpatialCloudPreviewRestoresEveryPoint) {
+TEST_F(Scene3dRhiRenderTest, SpatialSamplingRestoresEveryPoint) {
   RhiScene scene;
   std::vector<glm::vec3> points;
   for (int i = 0; i < 512; ++i) {
@@ -840,9 +839,10 @@ TEST_F(Scene3dRhiRenderTest, SpatialCloudPreviewRestoresEveryPoint) {
   ASSERT_NE(layer, nullptr);
   scene.frame();
   auto* view = scene.view();
+  SceneViewTestAccess::setEffects(*view, {.spatial_lod = false});
   GRAB_OR_SKIP(full, view, "full");
   EXPECT_EQ(SceneViewTestAccess::pointPass(*view).submittedPoints(), points.size());
-  view->setPreview({.spatial_lod = true});
+  SceneViewTestAccess::setEffects(*view, {});
   GRAB_OR_SKIP(lod, view, "lod");
   EXPECT_LT(diffMask(full, lod, 120).count, 120) << "subsampling left holes in a dense raster";
   EXPECT_GT(SceneViewTestAccess::pointPass(*view).submittedPoints(), 0U);
@@ -852,7 +852,7 @@ TEST_F(Scene3dRhiRenderTest, SpatialCloudPreviewRestoresEveryPoint) {
   GRAB_OR_SKIP(repeat, view, "repeat");
   EXPECT_EQ(SceneViewTestAccess::pointPass(*view).uploadCountForTest(), uploads);
 #endif
-  view->setPreview({});
+  SceneViewTestAccess::setEffects(*view, {.spatial_lod = false});
   GRAB_OR_SKIP(reset, view, "reset");
   EXPECT_EQ(SceneViewTestAccess::pointPass(*view).submittedPoints(), points.size());
   EXPECT_EQ(diffMask(full, reset, 3).count, 0);
@@ -860,7 +860,7 @@ TEST_F(Scene3dRhiRenderTest, SpatialCloudPreviewRestoresEveryPoint) {
   layer->setColorType(pj::scene3d::PointColorType::kField);
   layer->setOutsideRangeVisible(true);
   layer->setOutsideRangeOpacity(0.5F);
-  view->setPreview({.spatial_lod = true});
+  SceneViewTestAccess::setEffects(*view, {});
   GRAB_OR_SKIP(faded, view, "faded");
   EXPECT_EQ(SceneViewTestAccess::pointPass(*view).submittedPoints(), points.size());
   layer->setColorType(pj::scene3d::PointColorType::kSolid);
@@ -868,12 +868,11 @@ TEST_F(Scene3dRhiRenderTest, SpatialCloudPreviewRestoresEveryPoint) {
   EXPECT_LT(SceneViewTestAccess::pointPass(*view).submittedPoints(), points.size() / 2);
 }
 
-TEST_F(Scene3dRhiRenderTest, AdaptivePreviewRestoresFullResolution) {
+TEST_F(Scene3dRhiRenderTest, CameraMotionRestoresFullResolution) {
   RhiScene scene;
   scene.addRobot(kCasterUrdf);
   scene.frame();
   auto* view = scene.view();
-  view->setPreview({.adaptive = true});
   GRAB_OR_SKIP(full, view, "full");
   QTest::mousePress(view, Qt::LeftButton, Qt::NoModifier, QPoint(60, 60));
   QTest::mouseMove(view, QPoint(90, 60));
@@ -1273,11 +1272,13 @@ TEST_F(Scene3dRhiRenderTest, NoDepthWriteDrawLeavesBackgroundUngraded) {
   RhiScene scene;
   const glm::vec3 glass{0.0F, 0.0F, 1.0F};
   const glm::vec3 behind{0.9F, 1.5F, 1.0F};  // covers the glass's right half only
-  scene.addEntities({cubeEntity("opaque", behind, 1.0F, {60, 60, 255, 255})}, "/opaque");
+  // A model receives the grade. An opaque marker would preserve its display colour under either tonemap.
+  scene.addRobot(boxUrdf(behind, 1.0F));
   scene.addEntities({cubeEntity("glass", glass, 1.6F, {40, 255, 40, 120})}, "/glass");
   scene.frame();
   SceneViewWidget* view = scene.view();
   view->setGridVisible(false);
+  view->meshShadingParams().shadows_enabled = false;
   view->compositeParams().tonemap_mode = 0;
   GRAB_OR_SKIP(plain, view, "tonemap_none");
   ASSERT_TRUE(SceneViewTestAccess::stage(*view, SceneViewTestAccess::Stage::kHdr).last_active)
@@ -2239,12 +2240,10 @@ void checkTrailDraws(bool embedded) {
       << "before the first sample the whole ribbon is the future half";
 
   view->setTrackerTime(PJ::fromRaw(300));
-  GRAB_OR_SKIP(baseline, view, "baseline");
-  view->setPreview({.preserve_colors = true});
   GRAB_OR_SKIP(split, view, "split");
   // Past: points 0..2; future: 2..4 (the shared pair keeps the ribbon continuous).
   EXPECT_EQ(SceneViewTestAccess::trailPass(*view).lastVertexCount(), 2 * 3 + 2 * 3);
-  EXPECT_GT(diffMask(future_only, baseline, 20).count, 50) << "the past half kept the future colour";
+  EXPECT_GT(diffMask(future_only, split, 20).count, 50) << "the past half kept the future colour";
 
   {
     const auto sample = [&](float x) { return meanColor(split, project(*view, {x, 0.0F, 1.0F}, split.size()), 0); };

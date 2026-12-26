@@ -16,6 +16,7 @@ if(EMSCRIPTEN)
     src/mesh_map_view.cpp
     src/occupancy_grid_reconstructor.cpp
     src/pointcloud_convert.cpp
+    src/pointcloud_sampling.cpp
     src/poses_in_frame_render.cpp
     src/robot_model_bridges.cpp
     src/scene_entities_decode.cpp
@@ -69,6 +70,7 @@ add_library(pj_scene3d_core STATIC
   src/occupancy_grid_reconstructor.cpp
   src/pointcloud_codecs.cpp
   src/pointcloud_convert.cpp
+  src/pointcloud_sampling.cpp
   src/poses_in_frame_render.cpp
   src/robot_model_bridges.cpp
   src/scene_entities_decode.cpp
@@ -100,6 +102,7 @@ if(PJ_BUILD_TESTS)
     ../tests/occupancy_grid_budget_test.cpp
     ../tests/depth_backproject_test.cpp
     ../tests/pointcloud_convert_test.cpp
+    ../tests/pointcloud_sampling_test.cpp
     ../tests/pointcloud_budget_test.cpp
     ../tests/aabb_axis_range_test.cpp
     ../tests/frame_picking_test.cpp

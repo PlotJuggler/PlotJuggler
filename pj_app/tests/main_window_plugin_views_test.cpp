@@ -46,9 +46,7 @@
 #include "pj_scene_common/scene_dock_widget.h"
 #include "pj_widgets/ToastNotification.h"
 #ifdef PJ_WITH_SCENE3D
-#include "PreferencesDialog.h"
 #include "pj_scene3d_widgets/Scene3DDockWidget.h"
-#include "pj_scene3d_widgets/scene_view_widget.h"
 #endif
 
 using namespace Qt::StringLiterals;
@@ -438,21 +436,6 @@ class MainWindowPluginViewsTestPeer {
   /// A 3D view embedded in a frame the caller owns.
   [[nodiscard]] static SceneDockWidget* embedded3dView(const EmbeddedViewHost& host, QFrame& frame) {
     return qobject_cast<SceneDockWidget*>(host.create(u"3d"_s, &frame));
-  }
-
-  static void checkEmbeddedPreview(MainWindow& window) {
-    QFrame frame;
-    auto* dock = qobject_cast<Scene3DDockWidget*>(embedded3dView(window.makeEmbeddedViewHost(), frame));
-    ASSERT_NE(dock, nullptr);
-    QCoreApplication::processEvents();
-    ASSERT_NE(dock->sceneView(), nullptr);
-    for (bool enabled : {true, false}) {
-      PreferencesDialog dialog(*window.theme_, &window);
-      window.bindScenePreferences(dialog);
-      dialog.setRenderPreview(enabled);
-      dialog.accept();
-      EXPECT_EQ(dock->sceneView()->preview().studio, enabled);
-    }
   }
 
   // Removing every dataset and loading the topic again shows it again: the frame still
@@ -1399,10 +1382,6 @@ TEST_F(MainWindowPluginViewsTest, EmbeddedSceneViewAttachesTicksAndDiesWithItsFr
 #endif
 
 #ifdef PJ_WITH_SCENE3D
-TEST_F(MainWindowPluginViewsTest, EmbeddedSceneViewFollowsPreviewPreference) {
-  PJ::MainWindowPluginViewsTestPeer::checkEmbeddedPreview(*window_);
-}
-
 TEST_F(MainWindowPluginViewsTest, EmbeddedSceneViewDropsAnEvictedTopic) {
   PJ::MainWindowPluginViewsTestPeer::checkEmbeddedSceneViewDropsAnEvictedTopic(*window_);
 }

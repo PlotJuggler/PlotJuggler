@@ -271,18 +271,6 @@ const MeshMapLayer* familyKey(
 
 }  // namespace
 
-void SceneViewWidget::setPreview(Preview preview) {
-  if (preview_ == preview) {
-    return;
-  }
-  preview_ = preview;
-  if (!preview.adaptive) {
-    interaction_timer_.stop();
-  }
-  render_mode_hdr_written_ = -1;
-  invalidateContent();
-}
-
 SceneViewWidget::SceneViewWidget(QWidget* parent) : QRhiWidget(parent) {
   // A per-view budget must fit one quint32-sized buffer (the point and pose budgets bound the sum of per-layer
   // buffers); the marker and model passes check their own.
@@ -1380,7 +1368,7 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
   QRhiResourceUpdateBatch* updates = rhi->nextResourceUpdateBatch();
   const RhiFrameContext context{rhi, updates, render_origin, view.view_projection, view.view};
   if (const int hdr = frame.hdr_active ? 1 : 0; hdr != render_mode_hdr_written_) {
-    const RenderModeUniforms data_render_mode{{hdr, 0, preview_.preserve_colors, preview_.studio}};
+    const RenderModeUniforms data_render_mode{{hdr, 0, effects_.preserve_colors, effects_.studio}};
     const RenderModeUniforms annotation_render_mode{{hdr, 1, 0, 0}};
     updates->updateDynamicBuffer(render_mode_uniform_buffer_, 0, kRenderModeUniformBytes, &data_render_mode);
     updates->updateDynamicBuffer(
@@ -1398,7 +1386,7 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
   last_triangle_vertex_count_ = grid_pass_->lastTriangleVertexCount();
   const bool shadows_requested = shading_params_.shadows_enabled && tf_ != nullptr;
   // A family never built (no layer of its kind since the last release) prepares nothing.
-  marker_pass_->prepare(context, preview_.preserve_colors);
+  marker_pass_->prepare(context, effects_.preserve_colors);
   model_pass_->prepare(context, shading_params_);
 
   if (!shading_params_.shadows_enabled && shadow_->texture != nullptr) {
@@ -1460,7 +1448,7 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
     };
     composite.grade_params = {
         static_cast<float>(std::clamp(composite_params_.tonemap_mode, 0, 3)),
-        preview_.cloud_edl && view.inverse_projection_valid ? 1.0F : 0.0F, preview_.preserve_colors ? 1.0F : 0.0F,
+        effects_.cloud_edl && view.inverse_projection_valid ? 1.0F : 0.0F, effects_.preserve_colors ? 1.0F : 0.0F,
         frame.pixel_scale};
     updates->updateDynamicBuffer(hdr_->composite_uniforms.get(), 0, kCompositeUniformBytes, &composite);
     if (frame.ssao_active && ssao_uniform_buffer_ != nullptr) {
@@ -1508,11 +1496,11 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
   point_pass_->prepare(
       context, PointRhiPass::ViewInputs{
                    view.projection, render_size, static_cast<float>(devicePixelRatio()), pixel_scale,
-                   frame.hdr_active && (preview_.cloud_edl || preview_.preserve_colors), preview_.spatial_lod});
+                   frame.hdr_active && (effects_.cloud_edl || effects_.preserve_colors), effects_.spatial_lod});
   pose_pass_->prepare(context, tf_triad_instances_, tf_triad_revision_);
   grid_pass_->prepare(
       context, shadow_active,
-      shadow_active && preview_.ground && (!grid_visible_ || grid_style_ == GridStyle::kLines) ? &render_shadow_bounds
+      shadow_active && effects_.ground && (!grid_visible_ || grid_style_ == GridStyle::kLines) ? &render_shadow_bounds
                                                                                                : nullptr);
   occupancy_pass_->prepare(context);
   voxel_pass_->prepare(context);
@@ -1520,7 +1508,7 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
   meshmap_pass_->prepare(context, shading_params_);
   trail_pass_->prepare(
       context, admission.fixed_frame, render_time_, render_size, pixel_scale,
-      frame.hdr_active && preview_.preserve_colors);
+      frame.hdr_active && effects_.preserve_colors);
 
   frame.viewport =
       QRhiViewport(0.0F, 0.0F, static_cast<float>(render_size.width()), static_cast<float>(render_size.height()));
@@ -1686,7 +1674,7 @@ void SceneViewWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (before != camera_->state()) {
-    if (preview_.adaptive) {
+    if (effects_.adaptive) {
       interaction_timer_.start();
     }
     camera_gesture_changed_ = true;
@@ -1698,7 +1686,7 @@ void SceneViewWidget::mouseMoveEvent(QMouseEvent* event) {
 void SceneViewWidget::wheelEvent(QWheelEvent* event) {
   const float ticks = static_cast<float>(event->angleDelta().y()) / 120.0F;
   const CameraState before = camera_->state();
-  if (preview_.adaptive && ticks != 0.0F) {
+  if (effects_.adaptive && ticks != 0.0F) {
     interaction_timer_.start();
   }
   camera_->zoomToCursor(ticks, glm::vec2(event->position().x(), event->position().y()), width(), height());

@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "../rhi_scene_pass.h"
-#include "pj_scene3d_core/pointcloud.h"  // PointVertexFormat
+#include "pj_scene3d_core/pointcloud_sampling.h"
 
 namespace pj::scene3d {
 
@@ -147,13 +147,8 @@ class PointRhiPass {
 #endif
 
  private:
-  struct Block {
-    AABB bounds;
-    quint32 first = 0;
-    quint32 count = 0;
-  };
   struct LayerGpu {
-    std::vector<Block> blocks;
+    std::vector<PointCloudBlock> blocks;
     bool spatial_requested = false;
     QRhiBuffer* instances = nullptr;
     quint32 capacity = 0;
@@ -178,7 +173,6 @@ class PointRhiPass {
   bool ensureLayerGpu(QRhi* rhi, LayerGpu& gpu);
   bool uploadInstances(
       QRhi* rhi, QRhiResourceUpdateBatch* updates, PointRenderable* layer, LayerGpu& gpu, bool spatial);
-  static QByteArray partition(const QByteArray& bytes, const AABB& bounds, LayerGpu& gpu);
   static void releaseLayerGpu(LayerGpu& gpu);
 
   QRhiBuffer* render_mode_uniforms_ = nullptr;   // view-owned

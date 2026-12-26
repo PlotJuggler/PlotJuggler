@@ -789,19 +789,6 @@
        <widget class="QWidget" name="pageScene3D">
         <layout class="QVBoxLayout" name="verticalLayout_2">
          <item>
-          <layout class="QHBoxLayout" name="renderPreviewRow">
-           <item>
-            <widget class="QLabel" name="labelRenderPreview">
-             <property name="text"><string>Preview enhanced 3D rendering (this session)</string></property>
-             <property name="buddy"><cstring>renderPreviewToggle</cstring></property>
-             <property name="toolTip"><string>Adds studio lighting, floor shadows and cloud depth shading. Points, markers and trails bypass colour grading. Dense static clouds may show fewer points. Dragging or zooming temporarily reduces HDR resolution.</string></property>
-            </widget>
-           </item>
-           <item><widget class="PJ::ToggleSwitch" name="renderPreviewToggle" native="true"/></item>
-           <item><spacer name="previewSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property></spacer></item>
-          </layout>
-         </item>
-         <item>
           <layout class="QHBoxLayout" name="interpolateTransformsRow">
            <property name="spacing">
             <number>16</number>

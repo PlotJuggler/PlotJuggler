@@ -224,7 +224,6 @@
 #include "pj_scene3d_widgets/FixedFrameMemory.h"
 #include "pj_scene3d_widgets/Scene3DDockWidget.h"
 #include "pj_scene3d_widgets/layout_resources.h"
-#include "pj_scene3d_widgets/scene_view_widget.h"
 #endif
 #include "pj_scene_common/scene_dock_widget.h"
 #include "pj_widgets/CoalescingTrigger.h"
@@ -978,8 +977,8 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   ui_->actionMarketplace->setVisible(false);
   file_menu->addSeparator();
   action_preferences_ = file_menu->addAction(tr("Preferences..."), this, &MainWindow::onShowPreferencesDialog);
-#endif
   action_preferences_->setObjectName(u"actionPreferences"_s);
+#endif
   file_menu->addSeparator();
   file_menu->addAction(ui_->actionExit);
 
@@ -2090,11 +2089,6 @@ IDataWidget* MainWindow::makeSceneDock(const QString& kind, QWidget* parent) {
     // Approximation: the most recent load, which may not be this dock's dataset in a multi-file session.
     if (const auto src = session_->sessionManager().lastLoadedSource(); src.has_value()) {
       widget->setSourcePath(src->path);
-    }
-    const auto apply_preview = [this, widget]() { widget->sceneView()->setPreviewEnabled(scene3d_preview_); };
-    connect(widget, &Scene3DDockWidget::sceneViewReady, this, apply_preview);
-    if (widget->sceneView()) {
-      apply_preview();
     }
     // Once the lazy view exists it is seeded with the panel's current control values (the panel binds only the
     // focused dock); a layout's per-dock <scene_controls> then override the seed (Scene3DDockWidget::xmlLoadState).
@@ -3793,23 +3787,6 @@ void MainWindow::bindPlottingPreferences(PreferencesDialog& dialog) {
 
 void MainWindow::bindScenePreferences([[maybe_unused]] PreferencesDialog& dialog) {
 #ifdef PJ_WITH_SCENE3D
-  dialog.setRenderPreview(scene3d_preview_);
-  connect(&dialog, &QDialog::accepted, this, [this, &dialog]() {
-    if (scene3d_preview_ == dialog.renderPreview()) {
-      return;
-    }
-    scene3d_preview_ = dialog.renderPreview();
-    const auto apply_preview = [this](SceneDockWidget* scene) {
-      auto* dock = qobject_cast<Scene3DDockWidget*>(scene);
-      if (dock && dock->sceneView()) {
-        dock->sceneView()->setPreviewEnabled(scene3d_preview_);
-      }
-    };
-    forEachSceneDock(apply_preview);
-    for (const auto& embedded : embedded_scene_views_) {
-      apply_preview(embedded);
-    }
-  });
   connect(&dialog, &PreferencesDialog::packageSearchFoldersChanged, this, [this]() {
     forEachSceneDock([](SceneDockWidget* scene) {
       if (auto* scene3d = qobject_cast<Scene3DDockWidget*>(scene)) {

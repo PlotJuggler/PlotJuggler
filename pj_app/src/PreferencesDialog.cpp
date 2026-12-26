@@ -586,14 +586,6 @@ PreferencesDialog::~PreferencesDialog() {
   delete ui_;
 }
 
-void PreferencesDialog::setRenderPreview(bool enabled) {
-  ui_->renderPreviewToggle->setChecked(enabled, false);
-}
-
-bool PreferencesDialog::renderPreview() const {
-  return ui_->renderPreviewToggle->isChecked();
-}
-
 void PreferencesDialog::showPage(int index) {
   for (std::size_t i = 0; i < nav_rows_.size(); ++i) {
     nav_rows_[i]->setSelected(static_cast<int>(i) == index);

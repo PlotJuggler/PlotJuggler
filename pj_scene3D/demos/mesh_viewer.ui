@@ -11,7 +11,7 @@
      <property name="maximumWidth"><number>250</number></property>
      <layout class="QVBoxLayout" name="panel">
       <item><widget class="QLabel" name="source"><property name="wordWrap"><bool>true</bool></property></widget></item>
-      <item><widget class="QPushButton" name="preview"><property name="text"><string>Preview changes (Space)</string></property><property name="checkable"><bool>true</bool></property><property name="checked"><bool>true</bool></property></widget></item>
+      <item><widget class="QPushButton" name="preview"><property name="text"><string>Rendering effects (Space)</string></property><property name="checkable"><bool>true</bool></property><property name="checked"><bool>true</bool></property></widget></item>
       <item><widget class="QCheckBox" name="studio"><property name="text"><string>Studio lighting</string></property><property name="checked"><bool>true</bool></property></widget></item>
       <item><widget class="QCheckBox" name="ground"><property name="text"><string>Contact shadows</string></property><property name="checked"><bool>true</bool></property></widget></item>
       <item><widget class="QCheckBox" name="edl"><property name="text"><string>Cloud depth shading</string></property><property name="checked"><bool>true</bool></property></widget></item>
