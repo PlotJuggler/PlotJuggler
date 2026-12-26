@@ -27,6 +27,8 @@ add_library(pj_plotting STATIC
     src/PlotRhiCanvas.cpp
     src/PlotRhiGeometry.cpp
     src/PlotRhiGeometry.h
+    src/PlotRhiQwtScene.cpp
+    src/PlotRhiQwtScene.h
     src/PlotRhiTextAtlas.cpp
     src/PlotRhiTextAtlas.h
     src/PlotSampleReducer.cpp
@@ -87,6 +89,7 @@ target_link_libraries(pj_plotting PUBLIC
     pj_plotting_core
     pj_runtime
     plotjuggler_qwt
+    splot_scene   # PUBLIC: PlotRhiCanvas.h (a public header) takes a splot::Scene
     qt_advanced_docking
     Qt6::Core
     Qt6::Gui

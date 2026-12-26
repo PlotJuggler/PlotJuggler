@@ -276,16 +276,17 @@ node scripts/wasm_source_offer.mjs --links --output build-wasm/deploy/sources   
 `--links`, the mode `app.plotjuggler.io` publishes with (`packaging/web/`),
 archives only PlotJuggler 4 and gives every other part its public address: the
 URL and SHA-256 of a hashed pin, the commit and
-GitHub tarball of a git pin, the Qt Advanced Docking System fork's commit. The
+GitHub tarball of a git pin, the commits of the Qt Advanced Docking System fork
+and of Splot. The
 GPL v3 accepts source on another server when the object code carries clear
 directions to it, as long as it stays available there: every address is
 fetched once and the run fails if one does not answer, and the pinned commits
-of repositories PlotJuggler controls (the docking-system fork,
+of repositories PlotJuggler controls (the docking-system fork, `Splot`,
 `pj-official-plugins`, `plotjuggler_sdk`, `cloudini`, `rosx_introspection`)
 must never be deleted. Without `--links` it copies everything, as below.
 
 It takes a `git archive` of PlotJuggler 4 at `HEAD` (its vendored `3rdparty/`
-libraries included) and of the pinned Qt Advanced Docking System commit,
+libraries included) and of the pinned Qt Advanced Docking System and Splot commits,
 downloads `qtbase`, `qtsvg` and `qttools` at `PJ_QT_VERSION` from download.qt.io,
 and archives every other library the build fetches: each `FetchContent_Declare`
 pin of `cmake/PjWasm*.cmake`, `pj_scripting/cmake/PjPocketfft.cmake`, `pj_datastore/cmake/PjNanoarrow.cmake`,

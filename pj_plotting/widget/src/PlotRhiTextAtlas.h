@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Private to pj_plotting: the text layer of PlotRhiCanvas. Records the QPainter
-// drawing of every plot item the geometry layers do not translate (the legend,
-// marker labels, PlotMarkersItem, unknown QwtPlotItems), rasterises only the
-// recordings that changed since the last build, and packs the rasters into one
-// atlas drawn as textured quads.
+// drawing of the scene's painted items (the legend, marker labels, every item with
+// no geometry translation), rasterises only the recordings that changed since the
+// last build, and packs the rasters into one atlas drawn as textured quads.
+
+#include <splot/scene/scene.h>
 
 #include <QByteArray>
 #include <QHash>
@@ -20,8 +21,6 @@
 #include <vector>
 
 class QTransform;
-class QwtPlot;
-class QwtPlotItem;
 
 namespace PJ::plot_rhi {
 
@@ -42,22 +41,18 @@ struct TextCacheEntry {
   qsizetype alpha_pixels = 0;
 };
 
-// Legend: the in-canvas legend. Marker: a QwtPlotMarker label. Item: any other
-// plot item (PlotMarkersItem, unknown QwtPlotItems), rasterised whole.
-enum class TextLayerKind { Legend, Marker, Item };
-
 // One non-empty text layer of a build and its place in the atlas.
 struct TextRasterLayer {
   QImage image;
   QRectF logical_rect;
   QPoint atlas_position;
   qsizetype alpha_pixels = 0;
-  const QwtPlotItem* source_item = nullptr;
-  TextLayerKind kind = TextLayerKind::Marker;
+  const void* source_item = nullptr;
+  splot::ScenePaintedItem::Kind kind = splot::ScenePaintedItem::Kind::Marker;
   QByteArray cache_key;
 };
 
-// Every text layer of one gather, in Qwt's item order, with totals for the
+// Every text layer of one gather, in paint order, with totals for the
 // browser's text breadcrumb.
 struct TextRasterBuild {
   std::vector<TextRasterLayer> layers;
@@ -85,11 +80,11 @@ struct TextSignature {
 // Recomputes the build's totals (bounds, alpha pixels, per-kind counts) from its layers.
 void refreshTextRasterStats(TextRasterBuild& build);
 
-// Gathers the text layers of `plot`'s visible items in item order: a layer whose
+// Gathers the text layers of the scene's painted items in paint order: a layer whose
 // recorded drawing is in `previous` reuses its raster, any other is rasterised
 // through `scratch` (a reusable staging surface). At most kMaxTextLayers layers.
 [[nodiscard]] TextRasterBuild buildTextRasters(
-    const QwtPlot* plot, QSize logical_size, qreal device_pixel_ratio, QImage& scratch,
+    const splot::Scene& scene, QSize logical_size, qreal device_pixel_ratio, QImage& scratch,
     const QHash<QByteArray, TextCacheEntry>& previous);
 
 // Packs the build's layers into `atlas` in rows, each with a transparent

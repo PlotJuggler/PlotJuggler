@@ -2,17 +2,20 @@
 
 #include <gtest/gtest.h>
 #include <qwt_plot.h>
+#include <qwt_plot_curve.h>
 #include <qwt_plot_grid.h>
 
 #include <QByteArray>
 #include <QPen>
 #include <QTransform>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <set>
 #include <vector>
 
 #include "PlotRhiGeometry.h"
+#include "PlotRhiQwtScene.h"
 
 namespace {
 
@@ -45,7 +48,8 @@ TEST(PlotRhiGeometryTest, VerticalGridLinesSitOnDevicePixelCentresWhenTheAxesSca
   QByteArray indices;
   const QColor frame(Qt::black);
   static_cast<void>(PJ::plot_rhi::buildCurveLayer(
-      vertices, indices, &plot, logical, target, static_cast<std::size_t>(target.width()), to_device, nullptr, frame));
+      vertices, indices, PJ::plot_rhi::sceneFromQwt(plot), logical, target, static_cast<std::size_t>(target.width()),
+      to_device, nullptr, frame));
 
   // Every grid quad's vertices lie at its centre ± a half width; the frame sits within two device pixels of an edge.
   std::set<long long> xs;
@@ -64,6 +68,25 @@ TEST(PlotRhiGeometryTest, VerticalGridLinesSitOnDevicePixelCentresWhenTheAxesSca
     const double centre = (sorted[index] + sorted[index + 1]) / 2000.0;
     EXPECT_NEAR(centre - std::floor(centre), 0.5, 1e-3) << "a vertical grid line centred at device x " << centre;
   }
+}
+
+// Every frame takes a new scene, with new series wrappers: the structure key must stand while the plot is unchanged (or
+// every frame rebuilds the curve layer) and see a curve's data object replaced by one of the same size.
+TEST(PlotRhiGeometryTest, CurveKeysFollowTheQwtObjectsAcrossScenes) {
+  QwtPlot plot;
+  auto* curve = new QwtPlotCurve();
+  curve->setSamples(QVector<QPointF>{{0.0, 1.0}, {1.0, 2.0}});
+  curve->attach(&plot);
+  const auto keys = [&plot] { return PJ::plot_rhi::computeCurveKeys(PJ::plot_rhi::sceneFromQwt(plot)); };
+
+  const splot::Scene held = PJ::plot_rhi::sceneFromQwt(plot);  // keeps its wrappers' addresses taken
+  const std::uint64_t structure = PJ::plot_rhi::computeCurveKeys(held).structure;
+  EXPECT_EQ(keys().structure, structure);
+  EXPECT_FALSE(keys().content.has_value()) << "plain Qwt data has no revision";
+
+  auto* replacement = new QwtPointSeriesData(QVector<QPointF>{{0.0, 3.0}, {1.0, 4.0}});  // while the old one lives
+  curve->setData(replacement);
+  EXPECT_NE(keys().structure, structure);
 }
 
 }  // namespace

@@ -2,11 +2,12 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 
-// Private to pj_plotting: the geometry layers of PlotRhiCanvas. Translates the visible Qwt grids, curves and markers
+// Private to pj_plotting: the geometry layers of PlotRhiCanvas. Translates the grids, curves and markers of a scene
 // into bounded, antialiased indexed triangles in clip space, and computes the keys that tell the canvas when its
 // retained curve layer is stale.
 
 #include <pj_widgets/Fnv1a.h>
+#include <splot/scene/scene.h>
 
 #include <QByteArray>
 #include <QColor>
@@ -21,7 +22,6 @@
 #include <vector>
 
 class QTransform;
-class QwtPlot;
 
 namespace PJ {
 
@@ -40,7 +40,7 @@ struct Vertex {
   std::array<std::uint8_t, 4> aux{};
 };
 
-// One plot item's range in a layer: indices in a geometry layer, vertices in the text layer (item null for the
+// One scene item's range in a layer: indices in a geometry layer, vertices in the text layer (item null for the
 // frame).
 struct ItemSpan {
   const void* item = nullptr;
@@ -52,7 +52,7 @@ struct ItemSpan {
 // retained sample into many vertices.
 #ifdef PJ_TARGET_WASM
 // 1,000,000 vertices at sizeof(Vertex) == 16 B is ~16 MB (plus at most three 4 B indices per vertex, ~9 MB for
-// strokes): a firm cap against exhausting the 32-bit wasm heap (a few hundred MB, shared with Qt, Qwt and the
+// strokes): a firm cap against exhausting the 32-bit wasm heap (a few hundred MB, shared with Qt and the
 // datastore) that still far exceeds any legible line density.
 constexpr std::size_t kMaxFrameVertices = 1'000'000;
 // The browser splits one density budget (4 samples per device-pixel column) across every curve of the plot.
@@ -118,23 +118,23 @@ struct PlotGeometry {
 // The grid, the curves and the frame. `pixel_columns` is the render target's width in device pixels: the reducer keeps
 // up to 4 extrema per column.
 [[nodiscard]] PlotGeometry buildCurveLayer(
-    QByteArray& sink, QByteArray& index_sink, const QwtPlot* plot, QSize logical_size, QSize target_size,
+    QByteArray& sink, QByteArray& index_sink, const splot::Scene& scene, QSize logical_size, QSize target_size,
     std::size_t pixel_columns, const QTransform& to_clip, std::vector<QPointF>* mapped_scratch,
     const QColor& frame_color);
 
 // The markers' lines and symbols (the tracker, hover and ride-along markers): one index span per marker that drew
 // anything.
 [[nodiscard]] std::vector<ItemSpan> buildOverlayLayer(
-    QByteArray& sink, QByteArray& index_sink, const QwtPlot* plot, QSize logical_size, QSize target_size,
+    QByteArray& sink, QByteArray& index_sink, const splot::Scene& scene, QSize logical_size, QSize target_size,
     const QTransform& to_clip);
 
-// Slim environment key: the view state that changes the rendered image without a QwtPlot::replot() (so without a dirty
-// flag). Semantic changes (data, pens, items, symbols, curve styles) invalidate geometry through the replot() slot and
-// are deliberately not hashed. The four axis bounds are belt and braces: zoomers mutate scale divisions in place and
-// some paths reach the canvas without a full replot. nullopt when an axis uses a transformation hashTransformation()
-// cannot identify: only a rebuild is safe.
+// Slim environment key: the view state that changes the rendered image without a replot() (so without a dirty flag).
+// Semantic changes (data, pens, items, symbols, curve styles) invalidate geometry through the replot() slot and are
+// deliberately not hashed. The four axis bounds are belt and braces: zoomers mutate scale divisions in place and some
+// paths reach the canvas without a full replot. nullopt when an axis uses a transformation hashTransformation() cannot
+// identify: only a rebuild is safe.
 [[nodiscard]] std::optional<std::uint64_t> computeEnvKey(
-    const QwtPlot* plot, QSize logical_size, QSize target_size, const QColor& clear_color, const QColor& frame_color);
+    const splot::Scene& scene, QSize logical_size, QSize target_size, const QColor& frame_color);
 
 // The curve layer's keys, from one pass over the plot's items.
 struct CurveKeys {
@@ -142,13 +142,13 @@ struct CurveKeys {
   // brushes, styles and symbols, and each curve's data object and size (a stream grows it). Same-size edits of a
   // series' values are not seen here; they come with a full replot().
   std::uint64_t structure = PJ::kFnv1aOffsetBasis;
-  // The content: each renderable curve's RevisionedSeries::contentRevision() (process-unique, so it identifies the data
-  // object too). nullopt when a curve's data has no revision (generic Qwt series): its samples may have changed in
+  // The content: each renderable curve's SeriesData::contentRevision() (process-unique, so it identifies the data
+  // object too). nullopt when a curve's data has no revision (a generic series): its samples may have changed in
   // place, so only a rebuild is safe.
   std::optional<std::uint64_t> content = PJ::kFnv1aOffsetBasis;
 };
 
-[[nodiscard]] CurveKeys computeCurveKeys(const QwtPlot* plot);
+[[nodiscard]] CurveKeys computeCurveKeys(const splot::Scene& scene);
 
 }  // namespace plot_rhi
 }  // namespace PJ

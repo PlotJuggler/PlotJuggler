@@ -3,20 +3,10 @@
 
 #include "PlotRhiTextAtlas.h"
 
-#include <qwt_plot.h>
-#include <qwt_plot_curve.h>
-#include <qwt_plot_grid.h>
-#include <qwt_plot_item.h>
-#include <qwt_plot_marker.h>
-#include <qwt_scale_map.h>
-#include <qwt_symbol.h>
-#include <qwt_text.h>
-
 #include <QFont>
 #include <QPainter>
 #include <QPicture>
 #include <QTransform>
-#include <QWidget>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -24,9 +14,9 @@
 #include <cstring>
 #include <tuple>
 #include <utility>
+#include <variant>
 
 #include "PlotRhiGeometry.h"
-#include "pj_plotting/PlotLegend.h"
 
 namespace PJ::plot_rhi {
 
@@ -41,13 +31,13 @@ void refreshTextRasterStats(TextRasterBuild& build) {
         build.logical_bounds.isValid() ? build.logical_bounds.united(layer.logical_rect) : layer.logical_rect;
     build.alpha_pixels += layer.alpha_pixels;
     switch (layer.kind) {
-      case TextLayerKind::Legend:
+      case splot::ScenePaintedItem::Kind::Legend:
         ++build.legend_layers;
         break;
-      case TextLayerKind::Marker:
+      case splot::ScenePaintedItem::Kind::Marker:
         ++build.marker_layers;
         break;
-      case TextLayerKind::Item:
+      case splot::ScenePaintedItem::Kind::Item:
         ++build.item_layers;
         break;
     }
@@ -55,90 +45,6 @@ void refreshTextRasterStats(TextRasterBuild& build) {
 }
 
 namespace {
-
-// A marker that paints only its label: the geometry layers draw its line and
-// symbol.
-class LabelOnlyMarker final : public QwtPlotMarker {
- protected:
-  void drawLines(QPainter*, const QRectF&, const QPointF&) const override {}
-  void drawSymbol(QPainter*, const QRectF&, const QPointF&) const override {}
-};
-
-// Where QwtPlotMarker::drawLabel() puts `marker`'s label, in canvas pixels: the
-// exact bounds hint for its recording.
-[[nodiscard]] QRectF markerLabelBounds(
-    const QwtPlotMarker& marker, const QwtScaleMap& x_map, const QwtScaleMap& y_map, const QRectF& canvas_rect,
-    const QFont& font) {
-  const QPointF position(x_map.transform(marker.xValue()), y_map.transform(marker.yValue()));
-  Qt::Alignment alignment = marker.labelAlignment();
-  QPointF aligned_position = position;
-  QSizeF symbol_offset;
-
-  switch (marker.lineStyle()) {
-    case QwtPlotMarker::VLine:
-      if (alignment & Qt::AlignTop) {
-        aligned_position.setY(canvas_rect.top());
-        alignment &= ~Qt::AlignTop;
-        alignment |= Qt::AlignBottom;
-      } else if (alignment & Qt::AlignBottom) {
-        aligned_position.setY(canvas_rect.bottom() - 1.0);
-        alignment &= ~Qt::AlignBottom;
-        alignment |= Qt::AlignTop;
-      } else {
-        aligned_position.setY(canvas_rect.center().y());
-      }
-      break;
-    case QwtPlotMarker::HLine:
-      if (alignment & Qt::AlignLeft) {
-        aligned_position.setX(canvas_rect.left());
-        alignment &= ~Qt::AlignLeft;
-        alignment |= Qt::AlignRight;
-      } else if (alignment & Qt::AlignRight) {
-        aligned_position.setX(canvas_rect.right() - 1.0);
-        alignment &= ~Qt::AlignRight;
-        alignment |= Qt::AlignLeft;
-      } else {
-        aligned_position.setX(canvas_rect.center().x());
-      }
-      break;
-    default:
-      if (const QwtSymbol* symbol = marker.symbol(); symbol != nullptr && symbol->style() != QwtSymbol::NoSymbol) {
-        symbol_offset = (symbol->size() + QSizeF(1.0, 1.0)) / 2.0;
-      }
-      break;
-  }
-
-  qreal half_pen_width = marker.linePen().widthF() / 2.0;
-  if (half_pen_width == 0.0) {
-    half_pen_width = 0.5;
-  }
-  const qreal x_offset = std::max(half_pen_width, symbol_offset.width());
-  const qreal y_offset = std::max(half_pen_width, symbol_offset.height());
-  const QSizeF text_size = marker.label().textSize(font);
-  const bool vertical = marker.labelOrientation() == Qt::Vertical;
-
-  if (alignment & Qt::AlignLeft) {
-    aligned_position.rx() -= x_offset + marker.spacing() + (vertical ? text_size.height() : text_size.width());
-  } else if (alignment & Qt::AlignRight) {
-    aligned_position.rx() += x_offset + marker.spacing();
-  } else {
-    aligned_position.rx() -= (vertical ? text_size.height() : text_size.width()) / 2.0;
-  }
-  if (alignment & Qt::AlignTop) {
-    aligned_position.ry() -= y_offset + marker.spacing() + (vertical ? 0.0 : text_size.height());
-  } else if (alignment & Qt::AlignBottom) {
-    aligned_position.ry() += y_offset + marker.spacing() + (vertical ? text_size.width() : 0.0);
-  } else {
-    aligned_position.ry() += vertical ? text_size.width() / 2.0 : -text_size.height() / 2.0;
-  }
-
-  QTransform placement;
-  placement.translate(aligned_position.x(), aligned_position.y());
-  if (vertical) {
-    placement.rotate(-90.0);
-  }
-  return placement.mapRect(QRectF(QPointF(), text_size));
-}
 
 // Grows `scratch` to hold `logical_size` at `dpr` (never shrinks it) and clears
 // that active rectangle. False when the allocation failed.
@@ -235,14 +141,12 @@ struct AlphaRasterScan {
   return key;
 }
 
-// Records `draw` into a QPicture and appends the layer it paints: from
+// Records the item's drawing into a QPicture and appends the layer it paints: from
 // `previous` when the same drawing was rasterised last time, else rasterised
 // now. Every layer, empty ones included, lands in `result.cache`.
-template <typename Draw>
 void appendRecordedTextLayer(
-    TextRasterBuild& result, const QHash<QByteArray, TextCacheEntry>& previous, QImage& scratch, TextLayerKind kind,
-    const QRectF& canvas_rect, qreal dpr, const QFont& font, const QwtPlotItem* source_item, Draw&& draw,
-    const QRectF& bounds_hint = {}) {
+    TextRasterBuild& result, const QHash<QByteArray, TextCacheEntry>& previous, QImage& scratch,
+    const splot::ScenePaintedItem& item, const QRectF& canvas_rect, qreal dpr, const QFont& font) {
   if (result.layers.size() >= kMaxTextLayers) {
     result.truncated = true;
     return;
@@ -256,9 +160,10 @@ void appendRecordedTextLayer(
   recorder.setClipRect(canvas_rect);
   recorder.setRenderHint(QPainter::Antialiasing, true);
   recorder.setRenderHint(QPainter::TextAntialiasing, true);
-  draw(&recorder);
+  item.draw(&recorder);
   recorder.end();
 
+  const QRectF bounds_hint = item.bounds ? item.bounds() : QRectF();
   const QRectF logical_bounds = bounds_hint.isValid() ? bounds_hint : QRectF(picture.boundingRect());
   QRect recorded_bounds = logical_bounds.toAlignedRect().adjusted(-2, -2, 2, 2);
   recorded_bounds = recorded_bounds.intersected(canvas_rect.toAlignedRect());
@@ -272,8 +177,8 @@ void appendRecordedTextLayer(
           .image = entry.image,
           .logical_rect = entry.logical_rect,
           .alpha_pixels = entry.alpha_pixels,
-          .source_item = source_item,
-          .kind = kind,
+          .source_item = item.id,
+          .kind = item.kind,
           .cache_key = key,
       });
     }
@@ -314,72 +219,18 @@ void appendRecordedTextLayer(
 }  // namespace
 
 [[nodiscard]] TextRasterBuild buildTextRasters(
-    const QwtPlot* plot, QSize logical_size, qreal device_pixel_ratio, QImage& scratch,
+    const splot::Scene& scene, QSize logical_size, qreal device_pixel_ratio, QImage& scratch,
     const QHash<QByteArray, TextCacheEntry>& previous) {
   TextRasterBuild result;
-  if (plot == nullptr || logical_size.isEmpty() || device_pixel_ratio <= 0.0) {
+  if (logical_size.isEmpty() || device_pixel_ratio <= 0.0) {
     return result;
   }
-  const qreal dpr = device_pixel_ratio;
-  // The rect Qwt hands every item (QwtPlot::drawCanvas): the canvas's contents,
-  // inside its margins. Legends and marker labels align to its edges.
-  const QRectF canvas_rect = plot->canvas() != nullptr ? QRectF(plot->canvas()->contentsRect())
-                                                       : QRectF(QPointF(0.0, 0.0), QSizeF(logical_size));
-  const QFont text_font = plot->canvas() != nullptr ? plot->canvas()->font() : plot->font();
-  const QwtScaleMap bottom_map = plot->canvasMap(QwtPlot::xBottom);
-  const QwtScaleMap left_map = plot->canvasMap(QwtPlot::yLeft);
-  for (const QwtPlotItem* item : plot->itemList()) {
-    if (!item->isVisible() || dynamic_cast<const QwtPlotCurve*>(item) != nullptr ||
-        dynamic_cast<const QwtPlotGrid*>(item) != nullptr) {
-      continue;
+  // Legends and marker labels align to the edges of the canvas contents. Region fills make some layers large; the
+  // cache keeps them until their drawing changes.
+  for (const splot::SceneItem& scene_item : scene.items) {
+    if (const auto* item = std::get_if<splot::ScenePaintedItem>(&scene_item); item != nullptr) {
+      appendRecordedTextLayer(result, previous, scratch, *item, scene.contents, device_pixel_ratio, scene.font);
     }
-    if (dynamic_cast<const PlotLegend*>(item) != nullptr) {
-      appendRecordedTextLayer(
-          result, previous, scratch, TextLayerKind::Legend, canvas_rect, dpr, text_font, item,
-          [item, &bottom_map, &left_map, &canvas_rect](QPainter* painter) {
-            item->draw(painter, bottom_map, left_map, canvas_rect);
-          });
-      continue;
-    }
-    const auto* marker = dynamic_cast<const QwtPlotMarker*>(item);
-    if (marker == nullptr) {
-      // No geometry translation for this item: rasterise its own QPainter
-      // drawing, in its own Z slot. Region fills make these layers large; the
-      // cache keeps them until their drawing changes.
-      const QwtScaleMap item_x_map = plot->canvasMap(item->xAxis());
-      const QwtScaleMap item_y_map = plot->canvasMap(item->yAxis());
-      appendRecordedTextLayer(
-          result, previous, scratch, TextLayerKind::Item, canvas_rect, dpr, text_font, item,
-          [item, &item_x_map, &item_y_map, &canvas_rect](QPainter* painter) {
-            item->draw(painter, item_x_map, item_y_map, canvas_rect);
-          });
-      continue;
-    }
-    if (marker->label().isEmpty()) {
-      continue;
-    }
-    LabelOnlyMarker label_marker;
-    label_marker.setValue(marker->value());
-    label_marker.setLineStyle(marker->lineStyle());
-    label_marker.setLinePen(marker->linePen());
-    label_marker.setLabel(marker->label());
-    label_marker.setLabelAlignment(marker->labelAlignment());
-    label_marker.setLabelOrientation(marker->labelOrientation());
-    label_marker.setSpacing(marker->spacing());
-    if (const QwtSymbol* source_symbol = marker->symbol();
-        source_symbol != nullptr && source_symbol->style() != QwtSymbol::NoSymbol) {
-      auto* placement_symbol = new QwtSymbol(source_symbol->style());
-      placement_symbol->setSize(source_symbol->size());
-      label_marker.setSymbol(placement_symbol);
-    }
-    const QwtScaleMap marker_x_map = plot->canvasMap(marker->xAxis());
-    const QwtScaleMap marker_y_map = plot->canvasMap(marker->yAxis());
-    appendRecordedTextLayer(
-        result, previous, scratch, TextLayerKind::Marker, canvas_rect, dpr, text_font, item,
-        [&label_marker, &marker_x_map, &marker_y_map, &canvas_rect](QPainter* painter) {
-          label_marker.draw(painter, marker_x_map, marker_y_map, canvas_rect);
-        },
-        markerLabelBounds(label_marker, marker_x_map, marker_y_map, canvas_rect, text_font));
   }
   refreshTextRasterStats(result);
   return result;
