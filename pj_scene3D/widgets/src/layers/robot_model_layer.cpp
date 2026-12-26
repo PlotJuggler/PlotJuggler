@@ -142,15 +142,6 @@ std::optional<PJ::ObjectTopicId> currentObjectTopicId(const QComboBox* combo) {
   return PJ::ObjectTopicId{.id = static_cast<uint32_t>(id)};
 }
 
-QString formatFromXml(const QString& text) {
-  QDomDocument doc;
-  if (!doc.setContent(text.toUtf8())) {
-    return u"unknown"_s;
-  }
-  const QString root = doc.documentElement().tagName();
-  return root == "robot"_L1 ? u"urdf"_s : root;
-}
-
 std::optional<QByteArray> readFile(const QString& path, QString* error) {
   QFile file(path);
   if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
@@ -1110,6 +1101,8 @@ bool RobotModelLayer::loadFromCurrentSource() {
   resetModelState();
   if (had_model) {
     emit sourceFrameChanged({});
+    // The view holds its last frame: without this a load that fails, or waits for a fetch, leaves the old robot drawn.
+    emit repaintRequested();
   }
   setDataWarning({});
 
@@ -1120,7 +1113,7 @@ bool RobotModelLayer::loadFromCurrentSource() {
   if (source_type_ == SourceType::kFile) {
     if (!local_file_bytes_.isEmpty()) {
       const QString text = QString::fromUtf8(local_file_bytes_);
-      return applyRobotDescription(text, formatFromXml(text), source_value_, QString(), /*source_is_url=*/false);
+      return applyRobotDescription(text, u"urdf"_s, source_value_, QString(), /*source_is_url=*/false);
     }
 #ifdef PJ_TARGET_WASM
     fail(tr("Select the local URDF again; browser layouts cannot retain host-file access"));
@@ -1134,7 +1127,7 @@ bool RobotModelLayer::loadFromCurrentSource() {
     }
     const QString text = QString::fromUtf8(*bytes);
     return applyRobotDescription(
-        text, formatFromXml(text), source_value_, QFileInfo(source_value_).absolutePath(), /*source_is_url=*/false);
+        text, u"urdf"_s, source_value_, QFileInfo(source_value_).absolutePath(), /*source_is_url=*/false);
 #endif
   }
 
@@ -1164,8 +1157,7 @@ bool RobotModelLayer::loadFromCurrentSource() {
     // A local source keeps its text: the mesh loader reads plain paths, not file:// URLs.
     const QUrl served = fetched.final_url.isEmpty() ? QUrl(url_text) : fetched.final_url;
     const QString text = QString::fromUtf8(fetched.bytes);
-    applyRobotDescription(
-        text, formatFromXml(text), url_text, urlDirectory(served.toString()), /*source_is_url=*/true, served);
+    applyRobotDescription(text, u"urdf"_s, url_text, urlDirectory(served.toString()), /*source_is_url=*/true, served);
   });
   return true;
 }

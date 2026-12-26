@@ -1603,14 +1603,15 @@ struct DatastoreToolboxHostState {
 };
 
 struct DatastoreSourceObjectWriteHostState {
-  DatastoreSourceObjectWriteHostState(ObjectStore& s, DatasetId dataset)
-      : primary(s), target(&s), dataset_id(dataset) {}
+  DatastoreSourceObjectWriteHostState(ObjectStore& s, DatasetId dataset, std::shared_ptr<void> keepalive)
+      : primary(s), target(&s), dataset_id(dataset), library_keepalive(std::move(keepalive)) {}
   // Topics are registered here, whatever the target, so a handle names the same topic on both stores.
   ObjectStore& primary;
   ObjectStore* secondary = nullptr;
   // Atomic: pause/resume retargets the host between the primary and the secondary ObjectStore while the worker pushes.
   std::atomic<ObjectStore*> target;
   DatasetId dataset_id;
+  std::shared_ptr<void> library_keepalive;
   std::string last_error;
 
   void setError(std::string msg) {
@@ -1631,10 +1632,12 @@ struct DatastoreToolboxObjectReadHostState {
 };
 
 struct DatastoreParserObjectWriteHostState {
-  DatastoreParserObjectWriteHostState(ObjectStore& s, ObjectTopicId topic) : target(&s), bound_topic(topic) {}
+  DatastoreParserObjectWriteHostState(ObjectStore& s, ObjectTopicId topic, std::shared_ptr<void> keepalive)
+      : target(&s), bound_topic(topic), library_keepalive(std::move(keepalive)) {}
   // Atomic: see DatastoreSourceObjectWriteHostState.
   std::atomic<ObjectStore*> target;
   ObjectTopicId bound_topic;
+  std::shared_ptr<void> library_keepalive;
   std::string last_error;
 
   void setError(std::string msg) {
@@ -2199,10 +2202,17 @@ bool toolboxPushOwnedObject(
 /// std::function needs a copyable target.
 class PluginFetchCtx {
  public:
-  PluginFetchCtx(PJ_lazy_fetch_fn_t fetch_fn, void* fetch_ctx, void (*destroy_fn)(void*)) noexcept
-      : fetch_fn_(fetch_fn), ctx_(fetch_ctx), destroy_fn_(destroy_fn) {}
+  PluginFetchCtx(
+      PJ_lazy_fetch_fn_t fetch_fn, void* fetch_ctx, void (*destroy_fn)(void*),
+      std::shared_ptr<void> library_keepalive) noexcept
+      : library_keepalive_(std::move(library_keepalive)),
+        fetch_fn_(fetch_fn),
+        ctx_(fetch_ctx),
+        destroy_fn_(destroy_fn) {}
 
   ~PluginFetchCtx() {
+    // destroy_fn_ is code of the library library_keepalive_ keeps mapped: call it here, in the body, before the member
+    // is released, or it jumps into an unmapped library when this is the last reference.
     if (destroy_fn_ != nullptr) {
       destroy_fn_(ctx_);
     }
@@ -2242,6 +2252,7 @@ class PluginFetchCtx {
   }
 
  private:
+  std::shared_ptr<void> library_keepalive_;
   PJ_lazy_fetch_fn_t fetch_fn_;
   void* ctx_;
   void (*destroy_fn_)(void*);
@@ -2253,8 +2264,8 @@ class PluginFetchCtx {
 // their box when push_lazy returns false, and destroying it here too would double-free it.
 Status pushPluginLazy(
     ObjectStore& store, ObjectTopicId topic, int64_t timestamp_ns, PJ_lazy_fetch_fn_t fetch_fn, void* fetch_ctx,
-    void (*fetch_ctx_destroy)(void*)) {
-  auto holder = std::make_shared<PluginFetchCtx>(fetch_fn, fetch_ctx, fetch_ctx_destroy);
+    void (*fetch_ctx_destroy)(void*), std::shared_ptr<void> library_keepalive) {
+  auto holder = std::make_shared<PluginFetchCtx>(fetch_fn, fetch_ctx, fetch_ctx_destroy, std::move(library_keepalive));
   auto closure = [holder]() -> std::optional<sdk::PayloadView> {
     auto bytes = holder->invoke();
     if (!bytes.has_value()) {
@@ -2368,8 +2379,9 @@ bool sourceObjectPushLazy(
   }
   auto* target = impl->target.load(std::memory_order_acquire);
   try {
-    auto result =
-        pushPluginLazy(*target, ObjectTopicId{topic.id}, timestamp_ns, fetch_fn, fetch_ctx, fetch_ctx_destroy);
+    auto result = pushPluginLazy(
+        *target, ObjectTopicId{topic.id}, timestamp_ns, fetch_fn, fetch_ctx, fetch_ctx_destroy,
+        impl->library_keepalive);
     if (!result) {
       impl->setError(result.error());
       propagateError(out_error, impl->last_error.c_str());
@@ -2615,7 +2627,8 @@ bool parserObjectPushLazy(
   }
   auto* target = impl->target.load(std::memory_order_acquire);
   try {
-    auto result = pushPluginLazy(*target, impl->bound_topic, timestamp_ns, fetch_fn, fetch_ctx, fetch_ctx_destroy);
+    auto result = pushPluginLazy(
+        *target, impl->bound_topic, timestamp_ns, fetch_fn, fetch_ctx, fetch_ctx_destroy, impl->library_keepalive);
     if (!result) {
       impl->setError(result.error());
       propagateError(out_error, impl->last_error.c_str());
@@ -2827,8 +2840,9 @@ std::vector<ObjectTopicId> DatastoreToolboxHost::takeObjectWrittenTopics() {
   return topics;
 }
 
-DatastoreSourceObjectWriteHost::DatastoreSourceObjectWriteHost(ObjectStore& store, DatasetId dataset_id)
-    : state_(std::make_unique<DatastoreSourceObjectWriteHostState>(store, dataset_id)) {}
+DatastoreSourceObjectWriteHost::DatastoreSourceObjectWriteHost(
+    ObjectStore& store, DatasetId dataset_id, std::shared_ptr<void> library_keepalive)
+    : state_(std::make_unique<DatastoreSourceObjectWriteHostState>(store, dataset_id, std::move(library_keepalive))) {}
 DatastoreSourceObjectWriteHost::~DatastoreSourceObjectWriteHost() = default;
 DatastoreSourceObjectWriteHost::DatastoreSourceObjectWriteHost(DatastoreSourceObjectWriteHost&&) noexcept = default;
 DatastoreSourceObjectWriteHost& DatastoreSourceObjectWriteHost::operator=(DatastoreSourceObjectWriteHost&&) noexcept =
@@ -2857,8 +2871,11 @@ PJ_object_read_host_t DatastoreToolboxObjectReadHost::raw() noexcept {
   return PJ_object_read_host_t{.ctx = state_.get(), .vtable = &kToolboxObjectReadVTable};
 }
 
-DatastoreParserObjectWriteHost::DatastoreParserObjectWriteHost(ObjectStore& store, uint32_t topic_id)
-    : state_(std::make_unique<DatastoreParserObjectWriteHostState>(store, ObjectTopicId{topic_id})) {}
+DatastoreParserObjectWriteHost::DatastoreParserObjectWriteHost(
+    ObjectStore& store, uint32_t topic_id, std::shared_ptr<void> library_keepalive)
+    : state_(
+          std::make_unique<DatastoreParserObjectWriteHostState>(
+              store, ObjectTopicId{topic_id}, std::move(library_keepalive))) {}
 DatastoreParserObjectWriteHost::~DatastoreParserObjectWriteHost() = default;
 DatastoreParserObjectWriteHost::DatastoreParserObjectWriteHost(DatastoreParserObjectWriteHost&&) noexcept = default;
 DatastoreParserObjectWriteHost& DatastoreParserObjectWriteHost::operator=(DatastoreParserObjectWriteHost&&) noexcept =

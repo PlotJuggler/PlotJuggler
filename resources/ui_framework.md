@@ -234,9 +234,10 @@ after keyboard navigation.
 
 Status text (a warning or an error a label reports) uses the `status_warning_ink` / `status_error_ink` tokens, which
 reach 4.5:1 on the backdrop in both themes; `status_*` without `_ink` are the brighter tones for icons and dots. A
-label opts in with the dynamic property `pjStatus` = `"warning"` or `"error"` (the `QLabel[pjStatus=...]` rules), so
-a plugin `.ui` names a role instead of a hex colour that cannot read in both themes. Setting the property after the
-label is shown needs `style()->unpolish(label)` and `polish(label)`: Qt evaluates attribute selectors at polish.
+label opts in with the dynamic property `pjStatus` = `"warning"` or `"error"` (the `QLabel[pjStatus=...]` rules; a
+read-only `QLineEdit` shown as a name has the `"warning"` rule too), so a plugin `.ui` names a role instead of a hex
+colour that cannot read in both themes. Setting the property after the label is shown needs
+`style()->unpolish(label)` and `polish(label)`: Qt evaluates attribute selectors at polish.
 
 ## Overlays and Selection
 

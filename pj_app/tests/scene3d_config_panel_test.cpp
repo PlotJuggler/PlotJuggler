@@ -179,5 +179,24 @@ TEST_F(Scene3DConfigPanelTest, ARobotRowFollowsItsTopicLayerAcrossAnInPlaceResto
   EXPECT_EQ(name->toolTip().toStdString(), "Mesh not found") << "the row still listens to the destroyed layer";
 }
 
+// A robot that failed to load reads as failed on its row, in the colour a topic row uses for a warning, without a
+// hover or a click.
+TEST_F(Scene3DConfigPanelTest, ARobotRowIsMarkedWhileItsModelFailsToLoad) {
+  ObjectTopicId topic_id;
+  topic_id.id = robot_row_->property("robot_topic_id").toUInt();
+  auto* robot = qobject_cast<pj::scene3d::RobotModelLayer*>(dock_.layerFor(topic_id));
+  ASSERT_NE(robot, nullptr);
+  EXPECT_FALSE(robot_row_->property("pjStatus").isValid());
+
+  robot->setSourceFileContent(
+      u"arm.urdf"_s,
+      QByteArray(R"(<robot name="arm"><xacro:include filename="hand.xacro"/><link name="base_link"/></robot>)"));
+  EXPECT_EQ(robot_row_->property("pjStatus").toString().toStdString(), "warning");
+  EXPECT_TRUE(robot_row_->toolTip().contains(u"Only a fully expanded URDF"_s)) << robot_row_->toolTip().toStdString();
+
+  robot->setSourceFileContent(u"arm.urdf"_s, QByteArray(R"(<robot name="arm"><link name="base_link"/></robot>)"));
+  EXPECT_FALSE(robot_row_->property("pjStatus").isValid());
+}
+
 }  // namespace
 }  // namespace PJ

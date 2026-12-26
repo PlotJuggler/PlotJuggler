@@ -61,8 +61,9 @@ class PointSeriesXY final : public QwtSeriesData<QPointF>, public RevisionedSeri
   void ensureAlignmentIndex() const;
   void buildSameTopicIndex() const;
   void buildDifferentTopicIndex() const;
-  // Valid only while the caller holds the engine lock.
-  [[nodiscard]] std::vector<RowRef> rowsFor(TopicId topic_id) const;
+  // The rows holding a finite value of `source`, in time order: a row without one would take the place of another row
+  // at the same time that has it. Valid only while the caller holds the engine lock.
+  [[nodiscard]] std::vector<RowRef> rowsFor(const CurveDescriptor& source) const;
 
   SessionManager* session_ = nullptr;
   CurveDescriptor x_source_;

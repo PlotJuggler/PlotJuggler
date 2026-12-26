@@ -919,6 +919,16 @@ void Scene3DConfigPanel::addRobotRow(uint32_t topic_id_value, const QString& lab
           robot, &pj::scene3d::RobotModelLayer::statusTextChanged, name, [name, tooltip](const QString& status_text) {
             name->setToolTip(status_text.isEmpty() ? tooltip : status_text);
           });
+      // The stylesheets colour a `pjStatus` name like a topic row's warning, so the mark follows a theme switch.
+      const auto mark = [name](bool warn) {
+        name->setProperty("pjStatus", warn ? QVariant(u"warning"_s) : QVariant());
+        name->style()->unpolish(name);  // a dynamic-property change does not re-apply QSS by itself
+        name->style()->polish(name);
+      };
+      mark(!robot->warning().isEmpty());
+      connect(robot, &pj::scene3d::Scene3DLayer::statusWarningChanged, name, [mark, robot]() {
+        mark(!robot->warning().isEmpty());
+      });
     }
   }
 }

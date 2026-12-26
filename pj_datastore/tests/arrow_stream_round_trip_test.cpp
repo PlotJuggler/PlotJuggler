@@ -606,8 +606,8 @@ const std::vector<double> kNullableValues{1, 2, 3, 4, 5, 6, 7, 8};
 const std::vector<bool> kNullRows{false, false, true, false, false, true, false, false};
 
 /// The float64 field "metric/value" holding kNullableValues, written through the Arrow ingest path so the kNullRows
-/// rows are stored null.
-PJ_field_handle_t writeNullableMetric(DataEngine& engine) {
+/// rows are stored null. With `uncomputed_null_count` the producer leaves null_count at -1.
+PJ_field_handle_t writeNullableMetric(DataEngine& engine, bool uncomputed_null_count = false) {
   const auto td_id = engine.createTimeDomain("td");
   const auto ds_id = engine.createDataset(DatasetDescriptor{.source_name = "src", .time_domain_id = *td_id});
   DatastoreSourceWriteHost write_host(engine, PJ_data_source_handle_t{static_cast<uint32_t>(*ds_id)});
@@ -615,8 +615,12 @@ PJ_field_handle_t writeNullableMetric(DataEngine& engine) {
   PJ_topic_handle_t topic{};
   PJ_error_t err{};
   EXPECT_TRUE(write_vtable.vtable->ensure_topic(write_vtable.ctx, PJ_string_view_t{"metric", 6}, &topic, &err));
+  BuiltStream built = makeStream(kNullableStamps, kNullableValues, NANOARROW_TYPE_DOUBLE, kNullRows);
+  if (uncomputed_null_count) {
+    built.array->children[1]->null_count = -1;
+  }
   ArrowArrayStream stream{};
-  initOneBatchStream(&stream, makeStream(kNullableStamps, kNullableValues, NANOARROW_TYPE_DOUBLE, kNullRows));
+  initOneBatchStream(&stream, std::move(built));
   EXPECT_TRUE(
       write_vtable.vtable->append_arrow_stream(write_vtable.ctx, topic, &stream, PJ_string_view_t{"ts_col", 6}, &err))
       << err.message;
@@ -637,6 +641,17 @@ TEST(ReadSeriesArrowWindowTest, NullRowsStayNull) {
   ASSERT_EQ(window.ts, stamps(3, 5));
   EXPECT_FALSE(window.values[0].has_value());
   EXPECT_DOUBLE_EQ(*window.values[1], 4.0);
+}
+
+// The Arrow C data interface lets a producer leave null_count at -1, "not computed": the validity bitmap has the nulls.
+TEST(ReadSeriesArrowWindowTest, NullsOfAnUncomputedNullCountStayNull) {
+  DataEngine engine;
+  const auto field = writeNullableMetric(engine, /*uncomputed_null_count=*/true);
+  const WindowRead whole = readWindow(engine, field, kEver, kNever);
+  ASSERT_EQ(whole.ts, kNullableStamps);
+  for (std::size_t i = 0; i < kNullRows.size(); ++i) {
+    EXPECT_EQ(whole.values[i].has_value(), !kNullRows[i]) << "row " << i;
+  }
 }
 
 // Retention evicted the rows below its floor: the sample before the window is the first one kept, not an evicted one.

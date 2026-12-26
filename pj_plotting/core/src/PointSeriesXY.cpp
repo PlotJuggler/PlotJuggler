@@ -12,6 +12,7 @@
 
 #include "pj_datastore/chunk.hpp"
 #include "pj_datastore/engine.hpp"
+#include "pj_datastore/query.hpp"
 #include "pj_datastore/topic_storage.hpp"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/Time.h"
@@ -49,6 +50,17 @@ void updateFiniteRange(double value, double& min_value, double& max_value, bool&
   min_value = found_value ? std::min(min_value, value) : value;
   max_value = found_value ? std::max(max_value, value) : value;
   found_value = true;
+}
+
+/// `fn(chunk, row)` over the retained rows in time order: a late batch leaves chunks that overlap in time.
+template <typename Fn>
+void forEachRowInTimeOrder(const TopicStorage& storage, Fn&& fn) {
+  RangeCursor(storage.sealedChunks(), storage.retentionFloor(), std::numeric_limits<Timestamp>::max())
+      .forEachOrderedRun([&fn](const ChunkRowRange& run) {
+        for (std::size_t row = run.row_start; row < run.row_end; ++row) {
+          fn(*run.chunk, row);
+        }
+      });
 }
 
 }  // namespace
@@ -165,26 +177,18 @@ void PointSeriesXY::buildSameTopicIndex() const {
     return;
   }
 
-  const Timestamp retention_floor = storage->retentionFloor();
-  for (const TopicChunk& chunk : storage->sealedChunks()) {
-    const std::size_t row_count = chunk.stats.row_count;
-    for (std::size_t row = 0; row < row_count; ++row) {
-      if (chunk.readTimestamp(row) < retention_floor) {
-        continue;  // logically evicted by retention — never expose pre-floor rows
-      }
-      const double x_value = readY(chunk, x_source_.column_index, row);
-      const double y_value = readY(chunk, y_source_.column_index, row);
-      if (!std::isfinite(x_value) || !std::isfinite(y_value)) {
-        continue;
-      }
+  forEachRowInTimeOrder(*storage, [this](const TopicChunk& chunk, std::size_t row) {
+    const double x_value = readY(chunk, x_source_.column_index, row);
+    const double y_value = readY(chunk, y_source_.column_index, row);
+    if (std::isfinite(x_value) && std::isfinite(y_value)) {
       pairs_.push_back(PairSlot{.time = chunk.readTimestamp(row), .point = QPointF(x_value, y_value)});
     }
-  }
+  });
 }
 
 void PointSeriesXY::buildDifferentTopicIndex() const {
-  const auto x_rows = rowsFor(x_source_.topic_id);
-  const auto y_rows = rowsFor(y_source_.topic_id);
+  const auto x_rows = rowsFor(x_source_);
+  const auto y_rows = rowsFor(y_source_);
 
   std::size_t x_index = 0;
   std::size_t y_index = 0;
@@ -202,37 +206,30 @@ void PointSeriesXY::buildDifferentTopicIndex() const {
 
     const double x_value = readY(*x_rows[x_index].chunk, x_source_.column_index, x_rows[x_index].row);
     const double y_value = readY(*y_rows[y_index].chunk, y_source_.column_index, y_rows[y_index].row);
-    if (std::isfinite(x_value) && std::isfinite(y_value)) {
-      pairs_.push_back(PairSlot{.time = y_time, .point = QPointF(x_value, y_value)});
-    }
+    pairs_.push_back(PairSlot{.time = y_time, .point = QPointF(x_value, y_value)});
     ++x_index;
     ++y_index;
   }
 }
 
-std::vector<PointSeriesXY::RowRef> PointSeriesXY::rowsFor(TopicId topic_id) const {
+std::vector<PointSeriesXY::RowRef> PointSeriesXY::rowsFor(const CurveDescriptor& source) const {
   std::vector<RowRef> rows;
-  const TopicStorage* storage = session_->dataEngine().getTopicStorage(topic_id);
+  const TopicStorage* storage = session_->dataEngine().getTopicStorage(source.topic_id);
   if (storage == nullptr) {
     return rows;
   }
 
-  const Timestamp retention_floor = storage->retentionFloor();
-  const auto& chunks = storage->sealedChunks();
   std::size_t row_count = 0;
-  for (const TopicChunk& chunk : chunks) {
+  for (const TopicChunk& chunk : storage->sealedChunks()) {
     row_count += chunk.stats.row_count;
   }
   rows.reserve(row_count);
 
-  for (const TopicChunk& chunk : chunks) {
-    for (std::size_t row = 0; row < chunk.stats.row_count; ++row) {
-      if (chunk.readTimestamp(row) < retention_floor) {
-        continue;  // logically evicted by retention
-      }
+  forEachRowInTimeOrder(*storage, [&rows, &source](const TopicChunk& chunk, std::size_t row) {
+    if (std::isfinite(readY(chunk, source.column_index, row))) {
       rows.push_back(RowRef{.chunk = &chunk, .row = row});
     }
-  }
+  });
   return rows;
 }
 
