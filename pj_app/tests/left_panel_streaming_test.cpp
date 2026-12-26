@@ -3,15 +3,22 @@
 
 // Start starts the source the combo shows, whoever set it (a user, a repopulation, a layout), and only a user's pick
 // becomes the remembered default. A restored streaming buffer reaches the streams through streamingBufferChanged.
-// Which buffer a layout brings is MainWindow's decision, covered in streaming_preset_test.cpp.
+// Which buffer a layout brings is MainWindow's decision, covered in streaming_preset_test.cpp. The recent popup of the
+// same panel names files as they are on disk.
 
 #include <gtest/gtest.h>
 
+#include <QAction>
 #include <QComboBox>
+#include <QDir>
 #include <QDomDocument>
+#include <QFile>
+#include <QMenu>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStringList>
+#include <QTemporaryDir>
 #include <optional>
 
 #include "pj_widgets/IntScrubber.h"
@@ -111,3 +118,41 @@ TEST(LeftPanelStreamingTest, ClearButtonFollowsStreamingActiveAndEmits) {
   panel.setStreamingActive(false);
   EXPECT_FALSE(clear->isEnabled());
 }
+
+#ifndef PJ_TARGET_WASM
+TEST(LeftPanelRecentMenuTest, AnAmpersandInAFileNameIsShown) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  const QString data_path = QDir(dir.path()).filePath(u"R&D run.csv"_s);
+  const QString layout_path = QDir(dir.path()).filePath(u"pitch&roll.xml"_s);
+  for (const QString& path : {data_path, layout_path}) {
+    ASSERT_TRUE(QFile(path).open(QIODevice::WriteOnly));
+  }
+  QSettings().clear();
+  QSettings().setValue(u"File/recent"_s, QStringList{data_path});
+  QSettings().setValue(u"Layout/recent"_s, QStringList{layout_path});
+
+  PJ::LeftPanel panel;
+  auto* menu = panel.findChild<QMenu*>(u"PJMenu"_s);
+  ASSERT_NE(menu, nullptr);
+  emit menu->aboutToShow();
+
+  // In an action's text "&&" shows as '&', and a single one underlines the letter after it instead of showing.
+  QAction* file_action = nullptr;
+  QStringList texts;
+  for (QAction* action : menu->actions()) {
+    texts.append(action->text());
+    if (action->toolTip() == data_path) {
+      file_action = action;
+    }
+  }
+  EXPECT_TRUE(texts.contains(u"R&&D run.csv"_s)) << texts.join(u" | "_s).toStdString();
+  EXPECT_TRUE(texts.contains(u"pitch&&roll.xml"_s)) << texts.join(u" | "_s).toStdString();
+
+  ASSERT_NE(file_action, nullptr);
+  QSignalSpy selected(&panel, &PJ::LeftPanel::recentFileSelected);
+  file_action->trigger();
+  ASSERT_EQ(selected.count(), 1);
+  EXPECT_EQ(selected.first().at(0).toString(), data_path);
+}
+#endif

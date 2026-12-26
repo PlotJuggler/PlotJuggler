@@ -33,6 +33,7 @@
 #endif
 #include "pj_runtime/ToolboxTags.h"
 #include "pj_widgets/IntScrubber.h"
+#include "pj_widgets/OwnedMenu.h"
 #include "pj_widgets/ScrubberBase.h"
 #include "pj_widgets/SvgUtil.h"
 #include "ui_LeftPanel.h"
@@ -84,7 +85,7 @@ LeftPanel::LeftPanel(QWidget* parent) : QWidget(parent), ui_(new Ui::LeftPanel) 
     header_font.setWeight(QFont::DemiBold);
     header->setFont(header_font);
     for (const BrowserPersistence::LayoutRecipe& recipe : recipes) {
-      QAction* action = recent_menu->addAction(recipe.name);
+      QAction* action = recent_menu->addAction(literalMenuText(recipe.name));
       action->setToolTip(tr("Stored in this browser; no source file bytes are retained."));
       connect(action, &QAction::triggered, this, [this, id = recipe.id]() { emit recentLayoutSelected(id); });
     }
@@ -120,7 +121,7 @@ LeftPanel::LeftPanel(QWidget* parent) : QWidget(parent), ui_(new Ui::LeftPanel) 
     if (!layouts.isEmpty()) {
       add_header(tr("Layouts"));
       for (const QString& path : layouts) {
-        QAction* action = recent_menu->addAction(QFileInfo(path).fileName());
+        QAction* action = recent_menu->addAction(literalMenuText(QFileInfo(path).fileName()));
         action->setToolTip(path);
         connect(action, &QAction::triggered, this, [this, path]() { emit recentLayoutSelected(path); });
       }
@@ -128,7 +129,7 @@ LeftPanel::LeftPanel(QWidget* parent) : QWidget(parent), ui_(new Ui::LeftPanel) 
     if (!files.isEmpty()) {
       add_header(tr("Files"));
       for (const QString& path : files) {
-        QAction* action = recent_menu->addAction(QFileInfo(path).fileName());
+        QAction* action = recent_menu->addAction(literalMenuText(QFileInfo(path).fileName()));
         action->setToolTip(path);
         connect(action, &QAction::triggered, this, [this, path]() { emit recentFileSelected(path); });
       }

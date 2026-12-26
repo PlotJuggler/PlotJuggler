@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "pj_runtime/ExtensionCatalogService.h"
+#include "pj_widgets/OwnedMenu.h"
 #include "pj_widgets/SvgUtil.h"
 
 namespace PJ {
@@ -82,10 +83,9 @@ void CustomWidgetPickerMenu::rebuild(ExtensionCatalogService& extensions, qreal 
   const int side = style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, this);
   const QSize icon_size(side, side);
   const QString theme = currentTheme();
-  // Manifest text is plain: '&' would mark a shortcut in the entry, and markup would render in the tooltip.
-  const auto plain = [](QString text) { return text.replace(u'&', QStringLiteral("&&")); };
+  // Manifest text is plain: markup would render in the tooltip.
   for (const Row& row : rows) {
-    QAction* action = addAction(tr("%1 (from %2)").arg(plain(row.name), plain(row.plugin_name)));
+    QAction* action = addAction(tr("%1 (from %2)").arg(literalMenuText(row.name), literalMenuText(row.plugin_name)));
     action->setIcon(widgetIcon(row.icon, theme, icon_size, dpr));
     if (!row.enabled) {
       action->setEnabled(false);

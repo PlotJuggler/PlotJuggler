@@ -483,6 +483,8 @@ TEST_F(LogDockWidgetTest, SameNameTopicsOfTwoDatasetsAreToldApartAndHideApart) {
   // A dataset renamed (a replacing reload's commit) relabels its topic.
   catalog_->setDatasetDisplayName(base, u"base (2).mcap"_s);
   EXPECT_EQ(menu->actions()[1]->text(), u"base (2).mcap:/rosout"_s);
+  catalog_->setDatasetDisplayName(base, u"R&D.mcap"_s);
+  EXPECT_EQ(menu->actions()[1]->text(), u"R&&D.mcap:/rosout"_s) << "a lone & would not show";
 
   menu->actions()[1]->setChecked(false);
   const std::vector<QString> robot_rows{u"rosout 1"_s, u"rosout 2"_s, u"rosout 3"_s};

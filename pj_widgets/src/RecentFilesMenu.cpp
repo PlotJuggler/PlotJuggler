@@ -8,6 +8,8 @@
 #include <QSettings>
 #include <utility>
 
+#include "pj_widgets/OwnedMenu.h"
+
 namespace PJ {
 
 RecentFilesMenu::RecentFilesMenu(QString settings_key, int max_entries, QWidget* parent)
@@ -63,7 +65,7 @@ bool RecentFilesMenu::isEmpty() const {
 void RecentFilesMenu::rebuildMenu() {
   menu_->clear();
   for (const QString& path : files_) {
-    QAction* action = menu_->addAction(path);
+    QAction* action = menu_->addAction(literalMenuText(path));
     connect(action, &QAction::triggered, this, [this, path]() { emit activated(path); });
   }
   if (!files_.isEmpty()) {

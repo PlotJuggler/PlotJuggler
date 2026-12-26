@@ -26,6 +26,7 @@
 #include <utility>
 
 #include "pj_widgets/HeaderResizePolicy.h"
+#include "pj_widgets/OwnedMenu.h"
 #include "pj_widgets/Scrollbar.h"
 #include "ui_LogView.h"
 
@@ -418,7 +419,7 @@ void LogView::refreshTopics() {
   QMenu* menu = ui_->topicsButton->menu();
   menu->clear();
   for (const auto& [id, label] : topics_) {
-    QAction* action = menu->addAction(label);
+    QAction* action = menu->addAction(literalMenuText(label));
     action->setCheckable(true);
     action->setChecked(!topicHidden(id));
     action->setData(id);
