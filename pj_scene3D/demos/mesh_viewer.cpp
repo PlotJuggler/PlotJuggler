@@ -226,7 +226,6 @@ int main(int argc, char** argv) {
   view->setTransformBuffer(ctx.tf_buffer);
   view->setAxesVisible(false);
   view->setTfConnectionsVisible(false);
-  std::string floor_frame = kFloor;
   view->setTrackerTime(kTime);
   view->meshShadingParams().collisions_visible = false;
   ui.source->setText(QFileInfo(path).fileName());
@@ -258,10 +257,6 @@ int main(int argc, char** argv) {
       return 1;
     }
     const auto& model = *robot->robotModel();
-    while (std::any_of(
-        model.links.begin(), model.links.end(), [&](const auto& link) { return link.name == floor_frame; })) {
-      floor_frame += '_';
-    }
     root = model.root_link;
     for (const auto& link : model.links) {
       if (std::none_of(
@@ -278,7 +273,7 @@ int main(int argc, char** argv) {
     view->setLayers({robot.get()});
     QObject::connect(robot.get(), &Scene3DLayer::repaintRequested, view, &SceneViewWidget::invalidateContent);
   }
-  view->setFixedFrame(floor_frame);
+  view->setFixedFrame(kFloor);
   ui.studio->setVisible(!cloud);
   ui.ground->setVisible(!cloud);
   ui.edl->setVisible(cloud);
@@ -353,10 +348,13 @@ int main(int argc, char** argv) {
   window.resize(1360, 800);
   window.show();
   QMetaObject::Connection pending;
+  const auto loading = [&] {
+    return robot && robot->loadedMeshCount() + robot->missingMeshCount() < robot->totalMeshCount();
+  };
   const auto ready = [&] {
     if (robot) {
       ui.status->setText(robot->statusText());
-      if (robot->loadedMeshCount() + robot->missingMeshCount() < robot->totalMeshCount()) {
+      if (loading()) {
         return;
       }
       bounds = robotBounds(*robot, *ctx.tf_buffer, root);
@@ -366,7 +364,7 @@ int main(int argc, char** argv) {
         return;
       }
       const float lift = -bounds.min.z;
-      if (!ctx.tf_buffer->setTransform({kTime, floor_frame, root, {{0, 0, lift}, {1, 0, 0, 0}}})) {
+      if (!ctx.tf_buffer->setTransform({kTime, kFloor, root, {{0, 0, lift}, {1, 0, 0, 0}}})) {
         app.exit(1);
         return;
       }
@@ -380,7 +378,7 @@ int main(int argc, char** argv) {
       capture(ui, dir, true);
     }
   };
-  if (robot && robot->loadedMeshCount() + robot->missingMeshCount() < robot->totalMeshCount()) {
+  if (loading()) {
     pending = QObject::connect(robot.get(), &RobotModelLayer::meshLoadStatusChanged, view, ready);
   } else {
     QTimer::singleShot(0, view, ready);

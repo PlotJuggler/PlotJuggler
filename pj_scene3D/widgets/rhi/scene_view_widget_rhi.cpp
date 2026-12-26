@@ -639,8 +639,17 @@ void SceneViewWidget::setMeshShadingParams(const MeshShadingParams& params) {
   }
 }
 
+void SceneViewWidget::startMotionScale() {
+  // Only a live chain: its rejection is keyed by size, so the motion size would probe a rejected chain again on
+  // every gesture.
+  if (effects_.adaptive && hdr_->state.last_active) {
+    interaction_timer_.start();
+  }
+}
+
 void SceneViewWidget::grabPresentedFrame(std::function<void(const QImage&)> done) {
-  invalidateContent();  // the presented frame must be a real one (docs/TECHNICAL_NOTES.md "Qt workarounds")
+  interaction_timer_.stop();  // a capture is at the configured scale
+  invalidateContent();        // the presented frame must be a real one (docs/TECHNICAL_NOTES.md "Qt workarounds")
   PJ::grabPresentedFrame(*this, std::move(done));
 }
 
@@ -1119,7 +1128,7 @@ void SceneViewWidget::render(QRhiCommandBuffer* command_buffer) {
   // The HDR chain renders at render_scale x the output and the present pass
   // downsamples it (SSAA); the direct fallback stays at output size.
   const QSize output_size = target->pixelSize();
-  const float scale = interaction_timer_.isActive() ? 0.7F : render_scale_;
+  const float scale = interaction_timer_.isActive() && hdr_->state.last_active ? 0.7F : render_scale_;
   const QSize scaled_size(
       std::max(1, static_cast<int>(std::lround(static_cast<float>(output_size.width()) * scale))),
       std::max(1, static_cast<int>(std::lround(static_cast<float>(output_size.height()) * scale))));
@@ -1498,9 +1507,16 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
                    view.projection, render_size, static_cast<float>(devicePixelRatio()), pixel_scale,
                    frame.hdr_active && (effects_.cloud_edl || effects_.preserve_colors)});
   pose_pass_->prepare(context, tf_triad_instances_, tf_triad_revision_);
+  // The ground receiver filters wider than the casters' footprint (the radius of grid_cell.frag's ground branch,
+  // stretched on the plane by the light's slant): without the margin the quad cuts the soft edge.
+  AABB ground_bounds = render_shadow_bounds;
+  const float ground_margin = shadow_fit.world_units_per_texel * std::max(5.0F, look::kShadowSoftnessTexels * 2.5F) /
+                              std::max(std::abs(shading_params_.key_light_dir.z), 0.1F);
+  ground_bounds.min -= glm::vec3(ground_margin, ground_margin, 0.0F);
+  ground_bounds.max += glm::vec3(ground_margin, ground_margin, 0.0F);
   grid_pass_->prepare(
       context, shadow_active,
-      shadow_active && effects_.ground && (!grid_visible_ || grid_style_ == GridStyle::kLines) ? &render_shadow_bounds
+      shadow_active && effects_.ground && (!grid_visible_ || grid_style_ == GridStyle::kLines) ? &ground_bounds
                                                                                                : nullptr);
   occupancy_pass_->prepare(context);
   voxel_pass_->prepare(context);
@@ -1674,9 +1690,7 @@ void SceneViewWidget::mouseMoveEvent(QMouseEvent* event) {
     return;
   }
   if (before != camera_->state()) {
-    if (effects_.adaptive) {
-      interaction_timer_.start();
-    }
+    startMotionScale();
     camera_gesture_changed_ = true;
   }
   invalidateContent();
@@ -1686,10 +1700,10 @@ void SceneViewWidget::mouseMoveEvent(QMouseEvent* event) {
 void SceneViewWidget::wheelEvent(QWheelEvent* event) {
   const float ticks = static_cast<float>(event->angleDelta().y()) / 120.0F;
   const CameraState before = camera_->state();
-  if (effects_.adaptive && ticks != 0.0F) {
-    interaction_timer_.start();
-  }
   camera_->zoomToCursor(ticks, glm::vec2(event->position().x(), event->position().y()), width(), height());
+  if (before != camera_->state()) {
+    startMotionScale();
+  }
   invalidateContent();
   emitPresentationIfChanged(before);
   event->accept();

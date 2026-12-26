@@ -196,9 +196,8 @@ void TrailRhiPass::prepare(
 bool TrailRhiPass::submit(
     QRhiCommandBuffer* command_buffer, const Draw& draw, ScenePass pass, const ScenePipelineRegistry& registry,
     const QRhiViewport& viewport) const {
-  // Only the colour pass bypasses grading. Depth replay needs the ribbon's opaque coverage.
-  if (pass == ScenePass::kHdrColor && preserve_colors_) {
-    pass = ScenePass::kHdrAnnotation;
+  if (preserve_colors_) {
+    pass = ungradedPass(pass);
   }
   QRhiGraphicsPipeline* pipeline = registry.resolve(pipeline_, pass);
   if (pipeline == nullptr) {

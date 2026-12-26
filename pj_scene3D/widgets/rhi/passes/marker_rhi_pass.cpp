@@ -859,8 +859,8 @@ const ScenePipeline* MarkerRhiPass::instancePipeline(const Draw& draw) const {
 bool MarkerRhiPass::submit(
     QRhiCommandBuffer* command_buffer, const Draw& draw, ScenePass pass, const ScenePipelineRegistry& registry,
     const QRhiViewport& viewport) const {
-  if (pass == ScenePass::kHdrColor && preserve_colors_) {
-    pass = ScenePass::kHdrAnnotation;
+  if (preserve_colors_) {
+    pass = ungradedPass(pass);
   }
   QRhiGraphicsPipeline* pipeline = registry.resolve(instancePipeline(draw), pass);
   if (pipeline == nullptr || draw.count == 0U) {

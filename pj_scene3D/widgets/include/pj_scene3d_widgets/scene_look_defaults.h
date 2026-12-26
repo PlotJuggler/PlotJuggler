@@ -60,9 +60,10 @@ inline constexpr float kSsaoRadiusM = 0.4f;  // SSAO sample radius (metres)
 inline constexpr float kSsaoPower = 1.0f;    // SSAO contrast exponent
 inline constexpr float kEdlStrength = 1.0f;  // EDL response strength
 inline constexpr float kEdlRadiusPx = 0.6f;  // EDL neighbour radius (pixels)
-// Per-neighbour clamp on the log-depth gap (EDL is mesh-only). Surface creases produce gaps far below it; only a mesh
-// pixel's silhouette (against a farther mesh, a non-mesh pixel or the empty background) exceeds it and gets bounded,
-// turning a solid black band into a graded outline. Raising it darkens and widens that outline.
+// Per-neighbour clamp on the log-depth gap of the mesh EDL (clouds have their own shading in present.frag). Surface
+// creases produce gaps far below it; only a mesh pixel's silhouette (against a farther mesh, a non-mesh pixel or the
+// empty background) exceeds it and gets bounded, turning a solid black band into a graded outline. Raising it darkens
+// and widens that outline.
 inline constexpr float kEdlMaxGap = 0.02f;
 
 // Mesh shadows: PCF penumbra radius in shadow-map texels (16-tap Poisson disk). Larger = softer edge; the world-space

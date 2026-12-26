@@ -569,7 +569,9 @@ class SceneViewWidget : public QRhiWidget {
     bool operator==(const RenderEffects&) const = default;
   };
   RenderEffects effects_;
+  // Running while a live HDR chain renders at the camera-motion scale.
   QTimer interaction_timer_;
+  void startMotionScale();
   float render_scale_ = 1.0F;
   bool show_perf_hud_ = false;
   QElapsedTimer cpu_timer_;

@@ -42,6 +42,10 @@ class SceneViewTestAccess {
     return view.effects_;
   }
   static void setEffects(SceneViewWidget& view, RenderEffects effects);
+  // Running while the HDR chain renders at the camera-motion scale.
+  [[nodiscard]] static QTimer& interactionTimer(SceneViewWidget& view) {
+    return view.interaction_timer_;
+  }
 
   // The families' own counters (lastLayerCount(), lastBounds(), ...) are read
   // through the passes below; the view's own are here.
@@ -78,7 +82,7 @@ class SceneViewTestAccess {
   // one: its render pass descriptor and sample count.
   [[nodiscard]] static bool pipelinesBuiltForTarget(const SceneViewWidget& view);
   // The scene pipelines registered, and their variants created so far: direct
-  // (the widget's target) and HDR (HDR colour plus depth replay).
+  // (the widget's target) and HDR (HDR colour, annotation and depth replay).
   struct PipelineCounts {
     int registered = 0;
     int directs = 0;

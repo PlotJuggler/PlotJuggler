@@ -904,16 +904,29 @@ TEST_F(Scene3dRhiRenderTest, CameraMotionRestoresFullResolution) {
   scene.frame();
   auto* view = scene.view();
   GRAB_OR_SKIP(full, view, "full");
-  QTest::mousePress(view, Qt::LeftButton, Qt::NoModifier, QPoint(60, 60));
-  QTest::mouseMove(view, QPoint(90, 60));
-  QTest::mouseRelease(view, Qt::LeftButton, Qt::NoModifier, QPoint(90, 60));
-  GRAB_OR_SKIP(moving, view, "moving");
-  EXPECT_EQ(moving.size(), full.size());
   ASSERT_TRUE(SceneViewTestAccess::stage(*view, SceneViewTestAccess::Stage::kHdr).last_active);
-  EXPECT_EQ(SceneViewTestAccess::hdrRenderSize(*view), full.size() * 0.7F);
-  QTest::qWait(300);
-  GRAB_OR_SKIP(rest, view, "rest");
-  EXPECT_EQ(SceneViewTestAccess::hdrRenderSize(*view), full.size());
+  const auto drag = [view](int from_x, int to_x) {
+    QTest::mousePress(view, Qt::LeftButton, Qt::NoModifier, QPoint(from_x, 60));
+    QTest::mouseMove(view, QPoint(to_x, 60));
+    QTest::mouseRelease(view, Qt::LeftButton, Qt::NoModifier, QPoint(to_x, 60));
+  };
+  const auto hdr_size = [view] { return SceneViewTestAccess::hdrRenderSize(*view); };
+  QTimer& timer = SceneViewTestAccess::interactionTimer(*view);
+  timer.setInterval(60'000);  // the moving frame cannot race the timeout
+  drag(60, 90);
+  // Rounded as render() rounds it.
+  const auto motion = [](int pixels) { return static_cast<int>(std::lround(static_cast<float>(pixels) * 0.7F)); };
+  const QSize motion_size(motion(full.width()), motion(full.height()));
+  EXPECT_TRUE(QTest::qWaitFor([&] { return hdr_size() == motion_size; }, 3000));
+  // The timeout alone repaints at full resolution: no capture or other invalidation runs here.
+  timer.start(1);
+  EXPECT_TRUE(QTest::qWaitFor([&] { return hdr_size() == full.size(); }, 3000));
+  // A capture during the motion window is taken at full resolution.
+  timer.setInterval(60'000);
+  drag(90, 60);
+  GRAB_OR_SKIP(capture, view, "capture");
+  EXPECT_EQ(capture.size(), full.size());
+  EXPECT_EQ(hdr_size(), full.size());
 }
 
 // The full quality chain runs on a mesh + points + markers scene (HDR, SSAO, EDL and shadows, no silent fallback) and
@@ -1252,9 +1265,10 @@ TEST_F(Scene3dRhiRenderTest, OrientationShadowFallsAwayFromTheLight) {
   EXPECT_NEAR(centroid.y(), expected.y(), shadowed.height() * 0.025) << "expected y=" << expected.y();
 }
 
-// Content only in the top-left quadrant: SSAO (a concave crease between two cubes) and EDL (a box model's depth
-// edges) must darken only there. The present pass samples coverage, AO and depth textures; any read flipped in Y or
-// mirrored in X moves the darkening to another quadrant.
+// Content only in the top-left quadrant: SSAO (a concave crease between two cubes, graded here: preserved marker
+// colours bypass the grade and its SSAO) and EDL (a box model's depth edges) must darken only there. The present pass
+// samples coverage, AO and depth textures; any read flipped in Y or mirrored in X moves the darkening to another
+// quadrant.
 TEST_F(Scene3dRhiRenderTest, OrientationSsaoAndEdlStayWithTheirContent) {
   RhiScene scene;
   scene.addEntities({
@@ -1268,6 +1282,7 @@ TEST_F(Scene3dRhiRenderTest, OrientationSsaoAndEdlStayWithTheirContent) {
   scene.frame();
   SceneViewWidget* view = scene.view();
   view->setGridVisible(false);
+  SceneViewTestAccess::setEffects(*view, {.preserve_colors = false});
   GRAB_OR_SKIP(both, view, "ssao_edl");
   ASSERT_TRUE(SceneViewTestAccess::stage(*view, SceneViewTestAccess::Stage::kSsao).last_active)
       << SceneViewTestAccess::stage(*view, SceneViewTestAccess::Stage::kSsao).capability_error.toStdString();

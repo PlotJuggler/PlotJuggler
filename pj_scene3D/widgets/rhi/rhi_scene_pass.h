@@ -311,6 +311,12 @@ inline QRhiGraphicsPipeline::TargetBlend annotationAlphaBlend() {
   return blend;
 }
 
+/// The pass a family that bypasses the grade resolves its pipelines for: only the HDR colour pass changes; the depth
+/// replay keeps the description's blend, because it needs the draw's opaque coverage.
+[[nodiscard]] inline ScenePass ungradedPass(ScenePass pass) {
+  return pass == ScenePass::kHdrColor ? ScenePass::kHdrAnnotation : pass;
+}
+
 /// Per-frame values a family reads in prepare(), after admission.
 struct RhiFrameContext {
   QRhi* rhi = nullptr;

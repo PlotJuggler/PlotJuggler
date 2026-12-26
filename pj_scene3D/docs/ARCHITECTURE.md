@@ -170,8 +170,8 @@ rebuilds with its caster pipeline; without it the EDL mask pass is skipped.
 `render()` runs once per frame, in order:
 
 1. **Failure state.** Without the base resources, clear to the backdrop and stop.
-2. **HDR decision** at the render size (output × `render_scale`). An HDR variant that failed last frame rejects HDR
-   for that size first.
+2. **HDR decision** at the render size (output × `render_scale`, or the camera-motion scale while a live chain
+   follows a gesture). An HDR variant that failed last frame rejects HDR for that size first.
 3. **Admit** (`admitFrame`): resolve the effective fixed frame once, then per visible layer `prepareForRender()`
    against the remaining per-view budget with its placement (`PlaceFn`). This is the only place a budget is
    consumed. Placement comes before budget, so a layer that cannot be placed reserves nothing ahead of a later one.
@@ -291,7 +291,8 @@ sample where the replay rasterizes the pixel centre, so the EDL mask pipelines c
 the resolve chain. `SceneViewTestAccess::setForceDepthReplay()` keeps the replay for comparison.
 
 **SSAO** writes raw AO into coverage green from the depth (deterministic hemisphere kernel, `ssao_kernel.h`); the
-present blurs it and applies it scene-wide before EDL and the tonemap.
+present blurs it and applies it to every graded pixel before EDL and the tonemap. Pixels that bypass the grade
+(opaque points, markers, trails and the other annotations) show none.
 
 **Mesh EDL** uses a separate mask. The mask pass replays only the prepared model ranges with red-only writes and
 `LessOrEqual` depth tests against the scene depth, so non-mesh depth still occludes hidden meshes. The present
@@ -318,8 +319,11 @@ or layout XML.
   coverage. The direct path already uses display colours and has no screen-space cloud shading.
 - The point pass uploads vertices in their original order and draws every point of each visible cloud.
   Camera distance can change how a cube is drawn, while its point count stays the same.
-- Camera drags and wheel zoom temporarily lower the HDR render scale. The idle timer restores the configured
-  scale. Output size, overlays, camera and layer data stay unchanged.
+- Camera drags and wheel zoom that move the camera temporarily lower the render scale of a live HDR chain. The
+  idle timer restores the configured scale. A chain rejected at the configured size stays rejected: the rejection
+  is keyed by size, so the motion size would probe it again on every gesture. `grabPresentedFrame()` ends the motion
+  window, so a capture is always at the configured scale. Output size, overlays, camera and layer data stay
+  unchanged.
 
 Build just the viewer with `./build.sh --target scene3d_mesh_viewer`. From a configured desktop build:
 
@@ -1013,6 +1017,13 @@ layer's config widget. The look knobs (tonemap, exposure, saturation, SSAO, EDL)
 
 ## Known gaps
 
+- The opaque-cloud tag shares the HDR alpha with the grade weight. A translucent draw over an opaque cloud (alpha
+  `a` leaves `8 - 7a`) and a pixel where MSAA or the motion scale mixes cloud and other samples stay tagged: the
+  whole pixel bypasses the grade and takes the cloud depth shading. A separate class attachment would remove this.
+- The faded outside-range points of a field-coloured cloud draw blended and untagged: they are graded while the
+  in-range points of the same cloud are not.
+- Each change between the motion scale and the configured scale reallocates the HDR chain's targets (the pipelines
+  are kept). No frame-time measurement shows that the lower scale pays for it.
 - Paths, laser scans and a camera image/frustum view are not implemented; nor are heading/pose follow, saved views,
   camera sync across docks.
 - An interpolating lookup blends any two consecutive samples of an edge, however far apart: a frame republished

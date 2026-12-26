@@ -80,7 +80,7 @@ class GridRhiPass {
   /// Uploads freshly built vertices and the origin offset, and picks the cell
   /// pipeline: the shadow receiver when `shadow_active`. When a vertex buffer
   /// cannot grow, its part draws nothing until an upload succeeds.
-  void prepare(const RhiFrameContext& frame, bool shadow_active, const AABB* ground_bounds = nullptr);
+  void prepare(const RhiFrameContext& frame, bool shadow_active, const AABB* ground_bounds);
   /// Records the prelude: grid cells, grid lines, then connection lines.
   void submit(
       QRhiCommandBuffer* command_buffer, ScenePass pass, const ScenePipelineRegistry& registry,
@@ -131,6 +131,7 @@ class GridRhiPass {
   const ScenePipeline* connection_line_pipeline_ = nullptr;
   const ScenePipeline* ground_pipeline_ = nullptr;
   QRhiBuffer* ground_buffer_ = nullptr;
+  quint32 ground_capacity_ = 0;
   bool ground_visible_ = false;
   const ScenePipeline* shadow_pipeline_ = nullptr;
   // binding 3 of grid.vert/grid_cell.*: the grid's offset and line parameters,

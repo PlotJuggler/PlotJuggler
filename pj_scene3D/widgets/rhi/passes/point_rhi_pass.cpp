@@ -129,11 +129,7 @@ bool PointRhiPass::ensurePipelines(Layout layout, Geometry geometry, bool faded)
     if (pair[half] == nullptr && !attempted[half]) {
       attempted[half] = true;
       desc.depth_write = half == 0;
-      if (half == 0) {
-        desc.blend->enable = false;
-      } else {
-        desc.blend = PJ::straightAlphaBlend();
-      }
+      desc.blend->enable = half != 0;  // the opaque half writes the cloud tag unblended
       pair[half] = registry_->add(desc, part_, optional);
     }
   }

@@ -765,6 +765,17 @@ TEST_F(Scene3dRhiFailureTest, MissingHdrPipelineVariantFallsBackToDirect) {
   view->setGridVisible(true);
   EXPECT_TRUE(with_grid != without_grid) << "the direct fallback lost the grid";
 
+  // A camera gesture renders at another size, which the size-keyed rejection does not cover: it must not probe the
+  // rejected chain again.
+  const std::uint64_t settled = SceneViewTestAccess::stageTimes(*view).frames_withheld;
+  QTest::mousePress(view, Qt::LeftButton, Qt::NoModifier, QPoint(60, 60));
+  QTest::mouseMove(view, QPoint(90, 60));
+  QTest::mouseRelease(view, Qt::LeftButton, Qt::NoModifier, QPoint(90, 60));
+  int frames = 0;
+  ASSERT_TRUE(scene.renderUntil([&] { return ++frames > 5; }));
+  EXPECT_EQ(SceneViewTestAccess::stageTimes(*view).frames_withheld, settled) << "the gesture rebuilt the HDR chain";
+  EXPECT_FALSE(SceneViewTestAccess::stage(*view, SceneViewTestAccess::Stage::kHdr).last_active);
+
   fault.clear();
   scene.resize();  // the HDR rejection is latched per output size
   ASSERT_TRUE(scene.renderUntil(

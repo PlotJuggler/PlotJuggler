@@ -115,6 +115,7 @@ bool GridRhiPass::createShadowReceiver(
 void GridRhiPass::releaseShadowReceiver(ScenePipelineRegistry& registry) {
   registry.remove(ground_pipeline_);
   ground_pipeline_ = nullptr;
+  ground_visible_ = false;
   registry.remove(shadow_pipeline_);
   delete shadow_shader_resources_;
   shadow_pipeline_ = nullptr;
@@ -194,14 +195,7 @@ void GridRhiPass::prepare(const RhiFrameContext& frame, bool shadow_active, cons
     const auto corner = [z](float x, float y) { return ColorVertex{x, y, z, 0, 0, 0, -1}; };
     const std::array corners{corner(lo.x, lo.y), corner(hi.x, lo.y), corner(hi.x, hi.y),
                              corner(lo.x, lo.y), corner(hi.x, hi.y), corner(lo.x, hi.y)};
-    if (!ground_buffer_) {
-      ground_buffer_ = frame.rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, sizeof(corners));
-      if (ground_buffer_ && !ground_buffer_->create()) {
-        delete ground_buffer_;
-        ground_buffer_ = nullptr;
-      }
-    }
-    if (ground_buffer_) {
+    if (ensureVertexBuffer(frame.rhi, ground_buffer_, ground_capacity_, sizeof(corners), sizeof(corners))) {
       frame.updates->updateDynamicBuffer(ground_buffer_, 0, sizeof(corners), corners.data());
       ground_visible_ = true;
     }
@@ -287,6 +281,7 @@ void GridRhiPass::release() {
   delete shader_resources_;
   delete ground_buffer_;
   ground_buffer_ = nullptr;
+  ground_capacity_ = 0;
   ground_visible_ = false;
   ground_pipeline_ = nullptr;
   delete grid_buffer_;
