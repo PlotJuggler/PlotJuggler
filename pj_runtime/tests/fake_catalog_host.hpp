@@ -14,8 +14,8 @@ namespace PJ::testing {
 // A catalog-only toolbox host with optionally named object datasets and field COUNT
 // and TYPE the test controls. Neither existing fake covers this:
 // ToolboxTestStore stamps every field float64 with real timestamps/values
-// (it exists for the read path), and FakeMultiDatasetHost fixes one float64
-// "value" field per topic (it exists for the several-datasets path). Tests
+// (it exists for the read path), and FakeMultiDatasetHost gives every
+// topic of a dataset the same float64 fields (it exists for the several-datasets path). Tests
 // that need topics with many fields of assorted types, or object topics, use
 // this one.
 //

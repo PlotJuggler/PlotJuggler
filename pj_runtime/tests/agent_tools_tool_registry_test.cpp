@@ -1154,6 +1154,29 @@ TEST(ToolRegistry, UnreadAppearsInBatchAndBucketsModes) {
   EXPECT_TRUE(bj.contains("unread")) << bj.dump();
 }
 
+// Two runs share their topic names: each run's topic is counted on its own, under the qualified name its series carry.
+TEST(ToolRegistry, UnreadTellsTheSameTopicOfTwoDatasetsApart) {
+  ToolRegistry reg;
+  PJ::testing::ToolboxTestStore samples;
+  samples.addTopic("/imu").addField("/imu", "x", {0, kSec}, {1.0, 2.0});
+  PJ::testing::FakeMultiDatasetHost host;
+  host.addDataset("run_a.mcap", {"/imu"}, {"x", "y"}).addDataset("run_b.mcap", {"/imu"}, {"x", "y"});
+  const PJ_field_handle_t served{{1}, 1};
+  host.servedBy(samples.makeHost(), {served, served});
+  ToolContext ctx;
+  ctx.host = PJ::sdk::ToolboxHostView(host.makeHost());
+
+  const auto r = reg.execute(
+      "read_series", {{"paths", json::array({"run_a.mcap:/imu/x", "run_b.mcap:/imu/y"})}, {"mode", "stats"}}, ctx);
+  ASSERT_TRUE(r.ok) << r.content;
+  const json j = json::parse(r.content);
+  EXPECT_FALSE(j.contains("failed")) << j.dump();
+  const json unread = j.value("unread", json::object());
+  ASSERT_EQ(unread.size(), 2u) << j.dump();
+  EXPECT_EQ(unread["run_a.mcap:/imu"]["fields"], json::array({"y"})) << j.dump();
+  EXPECT_EQ(unread["run_b.mcap:/imu"]["fields"], json::array({"x"})) << j.dump();
+}
+
 // A path that names neither a series nor a topic is unaffected by this
 // feature: the existing unknown-series error still fires.
 TEST(ToolRegistry, UnknownTopicStillErrors) {
