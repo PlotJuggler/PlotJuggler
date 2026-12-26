@@ -63,8 +63,7 @@ resource; the dock (`Scene3DDockWidget`, an `IDataWidget` on `pj_scene_common`'s
 
 - `core/` (no Qt, no GPU; public links `glm`, `pj_base`, `nlohmann_json`, `pj_tf`): cameras, frame picking and
   connection lines over `pj_tf`, object placement (`tf/object_placement.h`), the occupancy and mesh-map
-  reconstructors, point-cloud conversion and codecs,
-  `pointcloud_sampling.h` (packed spatial blocks and view-dependent prefixes), depth back-projection, `scene_limits.h`, trail sampling, the
+  reconstructors, point-cloud conversion and codecs, depth back-projection, `scene_limits.h`, trail sampling, the
   grid-map, mesh-map and voxel views, the shadow camera.
 - `widgets/include/pj_scene3d_widgets/`: `Scene3DDockWidget.h`, `scene_view_widget.h`, `scene3d_layer.h` (the layer
   contract), `point_renderable.h`, `model_renderable.h`, `resolve_object.h`, `latest_wins_worker.h`,

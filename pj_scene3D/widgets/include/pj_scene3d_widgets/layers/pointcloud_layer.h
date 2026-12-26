@@ -173,9 +173,6 @@ class PointCloudLayer : public Scene3DLayer, public PointRenderable {
   [[nodiscard]] PointVertexFormat vertexFormat() const override {
     return vertex_format_;
   }
-  [[nodiscard]] bool allowSpatialLod() const override {
-    return !streaming_;
-  }
   [[nodiscard]] std::size_t pointCount() const override {
     return point_count_;
   }

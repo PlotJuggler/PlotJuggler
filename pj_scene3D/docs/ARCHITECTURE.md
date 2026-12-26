@@ -310,16 +310,14 @@ or layout XML.
   or lines only. The receiver writes no depth. Filled cells use their own shadow receiver.
 - In HDR, opaque points can write an above-one alpha tag without blending. The tag survives a single covered
   MSAA sample. The present pass can skip colour grading and compare neighbouring cloud depths independently.
-  Cloud EDL shades the farther side of a depth break and ignores missing or non-cloud neighbours. To inspect
-  the original palette in the viewer, use `--only colors`. Shape lighting and edge blending still apply.
+  Cloud EDL shades the farther side of a depth break and ignores missing or non-cloud neighbours. It lifts
+  the light level on connected surfaces to compensate for the shading and the midtones lost when bypassing
+  grading. The brightest channel limits the gain to preserve hue. Isolated cloud pixels keep their colour.
+  To inspect the original palette in the viewer, use `--only colors`. Shape lighting and edge blending still apply.
   Markers and trails use a separate HDR blend variant that bypasses grading while preserving depth replay
   coverage. The direct path already uses display colours and has no screen-space cloud shading.
-- `pointcloud_sampling.h` partitions dense clouds into spatial blocks on upload. Shuffling within each block
-  keeps raster scans distributed even when drawing a short prefix. The core chooses the prefix from the projected
-  bounds and sprite size. `PointRhiPass` combines adjacent ranges without re-uploading on camera movement.
-  Depth clouds, layers identified as streaming, faded fields and clouds outside the size limits in
-  `PointRhiPass::prepare` keep their original order. A first sample or a long gap can qualify for sampling.
-  The partition needs a temporary packed copy and falls back to the original upload on allocation failure.
+- The point pass uploads vertices in their original order and draws every point of each visible cloud.
+  Camera distance can change how a cube is drawn, while its point count stays the same.
 - Camera drags and wheel zoom temporarily lower the HDR render scale. The idle timer restores the configured
   scale. Output size, overlays, camera and layer data stay unchanged.
 
@@ -337,7 +335,7 @@ With no arguments the viewer prompts for a URDF. It uses the joint origins and l
 Space switches between rendering with no effects and the checked effects. P toggles frame timings.
 **Save comparison** creates a folder with two PNGs
 from the same camera. `--compare DIR` writes `before.png` and `after.png` in DIR and exits. Use `--only studio`
-or `--only ground` on a robot, or `--only edl`, `--only colors` or `--only lod` on the synthetic terrain.
+or `--only ground` on a robot, or `--only edl` or `--only colors` on the synthetic terrain.
 The viewer opts into the HDR chain on software renderers unless `PJ_SCENE3D_SOFTWARE_HDR` is set explicitly.
 
 ### Presentation and overlays

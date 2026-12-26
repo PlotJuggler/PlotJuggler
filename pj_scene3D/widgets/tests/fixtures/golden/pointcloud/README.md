@@ -9,7 +9,7 @@ runs the cases once per backend, `pointcloud_golden_test.<backend>.*`
 measured worst case per backend, are in `pj_scene3D/docs/TECHNICAL_NOTES.md` "Golden images".
 
 Every scene: 256x256 view at DPR 1, light theme (white application palette),
-grid/TF axes/TF lines off, default look (including cloud depth shading, spatial sampling,
+grid/TF axes/TF lines off, default look (including cloud depth shading,
 marker and point colour preservation, and model lighting), orbit camera
 focal (0,0,0), radius 4 m, azimuth 0.6 rad, elevation 0.6 rad, 45° fov. Clouds
 are canonical `sdk::PointCloud` blobs in frame `map` (float32 xyz first unless

@@ -116,9 +116,9 @@ float edlShade(vec2 uv) {
     return exp(-response * 300.0 * edl_params.x);
 }
 
-// Ignore holes and non-cloud neighbours. A single isolated return keeps its colour.
+// Ignore holes and non-cloud neighbours. An isolated cloud pixel keeps its colour.
 // Darken the farther side of a depth break, leaving the foreground edge legible.
-float cloudShade(vec2 uv) {
+float cloudShade(vec2 uv, vec3 color) {
     float depth = texture(scene_depth, uv).r;
     if (depth >= 1.0) return 1.0;
     vec4 center = inverse_projection * vec4(uv, depth, 1.0);
@@ -130,6 +130,8 @@ float cloudShade(vec2 uv) {
         for (int j = -1; j <= 1; ++j) {
             if (i == 0 && j == 0) continue;
             vec2 p = uv + vec2(i, j) * pixel;
+            // ClampToEdge would count a lone corner pixel as its own neighbours.
+            if (any(lessThan(p, vec2(0.0))) || any(greaterThanEqual(p, vec2(1.0)))) continue;
             if (texture(scene_color, p).a <= 1.0) continue;
             float d = texture(scene_depth, p).r;
             if (d >= 1.0) continue;
@@ -139,11 +141,15 @@ float cloudShade(vec2 uv) {
             count += 1.0;
         }
     }
-    // Retain the small-signal slope but limit how dark a silhouette can become
-    // when several neighbours see the same depth jump.
+    // Restore light lost to depth shading and, for ungraded clouds, the missing
+    // midtone lift. Limit the gain by the brightest channel to preserve hue.
+    float peak = max(color.r, max(color.g, color.b));
+    float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    float lift = 0.08 + 0.22 * grade_params.z * smoothstep(0.0, 0.30, luminance);
+    float gain = min(1.0 + lift * smoothstep(0.0, 5.0, count), 1.0 / clamp(peak, 0.001, 1.0));
     const float max_darkening = 0.32;
     float response = 2.2 * sum / max(count, 3.0);
-    return 1.0 - max_darkening * (1.0 - exp(-response / max_darkening));
+    return gain * (1.0 - max_darkening * (1.0 - exp(-response / max_darkening)));
 }
 
 float ssaoShade(vec2 uv) {
@@ -163,7 +169,7 @@ float ssaoShade(vec2 uv) {
 void main() {
     vec4 scene = texture(scene_color, texture_uv);
     if (scene.a > 1.0 && grade_params.z > 0.5) {
-        float shade = grade_params.y > 0.5 ? cloudShade(texture_uv) : 1.0;
+        float shade = grade_params.y > 0.5 ? cloudShade(texture_uv, scene.rgb) : 1.0;
         fragment_color = vec4(linearToSrgb(scene.rgb * shade), 1.0);
         return;
     }
@@ -181,6 +187,6 @@ void main() {
         graded = clamp(scene.rgb, vec3(0.0), vec3(1.0));
     }
     vec3 display_linear = mix(clamp(scene.rgb, vec3(0.0), vec3(1.0)), graded, min(scene.a, 1.0));
-    if (scene.a > 1.0 && grade_params.y > 0.5) display_linear *= cloudShade(texture_uv);
+    if (scene.a > 1.0 && grade_params.y > 0.5) display_linear *= cloudShade(texture_uv, display_linear);
     fragment_color = vec4(linearToSrgb(display_linear), 1.0);
 }

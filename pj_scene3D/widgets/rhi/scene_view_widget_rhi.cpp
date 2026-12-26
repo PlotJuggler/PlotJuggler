@@ -1496,7 +1496,7 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
   point_pass_->prepare(
       context, PointRhiPass::ViewInputs{
                    view.projection, render_size, static_cast<float>(devicePixelRatio()), pixel_scale,
-                   frame.hdr_active && (effects_.cloud_edl || effects_.preserve_colors), effects_.spatial_lod});
+                   frame.hdr_active && (effects_.cloud_edl || effects_.preserve_colors)});
   pose_pass_->prepare(context, tf_triad_instances_, tf_triad_revision_);
   grid_pass_->prepare(
       context, shadow_active,

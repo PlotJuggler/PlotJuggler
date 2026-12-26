@@ -565,7 +565,6 @@ class SceneViewWidget : public QRhiWidget {
     bool ground = true;
     bool cloud_edl = true;
     bool preserve_colors = true;
-    bool spatial_lod = true;
     bool adaptive = true;
     bool operator==(const RenderEffects&) const = default;
   };

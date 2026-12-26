@@ -815,18 +815,64 @@ TEST_F(Scene3dRhiRenderTest, CloudPreservesSwatchAndEnhancesDepthBreaks) {
   scene.frame();
   auto* view = scene.view();
   view->setGridVisible(false);
+  SceneViewTestAccess::setEffects(*view, SceneViewTestAccess::kNoEffects);
+  GRAB_OR_SKIP(base, view, "base");
   SceneViewTestAccess::setEffects(*view, {.cloud_edl = false});
   GRAB_OR_SKIP(colors, view, "colors");
   const auto sample = project(*view, {-1.0F, -0.5F, 0.5F}, colors.size());
   EXPECT_LE(channelDeltaSum(meanColor(colors, sample).rgb(), swatch.rgb()), 5);
   SceneViewTestAccess::setEffects(*view, {});
   GRAB_OR_SKIP(depth, view, "depth");
-  EXPECT_GT(darkenedPixels(depth, colors), 40);
-  EXPECT_EQ(darkenedPixels(depth, colors, 42), 0) << "cloud depth breaks should not form dark outlines";
+  const int lit = qGray(meanColor(depth, sample).rgb());
+  EXPECT_NEAR(lit, qGray(meanColor(base, sample).rgb()), 10);
+  // Compare the step to the lit surface, excluding the background and partially covered pixels.
+  int shaded = 0;
+  int darkest = lit;
+  for (int y = 0; y < depth.height(); ++y) {
+    for (int x = 0; x < depth.width(); ++x) {
+      if (channelDeltaSum(colors.pixel(x, y), swatch.rgb()) > 5) {
+        continue;
+      }
+      const int value = qGray(depth.pixel(x, y));
+      darkest = std::min(darkest, value);
+      shaded += lit - value > 12 ? 1 : 0;
+    }
+  }
+  EXPECT_GT(shaded, 40);
+  EXPECT_LE(lit - darkest, 42) << "cloud depth breaks should not form dark outlines";
   EXPECT_EQ(colors.pixel(5, 5), depth.pixel(5, 5));
 }
 
-TEST_F(Scene3dRhiRenderTest, SpatialSamplingRestoresEveryPoint) {
+TEST_F(Scene3dRhiRenderTest, IsolatedCloudPointKeepsItsColourAtTheViewportCorner) {
+  RhiScene scene;
+  const auto id = scene.addPoints({{0.0F, 0.0F, 0.5F}});
+  auto* layer = dynamic_cast<pj::scene3d::PointCloudLayer*>(scene.dock()->layerFor(id));
+  ASSERT_NE(layer, nullptr);
+  layer->setShape(pj::scene3d::PointShape::kPoint);
+  layer->setSizePixels(2);
+  layer->setColorType(pj::scene3d::PointColorType::kSolid);
+  const QColor swatch("#4da6b3");
+  layer->setSolidColor(swatch);
+  scene.frame();
+  auto* view = scene.view();
+  view->setGridVisible(false);
+  GRAB_OR_SKIP(centre, view, "centre");
+  ASSERT_TRUE(SceneViewTestAccess::stage(*view, SceneViewTestAccess::Stage::kHdr).last_active);
+  ASSERT_LE(channelDeltaSum(centre.pixel(centre.width() / 2, centre.height() / 2), swatch.rgb()), 5);
+
+  // The point size and the offset from the upper left corner are in device pixels.
+  auto state = view->camera().state();
+  const float w = static_cast<float>(centre.width());
+  const float h = static_cast<float>(centre.height());
+  const auto proj = view->camera().projMatrix(w / h);
+  const glm::vec3 offset{(1.0F - 2.0F / w) / proj[0][0], (2.0F / h - 1.0F) / proj[1][1], 0.0F};
+  state.focal += glm::transpose(glm::mat3(view->camera().viewMatrix())) * offset * state.radius;
+  view->camera().adoptState(state);
+  GRAB_OR_SKIP(corner, view, "corner");
+  EXPECT_LE(channelDeltaSum(corner.pixel(0, 0), swatch.rgb()), 5);
+}
+
+TEST_F(Scene3dRhiRenderTest, DenseCloudKeepsEveryPointWhenZoomedOut) {
   RhiScene scene;
   std::vector<glm::vec3> points;
   for (int i = 0; i < 512; ++i) {
@@ -839,33 +885,17 @@ TEST_F(Scene3dRhiRenderTest, SpatialSamplingRestoresEveryPoint) {
   ASSERT_NE(layer, nullptr);
   scene.frame();
   auto* view = scene.view();
-  SceneViewTestAccess::setEffects(*view, {.spatial_lod = false});
+  const auto& pass = SceneViewTestAccess::pointPass(*view);
   GRAB_OR_SKIP(full, view, "full");
-  EXPECT_EQ(SceneViewTestAccess::pointPass(*view).submittedPoints(), points.size());
-  SceneViewTestAccess::setEffects(*view, {});
-  GRAB_OR_SKIP(lod, view, "lod");
-  EXPECT_LT(diffMask(full, lod, 120).count, 120) << "subsampling left holes in a dense raster";
-  EXPECT_GT(SceneViewTestAccess::pointPass(*view).submittedPoints(), 0U);
-  EXPECT_LT(SceneViewTestAccess::pointPass(*view).submittedPoints(), points.size() / 2);
-#ifdef PJ_RHI_TEST_HOOKS
-  const auto uploads = SceneViewTestAccess::pointPass(*view).uploadCountForTest();
-  GRAB_OR_SKIP(repeat, view, "repeat");
-  EXPECT_EQ(SceneViewTestAccess::pointPass(*view).uploadCountForTest(), uploads);
-#endif
-  SceneViewTestAccess::setEffects(*view, {.spatial_lod = false});
-  GRAB_OR_SKIP(reset, view, "reset");
-  EXPECT_EQ(SceneViewTestAccess::pointPass(*view).submittedPoints(), points.size());
-  EXPECT_EQ(diffMask(full, reset, 3).count, 0);
+  ASSERT_EQ(pass.drawsFor(layer).size(), 1U);
+  EXPECT_EQ(pass.drawsFor(layer).front().instance_count, points.size());
 
-  layer->setColorType(pj::scene3d::PointColorType::kField);
-  layer->setOutsideRangeVisible(true);
-  layer->setOutsideRangeOpacity(0.5F);
-  SceneViewTestAccess::setEffects(*view, {});
-  GRAB_OR_SKIP(faded, view, "faded");
-  EXPECT_EQ(SceneViewTestAccess::pointPass(*view).submittedPoints(), points.size());
-  layer->setColorType(pj::scene3d::PointColorType::kSolid);
-  GRAB_OR_SKIP(solid, view, "solid");
-  EXPECT_LT(SceneViewTestAccess::pointPass(*view).submittedPoints(), points.size() / 2);
+  auto state = view->camera().state();
+  state.radius *= 8.0F;
+  view->camera().adoptState(state);
+  GRAB_OR_SKIP(distant, view, "distant");
+  ASSERT_EQ(pass.drawsFor(layer).size(), 1U);
+  EXPECT_EQ(pass.drawsFor(layer).front().instance_count, points.size());
 }
 
 TEST_F(Scene3dRhiRenderTest, CameraMotionRestoresFullResolution) {

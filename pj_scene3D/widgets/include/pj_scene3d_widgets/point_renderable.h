@@ -80,9 +80,6 @@ class PointRenderable {
   [[nodiscard]] virtual int scalarAxis() const = 0;
   [[nodiscard]] virtual std::pair<float, float> scalarRange(const glm::mat4& fixed_from_source) const = 0;
   virtual void noteRenderedScalarRange(float minimum, float maximum) = 0;
-  [[nodiscard]] virtual bool allowSpatialLod() const {
-    return false;
-  }
   [[nodiscard]] virtual bool isDepthCloud() const = 0;
 };
 

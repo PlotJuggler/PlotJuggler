@@ -15,7 +15,6 @@
 #include <vector>
 
 #include "passes/grid_rhi_pass.h"
-#include "passes/point_rhi_pass.h"
 #include "pj_base/builtin/point_cloud_codec.hpp"
 #include "pj_runtime/SessionManager.h"
 #include "pj_scene3d_widgets/layers/pointcloud_layer.h"
@@ -149,9 +148,8 @@ void capture(Ui::MeshViewer& ui, const QString& dir, bool quit) {
   SceneViewTestAccess::setEffects(*ui.view, SceneViewTestAccess::kNoEffects);
   ui.view->grabPresentedFrame([&ui, dir, selected, hud, quit](const QImage& before) {
     const bool drawn = !SceneViewTestAccess::lastSubmittedLayerIds(*ui.view).empty();
-    const auto full = SceneViewTestAccess::pointPass(*ui.view).submittedPoints();
     SceneViewTestAccess::setEffects(*ui.view, selected);
-    ui.view->grabPresentedFrame([&ui, dir, before, hud, quit, full, drawn](const QImage& after) {
+    ui.view->grabPresentedFrame([&ui, dir, before, hud, quit, drawn](const QImage& after) {
       const auto effects = SceneViewTestAccess::effects(*ui.view);
       const auto active = [&](SceneViewTestAccess::Stage stage) {
         return SceneViewTestAccess::stage(*ui.view, stage).last_active;
@@ -166,9 +164,6 @@ void capture(Ui::MeshViewer& ui, const QString& dir, bool quit) {
       QString message = available ? u"Capture failed"_s : u"Requested rendering stage unavailable"_s;
       if (ok) {
         message = u"Saved %1"_s.arg(dir);
-        if (full > 0) {
-          message += u"\nPoints %1 → %2"_s.arg(full).arg(SceneViewTestAccess::pointPass(*ui.view).submittedPoints());
-        }
       }
       qInfo().noquote() << message << ui.view->renderingWarning();
       ui.status->setText(message);
@@ -196,7 +191,7 @@ int main(int argc, char** argv) {
   args.addOption({u"field"_s, u"Colour terrain by elevation"_s});
   args.addOption({u"root"_s, u"Robot package search root"_s, u"path"_s});
   args.addOption({u"compare"_s, u"Save before.png and after.png and exit"_s, u"directory"_s});
-  args.addOption({u"only"_s, u"Enable one effect (studio, ground, edl, colors, lod)"_s, u"effect"_s});
+  args.addOption({u"only"_s, u"Enable one effect (studio, ground, edl, colors)"_s, u"effect"_s});
   args.process(app);
   const QString dir = args.value(u"compare"_s);
   const bool cloud = args.isSet(u"cloud"_s);
@@ -288,7 +283,6 @@ int main(int argc, char** argv) {
   ui.ground->setVisible(!cloud);
   ui.edl->setVisible(cloud);
   ui.colors->setVisible(cloud);
-  ui.lod->setVisible(cloud);
   const QString only = args.value(u"only"_s);
   if (!only.isEmpty()) {
     auto* effect = ui.controls->findChild<QCheckBox*>(only);
@@ -308,7 +302,6 @@ int main(int argc, char** argv) {
       effects.ground = !cloud && ui.ground->isChecked();
       effects.cloud_edl = cloud && ui.edl->isChecked();
       effects.preserve_colors = cloud && ui.colors->isChecked();
-      effects.spatial_lod = cloud && ui.lod->isChecked();
       effects.adaptive = ui.adaptive->isChecked();
     }
     SceneViewTestAccess::setEffects(*view, effects);

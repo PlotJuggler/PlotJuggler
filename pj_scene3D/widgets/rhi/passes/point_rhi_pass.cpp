@@ -9,7 +9,6 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <new>
 
 #include "pj_scene3d_core/cube_draw_policy.h"
 #include "pj_scene3d_core/scene_limits.h"
@@ -193,30 +192,20 @@ void PointRhiPass::prepare(const RhiFrameContext& frame, const ViewInputs& view)
   for (const auto& admitted : admitted_) {
     PointRenderable* layer = admitted.layer;
     LayerGpu& gpu = layer_gpu_[layer];
-
+    if (!ensureLayerGpu(frame.rhi, gpu) || !uploadInstances(frame.rhi, frame.updates, layer, gpu) || gpu.count == 0) {
+      continue;
+    }
     const std::optional<AABB> source_bounds = layer->sourceBounds();
     const PointShape shape = layer->shape();
     const bool cube = shape == PointShape::kCube;
-    const auto count = static_cast<int>(layer->pointCount());
-    // Only a colormapped field has a range to leave; 0 hides, (0, 1) fades.
-    const float outside_alpha =
-        layer->colorType() == PointColorType::kField ? std::clamp(layer->outsideRangeAlpha(), 0.0F, 1.0F) : 1.0F;
-    // Limit the temporary copy to 256 MB even with a packed colour or scalar.
-    const bool spatial = view.spatial_lod && count >= 250'000 && count <= 16'000'000 && layer->allowSpatialLod() &&
-                         source_bounds && outside_alpha >= 1.0F;
-    if (!ensureLayerGpu(frame.rhi, gpu) || !uploadInstances(frame.rhi, frame.updates, layer, gpu, spatial) ||
-        !gpu.count) {
-      continue;
-    }
-
     if (layer->isDepthCloud()) {
-      last_depth_vertex_count_ += count;
+      last_depth_vertex_count_ += static_cast<int>(gpu.count);
       ++last_depth_layer_count_;
     } else {
-      last_point_vertex_count_ += count;
+      last_point_vertex_count_ += static_cast<int>(gpu.count);
       ++last_point_layer_count_;
       if (cube) {
-        last_cube_instance_count_ += count;
+        last_cube_instance_count_ += static_cast<int>(gpu.count);
         ++last_cube_layer_count_;
       }
     }
@@ -272,6 +261,9 @@ void PointRhiPass::prepare(const RhiFrameContext& frame, const ViewInputs& view)
     }
     const bool point_list = !(cube && !sprites) && largest_px <= kPointListMaxPx * pixel_scale && pointListActive();
 
+    // Only a colormapped field has a range to leave; 0 hides, (0, 1) fades.
+    const float outside_alpha =
+        layer->colorType() == PointColorType::kField ? std::clamp(layer->outsideRangeAlpha(), 0.0F, 1.0F) : 1.0F;
     const bool faded_half = outside_alpha > 0.0F && outside_alpha < 1.0F;
 
     PointUniforms uniforms;
@@ -321,27 +313,7 @@ void PointRhiPass::prepare(const RhiFrameContext& frame, const ViewInputs& view)
       uniforms.range_params = {range_minimum, range_maximum, outside_alpha, static_cast<float>(partition)};
       frame.updates->updateDynamicBuffer(
           gpu.uniforms, static_cast<quint32>(slot) * uniform_stride_, kPointUniformBytes, &uniforms);
-      const auto first_draw = draws_.size();
-      const auto append = [&](quint32 first, quint32 length) {
-        const auto offset = static_cast<quint32>(first * pointVertexStride(gpu.format));
-        if (draws_.size() > first_draw &&
-            draws_.back().byte_offset + draws_.back().instance_count * pointVertexStride(gpu.format) == offset) {
-          draws_.back().instance_count += length;
-        } else {
-          draws_.push_back(
-              Draw{layer, gpu.instances, gpu.shader_resources[slot], length, geometry, layout, draw_class, offset});
-        }
-      };
-      if (gpu.blocks.empty()) {
-        append(0, gpu.count);
-        return;
-      }
-      for (const auto& block : gpu.blocks) {
-        const auto length = sampledPointCount(block, cloud_view, shape == PointShape::kPoint ? largest_px : 0.0F);
-        if (length > 0) {
-          append(block.first, length);
-        }
-      }
+      draws_.push_back(Draw{layer, gpu.instances, gpu.shader_resources[slot], gpu.count, geometry, layout, draw_class});
     };
     add_draw(0U, faded_half ? Partition::kInRange : Partition::kAll, DrawClass::kOpaque);
     if (faded_half) {
@@ -371,7 +343,7 @@ bool PointRhiPass::submit(
   command_buffer->setGraphicsPipeline(pipeline);
   command_buffer->setViewport(viewport);
   command_buffer->setShaderResources(draw.shader_resources);
-  const QRhiCommandBuffer::VertexInput input(draw.instances, draw.byte_offset);
+  const QRhiCommandBuffer::VertexInput input(draw.instances, 0);
   if (fan) {
     command_buffer->setVertexInput(0, 1, &input, geometry_->cube_fan_indices, 0, QRhiCommandBuffer::IndexUInt16);
     command_buffer->drawIndexed(static_cast<quint32>(kCubeFanIndices.size()), draw.instance_count);
@@ -410,10 +382,8 @@ bool PointRhiPass::ensureLayerGpu(QRhi* rhi, LayerGpu& gpu) {
 // upload and keeps a Static one's for the next. The layer pads its array for upload (PJ::padForUpload()), so the
 // upload is one copy the batch shares; only the backend's staging copy remains, and a static cloud's layer may then
 // drop its own reference (onVerticesUploaded()).
-bool PointRhiPass::uploadInstances(
-    QRhi* rhi, QRhiResourceUpdateBatch* updates, PointRenderable* layer, LayerGpu& gpu, bool spatial) {
-  if (gpu.instances && gpu.count && gpu.uploaded_revision == layer->geometryRevision() &&
-      spatial == gpu.spatial_requested) {
+bool PointRhiPass::uploadInstances(QRhi* rhi, QRhiResourceUpdateBatch* updates, PointRenderable* layer, LayerGpu& gpu) {
+  if (gpu.uploaded_revision == layer->geometryRevision()) {
     return true;
   }
   if (!layer->ensureVertexBytes()) {
@@ -433,30 +403,12 @@ bool PointRhiPass::uploadInstances(
     gpu.count = 0;
     return false;
   }
-  gpu.count = static_cast<quint32>(layer->pointCount());
-  gpu.blocks.clear();
-  gpu.spatial_requested = spatial;
-  QByteArray upload = bytes;
-  if (spatial) {
-    try {
-      QByteArray ordered(bytes.size(), Qt::Uninitialized);
-      const auto size = gpu.count * pointVertexStride(gpu.format);
-      gpu.blocks = partitionPointCloud(
-          std::as_bytes(std::span(bytes.constData(), size)), gpu.format, *layer->sourceBounds(),
-          std::as_writable_bytes(std::span(ordered.data(), static_cast<std::size_t>(ordered.size()))));
-      if (!gpu.blocks.empty()) {
-        upload = std::move(ordered);
-      }
-    } catch (const std::bad_alloc&) {
-      // Keep the original order for this revision rather than retrying on each frame.
-      gpu.blocks.clear();
-    }
-  }
-  updates->uploadStaticBuffer(gpu.instances, 0, upload);
+  updates->uploadStaticBuffer(gpu.instances, 0, bytes);
 #ifdef PJ_RHI_TEST_HOOKS
   ++upload_count_;
   uploaded_bytes_ += static_cast<std::uint64_t>(bytes.size());
 #endif
+  gpu.count = static_cast<quint32>(layer->pointCount());
   gpu.uploaded_revision = layer->geometryRevision();
   layer->onVerticesUploaded(gpu.uploaded_revision);  // after the last read of `bytes`
   return true;

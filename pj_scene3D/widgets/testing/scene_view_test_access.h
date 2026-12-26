@@ -36,7 +36,7 @@ class SceneViewTestAccess {
  public:
   using Stage = SceneViewWidget::QualityStage;
   using RenderEffects = SceneViewWidget::RenderEffects;
-  static constexpr RenderEffects kNoEffects{false, false, false, false, false, false};
+  static constexpr RenderEffects kNoEffects{false, false, false, false, false};
 
   [[nodiscard]] static RenderEffects effects(const SceneViewWidget& view) {
     return view.effects_;

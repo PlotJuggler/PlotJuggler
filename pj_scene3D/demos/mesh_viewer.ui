@@ -16,7 +16,6 @@
       <item><widget class="QCheckBox" name="ground"><property name="text"><string>Contact shadows</string></property><property name="checked"><bool>true</bool></property></widget></item>
       <item><widget class="QCheckBox" name="edl"><property name="text"><string>Cloud depth shading</string></property><property name="checked"><bool>true</bool></property></widget></item>
       <item><widget class="QCheckBox" name="colors"><property name="text"><string>Preserve data colours</string></property><property name="checked"><bool>true</bool></property></widget></item>
-      <item><widget class="QCheckBox" name="lod"><property name="text"><string>Spatial cloud detail</string></property><property name="checked"><bool>true</bool></property></widget></item>
       <item><widget class="QCheckBox" name="adaptive"><property name="text"><string>Reduce resolution in motion</string></property><property name="checked"><bool>true</bool></property></widget></item>
       <item><widget class="QCheckBox" name="grid"><property name="text"><string>Ground grid</string></property></widget></item>
       <item><widget class="QCheckBox" name="hud"><property name="text"><string>Frame timings (P)</string></property><property name="shortcut"><string>P</string></property></widget></item>
