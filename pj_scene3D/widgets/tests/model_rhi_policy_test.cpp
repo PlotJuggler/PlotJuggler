@@ -199,7 +199,7 @@ TEST(ModelRhiPolicy, AdmitWithoutPlacedDrawsHasNoBounds) {
 
 // The view's eye toggles and opacities gate robot visuals and collisions in the
 // colour pass; SceneEntities models keep their own controls. Shadows: a hidden
-// visual still casts, a collision never does.
+// visual casts none, a collision never does.
 TEST(ModelRhiPolicy, VisualAndCollisionGating) {
   MeshShadingParams shading;
   for (const auto group : {ModelDrawGroup::kIndependent, ModelDrawGroup::kVisual, ModelDrawGroup::kCollision}) {
@@ -221,10 +221,18 @@ TEST(ModelRhiPolicy, VisualAndCollisionGating) {
   shading.collision_opacity = 0.0F;
   EXPECT_FALSE(ModelRhiPass::drawsInColorPass(ModelDrawGroup::kCollision, shading));
 
-  EXPECT_TRUE(ModelRhiPass::castsShadow(ModelDrawGroup::kVisual, true));
-  EXPECT_TRUE(ModelRhiPass::castsShadow(ModelDrawGroup::kIndependent, true));
-  EXPECT_FALSE(ModelRhiPass::castsShadow(ModelDrawGroup::kCollision, true));
-  EXPECT_FALSE(ModelRhiPass::castsShadow(ModelDrawGroup::kVisual, false));
+  shading = {};
+  EXPECT_TRUE(ModelRhiPass::castsShadow(ModelDrawGroup::kVisual, shading, true));
+  EXPECT_TRUE(ModelRhiPass::castsShadow(ModelDrawGroup::kIndependent, shading, true));
+  EXPECT_FALSE(ModelRhiPass::castsShadow(ModelDrawGroup::kCollision, shading, true));
+  EXPECT_FALSE(ModelRhiPass::castsShadow(ModelDrawGroup::kVisual, shading, false));
+  // A robot that is not drawn leaves no shadow on the ground.
+  shading.meshes_visible = false;
+  EXPECT_FALSE(ModelRhiPass::castsShadow(ModelDrawGroup::kVisual, shading, true));
+  EXPECT_TRUE(ModelRhiPass::castsShadow(ModelDrawGroup::kIndependent, shading, true));
+  shading = {};
+  shading.mesh_opacity = 0.0F;
+  EXPECT_FALSE(ModelRhiPass::castsShadow(ModelDrawGroup::kVisual, shading, true));
 }
 
 // The view opacities scale their group only, on top of the layer opacity.
