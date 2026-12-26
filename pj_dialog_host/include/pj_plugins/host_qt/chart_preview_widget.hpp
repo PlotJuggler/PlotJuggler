@@ -5,6 +5,7 @@
 #include <qwt_plot.h>
 
 #include <QPoint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,9 +14,14 @@ class QEvent;
 class QObject;
 class QwtPlotGrid;
 class QwtPlotItem;
-class QwtPlotZoomer;
+
+namespace splot {
+class Zoomer;
+}
 
 namespace PJ {
+
+class QwtPlotView;
 
 /// Lightweight Qwt chart that renders named XY line series inside a QFrame (no Qt6::Charts dependency). Created
 /// by the widget binding layer for the dialog-protocol chart API (setChartSeries / onChartViewChanged); plugins do
@@ -25,6 +31,7 @@ class ChartPreviewWidget : public QwtPlot {
 
  public:
   explicit ChartPreviewWidget(QWidget* parent = nullptr);
+  ~ChartPreviewWidget() override;
 
   struct Series {
     std::string label;
@@ -65,12 +72,13 @@ class ChartPreviewWidget : public QwtPlot {
 
  protected:
   /// Wheel zoom and panning live here because the plot canvas (a child widget), not this widget, receives the
-  /// mouse events. Panning moves the axes and replots on every move: QwtPlotPanner drags a snapshot of the
+  /// mouse events. Panning moves the axes and replots on every move: splot::Panner drags a snapshot of the
   /// canvas instead, which leaves the axes behind and smears until release.
   bool eventFilter(QObject* obj, QEvent* event) override;
 
  private:
-  QwtPlotZoomer* zoomer_ = nullptr;
+  std::unique_ptr<QwtPlotView> view_;  // must outlive zoomer_
+  splot::Zoomer* zoomer_ = nullptr;
   QwtPlotGrid* grid_ = nullptr;  // shown only while interactive
   bool zoom_enabled_ = false;
   bool panning_ = false;

@@ -65,6 +65,7 @@
 #include "pj_plotting/PlotRhiCanvas.h"
 #include "pj_plotting/PlotWidget.h"
 #include "pj_plotting/PlotWidgetBase.h"
+#include "pj_plotting/QwtPlotView.h"
 #include "pj_plotting/RevisionedSeries.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/MarkerTopics.h"
@@ -917,7 +918,7 @@ TEST_F(PlotRhiRenderTest, ReparentResizeAndFormatChangeKeepRendering) {
   }
 }
 
-// The panner's drag image comes from the QRhi framebuffer (QWidget::grab sees
+// The panner's drag image comes from the QRhi framebuffer (QWidget::render sees
 // no QRhi content), repeatedly.
 TEST_F(PlotRhiRenderTest, PannerGrabReadsTheFramebuffer) {
   PJ_SKIP_ON_HEADLESS_QPA();
@@ -928,7 +929,8 @@ TEST_F(PlotRhiRenderTest, PannerGrabReadsTheFramebuffer) {
   plot->addCurve(u"ramp"_s, series({{0.5, 6.0}, {2.0, 9.5}, {4.0, 7.0}, {9.0, 1.0}}), QColor(230, 40, 40));
   plot->qwtPlot()->replot();
   PJ_GRAB_OR_SKIP(frame, *plot->qwtPlot());
-  GrabbingPanner panner(plot->qwtPlot()->canvas());
+  PJ::QwtPlotView view(plot->qwtPlot());
+  GrabbingPanner panner(&view);
   for (int attempt = 0; attempt < 2; ++attempt) {
     const QImage grabbed = panner.grabCanvas().toImage().convertToFormat(QImage::Format_RGB32);
     ASSERT_EQ(grabbed.size(), frame.size()) << "attempt " << attempt;

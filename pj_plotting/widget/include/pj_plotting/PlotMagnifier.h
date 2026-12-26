@@ -2,22 +2,23 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 
-#include <qwt_plot.h>
-#include <qwt_plot_magnifier.h>
-
 #include <QPointF>
+#include <QRectF>
+#include <array>
+
+#include "splot/interaction/magnifier.h"
 
 namespace PJ {
 
-class PlotMagnifier : public QwtPlotMagnifier {
+class PlotMagnifier : public splot::Magnifier {
   Q_OBJECT
  public:
   enum AxisMode { kXAxis, kYAxis, kBothAxes };
 
-  explicit PlotMagnifier(QWidget* canvas);
+  explicit PlotMagnifier(splot::PlotView* view);
   ~PlotMagnifier() override = default;
 
-  void setAxisLimits(int axis, double lower, double upper);
+  void setAxisLimits(splot::PlotView::Axis axis, double lower, double upper);
   // When true, the X axis carries absolute time (seconds) and magnification is
   // clamped so the window never shrinks below the smallest non-degenerate window
   // an integer-nanosecond saved viewport can represent (plotting_detail::
@@ -47,8 +48,9 @@ class PlotMagnifier : public QwtPlotMagnifier {
  private:
   QPointF invTransform(QPoint pos);
 
-  double lower_bounds_[QwtPlot::axisCnt];
-  double upper_bounds_[QwtPlot::axisCnt];
+  // Indexed by splot::PlotView::Axis.
+  std::array<double, 2> lower_bounds_;
+  std::array<double, 2> upper_bounds_;
   QPointF mouse_position_;
   AxisMode default_mode_ = kBothAxes;
   bool x_is_time_ = false;

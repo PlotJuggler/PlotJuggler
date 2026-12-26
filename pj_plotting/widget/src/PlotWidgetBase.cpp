@@ -47,6 +47,7 @@
 #include "pj_plotting/PlotScaleDraw.h"
 #include "pj_plotting/PlotXml.h"
 #include "pj_plotting/PlotZoomer.h"
+#include "pj_plotting/QwtPlotView.h"
 #include "pj_widgets/FrameworkTokens.h"
 
 namespace PJ {
@@ -121,25 +122,20 @@ class PlotWidgetBase::QwtPlotPimpl : public QwtPlot {
     grid->setMinorPen(
         QPen(theme::outline(theme::OutlineRole::Gridline, theme::OutlineState::Rest, fw_theme), 0.0, Qt::DotLine));
     grid->attach(this);
-    magnifier = new PlotMagnifier(canvas_widget);
-    panner1 = new PlotPanner(canvas_widget);
-    panner2 = new PlotPanner(canvas_widget);
-    zoomer = new PlotZoomer(canvas_widget);
+    magnifier = new PlotMagnifier(&plot_view);
+    panner1 = new PlotPanner(&plot_view);
+    panner2 = new PlotPanner(&plot_view);
+    zoomer = new PlotZoomer(&plot_view);
 
     zoomer->setRubberBandPen(
         QPen(theme::outline(theme::OutlineRole::Interactive, theme::OutlineState::Focused, fw_theme), 1, Qt::DotLine));
-    zoomer->setTrackerPen(
-        QPen(theme::onSurface(theme::Surface::DataBackdrop, theme::Emphasis::Default, fw_theme), 1, Qt::DotLine));
-    zoomer->setMousePattern(QwtEventPattern::MouseSelect1, Qt::LeftButton, Qt::NoModifier);
+    zoomer->setMousePattern(PlotZoomer::MouseSelect1, Qt::LeftButton, Qt::NoModifier);
 
-    magnifier->setAxisEnabled(QwtPlot::xTop, false);
-    magnifier->setAxisEnabled(QwtPlot::yRight, false);
     // Plots default to time-series (xy_mode_ == false): enable the >= 2 ns X zoom floor up front so a plot that never
     // calls setModeXY is still clamped.
     magnifier->setTimeXAxis(true);
     magnifier->setZoomInKey(Qt::Key_Plus, Qt::ControlModifier);
     magnifier->setZoomOutKey(Qt::Key_Minus, Qt::ControlModifier);
-    magnifier->setMouseButton(Qt::NoButton);
 
     panner1->setMouseButton(Qt::LeftButton, Qt::ControlModifier);
     panner2->setMouseButton(Qt::MiddleButton, Qt::NoModifier);
@@ -226,6 +222,7 @@ class PlotWidgetBase::QwtPlotPimpl : public QwtPlot {
 
   PlotLegend* legend = nullptr;
   QwtPlotGrid* grid = nullptr;
+  QwtPlotView plot_view{this};  // of the tools, which the destructor deletes with the canvas
   PlotMagnifier* magnifier = nullptr;
   PlotPanner* panner1 = nullptr;
   PlotPanner* panner2 = nullptr;
@@ -342,8 +339,8 @@ void PlotWidgetBase::fallBackToRasterCanvas() {
   canvas->setAcceptDrops(failed->acceptDrops());
   canvas->setFocusPolicy(failed->focusPolicy());
   // The interaction tools are children of the canvas and setCanvas() deletes the old one: move them over disabled, then
-  // re-enable them after the plot's own filter so every canvas event filter keeps its original order (the legend's
-  // Ctrl+wheel in eventFilter() must run before the magnifier).
+  // enable them on the new one before the plot's own filter is installed. Filters run last installed first, so every
+  // canvas event filter keeps its original order (a legend click in eventFilter() must not reach the zoomer).
   const auto move_disabled = [canvas](auto* tool) {
     const bool enabled = tool->isEnabled();
     tool->setEnabled(false);
@@ -749,10 +746,10 @@ bool PlotWidgetBase::isZoomEnabled() const noexcept {
 
 void PlotWidgetBase::setSwapZoomPan(bool swapped) {
   if (swapped) {
-    plot_->zoomer->setMousePattern(QwtEventPattern::MouseSelect1, Qt::LeftButton, Qt::ControlModifier);
+    plot_->zoomer->setMousePattern(PlotZoomer::MouseSelect1, Qt::LeftButton, Qt::ControlModifier);
     plot_->panner1->setMouseButton(Qt::LeftButton, Qt::NoModifier);
   } else {
-    plot_->zoomer->setMousePattern(QwtEventPattern::MouseSelect1, Qt::LeftButton, Qt::NoModifier);
+    plot_->zoomer->setMousePattern(PlotZoomer::MouseSelect1, Qt::LeftButton, Qt::NoModifier);
     plot_->panner1->setMouseButton(Qt::LeftButton, Qt::ControlModifier);
   }
 }
@@ -1113,10 +1110,10 @@ void PlotWidgetBase::updateMaximumZoomArea() {
 
   // Without data the rect is a placeholder frame, not a bound: the wheel stays free.
   if (hasUsableCurveData()) {
-    magnifier()->setAxisLimits(QwtPlot::xBottom, max_rect.left(), max_rect.right());
-    magnifier()->setAxisLimits(QwtPlot::yLeft, max_rect.bottom(), max_rect.top());
+    magnifier()->setAxisLimits(splot::PlotView::X_AXIS, max_rect.left(), max_rect.right());
+    magnifier()->setAxisLimits(splot::PlotView::Y_AXIS, max_rect.bottom(), max_rect.top());
   } else {
-    for (const int axis : {QwtPlot::xBottom, QwtPlot::yLeft}) {
+    for (const auto axis : {splot::PlotView::X_AXIS, splot::PlotView::Y_AXIS}) {
       magnifier()->setAxisLimits(axis, std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max());
     }
   }

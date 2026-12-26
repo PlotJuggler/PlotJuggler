@@ -3,8 +3,6 @@
 
 #include "pj_plotting/PlotZoomer.h"
 
-#include <qwt_plot_picker.h>
-
 #include <QApplication>
 #include <QMouseEvent>
 #include <QPen>
@@ -14,21 +12,19 @@
 
 namespace PJ {
 
-PlotZoomer::PlotZoomer(QWidget* canvas) : QwtPlotZoomer(canvas, false) {
-  setTrackerMode(AlwaysOff);
+PlotZoomer::PlotZoomer(splot::PlotView* view) : Zoomer(view) {
+  // No button walks the zoom stack: the middle one pans and the right one opens the context menu.
+  setMousePattern(MouseSelect2, Qt::NoButton);
+  setMousePattern(MouseSelect3, Qt::NoButton);
+  setMousePattern(MouseSelect6, Qt::NoButton);
 }
 
 void PlotZoomer::widgetMousePressEvent(QMouseEvent* event) {
-  mouse_pressed_ = false;
-  const auto patterns = mousePattern();
-  for (const QwtEventPattern::MousePattern& pattern : patterns) {
-    if (mouseMatch(pattern, event)) {
-      mouse_pressed_ = true;
-      initial_pos_ = event->pos();
-    }
-    break;
+  mouse_pressed_ = mouseMatch(MouseSelect1, event);
+  if (mouse_pressed_) {
+    initial_pos_ = event->pos();
   }
-  QwtPlotPicker::widgetMousePressEvent(event);
+  Zoomer::widgetMousePressEvent(event);
 }
 
 void PlotZoomer::widgetMouseMoveEvent(QMouseEvent* event) {
@@ -41,8 +37,7 @@ void PlotZoomer::widgetMouseMoveEvent(QMouseEvent* event) {
         QApplication::setOverrideCursor(QCursor(pixmap.scaled(24, 24)));
         zoom_enabled_ = true;
         setRubberBand(RectRubberBand);
-        setTrackerMode(AlwaysOff);
-        setRubberBandPen(QPen(parentWidget()->palette().windowText().color(), 1, Qt::DashLine));
+        setRubberBandPen(QPen(canvas()->palette().windowText().color(), 1, Qt::DashLine));
       }
     } else if (zoom_enabled_) {
       zoom_enabled_ = false;
@@ -50,7 +45,7 @@ void PlotZoomer::widgetMouseMoveEvent(QMouseEvent* event) {
       QApplication::restoreOverrideCursor();
     }
   }
-  QwtPlotPicker::widgetMouseMoveEvent(event);
+  Zoomer::widgetMouseMoveEvent(event);
 }
 
 void PlotZoomer::widgetMouseReleaseEvent(QMouseEvent* event) {
@@ -59,8 +54,7 @@ void PlotZoomer::widgetMouseReleaseEvent(QMouseEvent* event) {
     QApplication::restoreOverrideCursor();
     zoom_enabled_ = false;
   }
-  QwtPlotPicker::widgetMouseReleaseEvent(event);
-  setTrackerMode(AlwaysOff);
+  Zoomer::widgetMouseReleaseEvent(event);
 }
 
 bool PlotZoomer::accept(QPolygon& polygon) const {
@@ -74,7 +68,7 @@ bool PlotZoomer::accept(QPolygon& polygon) const {
   if (zoom_rect.width() < minZoomSize().width() && zoom_rect.height() < minZoomSize().height()) {
     return false;
   }
-  return QwtPlotZoomer::accept(polygon);
+  return Zoomer::accept(polygon);
 }
 
 void PlotZoomer::applyKeepAspectRatio(QRectF& rect) const {
@@ -106,7 +100,7 @@ void PlotZoomer::applyKeepAspectRatio(QRectF& rect) const {
 void PlotZoomer::zoom(const QRectF& zoom_rect) {
   QRectF rect = zoom_rect;
   applyKeepAspectRatio(rect);
-  QwtPlotZoomer::zoom(rect);
+  Zoomer::zoom(rect);
 }
 
 QSizeF PlotZoomer::minZoomSize() const {

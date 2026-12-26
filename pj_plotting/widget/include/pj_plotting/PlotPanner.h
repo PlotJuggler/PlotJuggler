@@ -2,26 +2,28 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 
-#include <qwt_plot_panner.h>
+#include <QPixmap>
+#include <QRectF>
+
+#include "splot/interaction/panner.h"
 
 namespace PJ {
 
-class PlotPanner : public QwtPlotPanner {
+class PlotPanner : public splot::Panner {
   Q_OBJECT
  public:
-  explicit PlotPanner(QWidget* canvas) : QwtPlotPanner(canvas) {}
+  explicit PlotPanner(splot::PlotView* view) : Panner(view) {}
 
- public slots:
   void moveCanvas(int dx, int dy) override;
 
  signals:
   void rescaled(QRectF rect);
 
  protected:
-  // Qwt's QWidget::grab path does not capture QRhiWidget content. Read back the
+  // QWidget::render() does not capture QRhiWidget content. Read back the
   // authoritative QRhi framebuffer once when a pan begins so its transient drag
   // image contains the rendered plot instead of black pixels.
-  QPixmap grab() const override;
+  [[nodiscard]] QPixmap grab() const override;
   void widgetMousePressEvent(QMouseEvent* event) override;
   void widgetMouseReleaseEvent(QMouseEvent* event) override;
 

@@ -2,15 +2,15 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 
-#include <qwt_plot_zoomer.h>
-
 #include <QPoint>
+
+#include "splot/interaction/zoomer.h"
 
 namespace PJ {
 
-class PlotZoomer : public QwtPlotZoomer {
+class PlotZoomer : public splot::Zoomer {
  public:
-  explicit PlotZoomer(QWidget* canvas);
+  explicit PlotZoomer(splot::PlotView* view);
   ~PlotZoomer() override = default;
 
   void keepAspectRatio(bool keep) {

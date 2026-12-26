@@ -3,8 +3,6 @@
 
 #include "pj_plotting/PlotMagnifier.h"
 
-#include <qwt_scale_map.h>
-
 #include <QCoreApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -13,6 +11,7 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 #include "TimeAxisWidth.h"
 
@@ -67,59 +66,37 @@ AxisZoomKeys& axisZoomKeys() {
 
 }  // namespace
 
-PlotMagnifier::PlotMagnifier(QWidget* canvas) : QwtPlotMagnifier(canvas) {
+PlotMagnifier::PlotMagnifier(splot::PlotView* view) : Magnifier(view) {
   static_cast<void>(axisZoomKeys());
-  for (int axis_id = 0; axis_id < QwtPlot::axisCnt; ++axis_id) {
-    lower_bounds_[axis_id] = std::numeric_limits<double>::lowest();
-    upper_bounds_[axis_id] = std::numeric_limits<double>::max();
-  }
+  lower_bounds_.fill(std::numeric_limits<double>::lowest());
+  upper_bounds_.fill(std::numeric_limits<double>::max());
 }
 
-void PlotMagnifier::setAxisLimits(int axis, double lower, double upper) {
-  if (axis >= 0 && axis < QwtPlot::axisCnt) {
-    lower_bounds_[axis] = lower;
-    upper_bounds_[axis] = upper;
-  }
+void PlotMagnifier::setAxisLimits(splot::PlotView::Axis axis, double lower, double upper) {
+  lower_bounds_.at(axis) = lower;
+  upper_bounds_.at(axis) = upper;
 }
 
 void PlotMagnifier::rescale(double factor, AxisMode axis) {
   factor = qAbs(1.0 / factor);
 
-  QwtPlot* qwt_plot = plot();
-  if (qwt_plot == nullptr || factor == 1.0) {
+  if (factor == 1.0) {
     return;
   }
 
-  bool do_replot = false;
-  const bool auto_replot = qwt_plot->autoReplot();
-  qwt_plot->setAutoReplot(false);
+  const bool auto_replot = view()->autoReplot();
+  view()->setAutoReplot(false);
 
-  const int axis_list[2] = {QwtPlot::xBottom, QwtPlot::yLeft};
   QRectF new_rect;
 
-  for (int index = 0; index < 2; ++index) {
-    double temp_factor = factor;
-    if (index == 1 && axis == kXAxis) {
-      temp_factor = 1.0;
-    }
-    if (index == 0 && axis == kYAxis) {
-      temp_factor = 1.0;
-    }
+  for (const auto axis_id : {splot::PlotView::X_AXIS, splot::PlotView::Y_AXIS}) {
+    const bool is_x = axis_id == splot::PlotView::X_AXIS;
+    const double temp_factor = axis == (is_x ? kYAxis : kXAxis) ? 1.0 : factor;
 
-    const int axis_id = axis_list[index];
-    if (!isAxisEnabled(axis_id)) {
-      continue;
-    }
-
-    const QwtScaleMap scale_map = qwt_plot->canvasMap(axis_id);
+    const splot::ScaleMap scale_map = view()->scaleMap(axis_id);
     double v1 = scale_map.s1();
     double v2 = scale_map.s2();
-    double center = axis_id == QwtPlot::yLeft ? mouse_position_.y() : mouse_position_.x();
-
-    if (scale_map.transformation()) {
-      v1 = scale_map.transform(v1);
-      v2 = scale_map.transform(v2);
-    }
+    const double center = is_x ? mouse_position_.x() : mouse_position_.y();
 
     const double width = v2 - v1;
     const double ratio = (v2 - center) / width;
@@ -130,11 +107,6 @@ void PlotMagnifier::rescale(double factor, AxisMode axis) {
     if (v1 > v2) {
       reversed_axis = true;
       std::swap(v1, v2);
-    }
-
-    if (scale_map.transformation()) {
-      v1 = scale_map.invTransform(v1);
-      v2 = scale_map.invTransform(v2);
     }
 
     // Apply the caller's axis bounds FIRST, so the time-axis floor below sees the
@@ -158,7 +130,7 @@ void PlotMagnifier::rescale(double factor, AxisMode axis) {
     // collapses back to a single double -- the ULP term keeps the edges distinct.
     // Applied only when zooming IN (new width smaller than the floor) so a
     // legitimate zoom-out is untouched.
-    if (axis_id == QwtPlot::xBottom && x_is_time_ && !reversed_axis) {
+    if (is_x && x_is_time_ && !reversed_axis) {
       const double center = 0.5 * (v1 + v2);
       const double min_width = plotting_detail::ulpAwareMinTimeXWidthSec(center);
       if ((v2 - v1) < min_width) {
@@ -166,42 +138,39 @@ void PlotMagnifier::rescale(double factor, AxisMode axis) {
         v2 = center + 0.5 * min_width;
       }
     }
-    qwt_plot->setAxisScale(axis_id, reversed_axis ? v2 : v1, reversed_axis ? v1 : v2);
+    view()->setRange(axis_id, reversed_axis ? v2 : v1, reversed_axis ? v1 : v2);
 
-    if (axis_id == QwtPlot::xBottom) {
+    if (is_x) {
       new_rect.setLeft(v1);
       new_rect.setRight(v2);
     } else {
       new_rect.setBottom(v1);
       new_rect.setTop(v2);
     }
-    do_replot = true;
   }
 
-  qwt_plot->setAutoReplot(auto_replot);
-  if (do_replot) {
-    // Keep this signal as the gesture commit point: synchronous history
-    // snapshots must observe the new canvas maps, not the preceding viewport.
-    qwt_plot->replot();
-    emit rescaled(new_rect);
-  }
+  view()->setAutoReplot(auto_replot);
+  // Keep this signal as the gesture commit point: synchronous history
+  // snapshots must observe the new canvas maps, not the preceding viewport.
+  view()->replot();
+  emit rescaled(new_rect);
 }
 
 QPointF PlotMagnifier::invTransform(QPoint pos) {
-  const QwtScaleMap x_map = plot()->canvasMap(QwtPlot::xBottom);
-  const QwtScaleMap y_map = plot()->canvasMap(QwtPlot::yLeft);
-  return QPointF(x_map.invTransform(pos.x()), y_map.invTransform(pos.y()));
+  return {
+      view()->scaleMap(splot::PlotView::X_AXIS).invTransform(pos.x()),
+      view()->scaleMap(splot::PlotView::Y_AXIS).invTransform(pos.y())};
 }
 
 void PlotMagnifier::widgetWheelEvent(QWheelEvent* event) {
   mouse_position_ = invTransform(event->position().toPoint());
   const QScopedValueRollback<AxisMode> mode(default_mode_, axisZoomKeys().mode(default_mode_));
-  QwtPlotMagnifier::widgetWheelEvent(event);
+  Magnifier::widgetWheelEvent(event);
 }
 
 void PlotMagnifier::widgetMousePressEvent(QMouseEvent* event) {
   mouse_position_ = invTransform(event->pos());
-  QwtPlotMagnifier::widgetMousePressEvent(event);
+  Magnifier::widgetMousePressEvent(event);
 }
 
 }  // namespace PJ

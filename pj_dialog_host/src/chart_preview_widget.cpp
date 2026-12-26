@@ -7,7 +7,6 @@
 #include <qwt_plot_curve.h>
 #include <qwt_plot_grid.h>
 #include <qwt_plot_item.h>
-#include <qwt_plot_zoomer.h>
 #include <qwt_scale_div.h>
 #include <qwt_scale_draw.h>
 #include <qwt_scale_map.h>
@@ -34,7 +33,9 @@
 #include <pj_plugins/host_qt/chart_preview_widget.hpp>
 
 #include "pj_plotting/MarkerPainter.h"
+#include "pj_plotting/QwtPlotView.h"
 #include "pj_widgets/FrameworkTokens.h"
+#include "splot/interaction/zoomer.h"
 
 namespace PJ {
 
@@ -164,15 +165,20 @@ ChartPreviewWidget::ChartPreviewWidget(QWidget* parent) : QwtPlot(parent) {
   grid_->setVisible(false);
 
   // Rubber-band zoom (left-drag in, right-click out), disabled until setZoomEnabled(true).
-  zoomer_ = new QwtPlotZoomer(canvas());
+  view_ = std::make_unique<QwtPlotView>(this);
+  zoomer_ = new splot::Zoomer(view_.get());
   zoomer_->setEnabled(false);
-  // The middle button pans here, and Qwt binds it to "zoom back one step" on release, which would undo a
+  // The middle button pans here, and the zoomer binds it to "zoom back one step" on release, which would undo a
   // rubber-band zoom at the end of every middle-drag pan.
-  zoomer_->setMousePattern(QwtEventPattern::MouseSelect3, Qt::NoButton);
-  QObject::connect(zoomer_, &QwtPlotZoomer::zoomed, this, [this](const QRectF&) { emitViewChanged(); });
+  zoomer_->setMousePattern(splot::Zoomer::MouseSelect3, Qt::NoButton);
+  QObject::connect(zoomer_, &splot::Zoomer::zoomed, this, [this](const QRectF&) { emitViewChanged(); });
 
   // Ctrl+left-drag pans too, so it coexists with the left-drag zoomer.
   canvas()->installEventFilter(this);
+}
+
+ChartPreviewWidget::~ChartPreviewWidget() {
+  delete zoomer_;
 }
 
 void ChartPreviewWidget::setSeries(const std::vector<Series>& series) {

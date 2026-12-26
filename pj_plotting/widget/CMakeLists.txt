@@ -70,6 +70,7 @@ add_library(pj_plotting STATIC
     include/pj_plotting/PlotWidget.h
     include/pj_plotting/PlotWidgetBase.h
     include/pj_plotting/PlotZoomer.h
+    include/pj_plotting/QwtPlotView.h
     include/pj_plotting/StateTransitionsController.h
     include/pj_plotting/StateTransitionsDockWidget.h
     include/pj_plotting/TabbedPlotWidget.h
@@ -90,6 +91,7 @@ target_link_libraries(pj_plotting PUBLIC
     pj_runtime
     plotjuggler_qwt
     splot_scene   # PUBLIC: PlotRhiCanvas.h (a public header) takes a splot::Scene
+    splot_interaction  # PUBLIC: PlotZoomer.h, PlotPanner.h, PlotMagnifier.h derive from its tools
     qt_advanced_docking
     Qt6::Core
     Qt6::Gui

@@ -61,6 +61,23 @@ plot) calls `PlotWidget::showStatsWindow`, which shows it in one non-modal `Dial
   on an interactive rename and when it takes a plot, with the never-named `"..."` label as no name. The name travels
   with the plot, so the title stays right after a restore puts the plot in another dock.
 
+## Zoom, pan and wheel
+
+`PlotZoomer`, `PlotPanner` and `PlotMagnifier` add the plot's policy (cursors, minimum zoom, keep-ratio, limits, the
+`rescaled()` commit signal) to `splot::Zoomer`, `splot::Panner` and `splot::Magnifier`: event filters on the canvas that
+never consume an input event. `QwtPlotView` gives them the canvas, the scale maps and the ranges of the `QwtPlot`; the
+plugin chart preview in `pj_dialog_host` puts a plain `splot::Zoomer` over the same class.
+
+- **Filter order.** Filters run last installed first: the hover filters and the tracker's, then the plot's own
+  `eventFilter`, the zoomer, the two panners and the magnifier. The plot's filter consumes a press on a legend entry and
+  Ctrl+wheel on the legend, so no tool sees them. A pan does not change the order.
+- **Buttons.** A left drag zooms and a Ctrl+left or middle drag pans (`setSwapZoomPan` exchanges the two left drags). No
+  button walks the zoom stack.
+- **Known gap: the zoom keys are reversed.** The wheel away from the user zooms in, but Ctrl+Plus zooms out and Ctrl+Minus
+  zooms in: `splot::Magnifier` gives the wheel and the keys opposite senses, and `PlotMagnifier::rescale` inverts both.
+
+`PlotInteraction` covers the order, the buttons and the directions.
+
 ## Wheel zoom keys
 
 Holding X or Y constrains mouse-wheel zoom to that axis on the hovered plot, including a canvas with keyboard focus.
@@ -413,7 +430,7 @@ buffer in place), keeping the render pass descriptor while it stays compatible. 
 render pass descriptor (address or `serializedFormat()`) or the sample count changes, and `render()` re-checks the QRhi
 (a grab of a hidden widget brings a QRhi without `initialize()`). `grabPresentedFrame()` grabs after the next presented
 frame. `PlotPanner` snapshots the canvas for its transient drag image with the synchronous `grabFramebuffer()`
-(`QWidget::grab()` cannot capture QRhi content); with no uniforms, the grab-only stale-uniform issue
+(`QWidget::render()` cannot capture QRhi content); with no uniforms, the grab-only stale-uniform issue
 (`pj_scene3D/docs/TECHNICAL_NOTES.md` "Qt workarounds") does not apply.
 
 ### Failure

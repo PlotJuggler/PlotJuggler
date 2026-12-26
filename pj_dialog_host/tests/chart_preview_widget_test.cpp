@@ -119,7 +119,7 @@ TEST_F(ChartPreviewNavigation, MiddleDragAlsoPansLive) {
   mouse(canvas, QEvent::MouseButtonRelease, start + QPoint(40, 0), Qt::MiddleButton, Qt::NoButton, Qt::NoModifier);
 }
 
-// Rubber-band zoom with the left button, as QwtPicker needs it: press, drag, release.
+// Rubber-band zoom with the left button, as a user draws it: press, drag, release.
 void rubberBandZoom(QWidget* canvas) {
   const QPoint from(100, 80);
   const QPoint to(260, 200);

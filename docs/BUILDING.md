@@ -351,8 +351,9 @@ opt out with `PJ_SYSTEM_ADS` / `PJ_SYSTEM_NANOCDR`, above).
 
 - **Qt-Advanced-Docking-System**: the docking framework used by `pj_app`.
 - **nanocdr**: added with `add_subdirectory`.
-- **Splot** (Apache-2.0, `PlotJuggler/Splot`): only its `axis/` and `scene/` folders are built, the plain scene
-  description `pj_plotting`'s `PlotRhiCanvas` draws; its own renderer and tests are not.
+- **Splot** (Apache-2.0, `PlotJuggler/Splot`): only its `axis/`, `scene/` and `interaction/` folders are built:
+  the plain scene description `pj_plotting`'s `PlotRhiCanvas` draws and the zoom, pan and wheel tools its plots derive
+  from; its own renderer and tests are not.
 - **doomgeneric**: a C engine whose sources are globbed directly into the
   `pj-raster-helper` target. With `raster/helper` it forms an optional, GPL-isolated
   standalone executable that PlotJuggler never links. It is off by default: the target is

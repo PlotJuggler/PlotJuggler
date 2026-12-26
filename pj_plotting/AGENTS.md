@@ -12,8 +12,8 @@ discrete-series state strips for string, integer and bool fields and for floats 
 ```
 pj_plotting  ──►  pj_plotting_core  ──►  pj_runtime + pj_datastore + pj_base
    │                   └──►  Qwt (external, never patched: 3rdparty/qwt/README.PJ4.md)
-   └──►  pj_runtime, pj_scripting, pj_widgets, ADS (`qt_advanced_docking`), Splot's scene (`splot_scene`),
-         Qt Widgets/Gui/Xml
+   └──►  pj_runtime, pj_scripting, pj_widgets, ADS (`qt_advanced_docking`), Splot's scene and interaction tools
+         (`splot_scene`, `splot_interaction`), Qt Widgets/Gui/Xml
          (private: pj_datastore, Qt6::GuiPrivate)
 ```
 
@@ -70,13 +70,17 @@ Derived series reach this module as ordinary datastore topics through the catalo
   through the scene: a property left out of it is not drawn, and one left out of the keys (`computeEnvKey`,
   `computeCurveKeys`) draws stale curves. Item ids and `SeriesData::identity()` are the addresses of the Qwt objects,
   never of the per-frame wrappers, or every frame rebuilds the curve layer.
+- **`PlotZoomer`, `PlotPanner` and `PlotMagnifier` never see Qwt:** they derive from Splot's tools
+  (`3rdparty/splot/interaction/`) and reach the plot through a `splot::PlotView`, bottom X and left Y only;
+  `QwtPlotView` is the one over a `QwtPlot`. The view must outlive the tools, which die with the canvas.
 - **Reflective `PlotRhiCanvas::replot()` slot:** `QwtPlot::replot()` invokes `QMetaObject::invokeMethod(canvas,
   "replot")` by name; renaming or changing the signature of `public slots: void replot();` compiles cleanly and
   silently breaks every GPU plot repaint.
 - **`PlotWidgetBase::canvasWidget()` is unstable across GPU fallback:** desktop `fallBackToRasterCanvas()` replaces
   and deletes `PlotRhiCanvas`, so never cache `canvasWidget()` pointers and register canvas/axis event filters via
   `installHoverFilter()` (not `canvasWidget()->installEventFilter()`). Keep `PlotWidgetBase::eventFilter` installed
-  *after* `PlotMagnifier` (Qt LIFO order) so Ctrl+wheel over the legend resizes the legend before the magnifier zooms.
+  *after* the interaction tools (Qt runs filters last installed first), or a press on a legend entry also starts a zoom
+  rectangle. Enabling a tool installs its filter again, in front of the others.
 - **QRhi canvas:** a text resource never survives `releaseResources()` (a GPU reset or context teardown reuses it
   stale); set the viewport after binding each pipeline (Vulkan draws nothing otherwise); `renderFailed()` can fire
   inside `render()`, so a receiver that replaces the canvas connects queued (the swap deletes the canvas under the

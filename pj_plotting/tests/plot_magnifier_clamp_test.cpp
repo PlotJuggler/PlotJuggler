@@ -21,6 +21,7 @@
 
 #include "pj_plotting/PlotMagnifier.h"
 #include "pj_plotting/PlotWidget.h"
+#include "pj_plotting/QwtPlotView.h"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/SessionManager.h"
 
@@ -113,7 +114,8 @@ TEST(PlotMagnifierKeys, HoveredPlotUsesHeldKeyRegardlessOfFocusAndResetsAfterRel
 // not a coordinate-precision artifact).
 struct MagnifierFixture {
   QwtPlot plot;
-  PJ::PlotMagnifier magnifier{plot.canvas()};
+  PJ::QwtPlotView view{&plot};
+  PJ::PlotMagnifier magnifier{&view};
 
   MagnifierFixture() {
     plot.resize(800, 400);
@@ -202,8 +204,8 @@ TEST(PlotMagnifierClamp, WheelZoomBeyondTheDataKeepsAForwardWindow) {
   MagnifierFixture fixture;
   fixture.magnifier.setTimeXAxis(true);
   fixture.magnifier.setDefaultMode(PJ::PlotMagnifier::kXAxis);
-  fixture.magnifier.setAxisLimits(QwtPlot::xBottom, 0.0, 1.0);  // the data spans 0..1 s
-  fixture.plot.setAxisScale(QwtPlot::xBottom, 1.5, 3.0);        // the view lies after it
+  fixture.magnifier.setAxisLimits(splot::PlotView::X_AXIS, 0.0, 1.0);  // the data spans 0..1 s
+  fixture.plot.setAxisScale(QwtPlot::xBottom, 1.5, 3.0);               // the view lies after it
   fixture.plot.updateAxes();
   fixture.plot.replot();
 
@@ -241,7 +243,8 @@ TEST(PlotMagnifierClamp, ZoomOutUnaffectedByFloor) {
 // position maps to the axis midpoint (~1.6e9 s) before reading the emitted rect.
 struct EpochMagnifierFixture {
   QwtPlot plot;
-  PJ::PlotMagnifier magnifier{plot.canvas()};
+  PJ::QwtPlotView view{&plot};
+  PJ::PlotMagnifier magnifier{&view};
   QRectF last_rect;
 
   EpochMagnifierFixture() {
@@ -309,7 +312,7 @@ TEST(PlotMagnifierClamp, BoundsCannotUndercutFloor) {
   // floor around 0.5, then the min(v2, upper) would trim the right edge back to
   // 0.5 + 1 ns -- half the floor. Bounds-first keeps the clamped width intact.
   fixture.plantMouseAtCenter();
-  fixture.magnifier.setAxisLimits(QwtPlot::xBottom, -1.0, 0.5 + 1.0e-9);
+  fixture.magnifier.setAxisLimits(splot::PlotView::X_AXIS, -1.0, 0.5 + 1.0e-9);
 
   fixture.zoomX(1.0e10);
 
