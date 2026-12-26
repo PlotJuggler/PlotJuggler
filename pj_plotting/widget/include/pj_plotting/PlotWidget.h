@@ -6,6 +6,7 @@
 #include <QColor>
 #include <QDomDocument>
 #include <QDomElement>
+#include <QFont>
 #include <QMetaObject>
 #include <QPointer>
 #include <QRectF>
@@ -140,6 +141,8 @@ class PlotWidget : public PlotWidgetBase {
   [[nodiscard]] QString trackerValueBoxText() const;
   // Where the value box is drawn, in canvas coordinates; empty while it is hidden.
   [[nodiscard]] QRectF trackerValueBoxRect() const;
+  // The font the value box draws its rows with, once it was shown.
+  [[nodiscard]] QFont trackerValueBoxFont() const;
   [[nodiscard]] bool trackerValueBoxGliding() const noexcept;
   // Sets, or clears with nullopt, a blue reference line; while set, the red playback tracker shows values as deltas
   // from this X. No-op on XY plots.

@@ -44,10 +44,17 @@ Derived series reach this module as ordinary datastore topics through the catalo
   pass, avoiding `QwtPlotCurve::drawDots` which skips weeding under antialiasing; `PlotRhiCanvas` gets
   `PlotCurve::dotWidth()` through its scene and draws the same dots as geometry), and a run mapped past the int range
   drawn without Qwt's int rounding (undefined there). A patch under `3rdparty/qwt/src` breaks the pinned-release build.
-- **Only this module names Qwt** (and `ChartPreviewWidget` in `pj_dialog_host`): other modules and the behaviour tests
-  read and restyle curves through `PlotWidgetBase::CurveInfo`, name series as `PlotSeries` / `PlotPointSeries`, and read
-  the axes, the legend and the value box through the accessors of `PlotWidgetBase` and `PlotWidget`. A Qwt type outside
-  ties that caller to the item the widget draws with. `CurveInfo::curve` is for this module and its render tests.
+- **Only this module uses Qwt types** (and `ChartPreviewWidget` in `pj_dialog_host`, with its test): other modules and
+  the behaviour tests read and restyle curves through `PlotWidgetBase::CurveInfo`, name series as `PlotSeries` /
+  `PlotPointSeries`, and read the axes, the legend and the value box through the accessors of `PlotWidgetBase` and
+  `PlotWidget`. A Qwt type outside ties that caller to the item the widget draws with. `CurveInfo::curve` is for this
+  module and its render tests. The exceptions:
+  - by class name only: the `QwtPlot { }` selector in `resources/stylesheet_{light,dark}.qss` and in
+    `pj_app/src/DebugUi.cpp`, whose colour is `theme::Diagnostic::QwtPlot` in `pj_widgets`. They stop matching if the
+    plot's class changes, with no build error;
+  - the tests here that read Qwt directly, because they test the Qwt side: `plot_scale_draw_test`,
+    `plot_curve_nonfinite_test`, `plot_curve_far_sample_test`, `legend_text_diagnostics_test`,
+    `plot_rhi_geometry_test`, `plot_rhi_render_test`.
 - **The steps of a replot keep their order:** each axis takes its range and then announces it (`visibleYRangeChanged`,
   `visibleXRangeChanged`), the curves are told the window, `beforeCanvasReplot` runs, the canvas is asked to paint.
   Trackers sampled before the curves hold the window show the previous view. `plot_replot_order_test` fails when two

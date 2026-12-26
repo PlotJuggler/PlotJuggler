@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
@@ -57,8 +58,12 @@ class LoggedPlot final : public PJ::PlotWidget {
     connect(this, &PJ::PlotWidget::visibleXRangeChanged, this, [this] { flushPaintThenLog("x range"); });
     connect(this, &PJ::PlotWidget::visibleYRangeChanged, this, [this] { flushPaintThenLog("y range"); });
     auto* series = new LoggedSeries({{0.0, 0.0}, {50.0, 100.0}, {100.0, 0.0}}, [this](const QRectF& rect) {
-      window_ = rect;
-      log("window");
+      // A replot may tell the same window again: only a new one is a step.
+      if (rect != window_) {
+        flushPaint();
+        window_ = rect;
+        log("window");
+      }
     });
     PJ::PlotWidgetBase::addCurve(u"triangle"_s, series, Qt::red);
   }
@@ -93,10 +98,14 @@ class LoggedPlot final : public PJ::PlotWidget {
   }
 
  private:
-  // Delivers the paint of a canvas already asked to update first, so a request is logged between the steps it falls
-  // between, not when the event loop runs.
-  void flushPaintThenLog(const std::string& name) {
+  // Delivers the paint of a canvas already asked to update. Every step does it before it is logged, so a request is
+  // logged between the steps it falls between, not when the event loop runs.
+  void flushPaint() {
     QApplication::sendPostedEvents(window(), QEvent::UpdateRequest);
+  }
+
+  void flushPaintThenLog(const std::string& name) {
+    flushPaint();
     log(name);
   }
 
@@ -112,7 +121,7 @@ Names names(const std::vector<Step>& steps) {
   return out;
 }
 
-const Names kViewChange{"y range", "x range", "window", "before canvas replot", "window", "paint"};
+const Names kViewChange{"y range", "x range", "window", "before canvas replot", "paint"};
 
 class PlotReplotOrder : public ::testing::Test {
  protected:
@@ -148,11 +157,16 @@ class PlotReplotOrder : public ::testing::Test {
         EXPECT_EQ(step.view.left(), after.left());
         EXPECT_EQ(step.view.right(), after.right());
       }
-      if (step.name == "x range" || step.name == "y range") {
+      // The window's top is its lower Y, the view's bottom.
+      if (step.name == "x range") {
         EXPECT_NE(step.window.left(), after.left()) << "the curves were told the window before the notification";
+      } else if (step.name == "y range") {
+        EXPECT_NE(step.window.top(), after.bottom()) << "the curves were told the window before the notification";
       } else {
         EXPECT_NEAR(step.window.left(), after.left(), 1e-9);
         EXPECT_NEAR(step.window.right(), after.right(), 1e-9);
+        EXPECT_NEAR(step.window.top(), after.bottom(), 1e-9);
+        EXPECT_NEAR(step.window.bottom(), after.top(), 1e-9);
       }
     }
   }
@@ -173,9 +187,7 @@ TEST_F(PlotReplotOrder, SetZoomRectangleThenReplot) {
   plot_->log("replot");
   plot_->replot();
   const std::vector<Step> steps = plot_->takeSteps();
-  EXPECT_EQ(
-      names(steps),
-      (Names{"y range", "x range", "window", "replot", "window", "before canvas replot", "window", "paint"}));
+  EXPECT_EQ(names(steps), (Names{"y range", "x range", "window", "replot", "before canvas replot", "paint"}));
   expectEachStepSeesTheNewView(steps);
 }
 
@@ -223,12 +235,18 @@ TEST_F(PlotReplotOrder, ResizeOfAnXYPlotKeepingItsRatio) {
   std::vector<Step> steps = plot_->takeSteps();
   const Names all = names(steps);
   EXPECT_EQ(std::count(all.begin(), all.end(), "before canvas replot"), 1);
-  const Names replot{"window", "before canvas replot", "window", "paint"};
+  const Names replot{"window", "before canvas replot", "paint"};
   ASSERT_GT(steps.size(), replot.size());
-  steps.erase(steps.begin(), steps.end() - static_cast<std::ptrdiff_t>(replot.size()));
-  EXPECT_EQ(names(steps), replot);
-  const std::string& last_pass = all[all.size() - replot.size() - 1];
-  EXPECT_TRUE(last_pass == "x range" || last_pass == "y range") << last_pass;
+  EXPECT_EQ(Names(all.end() - static_cast<std::ptrdiff_t>(replot.size()), all.end()), replot);
+  // Keep the last pass, with the range notifications before its window: the earlier ones saw views the fit left.
+  const auto is_range = [](const Step& step) { return step.name == "x range" || step.name == "y range"; };
+  const auto last_window = steps.end() - static_cast<std::ptrdiff_t>(replot.size());
+  auto last_pass = last_window;
+  while (last_pass != steps.begin() && is_range(*std::prev(last_pass))) {
+    --last_pass;
+  }
+  EXPECT_NE(last_pass, last_window) << "no range notification before the last window";
+  steps.erase(steps.begin(), last_pass);
   expectEachStepSeesTheNewView(steps);
 }
 

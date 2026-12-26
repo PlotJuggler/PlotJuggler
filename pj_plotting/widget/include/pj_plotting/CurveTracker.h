@@ -4,6 +4,7 @@
 
 #include <QColor>
 #include <QElapsedTimer>
+#include <QFont>
 #include <QObject>
 #include <QPointF>
 #include <QPointer>
@@ -49,8 +50,10 @@ class CurveTracker : public QObject {
   // Whether the floating value box ("time : … / curve values") is currently
   // shown. Always hidden in kLineOnly mode.
   [[nodiscard]] bool valueBoxVisible() const noexcept;
-  // Where the box is drawn, in canvas coordinates; empty while it is hidden.
+  // Where the box is drawn, in canvas coordinates; empty while it is hidden or not attached to the plot.
   [[nodiscard]] QRectF valueBoxRect() const;
+  // The font the box draws its rows with, once it was shown.
+  [[nodiscard]] QFont valueBoxFont() const;
   // The value box's rows: the time, then one per curve sampled at the last position (also kept while the box is
   // hidden). valueBoxText() is their text, one line each.
   [[nodiscard]] const std::vector<ValueBoxRow>& valueBoxRows() const noexcept {

@@ -270,9 +270,7 @@ TEST(PlotCurveVisibility, ValueBoxAlignsItsValuesInAColumn) {
   const std::vector<PJ::ValueBoxRow> rows = plot.trackerValueBoxRows();
   ASSERT_EQ(rows.size(), 3u);  // the time, then one row per curve
 
-  QFont box_font = QApplication::font();
-  box_font.setPointSize(9);  // as CurveTracker::setPosition sets it
-  const QFontMetricsF metrics(box_font);
+  const QFontMetricsF metrics(plot.trackerValueBoxFont());
   double widest_value = 0.0;
   double widest_name = 0.0;
   double widest_row = metrics.horizontalAdvance(rows[0].text);
@@ -285,6 +283,15 @@ TEST(PlotCurveVisibility, ValueBoxAlignsItsValuesInAColumn) {
   }
   ASSERT_GT(widest_value + widest_name, widest_row + 1.0) << "the widest value and the longest name share a row";
   EXPECT_DOUBLE_EQ(box.width(), std::ceil(widest_value + widest_name));
+}
+
+TEST(PlotCurveInfo, ANullSeriesIsRefused) {
+  TrackerFixture fixture;
+  PJ::PlotWidgetBase::CurveInfo& info = fixture.plot->curveList().front();
+  PJ::PlotSeries* series = info.series();
+  ASSERT_NE(series, nullptr);
+  info.setSeries(nullptr);
+  EXPECT_EQ(info.series(), series);
 }
 
 // A box wider than the canvas cannot fit on either side: it keeps its first column (the time and the values) inside

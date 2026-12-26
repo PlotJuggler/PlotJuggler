@@ -326,7 +326,7 @@ bool CurveTracker::valueBoxVisible() const noexcept {
 }
 
 QRectF CurveTracker::valueBoxRect() const {
-  if (!valueBoxVisible()) {
+  if (!valueBoxVisible() || text_marker_->plot() != plot_) {
     return {};
   }
   // QwtPlotMarker::drawLabel starts a right-aligned label half a pixel plus `spacing` after its position and centres
@@ -336,6 +336,10 @@ QRectF CurveTracker::valueBoxRect() const {
       plot_->canvasMap(QwtPlot::xBottom).transform(text_marker_->xValue()) + text_marker_->spacing() + 0.5;
   const double center_y = plot_->canvasMap(QwtPlot::yLeft).transform(text_marker_->yValue());
   return {QPointF(left, center_y - 0.5 * size.height()), size};
+}
+
+QFont CurveTracker::valueBoxFont() const {
+  return text_marker_->label().font();
 }
 
 double CurveTracker::valueBoxY() const {

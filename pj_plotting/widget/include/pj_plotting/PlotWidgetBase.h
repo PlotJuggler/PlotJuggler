@@ -56,20 +56,21 @@ class PlotWidgetBase : public QWidget {
     // pseudo-rows), never by a curve's flag. Toggled per row in CurveEditor.
     bool show_markers = true;
 
-    // The setters below only change what the next replot draws: no replot, signal or undo step, which the plot's own
-    // setters (setCurveVisible, PlotWidget::onChangeCurveColor) add.
+    // The setters below only change what the next replot draws. The plot's own setters replot and signal too:
+    // PlotWidget::setCurveVisible also records an undo step, PlotWidget::onChangeCurveColor leaves it to its caller.
     [[nodiscard]] QString title() const;
     void setTitle(const QString& title);
     // The title with the suffix PlotWidget::setSeriesStatus adds.
     [[nodiscard]] QString legendText() const;
     [[nodiscard]] QPen pen() const;
     void setPen(const QPen& pen);
-    [[nodiscard]] CurveStyle style() const;
+    // nullopt when the curve draws in a way no CurveStyle produces (nothing at all, for one).
+    [[nodiscard]] std::optional<CurveStyle> style() const;
     [[nodiscard]] bool isVisible() const;
     void setVisible(bool visible);
     // Never null; owned by the curve.
     [[nodiscard]] PlotSeries* series() const;
-    // Takes ownership and deletes the previous series.
+    // Takes ownership and deletes the previous series; a null is refused and the curve keeps its series.
     void setSeries(PlotSeries* series);
 
     // The dot that rides an XY curve at the playback cursor: its position, nullopt while hidden, and its fill.
@@ -100,7 +101,8 @@ class PlotWidgetBase : public QWidget {
   [[nodiscard]] const std::list<CurveInfo>& curveList() const noexcept;
   [[nodiscard]] std::list<CurveInfo>& curveList() noexcept;
   [[nodiscard]] bool isEmpty() const noexcept;
-  // The source names of the curves in the order they are painted and listed in the legend.
+  // The source names of the curves attached to the plot, in the order they are painted and listed in the legend. An
+  // attached curve that is not in curveList() is reported as an empty name.
   [[nodiscard]] QStringList curvePaintOrder() const;
   // Keyed by each curve's stable source_name (the catalog key, == CurveDescriptor::name), not its display title, so a
   // caller can match a plotted curve's colour to a descriptor (the Filter Editor matches its sources to plot colours).

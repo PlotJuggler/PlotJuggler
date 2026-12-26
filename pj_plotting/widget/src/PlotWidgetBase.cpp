@@ -261,7 +261,7 @@ void PlotWidgetBase::CurveInfo::setPen(const QPen& pen) {
   curve->setPen(pen);
 }
 
-PlotWidgetBase::CurveStyle PlotWidgetBase::CurveInfo::style() const {
+std::optional<PlotWidgetBase::CurveStyle> PlotWidgetBase::CurveInfo::style() const {
   switch (curve->style()) {
     case QwtPlotCurve::Dots:
       return kDots;
@@ -269,8 +269,10 @@ PlotWidgetBase::CurveStyle PlotWidgetBase::CurveInfo::style() const {
       return kSticks;
     case QwtPlotCurve::Steps:
       return curve->testCurveAttribute(QwtPlotCurve::Inverted) ? kStepsInverted : kSteps;
-    default:
+    case QwtPlotCurve::Lines:
       return curve->dotWidth() > 0.0 ? kLinesAndDots : kLines;
+    default:
+      return std::nullopt;
   }
 }
 
@@ -287,7 +289,9 @@ PlotSeries* PlotWidgetBase::CurveInfo::series() const {
 }
 
 void PlotWidgetBase::CurveInfo::setSeries(PlotSeries* series) {
-  curve->setData(series);
+  if (series != nullptr) {
+    curve->setData(series);
+  }
 }
 
 std::optional<QPointF> PlotWidgetBase::CurveInfo::trackerDotPosition() const {
@@ -568,9 +572,7 @@ QStringList PlotWidgetBase::curvePaintOrder() const {
   for (const QwtPlotItem* item : plot_->itemList(QwtPlotItem::Rtti_PlotCurve)) {
     const auto it = std::find_if(
         curveList().begin(), curveList().end(), [item](const CurveInfo& info) { return info.curve == item; });
-    if (it != curveList().end()) {
-      order.push_back(it->source_name);
-    }
+    order.push_back(it != curveList().end() ? it->source_name : QString());
   }
   return order;
 }

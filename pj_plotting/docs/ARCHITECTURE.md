@@ -176,7 +176,7 @@ markers" (`PJ::kAllDatasetsMarkerTopic`, `__all__`), each shown only when its to
 
 A time-series curve's title is `PlotWidget::curveTitle`: `curveDisplayName`, followed by " [label]" while another
 loaded dataset has a series of that name (`CatalogModel::sharedNameQualifier`). The legend, the tracker's value box,
-the hover inspector, the curve editor and `PlotStatsPanel` show it (note: `PlotStatsPanel` reads `curve->title()` on
+the hover inspector, the curve editor and `PlotStatsPanel` show it (note: `PlotStatsPanel` reads `info.title()` on
 refresh and does not subscribe to `curveTitlesChanged`); the curve's identity stays its `source_name`. The catalog's
 `itemsAdded`, `itemsRemoved`, `itemsChanged` and `cleared` schedule one `refreshCurveTitles` per event-loop turn, which
 re-titles what changed and emits `curveTitlesChanged`, never `curveListChanged`: the latter would re-fit the axes,

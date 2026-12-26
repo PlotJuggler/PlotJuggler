@@ -732,6 +732,10 @@ QRectF PlotWidget::trackerValueBoxRect() const {
   return tracker_ != nullptr ? tracker_->valueBoxRect() : QRectF();
 }
 
+QFont PlotWidget::trackerValueBoxFont() const {
+  return tracker_ != nullptr ? tracker_->valueBoxFont() : QFont();
+}
+
 bool PlotWidget::trackerValueBoxGliding() const noexcept {
   return tracker_ != nullptr && tracker_->valueBoxGliding();
 }
