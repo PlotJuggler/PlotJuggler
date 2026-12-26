@@ -217,6 +217,11 @@ SceneDockWidget::AddOutcome SceneDockWidget::addLayer(
   }
   if (handleSceneConfigTopic(topic_id, object_type, title)) {
     ever_had_content_ = true;
+    // A config topic can name the dock's dataset with no layer (TF in a 3D view).
+    if (reconvertLastTick()) {
+      invalidateTrackerRenderKey();
+      refreshView();
+    }
     notifyWorkspaceChanged();
     return AddOutcome::kConsumedAsConfig;
   }
@@ -286,6 +291,7 @@ void SceneDockWidget::registerLayer(int64_t key, std::unique_ptr<ISceneLayer> la
   layers_.emplace(key, std::move(layer));
   draw_order_.push_back(key);
   invalidateTrackerRenderKey();
+  reconvertLastTick();
 
   if (layer_raw->info().visible) {
     seedLayerTrackerTime(layer_raw);
@@ -589,6 +595,26 @@ ISceneLayer* SceneDockWidget::layerFor(ObjectTopicId topic_id) const {
   return it == layers_.end() ? nullptr : it->second.get();
 }
 
+PJ::Timepoint SceneDockWidget::absoluteTrackerTime(double display_seconds) const {
+  PJ::DisplayOffset offset;
+  if (session_ != nullptr) {
+    if (const DatasetId repr_id = representativeDatasetId(); repr_id != 0) {
+      offset = session_->displayOffset(repr_id);
+    }
+  }
+  return clampToLayerRange(PJ::toAbsolute(PJ::displaySeconds(display_seconds), offset));
+}
+
+bool SceneDockWidget::reconvertLastTick() {
+  if (!last_tick_display_s_.has_value()) {
+    return false;
+  }
+  const PJ::Timepoint converted = absoluteTrackerTime(*last_tick_display_s_);
+  const bool changed = last_tracker_ != converted;
+  last_tracker_ = converted;
+  return changed;
+}
+
 void SceneDockWidget::onTrackerTime(double time) {
   // `time` is display seconds (display = absolute - the dataset's display offset). A dock shows one dataset, so
   // one offset, from representativeDatasetId(), is exact. NaN and inf carry no position: casting them to int64 is
@@ -596,13 +622,8 @@ void SceneDockWidget::onTrackerTime(double time) {
   if (!std::isfinite(time)) {
     return;
   }
-  PJ::DisplayOffset offset;
-  if (session_ != nullptr) {
-    if (const DatasetId repr_id = representativeDatasetId(); repr_id != 0) {
-      offset = session_->displayOffset(repr_id);
-    }
-  }
-  const PJ::Timepoint clamped = clampToLayerRange(PJ::toAbsolute(PJ::displaySeconds(time), offset));
+  last_tick_display_s_ = time;
+  const PJ::Timepoint clamped = absoluteTrackerTime(time);
   last_tracker_ = clamped;
 
   // Repaint gate: an unchanged key skips the layer advance and the repaint. Settings and async changes bypass it

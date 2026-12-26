@@ -2057,6 +2057,24 @@ TEST_F(Scene3dRhiRenderTest, MarkerLineBehindTheEyeKeepsItsColourGradient) {
   EXPECT_LE(diffMask(full_line, part_line, 12).count, 5) << "the line's colours differ from the reference";
 }
 
+// An occupancy grid's extent exists only once a paint has rebuilt it, and nothing ticks a paused view after that
+// paint: the layer announces the new bounds, which completes the first-content framing.
+TEST_F(Scene3dRhiRenderTest, FirstContentRebuiltByAPaintIsFramedWhilePaused) {
+  RhiScene scene;
+  const PJ::ObjectTopicId grid = scene.addOccupancy(8, 0.5F, {100.0F, 100.0F});
+  scene.frame();
+  PJ::Scene3DDockWidget* dock = scene.dock();
+  dock->onTrackerTime(100e-9);
+  // A hidden grid drops its reconstruction: shown again it has no bounds until the next paint.
+  dock->setLayerVisible(grid, false);
+  dock->frameInitialContent();
+  dock->setLayerVisible(grid, true);
+  ASSERT_TRUE(dock->initialContentFramingPending());
+  GRAB_OR_SKIP(shown, scene.view(), "paused_first_content");
+  EXPECT_TRUE(QTest::qWaitFor([&] { return !dock->initialContentFramingPending(); }, 3000));
+  EXPECT_NEAR(scene.view()->camera().state().focal.x, 102.0F, 0.5F);
+}
+
 // The occupancy texture catches up with every change staged while the layer was not drawn: a patch lands while the
 // grid is unplaceable (unknown fixed frame), another after it is placed again, then a full refresh (a backward
 // seek) followed by a patch. Each state is compared against the same state uploaded from scratch (a hidden layer

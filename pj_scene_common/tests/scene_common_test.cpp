@@ -543,6 +543,25 @@ TEST(SceneDockWidgetTest, TrackerTimeClampsToLayerUnionAndForwardsToVisibleLayer
 
 // A hidden layer gets no tracker ticks; on un-hide the dock re-delivers the playhead clamped to that layer's own
 // range (as registerLayer seeds it), so the layer does not show its hide-time geometry.
+// Layers added after the tick (a drop on a paused view) are each seeded from the playhead, clamped to their own
+// range: a short first layer does not hold the next one back.
+TEST(SceneDockWidgetTest, LayersAddedAfterTheTickAreSeededFromThePlayhead) {
+  g_fake_layer_configs.clear();
+  g_fake_layer_configs[1] = FakeLayerConfig{std::pair<int64_t, int64_t>{0, 200}};
+  g_fake_layer_configs[2] = FakeLayerConfig{std::pair<int64_t, int64_t>{0, 1000}};
+  FakeSceneDock dock;
+  dock.onTrackerTime(800.0 / 1000000000.0);
+
+  ASSERT_TRUE(dock.addTopic(topic(1), PJ::sdk::BuiltinObjectType::kPointCloud, u"short"_s));
+  ASSERT_TRUE(dock.addTopic(topic(2), PJ::sdk::BuiltinObjectType::kPointCloud, u"long"_s));
+  auto* short_layer = dynamic_cast<FakeLayer*>(dock.layerFor(topic(1)));
+  auto* long_layer = dynamic_cast<FakeLayer*>(dock.layerFor(topic(2)));
+  ASSERT_NE(short_layer, nullptr);
+  ASSERT_NE(long_layer, nullptr);
+  EXPECT_EQ(short_layer->trackerTimesNs(), (std::vector<int64_t>{200}));
+  EXPECT_EQ(long_layer->trackerTimesNs(), (std::vector<int64_t>{800}));
+}
+
 TEST(SceneDockWidgetTest, UnhideRedeliversLastTrackerTimeClampedToLayerRange) {
   g_fake_layer_configs.clear();
   // layer_a spans the whole window, layer_b a subset: the un-hide clamp (per layer) differs from onTrackerTime's

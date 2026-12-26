@@ -48,6 +48,9 @@ that paints never touches a destroyed source. `clearLayers` does the same for al
 `onTrackerTime(seconds)` takes display seconds: absolute time minus the display offset of
 `representativeDatasetId()` (the first dataset among the render layers; a dock whose time-bearing topics are not
 layers, such as a TF-only 3D dock, overrides it, or its offset reads as zero). Non-finite input is dropped.
+A dock ticked while empty (a view made while paused) converted that tick with no offset: the last tick is converted
+again when a layer is registered or a config topic is consumed (`reconvertLastTick`), so the first content is
+seeded and placed at the playhead.
 
 The tracker is clamped to the union of the layers' clock ranges (`clockRangeOf`: a derived topic's input range,
 else `timeRange()`). A spanning layer (first < last) bounds both ends. A latched layer (first == last, a map pinned
