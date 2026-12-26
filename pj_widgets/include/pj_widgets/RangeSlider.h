@@ -55,8 +55,6 @@ class RangeSlider : public QWidget {
   // Custom formatters for the floating labels (default: decimal number).
   void setLabelFormatter(std::function<QString(double)> formatter);
   void setCenterLabelFormatter(std::function<QString(double, double)> formatter);
-  // The floating label of a handle at `value`.
-  QString formatHandleValue(double value) const;
 
   void setRangeReal(double min_v, double max_v, int decimals);
   void setLowerValueReal(double v);
@@ -134,6 +132,7 @@ class RangeSlider : public QWidget {
   QRect center_label_rect_;
 
   void drawFloatingLabels(QPainter& painter);
+  QString formatHandleValue(double value) const;
 
   void maybeShowHandleTooltip(const QPoint& global_pos, const QPoint& local_pos);
   QString handleValueText(bool left) const;

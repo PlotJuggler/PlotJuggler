@@ -234,8 +234,8 @@ TEST(WidgetBindingRangeSlider, AppliesBoundsValuesAndTimeSpan) {
   EXPECT_TRUE(slider->floatingLabelsVisible());
 }
 
-// The time span maps onto [minimum, maximum], whatever the minimum: a handle at either end reads the same as on a
-// slider that starts at 0.
+// The time span maps onto [minimum, maximum], whatever the minimum: with the handles at both ends, a slider that
+// starts at 200 paints the same labels as one that starts at 0.
 TEST(WidgetBindingRangeSlider, TimeLabelsFollowANonZeroMinimum) {
   qapp();
   QWidget root;
@@ -251,10 +251,10 @@ TEST(WidgetBindingRangeSlider, TimeLabelsFollowANonZeroMinimum) {
   wd.setRangeSliderTimeSpan("shifted", 0, 100'000'000'000LL);
   PJ::applyWidgetData(&root, PJ::WidgetDataView(wd.toJson()));
 
-  EXPECT_EQ(shifted->formatHandleValue(200), from_zero->formatHandleValue(0));
-  EXPECT_EQ(shifted->formatHandleValue(250), from_zero->formatHandleValue(50));
-  EXPECT_EQ(shifted->formatHandleValue(300), from_zero->formatHandleValue(100));
-  EXPECT_NE(from_zero->formatHandleValue(0), from_zero->formatHandleValue(100));
+  const QSize size(400, from_zero->minimumSizeHint().height());
+  from_zero->resize(size);
+  shifted->resize(size);
+  EXPECT_EQ(shifted->grab().toImage(), from_zero->grab().toImage());
 }
 
 // A programmatic apply never re-enters the plugin event path: the RangeSlider setters emit value-changed signals
