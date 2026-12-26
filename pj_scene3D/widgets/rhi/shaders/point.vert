@@ -74,7 +74,7 @@ void main() {
     } else {
         size_px = clamp(size_params.y, clamp_params.x, clamp_params.y);
     }
-    v_color = vec4(toTargetSpace(base) * shading, outside ? range_params.z : 1.0);
+    v_color = vec4(toTargetSpace(base) * shading, pointAlpha(outside));
 
 #ifdef PJ_POINT_TOPOLOGY
     // Point-list fast path for backends with QRhi::VertexShaderPointSize.

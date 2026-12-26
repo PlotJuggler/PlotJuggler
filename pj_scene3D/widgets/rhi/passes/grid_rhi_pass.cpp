@@ -96,14 +96,15 @@ bool GridRhiPass::createShadowReceiver(
           QRhiShaderResourceBinding::uniformBuffer(
               8, QRhiShaderResourceBinding::FragmentStage, setup_.render_mode_uniforms),
       });
-  shadow_pipeline_ = registry.add(
-      {
-          .vertex = loadRhiShader(QStringLiteral(":/scene3d_rhi/grid_cell.vert.qsb")),
-          .fragment = loadRhiShader(QStringLiteral(":/scene3d_rhi/grid_cell_shadow.frag.qsb")),
-          .input_layout = colorVertexLayout(),
-          .bindings = shadow_shader_resources_,
-      },
-      setup_.part, /*optional=*/true);
+  PipelineDesc receiver{
+      .vertex = loadRhiShader(QStringLiteral(":/scene3d_rhi/grid_cell.vert.qsb")),
+      .fragment = loadRhiShader(QStringLiteral(":/scene3d_rhi/grid_cell_shadow.frag.qsb")),
+      .input_layout = colorVertexLayout(),
+      .bindings = shadow_shader_resources_,
+  };
+  shadow_pipeline_ = registry.add(receiver, setup_.part, true);
+  receiver.depth_write = false;
+  ground_pipeline_ = registry.add(receiver, setup_.part, true);
   if (shadow_pipeline_ == nullptr) {
     releaseShadowReceiver(registry);
     return false;
@@ -112,6 +113,9 @@ bool GridRhiPass::createShadowReceiver(
 }
 
 void GridRhiPass::releaseShadowReceiver(ScenePipelineRegistry& registry) {
+  registry.remove(ground_pipeline_);
+  ground_pipeline_ = nullptr;
+  ground_visible_ = false;
   registry.remove(shadow_pipeline_);
   delete shadow_shader_resources_;
   shadow_pipeline_ = nullptr;
@@ -181,7 +185,21 @@ void GridRhiPass::build(
   }
 }
 
-void GridRhiPass::prepare(const RhiFrameContext& frame, bool shadow_active) {
+void GridRhiPass::prepare(const RhiFrameContext& frame, bool shadow_active, const AABB* ground_bounds) {
+  ground_visible_ = false;
+  if (ground_bounds && ground_bounds->valid && ground_pipeline_) {
+    // Camera-relative shadow footprint. No depth write, so data below z=0 remains visible.
+    const auto& lo = ground_bounds->min;
+    const auto& hi = ground_bounds->max;
+    const float z = static_cast<float>(-frame.render_origin.z);
+    const auto corner = [z](float x, float y) { return ColorVertex{x, y, z, 0, 0, 0, -1}; };
+    const std::array corners{corner(lo.x, lo.y), corner(hi.x, lo.y), corner(hi.x, hi.y),
+                             corner(lo.x, lo.y), corner(hi.x, hi.y), corner(lo.x, hi.y)};
+    if (ensureVertexBuffer(frame.rhi, ground_buffer_, ground_capacity_, sizeof(corners), sizeof(corners))) {
+      frame.updates->updateDynamicBuffer(ground_buffer_, 0, sizeof(corners), corners.data());
+      ground_visible_ = true;
+    }
+  }
   receive_shadow_ = shadow_active && shadow_pipeline_ != nullptr;
   frame.updates->updateDynamicBuffer(origin_offset_uniforms_, 0, kGridUniformBytes, grid_uniforms_.data());
   // A failed allocation retries next frame.
@@ -237,6 +255,9 @@ void GridRhiPass::submit(
       command_buffer->draw(count);
     }
   };
+  if (ground_visible_) {
+    draw(ground_pipeline_, shadow_shader_resources_, ground_buffer_, 6, false);
+  }
   if (grid_ready_) {
     const bool shadowed =
         receive_shadow_ && !grid_cells_.empty() && registry.resolve(shadow_pipeline_, pass) != nullptr;
@@ -258,6 +279,11 @@ void GridRhiPass::release() {
   delete shadow_shader_resources_;
   delete annotation_shader_resources_;
   delete shader_resources_;
+  delete ground_buffer_;
+  ground_buffer_ = nullptr;
+  ground_capacity_ = 0;
+  ground_visible_ = false;
+  ground_pipeline_ = nullptr;
   delete grid_buffer_;
   delete connection_buffer_;
   delete origin_offset_uniforms_;

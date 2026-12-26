@@ -559,6 +559,14 @@ class SceneViewWidget : public QRhiWidget {
 
   std::unique_ptr<OverlayRhiPass> overlay_pass_;
   CompositeParams composite_params_;
+  struct RenderEffects {
+    bool studio = true;
+    bool ground = true;
+    bool cloud_edl = true;
+    bool preserve_colors = true;
+    bool operator==(const RenderEffects&) const = default;
+  };
+  RenderEffects effects_;
   float render_scale_ = 1.0F;
   bool show_perf_hud_ = false;
   QElapsedTimer cpu_timer_;

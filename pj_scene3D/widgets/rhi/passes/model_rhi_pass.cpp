@@ -102,8 +102,8 @@ bool ModelRhiPass::drawsInColorPass(ModelDrawGroup group, const MeshShadingParam
          (group != ModelDrawGroup::kCollision || (shading.collisions_visible && shading.collision_opacity > 0.0F));
 }
 
-bool ModelRhiPass::castsShadow(ModelDrawGroup group, bool shadows_requested) {
-  return shadows_requested && group != ModelDrawGroup::kCollision;
+bool ModelRhiPass::castsShadow(ModelDrawGroup group, const MeshShadingParams& shading, bool shadows_requested) {
+  return shadows_requested && group != ModelDrawGroup::kCollision && drawsInColorPass(group, shading);
 }
 
 float ModelRhiPass::drawOpacity(float layer_opacity, ModelDrawGroup group, const MeshShadingParams& shading) {
@@ -238,7 +238,7 @@ void ModelRhiPass::admit(const PlaceFn& place, const MeshShadingParams& shading,
     for (std::size_t draw_index = 0; draw_index < draw_calls.size(); ++draw_index) {
       const ModelDrawCall& draw = draw_calls[draw_index];
       const bool color_requested = drawsInColorPass(draw.group, shading);
-      const bool shadow_requested = castsShadow(draw.group, shadows_requested);
+      const bool shadow_requested = castsShadow(draw.group, shading, shadows_requested);
       if (!color_requested && !shadow_requested) {
         continue;
       }

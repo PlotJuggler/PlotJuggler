@@ -1,4 +1,4 @@
-# Standalone executables (no app, no store, no parser).
+# Standalone executables without the application shell.
 
 set(CMAKE_AUTOMOC ON)
 
@@ -29,4 +29,13 @@ if(TARGET pj_scene3d_widgets)
   target_compile_options(line_clip_rhi_benchmark PRIVATE ${PJ_WARNING_FLAGS})
   target_include_directories(line_clip_rhi_benchmark PRIVATE ../widgets)
   target_link_libraries(line_clip_rhi_benchmark PRIVATE pj_scene3d_widgets pj_bench_probes)
+endif()
+
+if(TARGET pj_scene3d_widgets AND NOT EMSCRIPTEN)
+  add_executable(scene3d_mesh_viewer mesh_viewer.cpp mesh_viewer.ui)
+  set_target_properties(scene3d_mesh_viewer PROPERTIES AUTOUIC ON)
+  target_compile_features(scene3d_mesh_viewer PRIVATE cxx_std_20)
+  target_compile_options(scene3d_mesh_viewer PRIVATE ${PJ_WARNING_FLAGS})
+  target_include_directories(scene3d_mesh_viewer PRIVATE ../widgets/src)
+  target_link_libraries(scene3d_mesh_viewer PRIVATE pj_scene3d_widgets_testing pj_resources)
 endif()

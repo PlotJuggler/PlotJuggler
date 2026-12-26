@@ -19,7 +19,7 @@ layout(binding = 5) uniform sampler2D emissive_map;
 layout(binding = 7) uniform sampler2D shadow_map;
 
 layout(std140, binding = 8) uniform RenderMode {
-    ivec4 render_mode;  // x: 1 when writing the linear-light HDR target
+    ivec4 render_mode;  // x: linear HDR target, w: studio lighting
 };
 
 // Unused here (mesh_mask.frag reads it), but declared: D3D11 links the stages
@@ -77,6 +77,18 @@ vec2 environmentBrdf(float normal_view, float roughness) {
     vec4 r = roughness * c0 + c1;
     float a004 = min(r.x * r.x, exp2(-9.28 * normal_view)) * r.x + r.y;
     return vec2(-1.04, 1.04) * a004 + r.zw;
+}
+
+// Analytic studio panels. Broaden the specular lobes with roughness, conserving their integral.
+vec3 studioRadiance(vec3 direction, float roughness) {
+    vec3 n = normalize(direction);
+    float width = 0.024 + 0.65 * roughness * roughness;
+    float key = max(dot(n, normalize(vec3(0.35, -0.65, 0.72))), 0.0);
+    float rim = max(dot(n, normalize(vec3(-0.65, 0.72, 0.45))), 0.0);
+    vec3 room = mix(vec3(0.13, 0.14, 0.16), vec3(0.77, 0.82, 0.92), smoothstep(-0.45, 0.6, n.z));
+    vec3 panels = vec3(1.0, 0.89, 0.73) * exp((key - 1.0) / width)
+                + vec3(0.65, 0.87, 1.0) * exp((rim - 1.0) / width);
+    return room + panels * (0.50 / width);
 }
 
 vec3 environmentRadiance(vec3 direction) {
@@ -154,6 +166,10 @@ void main() {
     vec3 diffuse_ibl = environmentRadiance(normal) * diffuse_color;
     vec3 reflection = reflect(-view, normal);
     vec3 prefiltered = environmentRadiance(mix(reflection, normal, roughness));
+    if (render_mode.w != 0) {
+        diffuse_ibl = studioRadiance(normal, 1.0) * diffuse_color * 0.64;
+        prefiltered = studioRadiance(reflection, roughness);
+    }
     vec2 dfg = environmentBrdf(normal_view, roughness);
     vec3 specular_ibl = prefiltered * (f0 * dfg.x + dfg.y) * environment.w;
     vec3 color = (diffuse_ibl + specular_ibl) * occlusion * lighting.y + direct;

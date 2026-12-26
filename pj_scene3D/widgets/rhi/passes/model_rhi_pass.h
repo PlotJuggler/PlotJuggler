@@ -247,9 +247,9 @@ class ModelRhiPass {
   /// collisions follow the view's eye toggles and opacities, independent draws
   /// (SceneEntities models) neither.
   [[nodiscard]] static bool drawsInColorPass(ModelDrawGroup group, const MeshShadingParams& shading);
-  /// Whether a draw of `group` casts into a requested shadow map: a hidden robot
-  /// visual still does, a collision never.
-  [[nodiscard]] static bool castsShadow(ModelDrawGroup group, bool shadows_requested);
+  /// Whether a draw of `group` casts into a requested shadow map: what the colour
+  /// pass draws does, except a collision, which never casts.
+  [[nodiscard]] static bool castsShadow(ModelDrawGroup group, const MeshShadingParams& shading, bool shadows_requested);
   /// The layer opacity scaled by the view's opacity for `group`.
   [[nodiscard]] static float drawOpacity(float layer_opacity, ModelDrawGroup group, const MeshShadingParams& shading);
   /// The shader's alpha mode, 0 opaque, 1 mask, 2 blend. `material_applies` is

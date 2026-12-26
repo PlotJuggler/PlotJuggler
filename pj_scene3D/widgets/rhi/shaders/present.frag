@@ -8,7 +8,7 @@ layout(std140, binding = 0) uniform CompositeUniforms {
     mat4 inverse_projection;  // texture space (u, v, stored depth) -> view space
     vec4 edl_params;        // strength, radius in pixels, maximum neighbour gap, enabled
     vec4 ssao_params;       // AO strength, enabled, coverage from depth (the depth-resolve chain), unused
-    vec4 grade_params;      // tonemap mode (0 None, 1 ACES, 2 AgX, 3 Neutral), unused x3
+    vec4 grade_params;      // tonemap mode, cloud EDL, preserve data colours, render scale
 };
 
 layout(binding = 1) uniform sampler2D scene_color;
@@ -116,6 +116,42 @@ float edlShade(vec2 uv) {
     return exp(-response * 300.0 * edl_params.x);
 }
 
+// Ignore holes and non-cloud neighbours. An isolated cloud pixel keeps its colour.
+// Darken the farther side of a depth break, leaving the foreground edge legible.
+float cloudShade(vec2 uv, vec3 color) {
+    float depth = texture(scene_depth, uv).r;
+    if (depth >= 1.0) return 1.0;
+    vec4 center = inverse_projection * vec4(uv, depth, 1.0);
+    float z = abs(center.z / center.w);
+    vec2 pixel = max(1.0, 3.0 * grade_params.w) / vec2(textureSize(scene_depth, 0));
+    float sum = 0.0;
+    float count = 0.0;
+    for (int i = -1; i <= 1; ++i) {
+        for (int j = -1; j <= 1; ++j) {
+            if (i == 0 && j == 0) continue;
+            vec2 p = uv + vec2(i, j) * pixel;
+            // ClampToEdge would count a lone corner pixel as its own neighbours.
+            if (any(lessThan(p, vec2(0.0))) || any(greaterThanEqual(p, vec2(1.0)))) continue;
+            if (texture(scene_color, p).a <= 1.0) continue;
+            float d = texture(scene_depth, p).r;
+            if (d >= 1.0) continue;
+            vec4 v = inverse_projection * vec4(p, d, 1.0);
+            float gap = (z - abs(v.z / v.w)) / max(z, 0.001);
+            sum += smoothstep(0.001, 0.018, gap);
+            count += 1.0;
+        }
+    }
+    // Restore light lost to depth shading and, for ungraded clouds, the missing
+    // midtone lift. Limit the gain by the brightest channel to preserve hue.
+    float peak = max(color.r, max(color.g, color.b));
+    float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    float lift = 0.08 + 0.22 * grade_params.z * smoothstep(0.0, 0.30, luminance);
+    float gain = min(1.0 + lift * smoothstep(0.0, 5.0, count), 1.0 / clamp(peak, 0.001, 1.0));
+    const float max_darkening = 0.32;
+    float response = 2.2 * sum / max(count, 3.0);
+    return gain * (1.0 - max_darkening * (1.0 - exp(-response / max_darkening)));
+}
+
 float ssaoShade(vec2 uv) {
     if (ssao_params.y < 0.5) {
         return 1.0;
@@ -132,6 +168,11 @@ float ssaoShade(vec2 uv) {
 
 void main() {
     vec4 scene = texture(scene_color, texture_uv);
+    if (scene.a > 1.0 && grade_params.z > 0.5) {
+        float shade = grade_params.y > 0.5 ? cloudShade(texture_uv, scene.rgb) : 1.0;
+        fragment_color = vec4(linearToSrgb(scene.rgb * shade), 1.0);
+        return;
+    }
     // The depth-resolve chain has no replay coverage: a covered pixel is one a
     // depth-writing draw reached, as the replay's alpha records.
     float coverage = ssao_params.z > 0.5 ? (texture(scene_depth, texture_uv).r < 1.0 ? 1.0 : 0.0)
@@ -145,6 +186,7 @@ void main() {
     if (coverage <= composite_params.z) {
         graded = clamp(scene.rgb, vec3(0.0), vec3(1.0));
     }
-    vec3 display_linear = mix(clamp(scene.rgb, vec3(0.0), vec3(1.0)), graded, scene.a);
+    vec3 display_linear = mix(clamp(scene.rgb, vec3(0.0), vec3(1.0)), graded, min(scene.a, 1.0));
+    if (scene.a > 1.0 && grade_params.y > 0.5) display_linear *= cloudShade(texture_uv, display_linear);
     fragment_color = vec4(linearToSrgb(display_linear), 1.0);
 }

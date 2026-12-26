@@ -205,8 +205,8 @@ dock therefore still blends over it. `SceneViewTestAccess::lastSubmittedLayerIds
 `ScenePipelineRegistry` owns every scene pipeline (each family's, the grid's, the TF triads'). A family registers a
 complete `PipelineDesc` with `add(desc, part)` and keeps the handle; the registry builds each variant from the one
 description through `createPipeline()`: **direct** for the widget's target, **HDR colour** and **depth replay** for
-the chain's targets. A state set in the description reaches every variant, except that the direct variant writes no
-alpha: its target is the view's output, which Qt composites by its alpha, so it keeps the clear's opaque backdrop
+the chain's targets. The **HDR annotation** variant overrides the blend for markers and trails. The direct
+variant leaves the clear's opaque alpha intact because Qt composites the widget's output by its alpha
 (an annotation's alpha write would let the window show through it). `resolve(handle, pass)` returns the variant a
 `ScenePass` binds.
 
@@ -220,9 +220,9 @@ resolves no variant.
   failure state;
 - **HDR variant** (from `resolve()`): the frame is withheld before the present and the next `render()` drops the
   chain for that size (`rejectHdr`); for the rest of that frame `resolve()` returns no HDR variant and compiles none;
-- **optional** (`add(desc, part, true)`): no latch; it resolves to nullptr from then on and its family draws the
-  same thing another way from that very bind (the point list falls back to quads; the grid's shadow receiver draws
-  unshadowed cells and the view turns shadows off).
+- **optional** (`add(desc, part, true)`): the failed pipeline resolves to nullptr on subsequent binds.
+  Point lists fall back to quads. Filled cells draw without shadows and the view turns shadows off if their
+  receiver fails. Failure of the separate ground receiver omits only that ground shadow.
 
 A withheld frame records its uploads and keeps the target's last full frame (`keepLastFrameOrClear()`). The depth
 replay never draws a pipeline that writes no depth (translucent markers and models, occupancy, translucent grid and
@@ -279,10 +279,10 @@ backend ignores `QRhiTexture::sRGB` for uncompressed formats). `present.frag` ap
 tonemap, saturation and the sRGB encode; the knobs are `CompositeParams`, defaults in `scene_look_defaults.h`. The
 direct fallback writes display-referred colour without a grade.
 
-**HDR alpha is a tonemap-bypass marker, not coverage.** Data draws write it with the coverage-union blend
-(`PJ::straightAlphaBlend`); annotations (TF triads and lines) add nothing (`annotationAlphaBlend`), so they present
-flat and vivid, and the background keeps the exact theme colour. The direct pass has no marker: its pipelines leave
-alpha opaque (see "Pipeline registry").
+**HDR alpha controls grading.** Most data draws write it with the coverage-union blend
+(`PJ::straightAlphaBlend`). Annotations (TF triads and lines, markers and trails) add nothing
+(`annotationAlphaBlend`), preserving display colours. Opaque points use a separate tag for cloud depth shading.
+The direct pass leaves alpha opaque (see "Pipeline registry").
 
 **Depth resolve or replay.** Where QRhi reports `ResolveDepthStencil` and multisample textures (desktop OpenGL from
 4.3, Vulkan, Metal) the HDR pass resolves its depth and the coverage pass is only a clear. Elsewhere (D3D11, WebGL2,
@@ -291,13 +291,51 @@ sample where the replay rasterizes the pixel centre, so the EDL mask pipelines c
 the resolve chain. `SceneViewTestAccess::setForceDepthReplay()` keeps the replay for comparison.
 
 **SSAO** writes raw AO into coverage green from the depth (deterministic hemisphere kernel, `ssao_kernel.h`); the
-present blurs it and applies it scene-wide before EDL and the tonemap.
+present blurs it and applies it to every graded pixel before EDL and the tonemap. Pixels that bypass the grade
+(opaque points, markers, trails and the other annotations) show none.
 
-**EDL** is restricted to meshes. The mask pass replays only the prepared model ranges with red-only writes and
+**Mesh EDL** uses a separate mask. The mask pass replays only the prepared model ranges with red-only writes and
 `LessOrEqual` depth tests against the scene depth, so non-mesh depth still occludes hidden meshes. The present
 darkens a mesh pixel whose neighbours are farther or not mesh, with the log-depth gap clamped (`look::kEdlMaxGap`)
 and a hue-preserving floor (`CompositeParams::edl_floor`); the radius is in device pixels scaled by
 `render_scale`.
+
+### Rendering effects and comparison viewer
+
+Every Scene3D view uses the same rendering defaults. Only the standalone comparison viewer and renderer tests
+override individual effects through `SceneViewTestAccess`. The app stores no rendering-effect switch in preferences
+or layout XML.
+
+- Model shading uses analytic warm and cool highlights with roughness-dependent widths. With shadows enabled,
+  the grid pass can receive the filtered shadow on an invisible fixed-frame z=0 plane when the grid is hidden
+  or lines only. The receiver writes no depth. Filled cells use their own shadow receiver.
+- In HDR, opaque points can write an above-one alpha tag without blending. The tag survives a single covered
+  MSAA sample. The present pass can skip colour grading and compare neighbouring cloud depths independently.
+  Cloud EDL shades the farther side of a depth break and ignores missing or non-cloud neighbours. It lifts
+  the light level on connected surfaces to compensate for the shading and the midtones lost when bypassing
+  grading. The brightest channel limits the gain to preserve hue. Isolated cloud pixels keep their colour.
+  To inspect the original palette in the viewer, use `--only colors`. Shape lighting and edge blending still apply.
+  Markers and trails use a separate HDR blend variant that bypasses grading while preserving depth replay
+  coverage. The direct path already uses display colours and has no screen-space cloud shading.
+- The point pass uploads vertices in their original order and draws every point of each visible cloud.
+  Camera distance can change how a cube is drawn, while its point count stays the same.
+
+Build just the viewer with `./build.sh --target scene3d_mesh_viewer`. From a configured desktop build:
+
+```sh
+cmake --build build --target scene3d_mesh_viewer
+viewer=build/pj_scene3D/demos/scene3d_mesh_viewer
+"$viewer" path/to/robot.urdf --root path/to/packages
+"$viewer" --cloud --field
+"$viewer" --cloud --only edl --compare build/cloud-comparison
+```
+
+With no arguments the viewer prompts for a URDF. It uses the joint origins and lifts the lowest visual to z=0.
+Space switches between rendering with no effects and the checked effects. P toggles frame timings.
+**Save comparison** creates a folder with two PNGs
+from the same camera. `--compare DIR` writes `before.png` and `after.png` in DIR and exits. Use `--only studio`
+or `--only ground` on a robot, or `--only edl` or `--only colors` on the synthetic terrain.
+The viewer opts into the HDR chain on software renderers unless `PJ_SCENE3D_SOFTWARE_HDR` is set explicitly.
 
 ### Presentation and overlays
 
@@ -327,13 +365,13 @@ right-click is ignored so the host dock's menu appears. Pose triads are not pick
 The key light (`MeshShadingParams::key_light_dir`) casts directional shadows. The view owns the shadow target and
 orchestration (`submitShadowPass`); the model family owns the depth-only caster pipeline.
 
-- **Casters:** model draws only (visual robot links, hidden or not, and SceneEntities model primitives); never
+- **Casters:** model draws only (visual robot links that the colour pass draws, and SceneEntities model primitives); never
   collisions, which would double-darken, and no other family.
 - **Light frustum** (`core/shadow_camera.h`): the casters' bounds grown to where the shadow lands on the ground
   (`extendAabbToGroundShadow`), then bounding-sphere extents (rotation-invariant), texel-snapped along a light-only
   basis so edges do not crawl.
-- **Receivers:** models and the filled-cell grid, through one lookup (`shadow_sampling.glslinc`); markers do not
-  receive. Outside the light frustum is lit; the factor multiplies only the key-light term.
+- **Receivers:** models, filled grid cells and the invisible ground share `shadow_sampling.glslinc`.
+  Models apply the shadow to the key light. Markers receive no shadow. Outside the light frustum is lit.
 - **Gating:** `MeshShadingParams::shadows_enabled`, a bound `TransformBuffer` and a caster with a valid fit.
 - **Reuse:** the map is rendered only when its key changes (resource generation, the model pass's shadow revision,
   the light view-projection, the render origin). An orbit keeps it; a pan or follow (a new render origin) renders it.
@@ -462,8 +500,8 @@ opaque/translucent triangle and line pipelines. A frame allocates every buffer i
 recording any upload; the row warning clears only after an upload succeeded.
 
 **Trails (`TrailRhiPass`).** One Static ribbon buffer per trail owner, re-uploaded on a rebuild or a render-origin
-change, plus a past/future colour uniform. Colours are written unlinearized. Trails have no per-view budget and add
-nothing to the scene bounds.
+change, plus a past/future colour uniform. HDR converts sRGB to linear before the annotation blend.
+Trails have no per-view budget and add nothing to the scene bounds.
 
 ### Scene bounds
 
@@ -974,6 +1012,13 @@ layer's config widget. The look knobs (tonemap, exposure, saturation, SSAO, EDL)
 
 ## Known gaps
 
+- The opaque-cloud tag shares the HDR alpha with the grade weight, and the present pass reads it as alpha above 1.
+  A translucent data draw of alpha `a` over an opaque cloud leaves `8 - 7a`, an annotation `8 (1 - a)` (still
+  tagged below `a` = 0.875), and a pixel where MSAA or supersampling mixes cloud and other samples stays tagged
+  too: the whole pixel bypasses the grade and takes the cloud depth shading. A separate class attachment would
+  remove this.
+- The faded outside-range points of a field-coloured cloud draw blended and untagged. Over the empty background
+  they stay ungraded like the rest of the cloud; over graded opaque geometry the blended colour is graded.
 - Paths, laser scans and a camera image/frustum view are not implemented; nor are heading/pose follow, saved views,
   camera sync across docks.
 - An interpolating lookup blends any two consecutive samples of an edge, however far apart: a frame republished

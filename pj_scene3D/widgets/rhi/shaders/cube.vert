@@ -36,5 +36,5 @@ void main() {
     gl_Position = view_projection * vec4(in_render + v_local * size_params.x, 1.0);
     vec3 base = resolveBaseColor(modes.x, solid_color.rgb, instance_color.rgb, modes.y, modes.z != 0, scalar,
                                  range_params.x, range_params.y);
-    v_color = vec4(toTargetSpace(base), outside ? range_params.z : 1.0);
+    v_color = vec4(toTargetSpace(base), pointAlpha(outside));
 }

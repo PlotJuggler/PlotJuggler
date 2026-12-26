@@ -21,6 +21,15 @@
 
 namespace pj::scene3d {
 
+void SceneViewTestAccess::setEffects(SceneViewWidget& view, RenderEffects effects) {
+  if (view.effects_ == effects) {
+    return;
+  }
+  view.effects_ = effects;
+  view.render_mode_hdr_written_ = -1;
+  view.invalidateContent();
+}
+
 void SceneViewTestAccess::admitFrame(SceneViewWidget& view) {
   SceneViewWidget::FrameAdmission admission;
   view.admitFrame(nullptr, admission);

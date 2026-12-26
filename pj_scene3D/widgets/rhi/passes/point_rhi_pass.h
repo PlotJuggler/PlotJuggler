@@ -54,6 +54,7 @@ class PointRhiPass {
     /// pixel sizes are output pixels and scale with it, so supersampling keeps
     /// what the user sees.
     float pixel_scale = 1.0F;
+    bool tag_cloud = false;
   };
 
   /// Binds the view's resources; registers no pipeline: each layout and geometry pair registers with the setup's

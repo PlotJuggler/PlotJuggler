@@ -54,6 +54,12 @@ void main() {
     float line = 1.0 - min(min(grid.x, grid.y), 1.0);
     vec3 color = mix(targetSpace(vertex_color.rgb), targetSpace(line_params.rgb), line);
 #ifdef PJ_GRID_SHADOW
+    if (vertex_color.a < 0.0) {
+        vec3 biased = render_position + vec3(0.0, 0.0, shadow_params.x);
+        float shade = 1.0 - shadowMapLit(biased, max(5.0, shadow_params.y * 2.5));
+        fragment_color = vec4(0.0, 0.0, 0.0, shade * (render_mode.x != 0 ? 0.33 : 0.17));
+        return;
+    }
     // Darken toward a floor value, not black, so the lines stay legible in shadow.
     color *= mix(0.45, 1.0, floorShadow(render_position));
 #endif

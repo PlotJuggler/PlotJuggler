@@ -73,9 +73,11 @@ resource; the dock (`Scene3DDockWidget`, an `IDataWidget` on `pj_scene_common`'s
   `object_topic_metadata.h`, `grid_geometry.h`, `marker_geometry.h`, `cube_mesh.h`, `ssao_kernel.h`, `layers/*.h`.
 - `widgets/rhi/`: the view, `rhi_scene_pass.h` (the pass vocabulary and frame contract), one class per family in
   `passes/`, shaders and committed `.qsb` packs in `shaders/`; the shared cube GLSL in `widgets/shaders/cube/`.
-- `widgets/testing/`: `SceneViewTestAccess`, the only way tests, benchmarks and browser probes read the view's
+- `widgets/testing/`: `SceneViewTestAccess`, the only way demos, tests, benchmarks and browser probes read the view's
   internals.
-- `demos/` (`PJ_BUILD_DEMOS`): point-cloud conversion and topology benchmarks, the line clip's GPU cost
+- `demos/` (`PJ_BUILD_DEMOS`): `scene3d_mesh_viewer` for interactive and batch URDF and point-cloud comparisons
+  (see “Rendering effects and comparison viewer” in [ARCHITECTURE.md](docs/ARCHITECTURE.md)), point-cloud conversion and topology
+  benchmarks, the line clip's GPU cost
   (`line_clip_rhi_benchmark`). `wasm_probe/`: an opt-in browser
   capability probe, not product code.
 - `THIRDPARTY.md`: licences of derived GLSL; a derived shader snippet names its source in a header comment.

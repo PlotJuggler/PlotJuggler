@@ -8,7 +8,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstring>
 #include <limits>
 
 #include "pj_scene3d_core/cube_draw_policy.h"
@@ -130,6 +129,7 @@ bool PointRhiPass::ensurePipelines(Layout layout, Geometry geometry, bool faded)
     if (pair[half] == nullptr && !attempted[half]) {
       attempted[half] = true;
       desc.depth_write = half == 0;
+      desc.blend->enable = half != 0;  // the opaque half writes the cloud tag unblended
       pair[half] = registry_->add(desc, part_, optional);
     }
   }
@@ -179,7 +179,7 @@ void PointRhiPass::prepare(const RhiFrameContext& frame, const ViewInputs& view)
   const float device_width = static_cast<float>(std::max(view.device_size.width(), 1));
   const float device_height = static_cast<float>(std::max(view.device_size.height(), 1));
   const float dpr = std::max(view.device_pixel_ratio, 1.0F);
-  const float pixel_scale = std::max(view.pixel_scale, 1.0F);
+  const float pixel_scale = view.pixel_scale;
   const bool perspective = view.projection[3][3] == 0.0F;
   const glm::vec4 face_pick_eye = facePickReference(frame.view, view.projection);
   const float clip_y_up = rhiConventions(*frame.rhi).y_up_in_ndc ? 1.0F : -1.0F;
@@ -285,7 +285,8 @@ void PointRhiPass::prepare(const RhiFrameContext& frame, const ViewInputs& view)
     const ShapeMode shape_mode = sprites                       ? ShapeMode::kCubeSprite
                                  : shape == PointShape::kPoint ? ShapeMode::kPoint
                                                                : ShapeMode::kSphere;
-    uniforms.shape = {static_cast<std::int32_t>(shape_mode), static_cast<std::int32_t>(gpu.format), 0, 0};
+    uniforms.shape = {
+        static_cast<std::int32_t>(shape_mode), static_cast<std::int32_t>(gpu.format), view.tag_cloud ? 1 : 0, 0};
     const Layout layout = gpu.format == PointVertexFormat::kXyz ? Layout::kXyz : Layout::kAttribute;
     Geometry geometry = cube && !sprites ? Geometry::kFan : point_list ? Geometry::kPointList : Geometry::kQuad;
     // A point list this GPU could not build draws quads; the quads are also

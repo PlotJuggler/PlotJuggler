@@ -1058,6 +1058,7 @@ struct SceneViewWidget::PreparedFrame {
     bool operator==(const ShadowKey&) const = default;
   };
 
+  float pixel_scale = 1.0F;
   bool hdr_active = false;
   bool ssao_active = false;
   bool edl_active = false;
@@ -1127,6 +1128,7 @@ void SceneViewWidget::render(QRhiCommandBuffer* command_buffer) {
     rejectHdr(scaled_size, tr("A scene pipeline has no HDR variant on this GPU"));
   }
   frame.hdr_active = ensureHdrResources(current_rhi, scaled_size);
+  frame.pixel_scale = frame.hdr_active ? render_scale_ : 1.0F;
   hdr_->state.last_active = frame.hdr_active;
   const QSize render_size = frame.hdr_active ? scaled_size : output_size;
 
@@ -1362,7 +1364,7 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
   QRhiResourceUpdateBatch* updates = rhi->nextResourceUpdateBatch();
   const RhiFrameContext context{rhi, updates, render_origin, view.view_projection, view.view};
   if (const int hdr = frame.hdr_active ? 1 : 0; hdr != render_mode_hdr_written_) {
-    const RenderModeUniforms data_render_mode{{hdr, 0, 0, 0}};
+    const RenderModeUniforms data_render_mode{{hdr, 0, effects_.preserve_colors, effects_.studio}};
     const RenderModeUniforms annotation_render_mode{{hdr, 1, 0, 0}};
     updates->updateDynamicBuffer(render_mode_uniform_buffer_, 0, kRenderModeUniformBytes, &data_render_mode);
     updates->updateDynamicBuffer(
@@ -1380,7 +1382,7 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
   last_triangle_vertex_count_ = grid_pass_->lastTriangleVertexCount();
   const bool shadows_requested = shading_params_.shadows_enabled && tf_ != nullptr;
   // A family never built (no layer of its kind since the last release) prepares nothing.
-  marker_pass_->prepare(context);
+  marker_pass_->prepare(context, effects_.preserve_colors);
   model_pass_->prepare(context, shading_params_);
 
   if (!shading_params_.shadows_enabled && shadow_->texture != nullptr) {
@@ -1430,7 +1432,7 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
     // The EDL neighbour radius is in render pixels: scale it with the supersampling.
     composite.edl_params = {
         look::kEdlStrength,
-        look::kEdlRadiusPx * render_scale_,
+        look::kEdlRadiusPx * frame.pixel_scale,
         look::kEdlMaxGap,
         frame.edl_active ? 1.0F : 0.0F,
     };
@@ -1440,7 +1442,10 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
         hdr_->depth_resolve ? 1.0F : 0.0F,
         0.0F,
     };
-    composite.grade_params = {static_cast<float>(std::clamp(composite_params_.tonemap_mode, 0, 3)), 0.0F, 0.0F, 0.0F};
+    composite.grade_params = {
+        static_cast<float>(std::clamp(composite_params_.tonemap_mode, 0, 3)),
+        effects_.cloud_edl && view.inverse_projection_valid ? 1.0F : 0.0F, effects_.preserve_colors ? 1.0F : 0.0F,
+        frame.pixel_scale};
     updates->updateDynamicBuffer(hdr_->composite_uniforms.get(), 0, kCompositeUniformBytes, &composite);
     if (frame.ssao_active && ssao_uniform_buffer_ != nullptr) {
       SsaoUniforms ssao_uniforms;
@@ -1483,17 +1488,34 @@ QRhiResourceUpdateBatch* SceneViewWidget::prepareFrame(
 
   // Screen-space point sizes are in output pixels; the HDR chain renders at
   // render_scale times them.
-  const float pixel_scale = frame.hdr_active ? render_scale_ : 1.0F;
+  const float pixel_scale = frame.pixel_scale;
   point_pass_->prepare(
-      context,
-      PointRhiPass::ViewInputs{view.projection, render_size, static_cast<float>(devicePixelRatio()), pixel_scale});
+      context, PointRhiPass::ViewInputs{
+                   view.projection, render_size, static_cast<float>(devicePixelRatio()), pixel_scale,
+                   frame.hdr_active && (effects_.cloud_edl || effects_.preserve_colors)});
   pose_pass_->prepare(context, tf_triad_instances_, tf_triad_revision_);
-  grid_pass_->prepare(context, shadow_active);
+  // The ground receiver filters wider than the casters' footprint: the radius of grid_cell.frag's ground branch
+  // times 1.25 (the longest tap of shadow_sampling.glslinc's kernel) plus its bias, stretched on the plane by the
+  // light's slant. Without the margin the quad cuts the soft edge.
+  AABB ground_bounds = render_shadow_bounds;
+  const float light_length = glm::length(shading_params_.key_light_dir);
+  const float light_elevation = light_length > 0.0F ? std::abs(shading_params_.key_light_dir.z) / light_length : 1.0F;
+  const float ground_filter_texels =
+      1.25F * std::max(5.0F, look::kShadowSoftnessTexels * 2.5F) + look::kShadowNormalOffsetTexels;
+  const float ground_margin = shadow_fit.world_units_per_texel * ground_filter_texels / std::max(light_elevation, 0.1F);
+  ground_bounds.min -= glm::vec3(ground_margin, ground_margin, 0.0F);
+  ground_bounds.max += glm::vec3(ground_margin, ground_margin, 0.0F);
+  grid_pass_->prepare(
+      context, shadow_active,
+      shadow_active && effects_.ground && (!grid_visible_ || grid_style_ == GridStyle::kLines) ? &ground_bounds
+                                                                                               : nullptr);
   occupancy_pass_->prepare(context);
   voxel_pass_->prepare(context);
   gridmap_pass_->prepare(context, shading_params_);
   meshmap_pass_->prepare(context, shading_params_);
-  trail_pass_->prepare(context, admission.fixed_frame, render_time_, render_size, pixel_scale);
+  trail_pass_->prepare(
+      context, admission.fixed_frame, render_time_, render_size, pixel_scale,
+      frame.hdr_active && effects_.preserve_colors);
 
   frame.viewport =
       QRhiViewport(0.0F, 0.0F, static_cast<float>(render_size.width()), static_cast<float>(render_size.height()));

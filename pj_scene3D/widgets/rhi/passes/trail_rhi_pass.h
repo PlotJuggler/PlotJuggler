@@ -57,7 +57,7 @@ class TrailRhiPass {
   /// `time`. `render_size` is the scene target in pixels, `render_scale` its supersampling factor.
   void prepare(
       const RhiFrameContext& frame, const std::string& fixed_frame, PJ::Timepoint time, const QSize& render_size,
-      float render_scale);
+      float render_scale, bool preserve_colors);
   [[nodiscard]] std::span<const Draw> drawsFor(const Scene3DLayer* owner) const {
     return findDraws(draws_, owner);
   }
@@ -105,6 +105,7 @@ class TrailRhiPass {
   std::vector<Draw> draws_;
   std::vector<float> scratch_;
 
+  bool preserve_colors_ = false;
   int last_trail_count_ = 0;
   int last_vertex_count_ = 0;
 };

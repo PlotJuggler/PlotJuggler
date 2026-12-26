@@ -25,7 +25,8 @@ layout(location = 1) out vec3 render_position;
 layout(location = 2) out vec2 grid_position;
 
 void main() {
-    render_position = position + origin_offset.xyz;
+    // Negative alpha denotes the camera-relative, shadow-only ground.
+    render_position = color.a < 0.0 ? position : position + origin_offset.xyz;
     grid_position = position.xy;  // fixed-frame XY: keeps the lines fixed in the world
     gl_Position = view_projection * vec4(render_position, 1.0);
     vertex_color = color;

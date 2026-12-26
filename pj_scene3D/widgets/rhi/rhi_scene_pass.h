@@ -52,9 +52,10 @@ struct PlacementHold;
 
 /// The targets the prepared draw list is replayed into.
 enum class ScenePass {
-  kDirect,       ///< straight into the widget's render target (no HDR chain)
-  kHdrColor,     ///< the multisample RGBA16F HDR target
-  kDepthReplay,  ///< single-sample RGBA8 coverage + D32F depth (SSAO/EDL input)
+  kDirect,         ///< straight into the widget's render target (no HDR chain)
+  kHdrColor,       ///< the multisample RGBA16F HDR target
+  kHdrAnnotation,  ///< HDR colour with grade bypass for user colours
+  kDepthReplay,    ///< single-sample RGBA8 coverage + D32F depth (SSAO/EDL input)
 };
 
 /// Submission draws every opaque draw, then every translucent one, each in logical (dock) order, so a translucent
@@ -100,8 +101,8 @@ struct PipelineFailure {
 struct ScenePipeline;
 
 /// Owner of every scene pipeline (the families', the grid's, the TF triads'). It keeps each description and builds
-/// variants on demand: the direct one for the widget's target, the HDR-colour and depth-replay ones for the HDR
-/// chain. add() builds nothing: with the HDR chain only the variants a frame binds are built, without it
+/// variants on demand: the direct one for the widget's target, the HDR colour, annotation and depth variants for the
+/// HDR chain. add() builds nothing: with the HDR chain only the variants a frame binds are built, without it
 /// createDirects() builds the direct ones before the first frame. Families hold handles, never pipelines.
 class ScenePipelineRegistry {
  public:
@@ -121,8 +122,7 @@ class ScenePipelineRegistry {
   }
   /// Registers `desc` as a pipeline of `part`; nullptr only for an incomplete `desc` (a shader pack that could not
   /// be read, no layout SRB). An `optional` pipeline's failure latches nothing: it marks the pipeline
-  /// optionalFailed() and its family draws the same thing another way (the point list as quads, the grid's cells
-  /// unshadowed).
+  /// optionalFailed() so its family can fall back or skip the optional draw.
   const ScenePipeline* add(const PipelineDesc& desc, const char* part, bool optional = false);
   /// True once a variant of the optional `pipeline` could not be created; it
   /// resolves to nullptr from then on (nullptr ignored).
@@ -160,7 +160,7 @@ class ScenePipelineRegistry {
   struct Counts {
     int registered = 0;
     int directs = 0;
-    int hdr_variants = 0;  ///< HDR-colour and depth-replay
+    int hdr_variants = 0;  ///< HDR colour, annotation and depth replay
     bool operator==(const Counts&) const = default;
   };
   [[nodiscard]] Counts counts() const;
@@ -309,6 +309,12 @@ inline QRhiGraphicsPipeline::TargetBlend annotationAlphaBlend() {
   QRhiGraphicsPipeline::TargetBlend blend = PJ::straightAlphaBlend();
   blend.srcAlpha = QRhiGraphicsPipeline::Zero;
   return blend;
+}
+
+/// The pass a family that bypasses the grade resolves its pipelines for: only the HDR colour pass changes; the depth
+/// replay keeps the description's blend, because it needs the draw's opaque coverage.
+[[nodiscard]] inline ScenePass ungradedPass(ScenePass pass) {
+  return pass == ScenePass::kHdrColor ? ScenePass::kHdrAnnotation : pass;
 }
 
 /// Per-frame values a family reads in prepare(), after admission.
