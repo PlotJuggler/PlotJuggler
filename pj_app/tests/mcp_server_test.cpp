@@ -827,6 +827,7 @@ TEST_F(McpServerTest, UiToolsClickTheUsersDialogOnlyWhenTheRunAskedForThem) {
     in_dialog->setReadOnly(true);
     in_dialog->show();
     (new QPushButton(QStringLiteral("&Mnemonic"), boxes.front()))->show();
+    (new QPushButton(QStringLiteral("R&&D"), boxes.front()))->show();
     by_name = result(call("ui_click", {{"name", "uiToolsTwin"}}));
     tree = result(call("ui_tree", json::object()));
     const QRegularExpressionMatch ok =
@@ -845,9 +846,10 @@ TEST_F(McpServerTest, UiToolsClickTheUsersDialogOnlyWhenTheRunAskedForThem) {
 
   EXPECT_FALSE(by_name.second) << by_name.first;
   ASSERT_FALSE(tree.second) << tree.first;
-  // What typing cannot change says so, and a button reads without its mnemonic marker.
+  // What typing cannot change says so, and a button reads without its mnemonic marker, "&&" as the '&' it shows.
   EXPECT_NE(tree.first.find("#uiToolsTwin (read-only)"), std::string::npos) << tree.first;
   EXPECT_NE(tree.first.find("QPushButton \"Mnemonic\""), std::string::npos) << tree.first;
+  EXPECT_NE(tree.first.find("QPushButton \"R&D\""), std::string::npos) << tree.first;
   // The user's dialog comes first, and its button has a ref.
   const std::string first_line = tree.first.substr(0, tree.first.find('\n'));
   EXPECT_NE(first_line.find("\"Hold on\""), std::string::npos) << tree.first;
