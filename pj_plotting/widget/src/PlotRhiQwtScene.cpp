@@ -362,10 +362,10 @@ class LabelOnlyMarker final : public QwtPlotMarker {
   return placement.mapRect(QRectF(QPointF(), text_size));
 }
 
-// `item` drawn as QwtPlot::drawItems() does: with its axes' maps, in the canvas contents.
-void drawItem(QPainter* painter, const QwtPlot& plot, const QwtPlotItem& item, const QwtPlotItem& axes_of) {
+// `item` drawn as QwtPlot::drawItems() does, in the canvas contents, with the scene's two axes.
+void drawItem(QPainter* painter, const QwtPlot& plot, const QwtPlotItem& item) {
   item.draw(
-      painter, plot.canvasMap(axes_of.xAxis()), plot.canvasMap(axes_of.yAxis()), QRectF(plot.canvas()->contentsRect()));
+      painter, plot.canvasMap(QwtPlot::xBottom), plot.canvasMap(QwtPlot::yLeft), QRectF(plot.canvas()->contentsRect()));
 }
 
 void drawMarkerLabel(QPainter* painter, const QwtPlot& plot, const QwtPlotMarker& marker) {
@@ -383,7 +383,7 @@ void drawMarkerLabel(QPainter* painter, const QwtPlot& plot, const QwtPlotMarker
     placement_symbol->setSize(source_symbol->size());
     label_marker.setSymbol(placement_symbol);
   }
-  drawItem(painter, plot, label_marker, marker);
+  drawItem(painter, plot, label_marker);
 }
 
 }  // namespace
@@ -429,7 +429,7 @@ splot::Scene sceneFromQwt(const QwtPlot& plot) {
                 .bounds =
                     [&plot, marker] {
                       return markerLabelBounds(
-                          *marker, plot.canvasMap(marker->xAxis()), plot.canvasMap(marker->yAxis()),
+                          *marker, plot.canvasMap(QwtPlot::xBottom), plot.canvasMap(QwtPlot::yLeft),
                           QRectF(plot.canvas()->contentsRect()), plot.canvas()->font());
                     },
             });
@@ -440,7 +440,7 @@ splot::Scene sceneFromQwt(const QwtPlot& plot) {
           Painted{
               .id = item,
               .kind = legend ? Painted::Kind::Legend : Painted::Kind::Item,
-              .draw = [&plot, item](QPainter* painter) { drawItem(painter, plot, *item, *item); },
+              .draw = [&plot, item](QPainter* painter) { drawItem(painter, plot, *item); },
               .bounds = {},
           });
     }

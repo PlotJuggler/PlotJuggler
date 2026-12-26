@@ -130,7 +130,7 @@ struct PlotGeometry {
 
 // Slim environment key: the view state that changes the rendered image without a replot() (so without a dirty flag).
 // Semantic changes (data, pens, items, symbols, curve styles) invalidate geometry through the replot() slot and are
-// deliberately not hashed. The four axis bounds are belt and braces: zoomers mutate scale divisions in place and some
+// deliberately not hashed. The two axis bounds are belt and braces: zoomers mutate scale divisions in place and some
 // paths reach the canvas without a full replot. nullopt when an axis uses a transformation hashTransformation() cannot
 // identify: only a rebuild is safe.
 [[nodiscard]] std::optional<std::uint64_t> computeEnvKey(
