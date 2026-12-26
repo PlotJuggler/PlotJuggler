@@ -77,7 +77,11 @@ class DatastoreSourceWriteHost {
 /// `pj.source_object_write.v1` for one DataSource session; new topics go under `dataset_id`.
 class DatastoreSourceObjectWriteHost {
  public:
-  DatastoreSourceObjectWriteHost(ObjectStore& store, DatasetId dataset_id);
+  // `library_keepalive` keeps the pushing plugin's library mapped; every lazy entry holds a copy, since its callbacks
+  // are plugin code and the entry can outlive the plugin. Null holds nothing: right for an in-process source, a
+  // gap for a plugin whose library the caller cannot name (toolbox ingest).
+  DatastoreSourceObjectWriteHost(
+      ObjectStore& store, DatasetId dataset_id, std::shared_ptr<void> library_keepalive = nullptr);
   ~DatastoreSourceObjectWriteHost();
 
   DatastoreSourceObjectWriteHost(const DatastoreSourceObjectWriteHost&) = delete;
@@ -149,7 +153,10 @@ class DatastoreToolboxObjectReadHost {
 /// ObjectTopicId::id); parsers never name topics.
 class DatastoreParserObjectWriteHost {
  public:
-  DatastoreParserObjectWriteHost(ObjectStore& store, uint32_t topic_id);
+  // `library_keepalive`: as DatastoreSourceObjectWriteHost, but of the parser plugin's library, not the source's.
+  // DataSourceRuntimeHost passes none: the SDK's MessageParserHandle does not expose its library.
+  DatastoreParserObjectWriteHost(
+      ObjectStore& store, uint32_t topic_id, std::shared_ptr<void> library_keepalive = nullptr);
   ~DatastoreParserObjectWriteHost();
 
   DatastoreParserObjectWriteHost(const DatastoreParserObjectWriteHost&) = delete;

@@ -405,7 +405,8 @@ and parser object write, and toolbox object read.
   and the curves bound to it; different metadata is an error.
 - The store owns a lazy push's `fetch_ctx` only once the push succeeds, and then destroys it exactly once, when the
   entry is dropped; a rejected push leaves it with the plugin. Calls into one context are serialized, because the ABI
-  keeps the returned buffer valid only until the next call.
+  keeps the returned buffer valid only until the next call. The fetch and destroy functions are plugin code, so each
+  entry also holds the library keepalive its write host was built with, if any, and releases it after the destroy.
 - A toolbox object read returns an owning handle per entry, valid until the plugin releases it even if the store drops
   the entry.
 
