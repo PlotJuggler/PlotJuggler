@@ -38,6 +38,7 @@
 #include <utility>
 
 #include "PlotRhiQwtScene.h"
+#include "pj_plotting/CurveTracker.h"
 #include "pj_plotting/DatastoreCurveAdapter.h"
 #include "pj_plotting/PlotCurve.h"
 #include "pj_plotting/PlotLegend.h"
@@ -339,8 +340,7 @@ void PlotWidgetBase::fallBackToRasterCanvas() {
   canvas->setAcceptDrops(failed->acceptDrops());
   canvas->setFocusPolicy(failed->focusPolicy());
   // The interaction tools are children of the canvas and setCanvas() deletes the old one: move them over disabled, then
-  // enable them on the new one before the plot's own filter is installed. Filters run last installed first, so every
-  // canvas event filter keeps its original order (a legend click in eventFilter() must not reach the zoomer).
+  // enable them on the new one.
   const auto move_disabled = [canvas](auto* tool) {
     const bool enabled = tool->isEnabled();
     tool->setEnabled(false);
@@ -356,14 +356,23 @@ void PlotWidgetBase::fallBackToRasterCanvas() {
   plot_->panner1->setEnabled(panner1_enabled);
   plot_->panner2->setEnabled(panner2_enabled);
   plot_->zoomer->setEnabled(zoomer_enabled);
+  installCanvasFilters();
+  plot_->updateLayout();
+  plot_->replot();
+}
+
+void PlotWidgetBase::installCanvasFilters() {
+  QWidget* canvas = plot_->canvas();
   canvas->installEventFilter(this);
   for (const QPointer<QObject>& filter : hover_filters_) {
     if (filter != nullptr) {
       canvas->installEventFilter(filter);
     }
   }
-  plot_->updateLayout();
-  plot_->replot();
+  // A tracker installs its own filter at its first position; until then it ignores the events.
+  for (CurveTracker* tracker : plot_->findChildren<CurveTracker*>(Qt::FindDirectChildrenOnly)) {
+    canvas->installEventFilter(tracker);
+  }
 }
 
 void PlotWidgetBase::refreshCanvasBackground() {
@@ -738,6 +747,7 @@ void PlotWidgetBase::setZoomEnabled(bool enabled) {
   plot_->magnifier->setEnabled(enabled);
   plot_->panner1->setEnabled(enabled);
   plot_->panner2->setEnabled(enabled);
+  installCanvasFilters();
 }
 
 bool PlotWidgetBase::isZoomEnabled() const noexcept {

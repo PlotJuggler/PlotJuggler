@@ -5,6 +5,7 @@
 #include <qwt_plot.h>
 
 #include <QPoint>
+#include <QPointer>
 #include <memory>
 #include <string>
 #include <utility>
@@ -72,14 +73,14 @@ class ChartPreviewWidget : public QwtPlot {
 
  protected:
   /// Wheel zoom and panning live here because the plot canvas (a child widget), not this widget, receives the
-  /// mouse events. Panning moves the axes and replots on every move: splot::Panner drags a snapshot of the
-  /// canvas instead, which leaves the axes behind and smears until release.
+  /// mouse events. Panning moves the axes and replots on every move: splot::Panner drags a picture of the
+  /// canvas instead and moves the axes only on release.
   bool eventFilter(QObject* obj, QEvent* event) override;
 
  private:
   std::unique_ptr<QwtPlotView> view_;  // must outlive zoomer_
-  splot::Zoomer* zoomer_ = nullptr;
-  QwtPlotGrid* grid_ = nullptr;  // shown only while interactive
+  QPointer<splot::Zoomer> zoomer_;     // dies with the canvas, which setCanvas() replaces
+  QwtPlotGrid* grid_ = nullptr;        // shown only while interactive
   bool zoom_enabled_ = false;
   bool panning_ = false;
   QPoint pan_last_pos_;                     // canvas coordinates of the previous pan step

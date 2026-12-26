@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //
 // Tests for ChartPreviewWidget navigation: wheel zoom-out stops at the fitted data
-// extent, panning moves the axes during the drag (and survives its release), and
-// constant data still gets a fitted view.
+// extent, panning moves the axes during the drag (and survives its release), a zoom
+// drag shows the cursor coordinates, and constant data still gets a fitted view.
 
 #include <gtest/gtest.h>
 #include <qwt_scale_div.h>
@@ -127,6 +127,18 @@ void rubberBandZoom(QWidget* canvas) {
   mouse(canvas, QEvent::MouseMove, QPoint(180, 140), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
   mouse(canvas, QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
   mouse(canvas, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+}
+
+TEST_F(ChartPreviewNavigation, AZoomDragShowsTheCursorCoordinatesUntilTheRelease) {
+  QWidget* canvas = chart_.canvas();
+  const auto tracker = [canvas] { return canvas->findChild<QWidget*>("splotTracker"); };
+  const QPoint to(260, 200);
+  mouse(canvas, QEvent::MouseButtonPress, QPoint(100, 80), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+  mouse(canvas, QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+  ASSERT_NE(tracker(), nullptr);
+  EXPECT_TRUE(tracker()->isVisible());
+  mouse(canvas, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+  EXPECT_EQ(tracker(), nullptr);
 }
 
 TEST_F(ChartPreviewNavigation, MiddleDragAfterRubberBandZoomKeepsThePannedViewOnRelease) {

@@ -80,7 +80,8 @@ Derived series reach this module as ordinary datastore topics through the catalo
   and deletes `PlotRhiCanvas`, so never cache `canvasWidget()` pointers and register canvas/axis event filters via
   `installHoverFilter()` (not `canvasWidget()->installEventFilter()`). Keep `PlotWidgetBase::eventFilter` installed
   *after* the interaction tools (Qt runs filters last installed first), or a press on a legend entry also starts a zoom
-  rectangle. Enabling a tool installs its filter again, in front of the others.
+  rectangle. Enabling a tool installs its filter again, in front of the others: call `installCanvasFilters()` after it,
+  as `setZoomEnabled()` and the fallback do.
 - **QRhi canvas:** a text resource never survives `releaseResources()` (a GPU reset or context teardown reuses it
   stale); set the viewport after binding each pipeline (Vulkan draws nothing otherwise); `renderFailed()` can fire
   inside `render()`, so a receiver that replaces the canvas connects queued (the swap deletes the canvas under the

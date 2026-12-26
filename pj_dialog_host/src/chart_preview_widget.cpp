@@ -237,7 +237,7 @@ void ChartPreviewWidget::setSeries(const std::vector<Series>& series) {
 
   replot();
   // The fitted view becomes the zoom-out base; the zoomer's signals are blocked so this reset emits no viewChanged().
-  {
+  if (zoomer_ != nullptr) {
     const QSignalBlocker blocker(zoomer_);
     zoomer_->setZoomBase(true);
   }
@@ -275,7 +275,9 @@ void ChartPreviewWidget::setZoomEnabled(bool enabled) {
   }
   zoom_enabled_ = enabled;
   endPan();
-  zoomer_->setEnabled(enabled);
+  if (zoomer_ != nullptr) {
+    zoomer_->setEnabled(enabled);
+  }
   grid_->setVisible(enabled);
   replot();
 }

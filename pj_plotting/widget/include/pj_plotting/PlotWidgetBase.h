@@ -253,6 +253,10 @@ class PlotWidgetBase : public QWidget {
   // canvas event filter over, in their original order. No-op once the canvas is the raster one. Retries later while a
   // popup or modal widget is open, since the swap deletes the canvas.
   void fallBackToRasterCanvas();
+  // Puts the plot's own filter, the hover filters and the trackers' in front of the interaction tools on the canvas.
+  // Call it after enabling a tool: that installs the tool's filter last, Qt runs the last installed first, and a legend
+  // click in eventFilter() must not reach the zoomer.
+  void installCanvasFilters();
   // Swaps the X axis engine and draw to match time_label_format_ and the XY mode; no-op when the installed pair
   // matches.
   void applyTimeAxisFormat();
@@ -267,7 +271,7 @@ class PlotWidgetBase : public QWidget {
   YLimits y_limits_;
   LineWidth line_width_ = LineWidth::kPoints10;
   int next_color_index_ = 0;
-  // installHoverFilter() filters, re-installed on a replacement canvas.
+  // installHoverFilter() filters, for installCanvasFilters().
   std::vector<QPointer<QObject>> hover_filters_;
   // fallBackToRasterCanvas() waits for a popup or modal window to close.
   bool fallback_retry_pending_ = false;

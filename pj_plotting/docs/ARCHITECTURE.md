@@ -70,7 +70,9 @@ plugin chart preview in `pj_dialog_host` puts a plain `splot::Zoomer` over the s
 
 - **Filter order.** Filters run last installed first: the hover filters and the tracker's, then the plot's own
   `eventFilter`, the zoomer, the two panners and the magnifier. The plot's filter consumes a press on a legend entry and
-  Ctrl+wheel on the legend, so no tool sees them. A pan does not change the order.
+  Ctrl+wheel on the legend, so no tool sees them. Enabling a tool installs its filter again, in front of the others, so
+  whenever the plot enables the tools (`setZoomEnabled`, the raster fallback) it reinstalls its own filters after them
+  (`installCanvasFilters`). A pan does not change the order.
 - **Buttons.** A left drag zooms and a Ctrl+left or middle drag pans (`setSwapZoomPan` exchanges the two left drags). No
   button walks the zoom stack.
 - **Known gap: the zoom keys are reversed.** The wheel away from the user zooms in, but Ctrl+Plus zooms out and Ctrl+Minus
@@ -294,11 +296,11 @@ three ways (concrete key, qualified miss clears the key, unqualified miss leaves
 ## PlotRhiCanvas
 
 The GPU plot canvas on desktop and in the browser: a `QRhiWidget` (any backend) installed as the Qwt canvas by
-`PlotWidgetBase`. Qwt owns axes, data and interaction; the canvas reads none of it directly. For every frame its scene
-source gives it a `splot::Scene` (Splot's plain description of what the canvas shows, `3rdparty/splot/scene/`): it
-renders the scene's curves, grid and markers as bounded triangle geometry and rasterises everything else with the item's
-own QPainter drawing into one texture atlas. On desktop `Preferences::use_opengl` ("GPU canvas") and `--disable-opengl`
-select the raster `QwtPlotCanvas` instead; the browser always uses this canvas.
+`PlotWidgetBase`. Qwt owns axes and data, and Splot's tools the interaction ("Zoom, pan and wheel"); the canvas knows
+neither. For every frame its scene source gives it a `splot::Scene` (Splot's plain description of what the canvas shows,
+`3rdparty/splot/scene/`): it renders the scene's curves, grid and markers as bounded triangle geometry and rasterises
+everything else with the item's own QPainter drawing into one texture atlas. On desktop `Preferences::use_opengl` ("GPU
+canvas") and `--disable-opengl` select the raster `QwtPlotCanvas` instead; the browser always uses this canvas.
 
 ### Files
 

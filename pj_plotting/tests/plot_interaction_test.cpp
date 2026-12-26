@@ -10,6 +10,7 @@
 #include <qwt_plot_curve.h>
 #include <qwt_scale_div.h>
 #include <qwt_scale_map.h>
+#include <qwt_scale_widget.h>
 #include <qwt_series_data.h>
 
 #include <QApplication>
@@ -63,7 +64,8 @@ class PlotInteraction : public ::testing::Test {
   void setView(const QRectF& view) {
     qwt().setAxisScale(QwtPlot::xBottom, view.left(), view.right());
     qwt().setAxisScale(QwtPlot::yLeft, view.top(), view.bottom());
-    plot_->replot();  // not QwtPlot's: this one makes the view the zoom base
+    qwt().updateAxes();  // puts the scales above into the canvas maps, which the zoom base is read from
+    plot_->replot();     // not QwtPlot's: this one makes the view the zoom base
   }
 
   [[nodiscard]] QwtPlot& qwt() {
@@ -95,10 +97,13 @@ class PlotInteraction : public ::testing::Test {
   }
 
   void wheel(QPoint pos, int delta, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+    wheelOn(canvas(), pos, delta, modifiers);
+  }
+
+  void wheelOn(QWidget& target, QPoint pos, int delta, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
     QWheelEvent event(
-        pos, canvas().mapToGlobal(QPointF(pos)), {}, QPoint(0, delta), Qt::NoButton, modifiers, Qt::NoScrollPhase,
-        false);
-    QApplication::sendEvent(&canvas(), &event);
+        pos, target.mapToGlobal(QPointF(pos)), {}, QPoint(0, delta), Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(&target, &event);
   }
 
   void key(int key, Qt::KeyboardModifiers modifiers) {
@@ -114,16 +119,17 @@ class PlotInteraction : public ::testing::Test {
     return geometries.empty() ? QPoint() : geometries.first().center();
   }
 
-  void middlePan() {
+  void expectDragPans(Qt::MouseButton button, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
     const QRectF before = view();
     const QPoint center = canvas().rect().center();
-    drag(center, center + QPoint(60, 0), Qt::MiddleButton);
-    EXPECT_LT(view().left(), before.left()) << "the middle drag did not pan";
+    drag(center, center + QPoint(60, 0), button, modifiers);
+    EXPECT_LT(view().left(), before.left()) << "the drag did not pan, button " << button;
     EXPECT_NEAR(view().width(), before.width(), 1e-9);
   }
 
   // A press on the legend toggles the curve and belongs to the legend alone, a drag away from it included. Ctrl+wheel
-  // there resizes the legend and does not zoom.
+  // there resizes the legend. A wheel over the X axis zooms X alone and leaves the next wheel on the canvas zooming
+  // both axes: the plot's filter resets the magnifier's mode before the magnifier sees the event.
   void expectLegendOwnsItsEvents() {
     const QRectF before = view();
     const bool visible = curve_->isVisible();
@@ -133,17 +139,26 @@ class PlotInteraction : public ::testing::Test {
     EXPECT_EQ(view(), before) << "a drag from the legend zoomed";
 
     plot_->setLegendSize(9);
-    const QRectF before_wheel = view();
     wheel(legendEntry(), 120, Qt::ControlModifier);
     EXPECT_EQ(plot_->legend()->font().pointSize(), 10);
-    EXPECT_EQ(view(), before_wheel) << "Ctrl+wheel on the legend zoomed";
+
+    const QRectF before_axis_wheel = view();
+    QWidget& x_axis = *qwt().axisWidget(QwtPlot::xBottom);
+    wheelOn(x_axis, x_axis.rect().center(), 120);
+    const QRectF before_wheel = view();
+    EXPECT_LT(before_wheel.width(), before_axis_wheel.width());
+    EXPECT_EQ(before_wheel.height(), before_axis_wheel.height());
+    wheel(canvas().rect().center(), 120);
+    EXPECT_LT(view().width(), before_wheel.width());
+    EXPECT_LT(view().height(), before_wheel.height()) << "the wheel on the canvas kept the X-only mode of the axis";
   }
 
   void expectToolsWork() {
     setView(QRectF(40.0, 40.0, 10.0, 10.0));
     wheel(canvas().rect().center(), 120);
     EXPECT_LT(view().width(), 10.0) << "the wheel did not zoom";
-    middlePan();
+    expectDragPans(Qt::MiddleButton);
+    expectDragPans(Qt::LeftButton, Qt::ControlModifier);
     const QRectF before = view();
     const QPoint center = canvas().rect().center();
     drag(center - QPoint(100, 50), center + QPoint(100, 50), Qt::LeftButton);
@@ -161,7 +176,14 @@ TEST_F(PlotInteraction, LegendOwnsItsEvents) {
 
 TEST_F(PlotInteraction, LegendOwnsItsEventsAfterAPan) {
   show();
-  middlePan();
+  expectDragPans(Qt::MiddleButton);
+  expectLegendOwnsItsEvents();
+}
+
+TEST_F(PlotInteraction, LegendOwnsItsEventsAfterZoomIsEnabledAgain) {
+  show();
+  plot_->setZoomEnabled(false);
+  plot_->setZoomEnabled(true);
   expectLegendOwnsItsEvents();
 }
 
@@ -178,17 +200,26 @@ TEST_F(PlotInteraction, LeftDragShowsTheDrawnRectangle) {
   EXPECT_NEAR(view().bottom(), y.invTransform(from.y()), 1e-9);
 }
 
-// The buttons that walk Qwt's zoom stack do nothing here: the right one opens the context menu, the middle one pans.
+// The clicks that walk Splot's zoom stack do nothing here: the right button opens the context menu, the middle one
+// pans.
 TEST_F(PlotInteraction, ButtonsDoNotWalkTheZoomStack) {
   show();
   drag(QPoint(100, 60), QPoint(400, 200), Qt::LeftButton);
   const QRectF zoomed = view();
+  drag(QPoint(100, 60), QPoint(400, 200), Qt::LeftButton);
+  ASSERT_LT(view().width(), zoomed.width());
+  key(Qt::Key_Minus, Qt::NoModifier);  // in the middle of the stack, a step either way shows
+  ASSERT_EQ(view(), zoomed);
+
   const QPoint center = canvas().rect().center();
-  for (const Qt::MouseButton button : {Qt::RightButton, Qt::MiddleButton}) {
-    mouse(QEvent::MouseButtonPress, center, button, button);
-    mouse(QEvent::MouseButtonRelease, center, button, Qt::NoButton);
-    EXPECT_EQ(view(), zoomed) << "button " << button;
-  }
+  const auto expect_click_ignored = [&](Qt::MouseButton button, Qt::KeyboardModifiers modifiers) {
+    mouse(QEvent::MouseButtonPress, center, button, button, modifiers);
+    mouse(QEvent::MouseButtonRelease, center, button, Qt::NoButton, modifiers);
+    EXPECT_EQ(view(), zoomed) << "button " << button << ", modifiers " << modifiers;
+  };
+  expect_click_ignored(Qt::MiddleButton, Qt::ShiftModifier);  // forward
+  expect_click_ignored(Qt::MiddleButton, Qt::NoModifier);     // back
+  expect_click_ignored(Qt::RightButton, Qt::NoModifier);      // to the base
 }
 
 TEST_F(PlotInteraction, SwapZoomPanExchangesTheLeftDrags) {
