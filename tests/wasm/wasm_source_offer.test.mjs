@@ -79,11 +79,13 @@ test('a Qt version without pinned hashes fails closed', async () => {
   await assert.rejects(planSourceOffer({ qtVersion: '6.99.0' }), /no pinned SHA-256 for Qt 6\.99\.0/);
 });
 
-test('the Qt Advanced Docking System source is the submodule commit the build compiles', async () => {
-  const { ads } = await planSourceOffer();
-  const pinned = spawnSync('git', ['ls-tree', 'HEAD', '3rdparty/Qt-Advanced-Docking'], { cwd: ROOT, encoding: 'utf8' });
-  assert.equal(ads.commit, pinned.stdout.split(/\s+/)[2]);
-  assert.match(ads.commit, /^[0-9a-f]{40}$/);
+test('the source of each submodule is the commit the build compiles', async () => {
+  const { ads, splot } = await planSourceOffer();
+  for (const [archive, directory] of [[ads, '3rdparty/Qt-Advanced-Docking'], [splot, '3rdparty/splot']]) {
+    const pinned = spawnSync('git', ['ls-tree', 'HEAD', directory], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(archive.commit, pinned.stdout.split(/\s+/)[2]);
+    assert.match(archive.commit, /^[0-9a-f]{40}$/);
+  }
 });
 
 test("PlotJuggler 4's own source is the archive of the revision the package is built from", async () => {
@@ -106,7 +108,7 @@ test('SOURCE-OFFER.txt names each archive with its hash, and what rebuilds the m
     })),
   };
   const text = renderSourceOffer(plan);
-  for (const archive of [plan.pj4, ...plan.archives, plan.ads]) {
+  for (const archive of [plan.pj4, ...plan.archives, plan.ads, plan.splot]) {
     assert.ok(text.includes(archive.name) && text.includes(archive.sha256 ?? archive.commit), archive.name);
   }
   for (const archive of plan.archives.filter(entry => entry.repository)) {
@@ -135,6 +137,7 @@ test('with --links, SOURCE-OFFER.txt gives each library its public address; only
   assert.ok(text.includes(plan.pj4.name) && text.includes(plan.pj4.commit), 'PlotJuggler 4 is the archive here');
   assert.ok(text.includes(`codeload.github.com/PlotJuggler/Qt-Advanced-Docking-System/tar.gz/${plan.ads.commit}`),
     'the docking system is its fork commit on GitHub');
+  assert.ok(text.includes(plan.splot.tarball), 'Splot is its commit on GitHub');
   assert.ok(!text.includes('This directory holds the complete corresponding source'), 'claims no copies');
   assert.ok(!text.replace(/\s+/g, ' ').includes('with the SHA-256 it had then'), 'claims no tarball hashes');
 });
@@ -160,7 +163,8 @@ test('--dry-run lists the files and writes nothing; the notices point at the off
   });
   assert.equal(run.status, 0, run.stderr);
   const plan = await planSourceOffer();
-  const names = [plan.pj4.name, ...plan.archives.map(archive => archive.name), plan.ads.name, 'SOURCE-OFFER.txt'];
+  const names = [plan.pj4.name, ...plan.archives.map(archive => archive.name), plan.ads.name, plan.splot.name,
+    'SOURCE-OFFER.txt'];
   for (const name of names) {
     assert.ok(run.stdout.includes(name), `lists ${name}`);
   }

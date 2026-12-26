@@ -24,7 +24,7 @@ installed on the system.
 /opt/plotjuggler4/share/doc/plotjuggler4/THIRD_PARTY_NOTICES.txt names every
 third-party component built into PlotJuggler or shipped with it (Qt and the
 code Qt contains, ICU, FFmpeg, the Conan dependency set and the libraries
-compiled into those, the Qt Advanced Docking System, Qwt), with its licence and
+compiled into those, the Qt Advanced Docking System, Qwt, Splot), with its licence and
 its copyright and licence text, the GNU GPL and LGPL texts among them; the
 About box shows the same file. The copyright files of the bundled distribution
 libraries are under /opt/plotjuggler4/share/doc/<package>/, and

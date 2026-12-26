@@ -411,6 +411,10 @@ else()
   endif()
 endif()
 
+# Splot submodule (PlotJuggler/Splot): only the scale types and the scene that PlotRhiCanvas draws, not its renderer.
+add_subdirectory(3rdparty/splot/axis EXCLUDE_FROM_ALL)
+add_subdirectory(3rdparty/splot/scene EXCLUDE_FROM_ALL)
+
 # ---------------------------------------------------------------------------
 # Root-owned PlotJuggler modules
 # ---------------------------------------------------------------------------

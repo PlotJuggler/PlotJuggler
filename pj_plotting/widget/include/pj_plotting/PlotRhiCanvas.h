@@ -2,6 +2,8 @@
 // Copyright 2026 Davide Faconti
 // SPDX-License-Identifier: MPL-2.0
 
+#include <splot/scene/scene.h>
+
 #include <QByteArray>
 #include <QImage>
 #include <QPointF>
@@ -29,7 +31,6 @@ class QRhiShaderResourceBindings;
 class QRhiTexture;
 class QRhiTextureRenderTarget;
 class QTransform;
-class QwtPlot;
 
 namespace PJ {
 
@@ -38,17 +39,16 @@ struct RetainedLayers;
 }
 
 // QRhi plot canvas, the GPU canvas on desktop and in the browser (design: pj_plotting/docs/ARCHITECTURE.md
-// "PlotRhiCanvas"). Qwt keeps the axes, data and interaction state; this widget turns the visible Qwt curves, grid and
-// markers into bounded triangle geometry, and rasterises text and every other plot item (legend, marker labels,
-// PlotMarkersItem, unknown QwtPlotItems) through the item's own QPainter drawing into one texture atlas. Any QRhi
+// "PlotRhiCanvas"). It draws a splot::Scene, read from its source for every frame: the scene's curves, grid and markers
+// become bounded triangle geometry, and its painted items (legend, marker labels, PlotMarkersItem) are rasterised
+// through their own QPainter drawing into one texture atlas. Any QRhi
 // backend works: clip-space corrections are folded into the CPU vertex transform.
 //
 // It renders at one sample per pixel into a colour-only target it owns (no depth-stencil); the fragment shader
 // antialiases every edge over one device pixel and draws the dashes. setSampleCount() > 1 still works (the target then
 // resolves an MSAA buffer), for comparisons only.
 //
-// It is installed as the QwtPlot canvas (QwtPlot::setCanvas), and QwtPlot::replot reaches it reflectively (see the
-// replot() slot).
+// It is installed as the plot's canvas, whose replot reaches it reflectively (see the replot() slot).
 //
 // Failure: when its colour pipeline or vertex buffer cannot be created, the canvas records clear-only passes (never a
 // draw with a missing resource), shows a banner, emits renderFailed() once per onset and retries the pipelines only in
@@ -59,14 +59,16 @@ class PlotRhiCanvas final : public QRhiWidget {
   Q_OBJECT
 
  public:
-  // `plot` is the QwtPlot whose visible items are rendered; stored, not owned, and it must outlive this canvas. nullptr
-  // is tolerated: while plot_ is null render() records a clear-only pass (no geometry, no failure banner), because a
-  // QwtPlot adopts its canvas during its own constructor, so the canvas exists before setPlot() runs.
-  explicit PlotRhiCanvas(QwtPlot* plot = nullptr, QWidget* parent = nullptr);
+  // Returns the scene to draw, called once per frame and valid during that frame; nullopt while there is none.
+  using SceneSource = std::function<std::optional<splot::Scene>()>;
+
+  explicit PlotRhiCanvas(QWidget* parent = nullptr);
   ~PlotRhiCanvas() override;
 
-  // Binds the source plot after construction (see the constructor).
-  void setPlot(QwtPlot* plot);
+  // Binds the source of the scene after construction: a plot adopts its canvas during its own constructor, so the
+  // canvas exists first. Without a source, or while it returns nullopt, render() records a clear-only pass (no
+  // geometry, no failure banner).
+  void setSceneSource(SceneSource source);
 
   // QRhi::backendName() of the backend in use ("OpenGLES2/WebGL" for WebGL), valid only after initialize(). Test seam.
   [[nodiscard]] QString rendererBackend() const;
@@ -103,8 +105,8 @@ class PlotRhiCanvas final : public QRhiWidget {
   void grabPresentedFrame(std::function<void(const QImage&)> done);
 
  public slots:
-  // Invoked by QwtPlot::replot via QMetaObject::invokeMethod(canvas, "replot"): the name and signature must stay for
-  // that reflective call to bind. QwtPlot::replot() fires on every semantic change (data, pens, items, axes), so this
+  // Invoked by the plot's replot via QMetaObject::invokeMethod(canvas, "replot"): the name and signature must stay for
+  // that reflective call to bind. It fires on every semantic change (data, pens, items, axes), so this
   // marks the retained geometry dirty before scheduling a repaint (curves_dirty_).
   void replot();
 
@@ -125,13 +127,13 @@ class PlotRhiCanvas final : public QRhiWidget {
   // into `upload` and rebuilds the text quads (`bytes` of them to upload). True when a transient allocation failure
   // dropped the text and one delayed retry is due.
   bool rebuildTextLayers(
-      const QwtPlot& plot, qreal device_pixel_ratio, const QTransform& to_clip, QImage& upload, qsizetype& bytes);
+      const splot::Scene& scene, qreal device_pixel_ratio, const QTransform& to_clip, QImage& upload, qsizetype& bytes);
   void clearTextLayers();
   // Shows the banner; once per failure onset also logs and, when `emit_signal`, emits renderFailed(). QRhiWidget's own
   // renderFailed() ("No QRhi") arrives with emit_signal false so it is not echoed.
   void reportFailure(bool emit_signal);
 
-  QPointer<QwtPlot> plot_;
+  SceneSource scene_source_;
   QRhi* rhi_ = nullptr;
   RhiColorTarget color_target_;
   QRhiBuffer* vertex_buffer_ = nullptr;
@@ -180,16 +182,19 @@ class PlotRhiCanvas final : public QRhiWidget {
   double last_gpu_frame_ms_ = 0.0;
 
   // Geometry invalidation (three retained layers: grid + curves + frame, overlay = markers and the tracker, text):
-  //   * replot(): a semantic change (data, pens, items, axes), driven reflectively by Qwt. Dirties the overlay, and the
-  //     curve layer unless every curve's data is a RevisionedSeries and the content, env and curve keys are unchanged.
+  //   * replot(): a semantic change (data, pens, items, axes), driven reflectively by the plot. Dirties the overlay,
+  //   and the
+  //     curve layer unless every curve's data has a content revision and the content, env and curve keys are unchanged.
   //     Under setOverlayOnlyReplot() only the overlay.
-  //   * env key: a view change (logical size, target pixel size, clear and frame colours, dpr, the 4 axis bounds, since
-  //     zoomers mutate scale divisions without a full replot); the axis maps and grid ticks are folded in.
-  //   * curve key: the curve and grid structure (items, visibility, pens, styles, symbols, axes, grid flags, data
+  //   * env key: a view change (logical size, target pixel size, clear and frame colours, dpr, the axis bounds, since
+  //   zoomers
+  //     mutate scale divisions without a full replot); the axis maps and grid ticks are folded in.
+  //   * curve key: the curve and grid structure (items, visibility, pens, styles, symbols, grid flags, data
   //     object and size), so an overlay-only replot cannot hide an added, restyled or grown curve.
   //   * content key: each curve's content revision (process-unique), when every curve has one; a changed one rebuilds
   //     even without a replot.
-  //   * setPlot(): a source rebind; invalidates the retained content and schedules a frame even if the environment is
+  //   * setSceneSource(): a source rebind; invalidates the retained content and schedules a frame even if the
+  //   environment is
   //     equal.
   //   * render(): one self-dirty retry after a transient text allocation failure; a repeated failure waits for another
   //     dirty source.
