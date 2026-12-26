@@ -17,6 +17,7 @@ PlotZoomer::PlotZoomer(splot::PlotView* view) : Zoomer(view) {
   setMousePattern(MouseSelect2, Qt::NoButton);
   setMousePattern(MouseSelect3, Qt::NoButton);
   setMousePattern(MouseSelect6, Qt::NoButton);
+  setTrackerEnabled(false);
 }
 
 void PlotZoomer::widgetMousePressEvent(QMouseEvent* event) {
