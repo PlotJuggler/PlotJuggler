@@ -35,7 +35,7 @@ FetchContent_Declare(assimp
 FetchContent_MakeAvailable(assimp)
 
 if(PJ_WASM_WITH_COMPRESSED_POINTCLOUDS)
-    # Match the native graph (Draco 1.5.7 + Cloudini 1.5.0). The common wasm
+    # Match the native graph (Draco 1.5.7 + Cloudini 1.6.0). The common wasm
     # dependency file has already provided the shared LZ4 and Zstd targets.
     set(DRACO_JS_GLUE OFF CACHE BOOL "" FORCE)
     set(DRACO_MESH_COMPRESSION OFF CACHE BOOL "" FORCE)
@@ -56,8 +56,8 @@ if(PJ_WASM_WITH_COMPRESSED_POINTCLOUDS)
         OVERRIDE_FIND_PACKAGE
         SYSTEM)
     FetchContent_Declare(cloudini
-        URL https://github.com/facontidavide/cloudini/archive/refs/tags/1.5.0.tar.gz
-        URL_HASH SHA256=1bb5031e863ac331224321e92aea0fa4a389539f2e6445ed9cc881464dd2717f
+        URL https://github.com/facontidavide/cloudini/archive/refs/tags/1.6.0.tar.gz
+        URL_HASH SHA256=d12715919fa88ba14e573b716cbcb29327f080b0fba6ecb1cfb724af7ae7033e
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         SOURCE_SUBDIR _pj_source_only_no_cmakelists
         SYSTEM)
@@ -91,6 +91,7 @@ if(PJ_WASM_WITH_COMPRESSED_POINTCLOUDS)
     endif()
 
     add_library(pj_wasm_cloudini STATIC
+        ${cloudini_SOURCE_DIR}/cloudini_lib/src/byte_planes.cpp
         ${cloudini_SOURCE_DIR}/cloudini_lib/src/chunk_writer.cpp
         ${cloudini_SOURCE_DIR}/cloudini_lib/src/cloudini.cpp
         ${cloudini_SOURCE_DIR}/cloudini_lib/src/codec_common.cpp
@@ -99,7 +100,9 @@ if(PJ_WASM_WITH_COMPRESSED_POINTCLOUDS)
         ${cloudini_SOURCE_DIR}/cloudini_lib/src/ros_msg_utils.cpp
         ${cloudini_SOURCE_DIR}/cloudini_lib/src/v4_codec.cpp
         ${cloudini_SOURCE_DIR}/cloudini_lib/src/v5_codec.cpp
-        ${cloudini_SOURCE_DIR}/cloudini_lib/src/v6_codec.cpp)
+        ${cloudini_SOURCE_DIR}/cloudini_lib/src/v6_codec.cpp
+        ${cloudini_SOURCE_DIR}/cloudini_lib/src/v6_spin_model.cpp
+        ${cloudini_SOURCE_DIR}/cloudini_lib/src/varint_block.cpp)
     target_compile_features(pj_wasm_cloudini PUBLIC cxx_std_20)
     target_include_directories(pj_wasm_cloudini SYSTEM PUBLIC
         ${cloudini_SOURCE_DIR}/cloudini_lib/include
@@ -116,5 +119,7 @@ if(PJ_WASM_WITH_COMPRESSED_POINTCLOUDS)
     # as Cloudini's own wasm build does. PUBLIC: cloudini.hpp brings intrinsics.hpp, whose inline Vector4f/Vector4i
     # change with __SSE__, into its consumers; a consumer built without it would give them a second definition.
     target_compile_options(pj_wasm_cloudini PUBLIC -msse4.1)
+    # As Cloudini's own build: the lidar model (wire version 7) must round as the encoder did.
+    target_compile_options(pj_wasm_cloudini PRIVATE -ffp-contract=off)
     add_library(cloudini::cloudini ALIAS pj_wasm_cloudini)
 endif()

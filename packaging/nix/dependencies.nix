@@ -75,10 +75,10 @@ in
   # so recipes/ has no cloudini entry. Keep the version at conanfile.txt's.
   cloudini = stdenv.mkDerivation rec {
     pname = "pj4-cloudini";
-    version = "1.5.0";
+    version = "1.6.0";
     src = fetchurl {
       url = "https://github.com/facontidavide/cloudini/archive/refs/tags/${version}.tar.gz";
-      sha256 = "1bb5031e863ac331224321e92aea0fa4a389539f2e6445ed9cc881464dd2717f";
+      sha256 = "d12715919fa88ba14e573b716cbcb29327f080b0fba6ecb1cfb724af7ae7033e";
     };
     nativeBuildInputs = [
       cmake
