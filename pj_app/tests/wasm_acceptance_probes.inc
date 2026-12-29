@@ -12,6 +12,9 @@
 #include <QAbstractButton>
 #include <QCheckBox>
 #include <QDirIterator>
+#include <QGlyphRun>
+#include <QPainter>
+#include <QTextLayout>
 #include <qwt_plot.h>
 #include <functional>
 #include <string>
@@ -56,6 +59,52 @@ bool wasmReadbackCanvasShown(const QWidget& canvas) {
   }
   qInfo("PJ_WASM_PLOT_READBACK_SKIPPED canvas no longer shown");
   return false;
+}
+
+/// Exercises Qt shaping and rasterization for representative Chinese and menu-separator glyphs.
+void reportWasmCjkProbe(const QWidget* window) {
+  const QString sample = QStringLiteral("简体中文 点击 补丁 创建 繁體中文 點擊 補丁 創建 ▸");
+  QFont sample_font = window->font();
+  sample_font.setPixelSize(24);
+  QTextLayout layout(sample, sample_font);
+  layout.beginLayout();
+  QTextLine line = layout.createLine();
+  line.setLineWidth(1200);
+  layout.endLayout();
+  int missing = 0;
+  int glyphs = 0;
+  QStringList families;
+  for (const auto& run : layout.glyphRuns()) {
+    families.append(run.rawFont().familyName());
+    for (const auto glyph : run.glyphIndexes()) {
+      ++glyphs;
+      missing += glyph == 0;
+    }
+  }
+  families.removeDuplicates();
+  QImage image(1200, 60, QImage::Format_RGB32);
+  image.fill(Qt::white);
+  {
+    QPainter painter(&image);
+    painter.setPen(Qt::black);
+    layout.draw(&painter, QPointF(0, 0));
+  }
+  int ink = 0;
+  constexpr QRgb kWhite = qRgb(255, 255, 255);
+  for (int y = 0; y < image.height(); ++y) {
+    const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+    for (int x = 0; x < image.width(); ++x) {
+      ink += row[x] != kWhite;
+    }
+  }
+  qInfo(
+      "PJ_WASM_CJK_RENDER glyphs=%d missing=%d ink=%d families=%s", glyphs, missing, ink,
+      qPrintable(families.join(u'|')));
+  qInfo(
+      "PJ_WASM_CJK_LOCALE text=%s",
+      qPrintable(
+          QCoreApplication::translate(
+              "AppLanguage", "Interface language for this session (en_US; zh_CN and zh_TW are experimental).")));
 }
 
 }  // namespace
@@ -1291,6 +1340,7 @@ void reportWasmMenuAction(const QString& expected_label, const char* probe_name)
   }
   qWarning("PJ_WASM_MENU_ACTION_FAILED %s not visible", probe_name);
 }
+
 }  // namespace
 
 extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_scene2d_state() {

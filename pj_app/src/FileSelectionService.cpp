@@ -88,7 +88,9 @@ void FileSelectionService::selectAndStageFile(
         LoadInput input = std::move(*staged.input);
         if (!browser_picked_file::mount(pick_id, input.backing_path)) {
           callback(
-              {.browser_name = browser_name, .error = u"The browser lost the picked file %1."_s.arg(browser_name)});
+              {.browser_name = browser_name,
+               .error = QCoreApplication::translate("PJ::FileSelectionService", "The browser lost the picked file %1.")
+                            .arg(browser_name)});
           return;
         }
         if (fingerprint == Fingerprint::kInBackground) {

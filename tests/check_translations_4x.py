@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Validate the production PJ4 Chinese catalog and its lupdate source coverage.
+"""Validate the production PJ4 Chinese catalogs and their lupdate source coverage.
 
 No build tree or third-party Python package is required. Use the same Qt lupdate
 as the application build, for example:
   python3 tests/check_translations_4x.py --lupdate .qt/6.12.0/gcc_64/bin/lupdate
 
---update-ts refreshes the catalog before validation. Exit status: 1 when a catalog
-entry would break at runtime (placeholders, markup, plural forms); 77 when the
-catalog only lags the sources (unfinished, missing or stale entries), which Qt
-shows as English text; 0 when complete. CTest reports 77 as a skip, so a UI
-change never needs a translation to pass CI. Coverage means Qt-extractable
-messages, not every string literal or plugin UI.
+Pass --catalog one or more times to check or refresh specific catalogs (defaults
+to plotjuggler4_zh_CN.ts); multiple catalogs share a single lupdate extraction.
+--update-ts refreshes the given catalogs before validation and returns 0 when
+only completeness warnings remain (1 on runtime or extraction errors). Without
+--update-ts, exit status is 1 when a catalog entry would break at runtime
+(placeholders, markup, plural forms), 77 when a catalog lags the sources
+(unfinished, missing or stale entries, or an extraction warning), and 0 when
+complete. CTest reports 77 as a skip, so a UI change never needs a translation
+to pass CI. Coverage means Qt-extractable messages, not every string literal or
+plugin UI.
 """
 from __future__ import annotations
 
@@ -87,7 +91,7 @@ def extract(lupdate: str, output: Path, scratch: Path) -> None:
     response_file = scratch / 'sources.list'
     # lupdate response files take one source path per line, without shell quotes.
     # Repository-relative paths also keep a checkout's spaces out of the list.
-    response_file.write_text('\n'.join(str(p.relative_to(ROOT)) for p in sources) + '\n', encoding='utf-8')
+    response_file.write_text('\n'.join(p.relative_to(ROOT).as_posix() for p in sources) + '\n', encoding='utf-8')
     target_language = ET.parse(output).getroot().get('language', 'zh_CN') if output.is_file() else 'zh_CN'
     command = [lupdate, '@' + str(response_file), *('-I' + str(p) for p in includes), '-no-obsolete',
                '-locations', 'relative', '-source-language', 'en_US', '-target-language', target_language,
@@ -218,45 +222,67 @@ def main() -> int:
     parser.add_argument('--update-ts', action='store_true', help='refresh the shipped TS before checking it')
     parser.add_argument('--catalog-only', action='store_true',
                         help='check the TS only, explicitly skipping Qt source coverage (no Qt tools required)')
-    parser.add_argument('--catalog', type=Path, default=CATALOG, help='catalog to validate or refresh')
+    parser.add_argument('--catalog', type=Path, action='append',
+                        help='catalog to validate or refresh (repeatable; defaults to plotjuggler4_zh_CN.ts)')
     args = parser.parse_args()
     if args.catalog_only and args.update_ts:
         parser.error('--catalog-only cannot be combined with --update-ts')
+    catalogs = args.catalog if args.catalog else [CATALOG]
     try:
         lupdate = None if args.catalog_only else find_lupdate(args.lupdate)
+        has_error = False
+        has_warning = False
         with tempfile.TemporaryDirectory(prefix='pj4-i18n-') as directory:
             scratch = Path(directory)
+            expected: dict[MessageKey, ET.Element] = {}
+            extraction_error: str | None = None
             if args.update_ts:
-                extract(lupdate, args.catalog, scratch)
-            root = ET.parse(args.catalog).getroot()
-            messages, errors, warnings, stats = validate(root)
-            expected, missing, stale = {}, set(), set()
-            if not args.catalog_only:
-                extracted = scratch / 'source_zh_CN.ts'
+                for catalog in catalogs:
+                    extract(lupdate, catalog, scratch)
+            elif not args.catalog_only:
+                extracted = scratch / 'source_extracted.ts'
                 try:
                     extract(lupdate, extracted, scratch)
                     expected = catalog_messages(ET.parse(extracted).getroot())
                 except (OSError, ValueError, ET.ParseError) as error:
                     # A Qt parser quirk in someone's new source file must not block their change.
-                    warnings.append(f'source coverage not checked: {error}')
-                missing, stale = compare_sources(messages, expected) if expected else (set(), set())
-                warnings.extend(f'missing source entry: {key[0]}: {key[1]!r}' for key in sorted(missing))
-                warnings.extend(f'stale active entry: {key[0]}: {key[1]!r}' for key in sorted(stale))
-        print(f"PJ4 {root.get('language')}: {stats['translated']}/{stats['active']} active messages translated; "
-              f"{stats['unfinished']} unfinished; {stats['numerus']} numerus; "
-              f"{stats['identity']} unchanged identifiers/format strings.")
-        if args.catalog_only:
-            print('Source coverage: NOT CHECKED (--catalog-only; run with Qt lupdate for full validation).')
-        elif expected:
-            print(f'Source coverage: {len(expected)} Qt-extractable messages, {len(missing)} missing, {len(stale)} stale.')
-        if errors:
-            print('\n'.join(errors), file=sys.stderr)
+                    extraction_error = f'source coverage not checked: {error}'
+                    has_warning = True
+            for catalog in catalogs:
+                root = ET.parse(catalog).getroot()
+                messages, errors, warnings, stats = validate(root)
+                missing, stale = (set(), set())
+                if not args.catalog_only and not args.update_ts and expected:
+                    missing, stale = compare_sources(messages, expected)
+                    warnings.extend(f'missing source entry: {key[0]}: {key[1]!r}' for key in sorted(missing))
+                    warnings.extend(f'stale active entry: {key[0]}: {key[1]!r}' for key in sorted(stale))
+                if extraction_error:
+                    warnings.append(extraction_error)
+                print(f"PJ4 {root.get('language')}: {stats['translated']}/{stats['active']} active messages translated; "
+                      f"{stats['unfinished']} unfinished; {stats['numerus']} numerus; "
+                      f"{stats['identity']} unchanged identifiers/format strings.")
+                if args.catalog_only:
+                    print('Source coverage: NOT CHECKED (--catalog-only; run with Qt lupdate for full validation).')
+                elif args.update_ts:
+                    print(f'Source coverage: refreshed directly with lupdate ({stats["active"]} active messages).')
+                elif expected:
+                    print(f'Source coverage: {len(expected)} Qt-extractable messages, {len(missing)} missing, {len(stale)} stale.')
+                if errors:
+                    print('\n'.join(errors), file=sys.stderr)
+                    has_error = True
+                    continue
+                print('Placeholders, plural forms, and rich-text tags/attributes: OK')
+                if warnings:
+                    has_warning = True
+                    if extraction_error and len(warnings) == 1:
+                        print('WARNING: source coverage extraction did not complete:', file=sys.stderr)
+                    else:
+                        print('WARNING: the catalog lags the sources; these strings show in English until the next refresh '
+                              '(--update-ts, then translate):', file=sys.stderr)
+                    print('\n'.join(warnings), file=sys.stderr)
+        if has_error:
             return 1
-        print('Placeholders, plural forms, and rich-text tags/attributes: OK')
-        if warnings:
-            print('WARNING: the catalog lags the sources; these strings show in English until the next refresh '
-                  '(--update-ts, then translate):', file=sys.stderr)
-            print('\n'.join(warnings), file=sys.stderr)
+        if has_warning and not args.update_ts:
             return EXIT_INCOMPLETE
         return 0
     except (OSError, ValueError, ET.ParseError) as error:

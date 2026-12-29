@@ -16,6 +16,7 @@
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/XmlStateOptions.h"
 #include "pj_scene2d_core/media_source.h"
+#include "pj_widgets/Colormap.h"
 #include "pj_widgets/DoubleScrubber.h"
 #include "pj_widgets/FrameworkTokens.h"
 #include "pj_widgets/SvgButton.h"
@@ -42,10 +43,10 @@ QWidget* DepthImageLayer::createConfigWidget(QWidget* parent) {
   colormap_row_layout->setSpacing(PJ::theme::space(PJ::theme::Space::Comfortable));
 
   auto* colormap = new QComboBox(colormap_row);
-  colormap->addItem(tr("Turbo"), static_cast<int>(Colormap::kTurbo));
-  colormap->addItem(tr("Viridis"), static_cast<int>(Colormap::kViridis));
-  colormap->addItem(tr("Plasma"), static_cast<int>(Colormap::kPlasma));
-  colormap->addItem(tr("Grayscale"), static_cast<int>(Colormap::kGrayscale));
+  for (int idx = 0; idx < PJ::kColormapCount; ++idx) {
+    const auto cmap = static_cast<PJ::Colormap>(idx);
+    colormap->addItem(PJ::colormapDisplayName(cmap), idx);
+  }
   colormap->setCurrentIndex(colormap->findData(static_cast<int>(options_.colormap)));
   colormap_row_layout->addWidget(colormap, 1);
 

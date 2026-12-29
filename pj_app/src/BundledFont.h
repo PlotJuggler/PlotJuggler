@@ -9,4 +9,8 @@ namespace PJ {
 /// or an empty string when the Regular face cannot be registered. Warns about every face that fails to load.
 QString registerBundledFont(const QString& directory);
 
+/// Registers a single bundled font resource file and returns its first declared family name, or an empty string on
+/// failure. Warns when the font cannot be loaded.
+QString registerBundledFontFile(const QString& resource_path);
+
 }  // namespace PJ

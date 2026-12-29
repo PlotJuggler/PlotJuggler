@@ -194,7 +194,7 @@
          <item row="1" column="0" colspan="2">
           <widget class="QLabel" name="labelLanguageRestart">
            <property name="text">
-            <string>Language changes take effect after restarting PlotJuggler.</string>
+            <string>Chinese translations are experimental (plugins stay in English). Language changes take effect after restarting PlotJuggler.</string>
            </property>
            <property name="wordWrap">
             <bool>true</bool>

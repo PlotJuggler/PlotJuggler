@@ -16,7 +16,6 @@
 #include <QImage>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QLocale>
 #include <QNetworkAccessManager>
 #include <QNetworkInformation>
 #include <QNetworkReply>
@@ -67,7 +66,7 @@ namespace PJ {
 
 namespace {
 
-// Keep the wrapped Appearance form from squeezing the selector below its current label metrics.
+// Keep the wrapped Appearance form from squeezing the selector below its current label metrics (Qt 6.12).
 class SelectorWidthGuard final : public QObject {
  public:
   explicit SelectorWidthGuard(QWidget* selector) : QObject(selector), selector_(selector) {
@@ -79,7 +78,8 @@ class SelectorWidthGuard final : public QObject {
  protected:
   bool eventFilter(QObject*, QEvent* event) override {
     if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) {
-      updateMinimumWidth();
+      // Wait until the widget processes the event and invalidates its cached sizeHint().
+      QTimer::singleShot(0, this, [this]() { updateMinimumWidth(); });
     }
     return false;
   }
@@ -241,15 +241,19 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
   ui_->curveColorMode->setOptions(tr("global"), tr("per plot"));
   ui_->splashMode->setOptions(tr("memes"), tr("serious"));
   new SelectorWidthGuard(ui_->splashMode);
-  // Endonyms stay recognizable in either interface language. The selection is the next launch's preference, even
+  // Endonyms stay recognizable in every interface language. The selection is the next launch's preference, even
   // when --language overrides this session.
-  ui_->languageCombo->addItem(u"简体中文"_s, u"zh_CN"_s);
+  ui_->languageCombo->addItem(tr("%1 (Experimental)").arg(u"简体中文"_s), u"zh_CN"_s);
   ui_->languageCombo->addItem(u"English"_s, u"en_US"_s);
-  ui_->languageCombo->addItem(u"繁體中文"_s, u"zh_TW"_s);
-  // Qt may cache the empty-model minimum hint while the page is assembled; respect both hints so the form cannot
-  // squeeze below either.
-  ui_->languageCombo->setMinimumWidth(
-      ui_->languageCombo->sizeHint().expandedTo(ui_->languageCombo->minimumSizeHint()).width());
+  ui_->languageCombo->addItem(tr("%1 (Experimental)").arg(u"繁體中文"_s), u"zh_TW"_s);
+  // Qt 6.12 may cache an empty-model minimum hint while the page is assembled; guard updates it after polish and on
+  // font/style changes so WrapLongRows cannot squeeze the combo below either hint.
+  new SelectorWidthGuard(ui_->languageCombo);
+#ifdef PJ_TARGET_WASM
+  ui_->labelLanguageRestart->setText(
+      tr("Chinese translations are experimental (plugins stay in English). "
+         "Language changes take effect after reloading the page."));
+#endif
   ui_->derivedBatchMode->setOptions(tr("Automatic"), tr("Manual"));
   ui_->clockTimeZone->setOptions(tr("local"), tr("UTC"));
   ui_->scrubberDerivedReloadHz->setRange(BatchEngine::kMinReloadHz, BatchEngine::kMaxReloadHz);

@@ -180,7 +180,8 @@ set(_PJ_QT_DESKTOP_NOTICE_PACKAGES
     QGifPlugin QICOPlugin QJpegPlugin QTlsBackendCertOnlyPlugin QTlsBackendOpenSSLPlugin QSchannelBackendPlugin
     QSecureTransportBackendPlugin
     Svg SvgWidgets QSvgPlugin QSvgIconPlugin
-    UiTools)
+    UiTools
+    Translations)
 
 # Conan packages CMakeDeps writes no file for, so their licences are committed in cmake/notices/conan/<name>.txt:
 # compiled into a shared Conan library (CPython's extension modules, FFmpeg) or into a static one through headers
@@ -271,13 +272,17 @@ function(pj_desktop_write_notices output)
     if(EXISTS "${Qt6_DIR}/../../../sbom/qtwayland-${Qt6_VERSION}.spdx.json")
       list(APPEND _pj_qt_notice_modules qtwayland)
     endif()
+    if(EXISTS "${Qt6_DIR}/../../../sbom/qttranslations-${Qt6_VERSION}.spdx.json")
+      list(APPEND _pj_qt_notice_modules qttranslations)
+    endif()
     _pj_qt_notices("${output}" "LGPL-3.0-only (also offered under GPL-2.0-only, GPL-3.0-only or commercially)"
         "${_PJ_QT_DESKTOP_NOTICE_PACKAGES}" ${_pj_qt_notice_modules})
   else()
     # A Qt from a system or conda package (PJ_SYSTEM_* builds) carries no SBOM; that distribution ships its notices.
     message(STATUS "Third-party notices: this Qt kit has no SBOM; the Qt section names the licence only")
-    _pj_notice_section("${output}" "Qt ${Qt6_VERSION}" "LGPL-3.0-only"
-        "${CMAKE_SOURCE_DIR}/cmake/notices/LGPL-3.0-only.txt" "${CMAKE_SOURCE_DIR}/cmake/notices/GPL-3.0-only.txt")
+    _pj_notice_section("${output}" "Qt ${Qt6_VERSION}" "LGPL-3.0-only AND BSD-3-Clause"
+        "${CMAKE_SOURCE_DIR}/cmake/notices/LGPL-3.0-only.txt" "${CMAKE_SOURCE_DIR}/cmake/notices/GPL-3.0-only.txt"
+        "${CMAKE_SOURCE_DIR}/cmake/notices/BSD-3-Clause.txt")
   endif()
   # Linux kits ship Qt's own ICU build, which the SBOM lists without a licence.
   file(GLOB icu "${Qt6_DIR}/../../libicuuc.so.*")

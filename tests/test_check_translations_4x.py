@@ -7,7 +7,16 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from check_translations_4x import catalog_messages, check_translation, compare_sources, extract, production_sources, validate
+from check_translations_4x import (
+    EXIT_INCOMPLETE,
+    catalog_messages,
+    check_translation,
+    compare_sources,
+    extract,
+    main as checker_main,
+    production_sources,
+    validate,
+)
 
 
 class TranslationGuardTest(unittest.TestCase):
@@ -102,6 +111,79 @@ class TranslationGuardTest(unittest.TestCase):
         context.append(ET.fromstring(ET.tostring(context.find('message'))))
         with self.assertRaisesRegex(ValueError, 'duplicate active entry'):
             catalog_messages(root)
+
+    def test_catalog_messages_skips_obsolete_and_vanished(self) -> None:
+        root = self.catalog('<translation type="obsolete">旧</translation>')
+        context = root.find('context')
+        vanished = ET.SubElement(context, 'message')
+        ET.SubElement(vanished, 'source').text = 'Gone'
+        ET.SubElement(vanished, 'translation', {'type': 'vanished'}).text = '消失'
+        self.assertEqual(catalog_messages(root), {})
+
+    def test_extract_writes_posix_paths(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            src = root / 'pj_example/src/file.cpp'
+            src.parent.mkdir(parents=True)
+            src.write_text('void f() {}', encoding='utf-8')
+            scratch = root / 'scratch'
+            scratch.mkdir()
+            catalog = scratch / 'catalog.ts'
+            catalog.write_text('<TS version="2.1" language="zh_CN"/>', encoding='utf-8')
+            captured = []
+
+            def fake_run(command, **_kwargs):
+                list_path = Path(command[1][1:])
+                captured.append(list_path.read_text(encoding='utf-8'))
+                result = type('R', (), {'returncode': 0, 'stderr': '', 'stdout': ''})()
+                return result
+
+            with patch('check_translations_4x.ROOT', root), patch('check_translations_4x.subprocess.run', side_effect=fake_run):
+                extract('lupdate', catalog, scratch)
+            self.assertEqual(captured, ['pj_example/src/file.cpp\n'])
+
+    def test_main_exit_codes_and_update_ts_multi_catalog(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            cn = root / 'cn.ts'
+            tw = root / 'tw.ts'
+            unfinished = '<TS version="2.1" language="zh_CN" sourcelanguage="en_US"><context><name>A</name><message><source>Hi</source><translation type="unfinished"></translation></message></context></TS>'
+            complete = '<TS version="2.1" language="zh_CN" sourcelanguage="en_US"><context><name>A</name><message><source>Hi</source><translation>你好</translation></message></context></TS>'
+            broken = '<TS version="2.1" language="zh_CN" sourcelanguage="en_US"><context><name>A</name><message><source>Hi %1</source><translation>你好</translation></message></context></TS>'
+            cn.write_text(unfinished, encoding='utf-8')
+            tw.write_text(unfinished.replace('zh_CN', 'zh_TW'), encoding='utf-8')
+
+            # --catalog-only cannot combine with --update-ts
+            with patch('sys.argv', ['check', '--catalog-only', '--update-ts']):
+                with self.assertRaises(SystemExit) as ctx:
+                    checker_main()
+                self.assertEqual(ctx.exception.code, 2)
+
+            # --update-ts refreshes BOTH catalogs and exits 0 even with unfinished entries.
+            extracted_calls = []
+            def fake_extract(_lupdate, output, _scratch):
+                extracted_calls.append(output)
+            with patch('check_translations_4x.find_lupdate', return_value='lupdate'), \
+                 patch('check_translations_4x.extract', side_effect=fake_extract), \
+                 patch('sys.argv', ['check', '--update-ts', '--catalog', str(cn), '--catalog', str(tw)]):
+                self.assertEqual(checker_main(), 0)
+            self.assertEqual(extracted_calls, [cn, tw])
+
+            # Check-only returns 77 on unfinished entries, 0 when complete, 1 on runtime error.
+            with patch('check_translations_4x.find_lupdate', return_value='lupdate'), \
+                 patch('check_translations_4x.extract', side_effect=lambda _l, out, _s: out.write_text(complete, encoding='utf-8')), \
+                 patch('sys.argv', ['check', '--catalog', str(cn)]):
+                self.assertEqual(checker_main(), EXIT_INCOMPLETE)
+            cn.write_text(complete, encoding='utf-8')
+            with patch('check_translations_4x.find_lupdate', return_value='lupdate'), \
+                 patch('check_translations_4x.extract', side_effect=lambda _l, out, _s: out.write_text(complete, encoding='utf-8')), \
+                 patch('sys.argv', ['check', '--catalog', str(cn)]):
+                self.assertEqual(checker_main(), 0)
+            cn.write_text(broken, encoding='utf-8')
+            with patch('check_translations_4x.find_lupdate', return_value='lupdate'), \
+                 patch('check_translations_4x.extract', side_effect=lambda _l, out, _s: out.write_text(broken, encoding='utf-8')), \
+                 patch('sys.argv', ['check', '--catalog', str(cn)]):
+                self.assertEqual(checker_main(), 1)
 
 
 if __name__ == '__main__':

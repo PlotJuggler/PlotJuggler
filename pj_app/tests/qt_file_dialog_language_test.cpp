@@ -23,13 +23,18 @@ class QtFileDialogLanguageTest : public QObject {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     QSKIP("QFileDialog's native QtProject settings cannot be redirected with QSettings::setPath");
 #else
-    for (const QString& requested : {u"en_US"_s, u"zh_CN"_s, u"en_US"_s, u"zh_CN"_s}) {
+    for (const QString& requested : {u"en_US"_s, u"zh_CN"_s, u"zh_TW"_s, u"en_US"_s, u"zh_CN"_s, u"zh_TW"_s}) {
       const PJ::AppLanguage language(*qApp, requested);
-      const bool chinese = requested == "zh_CN"_L1;
+      const bool zh_cn = requested == "zh_CN"_L1;
+      const bool zh_tw = requested == "zh_TW"_L1;
       QFileDialog dialog;
       dialog.setOption(QFileDialog::DontUseNativeDialog);
-      QCOMPARE(dialog.labelText(QFileDialog::LookIn), chinese ? u"查找范围(&L)："_s : u"&Look in:"_s);
-      QCOMPARE(dialog.labelText(QFileDialog::FileType), chinese ? u"文件类型(&T)："_s : u"Files of &type:"_s);
+      QCOMPARE(
+          dialog.labelText(QFileDialog::LookIn),
+          zh_cn ? u"查找范围(&L)："_s : (zh_tw ? u"尋找範圍(&L)："_s : u"&Look in:"_s));
+      QCOMPARE(
+          dialog.labelText(QFileDialog::FileType),
+          zh_cn ? u"文件类型(&T)："_s : (zh_tw ? u"檔案類型(&T)："_s : u"Files of &type:"_s));
     }
 #endif
   }
@@ -38,15 +43,22 @@ class QtFileDialogLanguageTest : public QObject {
     const QLocale original;
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
-    for (const QString& requested : {u"en_US"_s, u"zh_CN"_s, u"en_US"_s, u"zh_CN"_s}) {
+    for (const QString& requested : {u"en_US"_s, u"zh_CN"_s, u"zh_TW"_s, u"en_US"_s, u"zh_CN"_s, u"zh_TW"_s}) {
       const PJ::AppLanguage language(*qApp, requested);
-      const bool chinese = requested == "zh_CN"_L1;
-      QDialogButtonBox buttons(QDialogButtonBox::Cancel);
-      QCOMPARE(buttons.button(QDialogButtonBox::Cancel)->text(), chinese ? u"取消"_s : u"Cancel"_s);
+      const bool zh_cn = requested == "zh_CN"_L1;
+      const bool zh_tw = requested == "zh_TW"_L1;
+      QDialogButtonBox buttons(
+          QDialogButtonBox::Ok | QDialogButtonBox::Open | QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+      QCOMPARE(buttons.button(QDialogButtonBox::Cancel)->text(), (zh_cn || zh_tw) ? u"取消"_s : u"Cancel"_s);
+      QCOMPARE(buttons.button(QDialogButtonBox::Open)->text(), zh_cn ? u"打开"_s : (zh_tw ? u"開啟"_s : u"Open"_s));
+      QCOMPARE(buttons.button(QDialogButtonBox::Save)->text(), zh_cn ? u"保存"_s : (zh_tw ? u"儲存"_s : u"Save"_s));
+      QCOMPARE(buttons.button(QDialogButtonBox::Ok)->text(), zh_cn ? u"确定"_s : (zh_tw ? u"確定"_s : u"OK"_s));
       QFileIconProvider icons;
       const QString folder_type = icons.type(QFileInfo(directory.path()));
-      if (chinese) {
+      if (zh_cn) {
         QCOMPARE(folder_type, u"文件夹"_s);
+      } else if (zh_tw) {
+        QCOMPARE(folder_type, u"資料夾"_s);
       } else {
         QVERIFY(folder_type == "Folder"_L1 || folder_type == "File Folder"_L1);
       }

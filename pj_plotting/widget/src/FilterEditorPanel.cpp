@@ -42,6 +42,7 @@
 #include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/Time.h"
+#include "pj_scripting/filter_catalogue.h"
 #include "pj_scripting/lua_siso_transform.h"
 #include "pj_scripting/script_engine.h"
 #include "pj_widgets/FrameworkTokens.h"
@@ -257,13 +258,12 @@ void FilterEditorPanel::populateTransforms() {
     }
     QString display_name = QString::fromStdString(label);
     QString description;
-    for (const scripting::FilterClass& filter : filter_classes_) {
-      if (filter.id == id && filter.name == label) {
-        const auto display = builtinFilterPresentation(filter);
-        display_name = display.name;
-        description = display.description;
-        break;
-      }
+    const auto* catalogue = session_->dataProcessorService().filterCatalogue();
+    if (const scripting::CatalogueEntry* entry = catalogue != nullptr ? catalogue->find(id) : nullptr;
+        entry != nullptr && entry->cls.name == label) {
+      const auto display = builtinFilterPresentation(entry->cls);
+      display_name = display.name;
+      description = display.description;
     }
     auto* item = new QListWidgetItem(display_name, ui_->transform_list);
     item->setToolTip(description);

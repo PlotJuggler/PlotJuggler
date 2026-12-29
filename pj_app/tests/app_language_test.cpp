@@ -20,20 +20,64 @@ class AppLanguageTest : public QObject {
   void normalizesSupportedLanguages_data() {
     QTest::addColumn<QString>("requested");
     QTest::addColumn<QString>("expected");
-    QTest::newRow("chinese") << u"zh_CN"_s << u"zh_CN"_s;
-    QTest::newRow("bcp47-chinese") << u"zh-CN"_s << u"zh_CN"_s;
-    QTest::newRow("traditional") << u"zh_TW"_s << u"zh_TW"_s;
-    QTest::newRow("bcp47-traditional") << u"zh-TW"_s << u"zh_TW"_s;
-    QTest::newRow("english") << u"en_US"_s << u"en_US"_s;
-    QTest::newRow("bcp47-english") << u"en-US"_s << u"en_US"_s;
-    QTest::newRow("unsupported") << u"fr_FR"_s << u"en_US"_s;
-    QTest::newRow("empty") << QString{} << u"en_US"_s;
+    QTest::addColumn<bool>("supported");
+    QTest::newRow("chinese") << u"zh_CN"_s << u"zh_CN"_s << true;
+    QTest::newRow("bcp47-chinese") << u"zh-CN"_s << u"zh_CN"_s << true;
+    QTest::newRow("traditional") << u"zh_TW"_s << u"zh_TW"_s << true;
+    QTest::newRow("bcp47-traditional") << u"zh-TW"_s << u"zh_TW"_s << true;
+    QTest::newRow("english") << u"en_US"_s << u"en_US"_s << true;
+    QTest::newRow("bcp47-english") << u"en-US"_s << u"en_US"_s << true;
+    QTest::newRow("unsupported") << u"fr_FR"_s << u"en_US"_s << false;
+    QTest::newRow("empty") << QString{} << u"en_US"_s << false;
   }
 
   void normalizesSupportedLanguages() {
     QFETCH(QString, requested);
     QFETCH(QString, expected);
+    QFETCH(bool, supported);
     QCOMPARE(PJ::AppLanguage::normalizedLanguage(requested), expected);
+    QCOMPARE(PJ::AppLanguage::isSupportedLanguage(requested), supported);
+  }
+
+  void resolvesCliLanguageBeforeParser_data() {
+    QTest::addColumn<QString>("saved");
+    QTest::addColumn<QStringList>("arguments");
+    QTest::addColumn<QString>("expected_language");
+    QTest::addColumn<QString>("expected_unsupported");
+    QTest::newRow("saved-default") << u"zh_CN"_s << QStringList{u"plotjuggler4"_s, u"--help"_s} << u"zh_CN"_s
+                                   << QString{};
+    QTest::newRow("cli-overrides-saved") << u"zh_CN"_s
+                                         << QStringList{u"plotjuggler4"_s, u"--language"_s, u"zh_TW"_s, u"--help"_s}
+                                         << u"zh_TW"_s << QString{};
+    QTest::newRow("equals-form") << u"en_US"_s << QStringList{u"plotjuggler4"_s, u"--language=zh-CN"_s} << u"zh_CN"_s
+                                 << QString{};
+    QTest::newRow("bcp47-english-no-warning")
+        << u"zh_CN"_s << QStringList{u"plotjuggler4"_s, u"--language"_s, u"en-US"_s} << u"en_US"_s << QString{};
+    QTest::newRow("unsupported-warns") << u"zh_CN"_s << QStringList{u"plotjuggler4"_s, u"--language"_s, u"fr_FR"_s}
+                                       << u"en_US"_s << u"fr_FR"_s;
+    QTest::newRow("last-flag-wins")
+        << u"en_US"_s << QStringList{u"plotjuggler4"_s, u"--language"_s, u"zh_CN"_s, u"--language=zh_TW"_s}
+        << u"zh_TW"_s << QString{};
+    QTest::newRow("stops-at-double-dash")
+        << u"zh_CN"_s << QStringList{u"plotjuggler4"_s, u"--"_s, u"--language"_s, u"zh_TW"_s} << u"zh_CN"_s
+        << QString{};
+    QTest::newRow("dangling-flag-keeps-saved")
+        << u"zh_TW"_s << QStringList{u"plotjuggler4"_s, u"--language"_s} << u"zh_TW"_s << QString{};
+  }
+
+  void resolvesCliLanguageBeforeParser() {
+    QFETCH(QString, saved);
+    QFETCH(QStringList, arguments);
+    QFETCH(QString, expected_language);
+    QFETCH(QString, expected_unsupported);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QSettings settings(directory.filePath(u"preferences.ini"_s), QSettings::IniFormat);
+    settings.setValue(PJ::AppLanguage::kPreferenceKey, saved);
+    const auto resolved = PJ::AppLanguage::resolveCliLanguage(arguments, settings);
+    QCOMPARE(resolved.language, expected_language);
+    QCOMPARE(resolved.unsupported_value, expected_unsupported);
+    QCOMPARE(settings.value(PJ::AppLanguage::kPreferenceKey).toString(), saved);
   }
 
   void freshProfileDefaultsToEnglishWithoutWritingSettings() {
@@ -88,41 +132,48 @@ class AppLanguageTest : public QObject {
     QCOMPARE(QCoreApplication::translate("QPlatformTheme", "Cancel"), u"取消"_s);
   }
 
-  void embeddedCatalogTranslatesCurrentQtFileDialogKeys_data() {
+  void embeddedCatalogTranslatesQtFileDialogKeys_data() {
     QTest::addColumn<QByteArray>("context");
     QTest::addColumn<QByteArray>("source");
     QTest::addColumn<QByteArray>("comment");
-    QTest::addColumn<QString>("expected");
-    QTest::newRow("QFileDialog-0") << QByteArray("QFileDialog") << QByteArray("&Look in:") << QByteArray("")
-                                   << u"查找范围(&L)："_s;
-    QTest::newRow("QFileDialog-1") << QByteArray("QFileDialog") << QByteArray("Files of &type:") << QByteArray("")
-                                   << u"文件类型(&T)："_s;
-    QTest::newRow("QAbstractFileIconProvider-2")
-        << QByteArray("QAbstractFileIconProvider") << QByteArray("Drive") << QByteArray("") << u"驱动器"_s;
-    QTest::newRow("QAbstractFileIconProvider-3")
-        << QByteArray("QAbstractFileIconProvider") << QByteArray("File") << QByteArray("") << u"文件"_s;
-    QTest::newRow("QAbstractFileIconProvider-4")
-        << QByteArray("QAbstractFileIconProvider") << QByteArray("Unknown") << QByteArray("") << u"未知"_s;
-    QTest::newRow("QAbstractFileIconProvider-5") << QByteArray("QAbstractFileIconProvider") << QByteArray("File Folder")
-                                                 << QByteArray("Match Windows Explorer") << u"文件夹"_s;
-    QTest::newRow("QAbstractFileIconProvider-6") << QByteArray("QAbstractFileIconProvider") << QByteArray("Folder")
-                                                 << QByteArray("All other platforms") << u"文件夹"_s;
-    QTest::newRow("QAbstractFileIconProvider-7")
-        << QByteArray("QAbstractFileIconProvider") << QByteArray("Alias") << QByteArray("macOS Finder") << u"替身"_s;
-    QTest::newRow("QAbstractFileIconProvider-8") << QByteArray("QAbstractFileIconProvider") << QByteArray("Shortcut")
-                                                 << QByteArray("All other platforms") << u"快捷方式"_s;
+    QTest::addColumn<QString>("expected_cn");
+    QTest::addColumn<QString>("expected_tw");
+    QTest::newRow("look_in") << QByteArray("QFileDialog") << QByteArray("&Look in:") << QByteArray("")
+                             << u"查找范围(&L)："_s << u"尋找範圍(&L)："_s;
+    QTest::newRow("files_of_type") << QByteArray("QFileDialog") << QByteArray("Files of &type:") << QByteArray("")
+                                   << u"文件类型(&T)："_s << u"檔案類型(&T)："_s;
+    QTest::newRow("icon_drive") << QByteArray("QAbstractFileIconProvider") << QByteArray("Drive") << QByteArray("")
+                                << u"驱动器"_s << u"磁碟機"_s;
+    QTest::newRow("icon_file") << QByteArray("QAbstractFileIconProvider") << QByteArray("File") << QByteArray("")
+                               << u"文件"_s << u"檔案"_s;
+    QTest::newRow("icon_unknown") << QByteArray("QAbstractFileIconProvider") << QByteArray("Unknown") << QByteArray("")
+                                  << u"未知"_s << u"未知"_s;
+    QTest::newRow("icon_file_folder") << QByteArray("QAbstractFileIconProvider") << QByteArray("File Folder")
+                                      << QByteArray("Match Windows Explorer") << u"文件夹"_s << u"資料夾"_s;
+    QTest::newRow("icon_folder") << QByteArray("QAbstractFileIconProvider") << QByteArray("Folder")
+                                 << QByteArray("All other platforms") << u"文件夹"_s << u"資料夾"_s;
+    QTest::newRow("icon_alias") << QByteArray("QAbstractFileIconProvider") << QByteArray("Alias")
+                                << QByteArray("macOS Finder") << u"替身"_s << u"替身"_s;
+    QTest::newRow("icon_shortcut") << QByteArray("QAbstractFileIconProvider") << QByteArray("Shortcut")
+                                   << QByteArray("All other platforms") << u"快捷方式"_s << u"捷徑"_s;
   }
 
-  void embeddedCatalogTranslatesCurrentQtFileDialogKeys() {
+  void embeddedCatalogTranslatesQtFileDialogKeys() {
     QFETCH(QByteArray, context);
     QFETCH(QByteArray, source);
     QFETCH(QByteArray, comment);
-    QFETCH(QString, expected);
+    QFETCH(QString, expected_cn);
+    QFETCH(QString, expected_tw);
     const char* disambiguation = comment.isEmpty() ? nullptr : comment.constData();
     {
       const PJ::AppLanguage chinese(*QCoreApplication::instance(), u"zh_CN"_s);
       QVERIFY(chinese.catalogLoaded());
-      QCOMPARE(QCoreApplication::translate(context.constData(), source.constData(), disambiguation), expected);
+      QCOMPARE(QCoreApplication::translate(context.constData(), source.constData(), disambiguation), expected_cn);
+    }
+    {
+      const PJ::AppLanguage traditional(*QCoreApplication::instance(), u"zh_TW"_s);
+      QVERIFY(traditional.catalogLoaded());
+      QCOMPARE(QCoreApplication::translate(context.constData(), source.constData(), disambiguation), expected_tw);
     }
     const PJ::AppLanguage english(*QCoreApplication::instance(), u"en_US"_s);
     QCOMPARE(
@@ -130,7 +181,7 @@ class AppLanguageTest : public QObject {
         QString::fromUtf8(source));
   }
 
-  void embeddedCatalogTranslatesCurrentTimeControls_data() {
+  void embeddedCatalogTranslatesTimeControls_data() {
     QTest::addColumn<QByteArray>("context");
     QTest::addColumn<QByteArray>("source");
     QTest::addColumn<QString>("expected");
@@ -153,7 +204,7 @@ class AppLanguageTest : public QObject {
                                      << u"将时间显示为时钟时间（HH:mm:ss），而非秒数"_s;
   }
 
-  void embeddedCatalogTranslatesCurrentTimeControls() {
+  void embeddedCatalogTranslatesTimeControls() {
     QFETCH(QByteArray, context);
     QFETCH(QByteArray, source);
     QFETCH(QString, expected);
@@ -258,7 +309,7 @@ class AppLanguageTest : public QObject {
     QCOMPARE(QCoreApplication::translate(context.constData(), source.constData()), QString::fromUtf8(source));
   }
 
-  void embeddedCatalogTranslatesReviewedMessages_data() {
+  void embeddedCatalogTranslatesTerminologyAndPlurals_data() {
     QTest::addColumn<QByteArray>("context");
     QTest::addColumn<QByteArray>("source");
     QTest::addColumn<int>("numerus");
@@ -340,7 +391,7 @@ class AppLanguageTest : public QObject {
                                << 7 << u"7 个数据源直接写入解码后的样本，未参与录制：%1"_s;
   }
 
-  void embeddedCatalogTranslatesReviewedMessages() {
+  void embeddedCatalogTranslatesTerminologyAndPlurals() {
     QFETCH(QByteArray, context);
     QFETCH(QByteArray, source);
     QFETCH(int, numerus);
@@ -428,11 +479,57 @@ class AppLanguageTest : public QObject {
     QCOMPARE(QCoreApplication::translate("PreferencesContent", "Language:"), u"Language:"_s);
   }
 
+  void traditionalCatalogKeepsTerminologyConsistent() {
+    const PJ::AppLanguage traditional(*QCoreApplication::instance(), u"zh_TW"_s);
+    QVERIFY(traditional.catalogLoaded());
+    QCOMPARE(QCoreApplication::translate("PreferencesContent", "Theme:"), u"佈景主題："_s);
+    QCOMPARE(QCoreApplication::translate("PJ::CurveListPanel", "Refresh derived"), u"重新整理衍生標記"_s);
+    QCOMPARE(QCoreApplication::translate("PJ::SourcePromotionHost", "promoted"), u"已轉為檔案資料來源"_s);
+    QCOMPARE(QCoreApplication::translate("PJ::MainWindow", "Show point in plot"), u"顯示游標處資料點的數值"_s);
+    QCOMPARE(QCoreApplication::translate("DatasetMergeActions", "canonical %1"), u"%1（規範格式）"_s);
+    QCOMPARE(
+        QCoreApplication::translate("QObject", "SceneEntities decode received no snapshot"),
+        u"SceneEntities 解碼未收到快照"_s);
+    QCOMPARE(QCoreApplication::translate("PJ::PlotWidget", "%1 vs %2"), u"%1 vs %2"_s);
+    QCOMPARE(
+        QCoreApplication::translate("pj::scene3d::UrdfParser", "the file name ends in .xacro"),
+        u"檔名以 .xacro 結尾"_s);
+    QCOMPARE(QCoreApplication::translate("pj::scene3d::UrdfParser", "found <%1>"), u"發現 <%1>"_s);
+    QCOMPARE(QCoreApplication::translate("PJ::PreferencesDialog", "%1 (Experimental)"), u"%1（實驗性）"_s);
+    QCOMPARE(
+        QCoreApplication::translate(
+            "AppLanguage", "Interface language for this session (en_US; zh_CN and zh_TW are experimental)."),
+        u"此工作階段的介面語言（en_US；zh_CN 與 zh_TW 為實驗性支援）。"_s);
+  }
+
+  void simplifiedCatalogLabelsChineseAsExperimental() {
+    const PJ::AppLanguage simplified(*QCoreApplication::instance(), u"zh_CN"_s);
+    QVERIFY(simplified.catalogLoaded());
+    QCOMPARE(QCoreApplication::translate("PJ::PreferencesDialog", "%1 (Experimental)"), u"%1（实验性）"_s);
+    QCOMPARE(
+        QCoreApplication::translate(
+            "AppLanguage", "Interface language for this session (en_US; zh_CN and zh_TW are experimental)."),
+        u"本次会话的界面语言（en_US；zh_CN 和 zh_TW 为实验性支持）。"_s);
+  }
+
   void interfaceLanguagePreservesTheNumericLocale() {
     const QLocale original;
-    const PJ::AppLanguage language(*QCoreApplication::instance(), u"zh_CN"_s);
-    QCOMPARE(QLocale(), original);
-    QCOMPARE(QLocale().toString(1234.5), original.toString(1234.5));
+    struct RestoreLocale {
+      QLocale saved;
+      ~RestoreLocale() {
+        QLocale::setDefault(saved);
+      }
+    } restore{original};
+    const QLocale german(QLocale::German);
+    QLocale::setDefault(german);
+    for (const QString& requested : {u"zh_CN"_s, u"zh_TW"_s}) {
+      const PJ::AppLanguage language(*QCoreApplication::instance(), requested);
+      QCOMPARE(QLocale(), german);
+      QCOMPARE(QLocale().toString(1234.5), german.toString(1234.5));
+      bool ok = false;
+      QCOMPARE(QLocale::c().toDouble(u"1234.5"_s, &ok), 1234.5);
+      QVERIFY(ok);
+    }
   }
 };
 

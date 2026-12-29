@@ -89,14 +89,11 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QGlyphRun>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QPainter>
 #include <QPlainTextEdit>
 #include <QRadioButton>
 #include <QTableWidget>
-#include <QTextLayout>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #endif
@@ -5118,48 +5115,7 @@ void MainWindow::showEvent(QShowEvent* event) {
     // Browser acceptance can now wait for an application-owned boundary
     // instead of sleeping for an arbitrary five seconds after catalog setup.
     QTimer::singleShot(0, this, [this]() {
-      // Exercise the browser's actual Qt shaping/rasterization path, not only
-      // font cmap metadata. The fixture includes the previously absent glyphs.
-      const QString sample = QStringLiteral("简体中文 点击 补丁 创建 繁體中文 點擊 補丁 創建 ▸");
-      QFont sample_font = font();
-      sample_font.setPixelSize(24);
-      QTextLayout layout(sample, sample_font);
-      layout.beginLayout();
-      QTextLine line = layout.createLine();
-      line.setLineWidth(1200);
-      layout.endLayout();
-      int missing = 0;
-      int glyphs = 0;
-      QStringList families;
-      for (const auto& run : layout.glyphRuns()) {
-        families.append(run.rawFont().familyName());
-        for (const auto glyph : run.glyphIndexes()) {
-          ++glyphs;
-          missing += glyph == 0;
-        }
-      }
-      families.removeDuplicates();
-      QImage image(1200, 60, QImage::Format_RGB32);
-      image.fill(Qt::white);
-      {
-        QPainter painter(&image);
-        painter.setPen(Qt::black);
-        layout.draw(&painter, QPointF(0, 0));
-      }
-      int ink = 0;
-      for (int y = 0; y < image.height(); ++y) {
-        for (int x = 0; x < image.width(); ++x) {
-          ink += image.pixel(x, y) != qRgb(255, 255, 255);
-        }
-      }
-      qInfo(
-          "PJ_WASM_CJK_RENDER glyphs=%d missing=%d ink=%d families=%s", glyphs, missing, ink,
-          qPrintable(families.join(u'|')));
-      qInfo(
-          "PJ_WASM_CJK_LOCALE text=%s",
-          qPrintable(
-              QCoreApplication::translate(
-                  "AppLanguage", "Interface language for this session (zh_CN, zh_TW or en_US).")));
+      reportWasmCjkProbe(this);
       qInfo("PJ_WASM_APP_READY");
     });
   }

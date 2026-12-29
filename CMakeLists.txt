@@ -22,6 +22,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # MainWindow.cpp exceeds MSVC's default object section limit (C1128), at least
 # when built with embedded (/Z7) debug info.
 add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/bigobj>)
+# Decode BOM-less UTF-8 source literals (e.g. Chinese endonyms, Δt filter keys) consistently across host code pages.
+add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 
 include(GNUInstallDirs)
 # `cmake --install` finds the prefix's shared libraries (conda, distro prefixes)

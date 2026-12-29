@@ -77,6 +77,7 @@
 #include "pj_runtime/HttpGet.h"
 #include "pj_widgets/VisualizationPlaceholderWidget.h"
 #endif
+#include "pj_widgets/AppSettings.h"
 #include "pj_widgets/GraphicsApi.h"
 #ifdef PJ_WITH_SCENE3D
 #include "pj_scene3d_widgets/scene_view_widget.h"
@@ -407,156 +408,204 @@ int main(int argc, char* argv[]) {
 
   // Before any window is built, so every widget and plugin dialog inherits it; the QSS styles only font-size,
   // never font-family. Its Bold is a 600 (resources/fonts/PlotJugglerSans/README.md).
-  if (const QString family = PJ::registerBundledFont(u":/resources/fonts/PlotJugglerSans"_s); !family.isEmpty()) {
+  {
     QFont app_font = QApplication::font();
-    app_font.setFamily(family);
-    QApplication::setFont(app_font);
-  }
+    bool font_changed = false;
+    if (const QString family = PJ::registerBundledFont(u":/resources/fonts/PlotJugglerSans"_s); !family.isEmpty()) {
+      app_font.setFamily(family);
+      font_changed = true;
+    }
 #ifdef PJ_TARGET_WASM
-  // Browsers need an explicit CJK fallback for both Chinese UI catalogs and user text.
-  if (QFontDatabase::addApplicationFont(u":/resources/fonts/NotoSansSC/NotoSansSC-Subset.otf"_s) < 0) {
-    qWarning("Failed to load bundled Noto Sans SC font");
-  }
-  if (QFontDatabase::addApplicationFont(u":/resources/fonts/NotoSansSymbols2/NotoSansSymbols2-Subset.ttf"_s) < 0) {
-    qWarning("Failed to load bundled Noto Sans Symbols 2 font");
-  }
-  QFont app_font = QApplication::font();
-  QStringList families = app_font.families();
-  families.append(u"Noto Sans SC"_s);
-  families.append(u"Noto Sans Symbols 2"_s);
-  app_font.setFamilies(families);
-  QApplication::setFont(app_font);
+    // Browsers need an explicit CJK and menu-separator fallback for both Chinese UI catalogs and user text.
+    QStringList families = app_font.families();
+    for (const QString& resource :
+         {u":/resources/fonts/NotoSansSC/NotoSansSC-Subset.otf"_s,
+          u":/resources/fonts/NotoSansSymbols2/NotoSansSymbols2-Subset.ttf"_s}) {
+      if (const QString family = PJ::registerBundledFontFile(resource); !family.isEmpty()) {
+        families.append(family);
+        font_changed = true;
+      }
+    }
+    if (font_changed) {
+      app_font.setFamilies(families);
+    }
 #endif
+    if (font_changed) {
+      QApplication::setFont(app_font);
+    }
+  }
 
   // Tags menus and palette-paints combo popups on Polish, where QSS specificity cannot reach.
   auto* tuner = new PJ::WidgetTuner(&app);
   qApp->installEventFilter(tuner);
 
+  // The browser's settings boundary is already installed. Install translators before QCommandLineParser so
+  // --help and Qt's parser diagnostics use the selected UI language, and keep them alive until every window is
+  // destroyed. A CLI override never changes the saved preference or the numeric locale.
+  const PJ::AppLanguage::CliLanguageSelection cli_language =
+      PJ::AppLanguage::resolveCliLanguage(app.arguments(), PJ::appSettings());
+  if (!cli_language.unsupported_value.isEmpty()) {
+    qWarning(
+        "Unsupported --language '%s' (use zh_CN, zh_TW or en_US); using English",
+        qUtf8Printable(cli_language.unsupported_value));
+  }
+  const PJ::AppLanguage app_language(app, cli_language.language);
+
   QCommandLineParser parser;
   parser.setApplicationDescription(u"PlotJuggler 4"_s);
-  parser.addHelpOption();
+  const QCommandLineOption help_option = parser.addHelpOption();
   const QCommandLineOption version_option = parser.addVersionOption();
   const QCommandLineOption language_option(
       u"language"_s,
-      QCoreApplication::translate("AppLanguage", "Interface language for this session (zh_CN, zh_TW or en_US)."),
+      QCoreApplication::translate(
+          "AppLanguage", "Interface language for this session (en_US; zh_CN and zh_TW are experimental)."),
       u"language"_s);
   parser.addOption(language_option);
   const QCommandLineOption test_data_option(
-      u"test-data"_s, u"Populate the datastore with generated sin/cos samples and one image."_s);
+      u"test-data"_s, QCoreApplication::translate(
+                          "AppLanguage", "Populate the datastore with generated sin/cos samples and one image."));
   parser.addOption(test_data_option);
   const QCommandLineOption plugin_dir_option(
-      u"plugin-dir"_s, u"Override the directory where extensions are discovered and managed."_s, u"path"_s);
+      u"plugin-dir"_s,
+      QCoreApplication::translate("AppLanguage", "Override the directory where extensions are discovered and managed."),
+      u"path"_s);
   parser.addOption(plugin_dir_option);
 #ifndef PJ_TARGET_WASM
   const QCommandLineOption validate_plugins_option(
-      u"validate-plugins"_s, u"Load and validate every whitelisted plugin in this directory, then exit."_s, u"path"_s);
+      u"validate-plugins"_s,
+      QCoreApplication::translate(
+          "AppLanguage", "Load and validate every whitelisted plugin in this directory, then exit."),
+      u"path"_s);
   parser.addOption(validate_plugins_option);
   const QCommandLineOption expect_plugin_option(
-      u"expect-plugin"_s, u"Expected plugin as id=version; repeat once per whitelisted plugin."_s, u"id=version"_s);
+      u"expect-plugin"_s,
+      QCoreApplication::translate("AppLanguage", "Expected plugin as id=version; repeat once per whitelisted plugin."),
+      u"id=version"_s);
   parser.addOption(expect_plugin_option);
   // Registered only so --help lists it; handled at the top of main().
-  parser.addOption(
-      QCommandLineOption(u"selftest-python"_s, u"Compile and run a Python Data Processor headlessly, then exit."_s));
   parser.addOption(QCommandLineOption(
-      u"selftest-docking"_s, u"Check that hidden dock tabs keep their parent (offscreen by default), then exit."_s));
+      u"selftest-python"_s,
+      QCoreApplication::translate("AppLanguage", "Compile and run a Python Data Processor headlessly, then exit.")));
+  parser.addOption(QCommandLineOption(
+      u"selftest-docking"_s,
+      QCoreApplication::translate(
+          "AppLanguage", "Check that hidden dock tabs keep their parent (offscreen by default), then exit.")));
 #endif
   const QCommandLineOption layout_option(
-      QStringList{u"l"_s, u"layout"_s}, u"Load a layout on startup. Explicit data files replace its saved sources."_s,
+      QStringList{u"l"_s, u"layout"_s},
+      QCoreApplication::translate(
+          "AppLanguage", "Load a layout on startup. Explicit data files replace its saved sources."),
       u"path"_s);
   parser.addOption(layout_option);
 #ifndef PJ_TARGET_WASM
   const QCommandLineOption datafile_option(
-      QStringList{u"d"_s, u"datafile"_s}, u"Load a data file before the layout; repeat for multiple files."_s,
+      QStringList{u"d"_s, u"datafile"_s},
+      QCoreApplication::translate("AppLanguage", "Load a data file before the layout; repeat for multiple files."),
       u"path"_s);
   parser.addOption(datafile_option);
-  parser.addPositionalArgument(u"files"_s, u"Data files to load before the layout."_s, u"[files...]"_s);
+  parser.addPositionalArgument(
+      u"files"_s, QCoreApplication::translate("AppLanguage", "Data files to load before the layout."), u"[files...]"_s);
 #endif
   const QCommandLineOption autoplay_option(
-      u"autoplay"_s, QStringLiteral(
+      u"autoplay"_s, QCoreApplication::translate(
+                         "AppLanguage",
                          "Start looping playback automatically once a data source provides a time range "
                          "(useful with --layout / --test-data for demos and profiling)."));
   parser.addOption(autoplay_option);
   const QCommandLineOption nosplash_option(
-      QStringList() << u"n"_s << u"nosplash"_s, u"Don't display the splashscreen on startup."_s);
+      QStringList() << u"n"_s << u"nosplash"_s,
+      QCoreApplication::translate("AppLanguage", "Don't display the splashscreen on startup."));
   parser.addOption(nosplash_option);
   const QCommandLineOption debug_mode_option(
-      u"debug-mode"_s, u"Reveal developer-only preferences and tooling that are hidden in normal runs."_s);
+      u"debug-mode"_s,
+      QCoreApplication::translate(
+          "AppLanguage", "Reveal developer-only preferences and tooling that are hidden in normal runs."));
   parser.addOption(debug_mode_option);
   const QCommandLineOption disable_gpu_canvas_option(
       u"disable-opengl"_s,
-      QStringLiteral(
+      QCoreApplication::translate(
+          "AppLanguage",
           "Force plots onto the software raster canvas for this session, overriding the saved GPU canvas "
           "preference (does not change it)."));
   parser.addOption(disable_gpu_canvas_option);
   // The app grabs itself because GNOME Wayland blocks external screen-capture tools.
   const QCommandLineOption screenshot_option(
       u"screenshot"_s,
-      u"Grab the first 3D view to a PNG after --screenshot-delay, then exit (non-zero on a missing or blank capture)."_s,
+      QCoreApplication::translate(
+          "AppLanguage",
+          "Grab the first 3D view to a PNG after --screenshot-delay, then exit (non-zero on a missing or blank "
+          "capture)."),
       u"path"_s);
   parser.addOption(screenshot_option);
   const QCommandLineOption screenshot_delay_option(
-      u"screenshot-delay"_s, u"ms to wait before the screenshot grab (default 7000)."_s, u"ms"_s, u"7000"_s);
+      u"screenshot-delay"_s,
+      QCoreApplication::translate("AppLanguage", "ms to wait before the screenshot grab (default 7000)."), u"ms"_s,
+      u"7000"_s);
   parser.addOption(screenshot_delay_option);
 #ifndef PJ_TARGET_WASM
   // Headless acceptance flags: --dump-diagnostics writes the whole run's diagnostics (not the bell's bounded
   // history); --exit-after-layout turns the restore settlement into an exit code.
   const QCommandLineOption dump_diagnostics_option(
       u"dump-diagnostics"_s,
-      u"Write every diagnostic reported during this run to a JSON file on exit (full run, never truncated)."_s,
+      QCoreApplication::translate(
+          "AppLanguage",
+          "Write every diagnostic reported during this run to a JSON file on exit (full run, never truncated)."),
       u"json-path"_s);
   parser.addOption(dump_diagnostics_option);
   const QCommandLineOption exit_after_layout_option(
       u"exit-after-layout"_s,
-      QStringLiteral(
+      QCoreApplication::translate(
+          "AppLanguage",
           "With --layout: quit when the layout restore settles. Exit codes: 0 = restore committed, "
           "1 = layout load failed, 2 = timed out (see --exit-after-layout-timeout); usage errors exit 64."));
   parser.addOption(exit_after_layout_option);
   const QCommandLineOption exit_after_layout_timeout_option(
       u"exit-after-layout-timeout"_s,
-      u"Seconds --exit-after-layout waits for settlement before exiting with code 2 (default 300)."_s, u"seconds"_s,
-      u"300"_s);
+      QCoreApplication::translate(
+          "AppLanguage", "Seconds --exit-after-layout waits for settlement before exiting with code 2 (default 300)."),
+      u"seconds"_s, u"300"_s);
   parser.addOption(exit_after_layout_timeout_option);
   const QCommandLineOption mcp_option(
       u"mcp"_s,
-      u"Let AI agents control this window for this run (MCP server on a free 127.0.0.1 port; see --mcp-bridge), "
-      "whatever the Preferences setting."_s);
+      QCoreApplication::translate(
+          "AppLanguage",
+          "Let AI agents control this window for this run (MCP server on a free 127.0.0.1 port; see --mcp-bridge), "
+          "whatever the Preferences setting."));
   parser.addOption(mcp_option);
   const QCommandLineOption mcp_ui_tools_option(
       u"mcp-ui-tools"_s,
-      u"With the MCP server on (implies --mcp): also give agents tools that read the widget tree and click and type "
-      "like the user, under the user's dialogs too. For automated QA runs, best in a virtual display."_s);
+      QCoreApplication::translate(
+          "AppLanguage",
+          "With the MCP server on (implies --mcp): also give agents tools that read the widget tree and click and type "
+          "like the user, under the user's dialogs too. For automated QA runs, best in a virtual display."));
   parser.addOption(mcp_ui_tools_option);
   const QCommandLineOption mcp_relay_option(
       u"mcp-relay"_s,
-      u"Link this window to an AI agent through the relay at <url>, its secret in the url's key (pj_mcp_relay.py, "
-      "as the browser build's ?mcp=<url> does)."_s,
+      QCoreApplication::translate(
+          "AppLanguage",
+          "Link this window to an AI agent through the relay at <url>, its secret in the url's key (pj_mcp_relay.py, "
+          "as the browser build's ?mcp=<url> does)."),
       u"url"_s);
   parser.addOption(mcp_relay_option);
   // Registered only so --help lists it; handled at the top of main().
   parser.addOption(QCommandLineOption(
-      u"mcp-bridge"_s, u"Speak MCP over stdio, forwarding to a running PlotJuggler with MCP on (for agents)."_s));
+      u"mcp-bridge"_s,
+      QCoreApplication::translate(
+          "AppLanguage", "Speak MCP over stdio, forwarding to a running PlotJuggler with MCP on (for agents).")));
 #endif
-  // QCommandLineParser::showVersion() leaves through exit(), past ~QApplication: LeakSanitizer then reports the font
-  // caches Qt still holds and fails every sanitizer run of `--version`.
-  if (parser.parse(app.arguments()) && parser.isSet(version_option)) {
-    std::fputs(qPrintable(app.applicationName() + u' ' + app.applicationVersion() + u'\n'), stdout);
-    return EXIT_SUCCESS;
+  // QCommandLineParser::showVersion() / showHelp() leave through exit(), past ~AppLanguage / ~QApplication:
+  // LeakSanitizer then reports the font caches Qt still holds and fails every sanitizer run of `--version` / `--help`.
+  if (parser.parse(app.arguments())) {
+    if (parser.isSet(version_option)) {
+      std::fputs(qUtf8Printable(app.applicationName() + u' ' + app.applicationVersion() + u'\n'), stdout);
+      return EXIT_SUCCESS;
+    }
+    if (parser.isSet(help_option)) {
+      std::fputs(qUtf8Printable(parser.helpText()), stdout);
+      return EXIT_SUCCESS;
+    }
   }
   parser.process(app);
-
-  // The browser's settings boundary is already installed. Keep translators
-  // alive until every window is destroyed; a CLI override never changes the
-  // saved preference or the locale used to parse and format numeric data.
-  const QSettings language_settings;
-  if (parser.isSet(language_option) && parser.value(language_option) != "en_US"_L1 &&
-      PJ::AppLanguage::normalizedLanguage(parser.value(language_option)) == "en_US"_L1) {
-    qWarning(
-        "Unsupported --language '%s' (use zh_CN, zh_TW or en_US); using English",
-        qUtf8Printable(parser.value(language_option)));
-  }
-  const PJ::AppLanguage app_language(
-      app, parser.isSet(language_option) ? parser.value(language_option)
-                                         : PJ::AppLanguage::preferredLanguage(language_settings));
 
 #ifndef PJ_TARGET_WASM
   // Qt-free plugins inherit only the canonical UI locale, before any DSO loads.

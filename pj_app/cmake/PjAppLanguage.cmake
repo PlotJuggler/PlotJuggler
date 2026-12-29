@@ -35,7 +35,7 @@ function(pj_add_app_language)
             set(qt_translations_dir "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_TRANSLATIONS}")
         endif()
     endif()
-    # Qt's merge helper otherwise prefixes even an absolute install directory.
+    # Qt 6.12's qt_add_lrelease merge helper otherwise prefixes even an absolute install directory.
     # Keep the override local to this function, including split-prefix Qt kits.
     set(QT_INTERNAL_ABSOLUTE_TRANSLATIONS_DIR "${qt_translations_dir}")
     foreach(language IN ITEMS zh_CN zh_TW)
@@ -68,8 +68,7 @@ function(pj_add_app_language)
         add_custom_target(pj_app_lupdate
             COMMAND "${Python3_EXECUTABLE}" "${app_dir}/../tests/check_translations_4x.py"
                 --lupdate $<TARGET_FILE:Qt6::lupdate> --update-ts
-            COMMAND "${Python3_EXECUTABLE}" "${app_dir}/../tests/check_translations_4x.py"
-                --lupdate $<TARGET_FILE:Qt6::lupdate> --update-ts
+                --catalog "${app_dir}/translations/plotjuggler4_zh_CN.ts"
                 --catalog "${app_dir}/translations/plotjuggler4_zh_TW.ts"
             WORKING_DIRECTORY "${app_dir}/.."
             VERBATIM)
@@ -100,6 +99,10 @@ function(pj_add_app_language_test)
             "-DQT_TRANSLATIONS_ABSOLUTE=${qt_translations_absolute}"
             "-DQT_TRANSLATIONS_RELATIVE=${qt_translations_relative}"
             "-DLANGUAGE_CMAKE=${app_dir}/cmake/PjAppLanguage.cmake"
+            "-DGENERATOR=${CMAKE_GENERATOR}"
+            "-DGENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+            "-DGENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
+            "-DHOST_PATH=${QT_HOST_PATH}"
             -P "${app_dir}/tests/i18n/check_translation_paths.cmake")
     add_test(NAME AppLanguageTest COMMAND app_language_test)
     find_package(Qt6 REQUIRED COMPONENTS Widgets)
@@ -116,9 +119,11 @@ function(pj_add_app_language_test)
     set_tests_properties(QtFileDialogLanguageTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     if(Python3_Interpreter_FOUND)
+        set(_pj_qm_dir "${CMAKE_CURRENT_BINARY_DIR}/translations")
         add_test(NAME TranslationCatalog4x
             COMMAND "${Python3_EXECUTABLE}" "${app_dir}/../tests/check_translations_4x.py"
-                --lupdate $<TARGET_FILE:Qt6::lupdate>)
+                --lupdate $<TARGET_FILE:Qt6::lupdate>
+                --catalog "${app_dir}/translations/plotjuggler4_zh_CN.ts")
         add_test(NAME TraditionalTranslationCatalog4x
             COMMAND "${Python3_EXECUTABLE}" "${app_dir}/../tests/check_translations_4x.py"
                 --lupdate $<TARGET_FILE:Qt6::lupdate>
@@ -131,5 +136,19 @@ function(pj_add_app_language_test)
         # A catalog that only lags the sources (strings shown in English) is a
         # warning, never a failure: a UI change must not need a translation.
         set_tests_properties(TranslationCatalog4x TraditionalTranslationCatalog4x PROPERTIES SKIP_RETURN_CODE 77)
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import fontTools"
+            RESULT_VARIABLE _pj_fonttools_rc OUTPUT_QUIET ERROR_QUIET)
+        if(_pj_fonttools_rc EQUAL 0)
+            add_test(NAME CjkFontCoverage
+                COMMAND "${Python3_EXECUTABLE}" "${app_dir}/../scripts/make_cjk_font_subset.py"
+                    --check
+                    --qm "${_pj_qm_dir}/plotjuggler4_zh_CN.qm"
+                    --qm "${_pj_qm_dir}/plotjuggler4_zh_TW.qm")
+            add_test(NAME CjkFontCoverageTests
+                COMMAND "${Python3_EXECUTABLE}" -m unittest "${app_dir}/../tests/test_cjk_font_coverage.py")
+            set_tests_properties(CjkFontCoverage CjkFontCoverageTests PROPERTIES
+                WORKING_DIRECTORY "${app_dir}/.."
+                TIMEOUT 60)
+        endif()
     endif()
 endfunction()

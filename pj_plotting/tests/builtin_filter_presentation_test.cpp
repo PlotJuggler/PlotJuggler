@@ -170,8 +170,9 @@ TEST(BuiltinFilterPresentationTest, TranslatesEveryBuiltinWithoutChangingParamet
 TEST(BuiltinFilterPresentationTest, CustomMetadataAndGenericParameterFormStayUntouched) {
   PresentationTranslator translator;
   auto filters = bundledFilters();
-  ASSERT_GT(filters.size(), 2U);
-  auto custom = filters[2];  // Same id and English labels as the bundled Scale filter.
+  const auto it = std::find_if(filters.begin(), filters.end(), [](const auto& f) { return f.id == "scale"; });
+  ASSERT_NE(it, filters.end());
+  auto custom = *it;  // Same id and English labels as the bundled Scale filter.
   custom.origin = "embedded";
   auto display = PJ::builtinFilterPresentation(custom);
   EXPECT_EQ(display.name, QString::fromStdString(custom.name));

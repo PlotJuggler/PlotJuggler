@@ -48,7 +48,7 @@
    <item>
     <widget class="QToolButton" name="appIcon">
      <property name="accessibleName">
-      <string>PlotJuggler</string>
+      <string notr="true">PlotJuggler</string>
      </property>
      <property name="minimumSize">
       <size>

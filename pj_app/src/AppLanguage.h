@@ -17,11 +17,23 @@ class AppLanguage final {
  public:
   static inline const QString kPreferenceKey = QStringLiteral("Preferences::language");
 
-  // Accepts zh_CN/zh-CN and zh_TW/zh-TW; all other values safely use the English source text.
+  struct CliLanguageSelection {
+    QString language;
+    QString unsupported_value;
+  };
+
+  // True for zh_CN/zh-CN, zh_TW/zh-TW, and en_US/en-US.
+  [[nodiscard]] static bool isSupportedLanguage(const QString& language);
+
+  // Returns zh_CN for zh_CN/zh-CN, zh_TW for zh_TW/zh-TW, and en_US otherwise.
   [[nodiscard]] static QString normalizedLanguage(const QString& language);
 
   // A fresh profile keeps the English UI, independent of the OS locale.
   [[nodiscard]] static QString preferredLanguage(const QSettings& settings);
+
+  // Resolves the session language from --language in `arguments` (or `settings` when absent) before
+  // QCommandLineParser runs, so --help translates too. Leaves `unsupported_value` empty when valid or absent.
+  [[nodiscard]] static CliLanguageSelection resolveCliLanguage(const QStringList& arguments, const QSettings& settings);
 
   explicit AppLanguage(QCoreApplication& app, const QString& language);
 

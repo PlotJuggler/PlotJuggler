@@ -569,7 +569,10 @@ void openScrollableMessageDialog(
     body_view->setFrameShape(QFrame::NoFrame);
     body_view->setLineWrapMode(QPlainTextEdit::NoWrap);
     QFont mono = body_view->font();
-    mono.setFamily(QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+    // Preserve appended CJK/symbol fallback families (e.g. WebAssembly).
+    QStringList mono_families = mono.families();
+    mono_families.prepend(QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+    mono.setFamilies(mono_families);
     mono.setStyleHint(QFont::Monospace);
     body_view->setFont(mono);
     vbox->addWidget(body_view, 1);

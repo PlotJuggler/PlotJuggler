@@ -29,8 +29,8 @@ for (const language of ['zh_CN', 'zh_TW']) {
     expect(values[4]).toContain('Noto Sans Symbols 2');
     expect(messages.some(message => message.includes('Chinese translation catalog is missing'))).toBe(false);
     const localeText = language === 'zh_CN'
-      ? '本次会话的界面语言（zh_CN、zh_TW 或 en_US）。'
-      : '此工作階段的介面語言（zh_CN、zh_TW 或 en_US）。';
+      ? '本次会话的界面语言（en_US；zh_CN 和 zh_TW 为实验性支持）。'
+      : '此工作階段的介面語言（en_US；zh_CN 與 zh_TW 為實驗性支援）。';
     const localeProbe = messages.filter(message => message.startsWith('PJ_WASM_CJK_LOCALE text='));
     expect(localeProbe.map(message => message.trimEnd())).toEqual([`PJ_WASM_CJK_LOCALE text=${localeText}`]);
     expect(errors).toEqual([]);
