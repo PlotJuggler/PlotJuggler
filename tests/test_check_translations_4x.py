@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
 """Focused negative cases for the catalog guard; no Qt installation required."""
+import os
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
@@ -53,6 +55,69 @@ class TranslationGuardTest(unittest.TestCase):
                 extract('lupdate', catalog, scratch)
                 command = run.call_args.args[0]
             self.assertEqual(command[command.index('-target-language') + 1], 'zh_TW')
+
+    def test_managed_catalog_rejects_swapped_language_before_refresh(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = self.catalog('<translation>你好 %1</translation>')
+            for name, language in (('zh_TW', 'zh_CN'), ('zh_CN', 'zh_TW')):
+                catalog = Path(directory) / f'plotjuggler4_{name}.ts'
+                root.set('language', language)
+                ET.ElementTree(root).write(catalog)
+
+                def extract_source(_lupdate, output, _scratch):
+                    if output != catalog:
+                        ET.ElementTree(root).write(output)
+
+                first = Path(directory) / f'plotjuggler4_{language}.ts'
+                ET.ElementTree(root).write(first)
+                batch = ['--update-ts', '--catalog', str(first)]
+                for options in (['--catalog-only'], [], ['--update-ts'], batch):
+                    argv = ['check', *options, '--catalog', str(catalog)]
+                    with self.subTest(name=name, options=options), patch('sys.argv', argv), \
+                         patch('check_translations_4x.find_lupdate', return_value='lupdate'), \
+                         patch('check_translations_4x.extract', side_effect=extract_source) as refresh:
+                        self.assertEqual(checker_main(), 1)
+                        if '--update-ts' in options:
+                            refresh.assert_not_called()
+
+    def test_refresh_sets_language_for_missing_catalog(self) -> None:
+        with TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            with patch('check_translations_4x.ROOT', scratch), patch('check_translations_4x.subprocess.run') as run:
+                run.return_value = CompletedProcess([], 0, stdout='', stderr='')
+                for name, expected in (('plotjuggler4_zh_TW.ts', 'zh_TW'), ('custom.ts', 'zh_CN')):
+                    with self.subTest(name=name):
+                        extract('lupdate', scratch / name, scratch)
+                        command = run.call_args.args[0]
+                        self.assertEqual(command[command.index('-target-language') + 1], expected)
+
+    def test_relative_catalog_and_lupdate_use_the_callers_directory(self) -> None:
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(temporary.name)
+        caller = Path.cwd()
+        repo = caller / 'repo'
+        repo.mkdir()
+        tool = Path('bin/lupdate.exe')
+        tool.parent.mkdir()
+        tool.touch()
+        catalog = Path('custom.ts')
+
+        def lupdate(command, *, cwd, **kwargs):
+            self.assertEqual(cwd, repo)
+            output = Path(command[-1])
+            self.assertEqual((Path(command[0]), output), (caller / tool, caller / catalog))
+            ET.ElementTree(self.catalog('<translation>你好 %1</translation>')).write(cwd / output)
+            return CompletedProcess(command, 0, stdout='', stderr='')
+
+        argv = ['check', '--update-ts', '--catalog', str(catalog), '--lupdate', str(tool)]
+        with patch('sys.argv', argv), patch('check_translations_4x.ROOT', repo), \
+             patch('check_translations_4x.shutil.which', return_value=str(tool)), \
+             patch('check_translations_4x.subprocess.run', side_effect=lupdate):
+            self.assertEqual(checker_main(), 0)
+        self.assertTrue(catalog.is_file())
+        self.assertFalse((repo / catalog).exists())
 
     def test_repeated_placeholders_are_counted(self) -> None:
         self.assertTrue(check_translation('Source %1 of %2: %1', '数据源 %1 / %2'))

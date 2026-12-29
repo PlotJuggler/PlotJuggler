@@ -35,6 +35,9 @@
 #include <algorithm>
 
 #include "AppLanguage.h"
+#ifdef PJ_TARGET_WASM
+#include "BrowserPersistence.h"
+#endif
 #include "DebugMode.h"
 #include "MainWindow.h"
 #include "PreferencesNavRow.h"
@@ -321,6 +324,7 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
 #endif
   }
 
+  connect(ui_->languageCombo, &QComboBox::activated, this, [this](int) { language_choice_activated_ = true; });
   if (main_window != nullptr) {
     connect(ui_->iconSizeScrubber, &IntScrubber::valueChanged, main_window, &MainWindow::setIconSize);
     connect(ui_->iconPaddingScrubber, &IntScrubber::valueChanged, main_window, &MainWindow::setIconPadding);
@@ -578,11 +582,15 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
       }
     }
     QSettings settings;
-    // Write only a real change: a language this build does not support (saved by a newer version) shows as English
-    // but must survive an unrelated OK.
+    // An unrelated OK preserves an unsupported language, but the user can explicitly reselect English.
     const QString language = ui_->languageCombo->currentData().toString();
-    if (language != AppLanguage::preferredLanguage(settings)) {
+    if (language_choice_activated_ || language != AppLanguage::preferredLanguage(settings)) {
       settings.setValue(AppLanguage::kPreferenceKey, language);
+#ifdef PJ_TARGET_WASM
+      if (auto* persistence = BrowserPersistence::instance()) {
+        persistence->syncPreferences();
+      }
+#endif
     }
     const bool precision_changed = ui_->scrubberFloatPrecision->value() != valuePrecision();
     setValuePrecision(ui_->scrubberFloatPrecision->value());

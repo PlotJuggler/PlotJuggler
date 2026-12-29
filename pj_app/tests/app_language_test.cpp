@@ -181,6 +181,28 @@ class AppLanguageTest : public QObject {
         QString::fromUtf8(source));
   }
 
+  void streamingPauseLabels_data() {
+    QTest::addColumn<QString>("language");
+    QTest::addColumn<QString>("pause");
+    QTest::addColumn<QString>("resume");
+    QTest::newRow("simplified") << u"zh_CN"_s << u"暂停实时显示（继续接收数据）"_s << u"恢复实时显示"_s;
+    QTest::newRow("traditional") << u"zh_TW"_s << u"暫停即時顯示（仍會接收資料）"_s << u"恢復即時顯示"_s;
+  }
+
+  void streamingPauseLabels() {
+    QFETCH(QString, language);
+    QFETCH(QString, pause);
+    QFETCH(QString, resume);
+    {
+      const PJ::AppLanguage translator(*QCoreApplication::instance(), language);
+      QVERIFY(translator.catalogLoaded());
+      QCOMPARE(QCoreApplication::translate("LeftPanel", "Pause streaming"), pause);
+      QCOMPARE(QCoreApplication::translate("PJ::LeftPanel", "Pause streaming"), pause);
+      QCOMPARE(QCoreApplication::translate("PJ::LeftPanel", "Resume streaming"), resume);
+    }
+    QCOMPARE(QCoreApplication::translate("PJ::LeftPanel", "Pause streaming"), u"Pause streaming"_s);
+  }
+
   void embeddedCatalogTranslatesTimeControls_data() {
     QTest::addColumn<QByteArray>("context");
     QTest::addColumn<QByteArray>("source");

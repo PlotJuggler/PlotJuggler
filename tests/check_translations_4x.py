@@ -33,6 +33,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / 'pj_app/translations/plotjuggler4_zh_CN.ts'
+CATALOG_LANGUAGES = {'plotjuggler4_zh_CN.ts': 'zh_CN', 'plotjuggler4_zh_TW.ts': 'zh_TW'}
 EXCLUDED_PARTS = {'tests', 'tools', 'demo', 'demos', 'wasm_probe', 'docs', 'translations'}
 SOURCE_SUFFIXES = {'.cpp', '.h', '.hpp', '.ui'}
 PLACEHOLDERS = re.compile(r'%(?:L?[1-9][0-9]?|L?n)')
@@ -63,10 +64,10 @@ def production_sources() -> tuple[list[Path], list[Path]]:
 def find_lupdate(explicit: str | None) -> str:
     """Prefer the pinned Qt toolchain; never silently skip source verification."""
     if explicit:
-        executable = shutil.which(explicit) or str(Path(explicit).resolve())
-        if not Path(executable).is_file():
+        executable = Path(shutil.which(explicit) or explicit).absolute()
+        if not executable.is_file():
             raise ValueError(f'lupdate not found: {explicit}')
-        return executable
+        return str(executable)
     candidates = []
     if os.environ.get('LUPDATE'):
         candidates.append(os.environ['LUPDATE'])
@@ -81,8 +82,16 @@ def find_lupdate(explicit: str | None) -> str:
     for candidate in candidates:
         executable = shutil.which(candidate)
         if executable:
-            return executable
+            return str(Path(executable).absolute())
     raise ValueError('Qt lupdate is required for source coverage; pass --lupdate /path/to/lupdate')
+
+
+def read_catalog(path: Path) -> ET.Element:
+    root = ET.parse(path).getroot()
+    expected = CATALOG_LANGUAGES.get(path.name)
+    if expected and root.get('language') != expected:
+        raise ValueError(f"{path}: expected language={expected}, got {root.get('language')!r}")
+    return root
 
 
 def extract(lupdate: str, output: Path, scratch: Path) -> None:
@@ -92,7 +101,8 @@ def extract(lupdate: str, output: Path, scratch: Path) -> None:
     # lupdate response files take one source path per line, without shell quotes.
     # Repository-relative paths also keep a checkout's spaces out of the list.
     response_file.write_text('\n'.join(p.relative_to(ROOT).as_posix() for p in sources) + '\n', encoding='utf-8')
-    target_language = ET.parse(output).getroot().get('language', 'zh_CN') if output.is_file() else 'zh_CN'
+    target_language = (read_catalog(output).get('language', 'zh_CN') if output.is_file()
+                       else CATALOG_LANGUAGES.get(output.name, 'zh_CN'))
     command = [lupdate, '@' + str(response_file), *('-I' + str(p) for p in includes), '-no-obsolete',
                '-locations', 'relative', '-source-language', 'en_US', '-target-language', target_language,
                '-disable-heuristic', 'sametext', '-disable-heuristic', 'similartext',
@@ -227,8 +237,14 @@ def main() -> int:
     args = parser.parse_args()
     if args.catalog_only and args.update_ts:
         parser.error('--catalog-only cannot be combined with --update-ts')
-    catalogs = args.catalog if args.catalog else [CATALOG]
     try:
+        # lupdate runs from ROOT, but the caller supplies paths relative to its own directory.
+        catalogs = [path.absolute() for path in (args.catalog or [CATALOG])]
+        if args.update_ts:
+            # Reject a mismatched shipped header before refreshing any catalog in the batch.
+            for catalog in catalogs:
+                if catalog.name in CATALOG_LANGUAGES and catalog.is_file():
+                    read_catalog(catalog)
         lupdate = None if args.catalog_only else find_lupdate(args.lupdate)
         has_error = False
         has_warning = False
@@ -249,7 +265,7 @@ def main() -> int:
                     extraction_error = f'source coverage not checked: {error}'
                     has_warning = True
             for catalog in catalogs:
-                root = ET.parse(catalog).getroot()
+                root = read_catalog(catalog)
                 messages, errors, warnings, stats = validate(root)
                 missing, stale = (set(), set())
                 if not args.catalog_only and not args.update_ts and expected:

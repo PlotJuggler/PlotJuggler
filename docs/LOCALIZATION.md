@@ -4,14 +4,21 @@ The UI uses Qt translation catalogs. A fresh profile stays in English whatever
 the operating-system locale. In Preferences → Appearance, choose English,
 Simplified Chinese (experimental) or Traditional Chinese (`zh_TW`, labelled
 `繁體中文`, experimental). Chinese translations are experimental, and plugins
-stay in English. OK saves the choice for the next launch on desktop, or the next
-page reload in the browser. Cancel keeps the previous setting.
+stay in English. The new language takes effect on the next desktop launch or
+page reload. If browser storage is available, you can reload the page
+immediately after clicking OK. Cancel keeps the previous setting.
+
 `plotjuggler4 --language zh_CN|zh_TW|en_US` (BCP-47 hyphen aliases `zh-CN`,
-`zh-TW` and `en-US` are also accepted) overrides only the current session and
-warns on any other value. `--help` and parser diagnostics run after the
-translator is installed, so they follow the selected language too. An
-unsupported stored language (one a newer version saved) runs in English and is
-never overwritten by an unrelated OK. The interface language never changes
+`zh-TW` and `en-US` are also accepted) overrides only the current session.
+An unsupported nonempty code produces a warning and selects English.
+`--help` and parser diagnostics use the selected language.
+
+On desktop, an unsupported saved language appears as English. Clicking OK
+without touching the language selector preserves the saved value.
+Reselecting English and clicking OK saves `en_US`. The browser stores only
+the supported canonical codes `en_US`, `zh_CN` and `zh_TW`.
+
+The interface language never changes
 `QLocale`, data parsing, numeric formatting, serialized IDs, color-map tokens
 stored in layouts, or user-authored text.
 
@@ -32,8 +39,8 @@ stored in layouts, or user-authored text.
 
 A UI change never needs a translation to pass CI. Untranslated or new strings
 show in English until the next refresh. Both Chinese catalogs share the same
-source keys; pass `--catalog` one or more times to check or refresh specific
-catalogs (multiple catalogs share one `lupdate` extraction):
+source keys. Pass `--catalog` once per catalog. A check extracts the source
+keys once. A refresh runs `lupdate` for each catalog.
 
 ```sh
 python3 tests/check_translations_4x.py --lupdate .qt/<version>/gcc_64/bin/lupdate \
@@ -43,6 +50,13 @@ python3 tests/check_translations_4x.py --lupdate .qt/<version>/gcc_64/bin/lupdat
   --catalog pj_app/translations/plotjuggler4_zh_CN.ts \
   --catalog pj_app/translations/plotjuggler4_zh_TW.ts
 ```
+
+Relative paths for `--catalog` and `--lupdate` start in the caller's working
+directory. The `language` attribute on `<TS>` must be `zh_CN` for
+`plotjuggler4_zh_CN.ts` and `zh_TW` for `plotjuggler4_zh_TW.ts`. Before
+refreshing any catalog, `--update-ts` checks the headers of all existing
+files with these names in the batch. It sets the matching language when
+creating either file. A later error can leave earlier catalogs updated.
 
 Then translate the new unfinished entries in Qt Linguist, keeping placeholders,
 markup, mnemonics and technical identifiers. The `pj_app_lupdate` build target

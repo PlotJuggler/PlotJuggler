@@ -815,7 +815,7 @@
     <message>
         <location line="+16"/>
         <source>Pause streaming</source>
-        <translation>暂停接收数据流</translation>
+        <translation>暂停实时显示（继续接收数据）</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -2809,12 +2809,12 @@ for example when the stream is already rectified.</source>
     <message>
         <location line="+77"/>
         <source>Resume streaming</source>
-        <translation>恢复接收数据流</translation>
+        <translation>恢复实时显示</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Pause streaming</source>
-        <translation>暂停接收数据流</translation>
+        <translation>暂停实时显示（继续接收数据）</translation>
     </message>
     <message>
         <location line="+9"/>
@@ -3480,7 +3480,7 @@ for example when the stream is already rectified.</source>
     <message>
         <location line="+35"/>
         <source>Streaming sources: %1</source>
-        <translation>流数据源：%1</translation>
+        <translation>流式数据源：%1</translation>
     </message>
     <message>
         <location line="+45"/>
@@ -3547,7 +3547,7 @@ for example when the stream is already rectified.</source>
         <source>Some of the layout&apos;s streaming sources could not be started:
 
 %1</source>
-        <translation>布局中的部分流数据源无法启动：
+        <translation>布局中的部分流式数据源无法启动：
 
 %1</translation>
     </message>
@@ -3877,7 +3877,7 @@ for example when the stream is already rectified.</source>
     <message>
         <location line="+91"/>
         <source>The layout&apos;s streaming sources cannot be saved: %1</source>
-        <translation>无法保存布局中的流数据源：%1</translation>
+        <translation>无法保存布局中的流式数据源：%1</translation>
     </message>
     <message>
         <location line="+30"/>

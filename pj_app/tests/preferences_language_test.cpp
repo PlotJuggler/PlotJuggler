@@ -108,6 +108,33 @@ TEST(PreferencesLanguageTest, OkKeepsASavedLanguageThisBuildDoesNotSupport) {
   EXPECT_EQ(QSettings().value(PJ::AppLanguage::kPreferenceKey).toString(), u"zh_CN"_s);
 }
 
+TEST(PreferencesLanguageTest, ExplicitSelectionCanSaveAlreadyDisplayedEnglishFallback) {
+  QSettings().setValue(PJ::AppLanguage::kPreferenceKey, u"ja_JP"_s);
+  PJ::Theme theme;
+  PJ::PreferencesDialog dialog(theme);
+  auto* combo = dialog.findChild<PJ::ComboBox*>(u"languageCombo"_s);
+  ASSERT_NE(combo, nullptr);
+  ASSERT_EQ(combo->currentData().toString(), u"en_US"_s);
+  // Reselecting the current item emits activated(int) even though the index stays the same.
+  ASSERT_TRUE(QMetaObject::invokeMethod(combo, "activated", Qt::DirectConnection, Q_ARG(int, combo->currentIndex())));
+  EXPECT_EQ(QSettings().value(PJ::AppLanguage::kPreferenceKey).toString(), u"ja_JP"_s);
+  dialog.accept();
+  EXPECT_EQ(QSettings().value(PJ::AppLanguage::kPreferenceKey).toString(), u"en_US"_s);
+}
+
+TEST(PreferencesLanguageTest, CancelPreservesUnknownLanguageAfterReselectingEnglish) {
+  QSettings().setValue(PJ::AppLanguage::kPreferenceKey, u"ja_JP"_s);
+  PJ::Theme theme;
+  PJ::PreferencesDialog dialog(theme);
+  auto* combo = dialog.findChild<PJ::ComboBox*>(u"languageCombo"_s);
+  ASSERT_NE(combo, nullptr);
+  ASSERT_EQ(combo->currentData().toString(), u"en_US"_s);
+  ASSERT_TRUE(QMetaObject::invokeMethod(combo, "activated", Qt::DirectConnection, Q_ARG(int, combo->currentIndex())));
+  EXPECT_EQ(QSettings().value(PJ::AppLanguage::kPreferenceKey).toString(), u"ja_JP"_s);
+  dialog.reject();
+  EXPECT_EQ(QSettings().value(PJ::AppLanguage::kPreferenceKey).toString(), u"ja_JP"_s);
+}
+
 TEST(PreferencesLanguageTest, TraditionalChineseRoundTripAndCancel) {
   QSettings().setValue(PJ::AppLanguage::kPreferenceKey, u"zh_TW"_s);
   PJ::Theme theme;

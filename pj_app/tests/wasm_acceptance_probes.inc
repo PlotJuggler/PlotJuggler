@@ -1755,6 +1755,49 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_visible_dialogs() {
       qPrintable(titles.join(u'|')));
 }
 
+// Exercise File → Preferences without yielding to the persistence timer. Return the session key's presence,
+// or -1 if the requested dialog interaction did not complete.
+extern "C" EMSCRIPTEN_KEEPALIVE int pj_wasm_test_language_dialog(int select_chinese, int accept) {
+  auto* main_window = wasmTestMainWindow();
+  auto* action = main_window != nullptr ? main_window->findChild<QAction*>(u"actionPreferences"_s) : nullptr;
+  if (action == nullptr || !action->isVisible() || !action->isEnabled()) {
+    return -1;
+  }
+  action->trigger();
+  for (QWidget* widget : QApplication::topLevelWidgets()) {
+    auto* dialog = qobject_cast<PJ::PreferencesDialog*>(widget);
+    if (dialog == nullptr || !dialog->isVisible()) {
+      continue;
+    }
+    auto* combo = dialog->findChild<QComboBox*>(u"languageCombo"_s);
+    auto* ok = dialog->findChild<QPushButton*>(u"buttonOk"_s);
+    if (combo == nullptr || !combo->isEnabled() || ok == nullptr || combo->currentData().toString() != u"en_US"_s) {
+      return -1;
+    }
+    if (select_chinese) {
+      const int index = combo->findData(u"zh_CN"_s);
+      if (index < 0) {
+        return -1;
+      }
+      combo->setCurrentIndex(index);
+      combo->activated(index);
+    }
+    int result = -1;
+    QObject observer;
+    QObject::connect(dialog, &QDialog::finished, &observer, [&result](int code) { result = code; });
+    if (accept) {
+      ok->click();
+    } else {
+      dialog->reject();
+    }
+    if (result != (accept ? QDialog::Accepted : QDialog::Rejected)) {
+      return -1;
+    }
+    return QSettings().contains(u"Preferences::language"_s) ? 1 : 0;
+  }
+  return -1;
+}
+
 // Reports whether Preferences is open, where its OK button is, and the plot
 // precision it would commit.
 extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_preferences_dialog() {
@@ -1807,6 +1850,8 @@ EM_JS(void, pj_wasm_install_browser_test_probes, (), {
   globalThis.pjWasmOpenNoticeOverClosingModalProbe = () => Module._pj_wasm_test_open_notice_over_closing_modal();
   globalThis.pjWasmReportVisibleDialogsProbe = () => Module._pj_wasm_test_report_visible_dialogs();
   globalThis.pjWasmReportPreferencesDialogProbe = () => Module._pj_wasm_test_report_preferences_dialog();
+  globalThis.pjWasmLanguageDialogProbe = (selectChinese, accept) =>
+    Module._pj_wasm_test_language_dialog(selectChinese, accept);
   globalThis.pjWasmReportCsvDialogControlsProbe = () => Module._pj_wasm_test_report_csv_dialog_controls();
   globalThis.pjWasmReportIngestControlsProbe = () => Module._pj_wasm_test_report_ingest_controls();
   globalThis.pjWasmReportLayoutSnapshotProbe = () => Module._pj_wasm_test_report_layout_snapshot();

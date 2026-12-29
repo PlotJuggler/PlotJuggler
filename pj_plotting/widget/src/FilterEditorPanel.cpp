@@ -671,8 +671,11 @@ void FilterEditorPanel::refreshPreview() {
       if (preview_series_.size() == 1 && !alias.isEmpty()) {
         title = alias;
       } else {
+        const auto config = source_filters_.constFind(entry.source_key);
+        const QString label =
+            config == source_filters_.constEnd() ? transform_label : labelForId(config->first.toStdString());
         title = withDatasetQualifier(
-            readableName(entry.input) + "[" + transform_label + "]", sharedNameQualifier(catalog_, entry.input.name));
+            readableName(entry.input) + "[" + label + "]", sharedNameQualifier(catalog_, entry.input.name));
       }
       entry.filtered->setTitle(title.isEmpty() ? tr("filtered") : title);
       // The adapter computes its samples lazily: mark it stale so a parameter edit (same ghost set) re-runs the filter

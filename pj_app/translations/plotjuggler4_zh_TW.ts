@@ -815,7 +815,7 @@
     <message>
         <location line="+16"/>
         <source>Pause streaming</source>
-        <translation>暫停接收串流資料</translation>
+        <translation>暫停即時顯示（仍會接收資料）</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -2809,12 +2809,12 @@ for example when the stream is already rectified.</source>
     <message>
         <location line="+77"/>
         <source>Resume streaming</source>
-        <translation>繼續接收串流資料</translation>
+        <translation>恢復即時顯示</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Pause streaming</source>
-        <translation>暫停接收串流資料</translation>
+        <translation>暫停即時顯示（仍會接收資料）</translation>
     </message>
     <message>
         <location line="+9"/>
@@ -4162,7 +4162,7 @@ for example when the stream is already rectified.</source>
     <message>
         <location line="+12"/>
         <source>Failed to publish the source-promotion service for &apos;%1&apos;: %2</source>
-        <translation>無法為「%1」發佈資料來源持久化服務：%2</translation>
+        <translation>無法為「%1」發佈資料來源轉換服務：%2</translation>
     </message>
     <message>
         <location line="+12"/>

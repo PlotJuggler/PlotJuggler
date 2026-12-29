@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QSplitter>
 #include <QString>
+#include <QTest>
 #include <QToolButton>
 #include <QtGlobal>
 #include <algorithm>
@@ -568,7 +569,8 @@ TEST(FilterEditorPanelTest, PreviewUsesPerSourceConfigInMultiSelect) {
   const auto a = addSource(session, catalog, *dataset, "/a");  // values {-3, -2}
   const auto b = addSource(session, catalog, *dataset, "/b");  // values {-3, -2}
 
-  PJ::FilterEditorPanel panel(&session, &catalog, {a, b}, {});
+  // B comes first so it stays the primary source when we extend B's selection to include A.
+  PJ::FilterEditorPanel panel(&session, &catalog, {b, a}, {});
   auto* series_list = panel.findChild<QListWidget*>("series_list");
   auto* transform_list = panel.findChild<QListWidget*>("transform_list");
   auto* preview = panel.findChild<PJ::PlotWidget*>();
@@ -577,34 +579,52 @@ TEST(FilterEditorPanelTest, PreviewUsesPerSourceConfigInMultiSelect) {
   ASSERT_NE(preview, nullptr);
   ASSERT_EQ(series_list->count(), 2);
 
-  // Configure A -> scale (default params = identity), then B -> absolute (B ends active/visible).
-  series_list->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
-  selectTransform(transform_list, u"scale"_s);
+  const auto filtered = [preview](const QString& source) -> QwtPlotCurve* {
+    const QString key = u"__filter_preview__"_s + source;
+    for (const auto& info : preview->curveList()) {
+      if (info.source_name == key) {
+        return info.curve;
+      }
+    }
+    return nullptr;
+  };
+
   series_list->setCurrentRow(1, QItemSelectionModel::ClearAndSelect);
-  selectTransform(transform_list, u"absolute"_s);
+  selectTransform(transform_list, u"scale"_s);
+  series_list->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
+  for (const auto& id : {u"absolute"_s, u"none"_s}) {
+    SCOPED_TRACE(id.toStdString());
+    // Edit B alone, then add A back. The selection change saves B's choice before restoring the primary row.
+    series_list->item(1)->setSelected(false);
+    ASSERT_EQ(series_list->selectedItems().size(), 1);
+    ASSERT_TRUE(series_list->item(0)->isSelected());
+    selectTransform(transform_list, id);
+    series_list->item(1)->setSelected(true);
+    ASSERT_EQ(series_list->selectedItems().size(), 2);
+    ASSERT_EQ(currentTransformId(transform_list), id);
 
-  // Multi-select BOTH so the preview shows every series Apply will touch.
-  series_list->item(0)->setSelected(true);
-  series_list->item(1)->setSelected(true);
-
-  // Drive the debounced (150 ms single-shot) preview timer.
-  QElapsedTimer elapsed;
-  elapsed.start();
-  while (elapsed.elapsed() < 350) {
-    QApplication::processEvents(QEventLoop::AllEvents, 50);
-  }
-
-  // A's filtered preview curve is keyed "__filter_preview__" + A's input name.
-  const QString a_filtered_key = u"__filter_preview__"_s + a.name;
-  double a_first_y = 999.0;
-  for (const auto& info : preview->curveList()) {
-    if (info.source_name == a_filtered_key) {
-      ASSERT_GT(info.curve->data()->size(), 0U);
-      a_first_y = info.curve->data()->sample(0).y();
-      break;
+    // Wait for the actual debounced refresh. B's curve remains present but is hidden for None.
+    const bool b_active = id == u"absolute"_s;
+    const auto refreshed = [&]() {
+      const auto* curve_b = filtered(b.name);
+      return filtered(a.name) != nullptr && curve_b != nullptr && curve_b->isVisible() == b_active;
+    };
+    ASSERT_TRUE(QTest::qWaitFor(refreshed, 2000));
+    const auto* curve_a = filtered(a.name);
+    const auto* curve_b = filtered(b.name);
+    ASSERT_NE(curve_a, nullptr);
+    ASSERT_NE(curve_b, nullptr);
+    EXPECT_TRUE(curve_a->isVisible());
+    EXPECT_EQ(curve_a->title().text(), u"/a[Scale]"_s);
+    ASSERT_GT(curve_a->data()->size(), 0U);
+    EXPECT_NEAR(curve_a->data()->sample(0).y(), -3.0, 1e-9);
+    if (b_active) {
+      EXPECT_EQ(curve_b->title().text(), u"/b[Absolute]"_s);
+      EXPECT_TRUE(curve_b->isVisible());
+    } else {
+      EXPECT_FALSE(curve_b->isVisible());
     }
   }
-  EXPECT_NEAR(a_first_y, -3.0, 1e-9);  // scale(identity) preserves the negative; absolute would give +3
 }
 
 // When the editor is opened on already-filtered curves, Apply re-edits each existing filter in place (consistent with

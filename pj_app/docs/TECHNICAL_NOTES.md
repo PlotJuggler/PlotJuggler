@@ -25,7 +25,9 @@ observed, under which conditions, what the code does about it and when to measur
   no `aboutToBlock`), the WASM platform plugin installs no `pagehide`/`visibilitychange` listener, and a closed or
   reloaded tab never runs `aboutToQuit`. Chromium, the time-tracker button, 5 s idle.
 - **What the code does:** `BrowserPersistence` polls `syncPreferences()` every `kPreferenceSyncInterval`; a poll with
-  no change returns before touching durable storage. A reload within one interval of a change still loses it.
+  no change returns before touching durable storage. Changing the UI language takes effect on reload, so
+  `PreferencesDialog` also calls `syncPreferences()` as soon as OK writes the new language. Other preferences
+  still rely on the timer and can be lost if the page reloads before the next poll.
 - **Re-test:** when Qt's WASM dispatcher emits `aboutToBlock` or the platform plugin reports page hide; an event-driven
   flush could then replace the poll.
 
