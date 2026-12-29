@@ -107,6 +107,7 @@ Settings apply on OK.
 
 | Page | Setting | `objectName` |
 |---|---|---|
+| Appearance | "Language:" (UI only, takes effect on the next desktop launch or browser reload) | `languageCombo` |
 | Appearance | "Theme:" (light/dark) | `themeToggle` |
 | Appearance | "Float precision:" | `scrubberFloatPrecision` |
 | Appearance | "Frameless window (needs restart):" (desktop, non-macOS) | `customTitleBarToggle` |
