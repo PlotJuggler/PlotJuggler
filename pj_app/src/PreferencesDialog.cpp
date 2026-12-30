@@ -11,7 +11,6 @@
 #include <QDir>
 #include <QEvent>
 #include <QFile>
-#include <QFormLayout>
 #include <QIcon>
 #include <QImage>
 #include <QLineEdit>
@@ -69,10 +68,11 @@ namespace PJ {
 
 namespace {
 
-// Keep the wrapped Appearance form from squeezing the selector below its current label metrics (Qt 6.12).
+// Keep the Appearance selectors wide enough for their current labels.
 class SelectorWidthGuard final : public QObject {
  public:
-  explicit SelectorWidthGuard(QWidget* selector) : QObject(selector), selector_(selector) {
+  explicit SelectorWidthGuard(QWidget* selector, int extra_width = 0)
+      : QObject(selector), selector_(selector), extra_width_(extra_width) {
     selector_->ensurePolished();
     updateMinimumWidth();
     selector_->installEventFilter(this);
@@ -89,9 +89,10 @@ class SelectorWidthGuard final : public QObject {
 
  private:
   void updateMinimumWidth() {
-    selector_->setMinimumWidth(selector_->sizeHint().expandedTo(selector_->minimumSizeHint()).width());
+    selector_->setMinimumWidth(selector_->sizeHint().expandedTo(selector_->minimumSizeHint()).width() + extra_width_);
   }
   QWidget* selector_;
+  const int extra_width_;
 };
 
 // Must equal MainWindow.cpp's k*Default constants (kept by hand): Reset matches a first launch.
@@ -195,17 +196,8 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
     ui_->pagesStack->setCurrentIndex(kAppearancePage);
   }
 
-  // The chrome-metric scrubbers show only under --debug-mode. Hide the whole form row: hiding the widget
-  // alone leaves its gap.
-  if (auto* appearance_form = qobject_cast<QFormLayout*>(ui_->pageAppearance->layout())) {
-    int row = -1;
-    QFormLayout::ItemRole role{};
-    appearance_form->getWidgetPosition(ui_->debugChromeWidget, &row, &role);
-    if (row >= 0) {
-      appearance_form->setRowVisible(row, isDebugMode());
-    }
-  }
-  // It resets only those scrubbers.
+  // Reset applies only to the debug chrome metrics.
+  ui_->debugChromeWidget->setVisible(isDebugMode());
   ui_->buttonResetDefaults->setVisible(isDebugMode());
 
 #if !defined(PJ_WITH_SCENE3D) || defined(PJ_TARGET_WASM)
@@ -246,12 +238,11 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
   new SelectorWidthGuard(ui_->splashMode);
   // Endonyms stay recognizable in every interface language. The selection is the next launch's preference, even
   // when --language overrides this session.
-  ui_->languageCombo->addItem(tr("%1 (Experimental)").arg(u"简体中文"_s), u"zh_CN"_s);
+  ui_->languageCombo->addItem(tr("%1 (Exp.)").arg(u"简体中文"_s), u"zh_CN"_s);
   ui_->languageCombo->addItem(u"English"_s, u"en_US"_s);
-  ui_->languageCombo->addItem(tr("%1 (Experimental)").arg(u"繁體中文"_s), u"zh_TW"_s);
-  // Qt 6.12 may cache an empty-model minimum hint while the page is assembled; guard updates it after polish and on
-  // font/style changes so WrapLongRows cannot squeeze the combo below either hint.
-  new SelectorWidthGuard(ui_->languageCombo);
+  ui_->languageCombo->addItem(tr("%1 (Exp.)").arg(u"繁體中文"_s), u"zh_TW"_s);
+  // Qt 6.12 can cache the empty model's size. Leave room for the popup's wider item padding after polish, too.
+  new SelectorWidthGuard(ui_->languageCombo, theme::space(theme::Space::Comfortable));
 #ifdef PJ_TARGET_WASM
   ui_->labelLanguageRestart->setText(
       tr("Chinese translations are experimental (plugins stay in English). "

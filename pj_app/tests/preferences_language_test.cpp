@@ -30,9 +30,9 @@ TEST(PreferencesLanguageTest, FreshProfileOffersChineseAndEnglishWithARestartNot
   EXPECT_EQ(combo->itemData(0).toString(), u"zh_CN"_s);
   EXPECT_EQ(combo->itemData(1).toString(), u"en_US"_s);
   EXPECT_EQ(combo->itemData(2).toString(), u"zh_TW"_s);
-  EXPECT_TRUE(combo->itemText(0).contains(u"Experimental"_s));
-  EXPECT_FALSE(combo->itemText(1).contains(u"Experimental"_s));
-  EXPECT_TRUE(combo->itemText(2).contains(u"Experimental"_s));
+  EXPECT_EQ(combo->itemText(0), u"简体中文 (Exp.)"_s);
+  EXPECT_EQ(combo->itemText(1), u"English"_s);
+  EXPECT_EQ(combo->itemText(2), u"繁體中文 (Exp.)"_s);
   const auto* notice = dialog.findChild<QLabel*>(u"labelLanguageRestart"_s);
   ASSERT_NE(notice, nullptr);
   EXPECT_TRUE(notice->text().contains(u"experimental"_s, Qt::CaseInsensitive));
@@ -271,6 +271,61 @@ TEST(PreferencesLanguageTest, LanguageSelectorHonorsBothSizeHintsAcrossFonts) {
       EXPECT_GE(combo->width(), populated.sizeHint().expandedTo(populated.minimumSizeHint()).width());
       dialog.reject();
     }
+  }
+}
+
+TEST(PreferencesLanguageTest, AppearanceLabelsFitAcrossLanguagesAndWindowSizes) {
+  for (const QString& requested : {u"en_US"_s, u"zh_CN"_s, u"zh_TW"_s}) {
+    SCOPED_TRACE(requested.toStdString());
+    const PJ::AppLanguage running(*qApp, requested);
+    ASSERT_EQ(running.catalogLoaded(), requested != u"en_US"_s);
+    PJ::Theme theme;
+    PJ::PreferencesDialog dialog(theme);
+    dialog.setStyleSheet(theme.expandedQss());
+    auto* page = dialog.findChild<QWidget*>(u"pageAppearance"_s);
+    ASSERT_NE(page, nullptr);
+    const auto* language = page->findChild<QLabel*>(u"labelLanguage"_s);
+    const auto* combo = page->findChild<PJ::ComboBox*>(u"languageCombo"_s);
+    const auto* toggle = page->findChild<QWidget*>(u"themeToggle"_s);
+    ASSERT_NE(language, nullptr);
+    ASSERT_NE(combo, nullptr);
+    ASSERT_NE(toggle, nullptr);
+    dialog.show();
+    for (const QSize& size : {QSize(560, 400), QSize(646, 512), dialog.minimumSize()}) {
+      dialog.resize(size);
+      QCoreApplication::processEvents();
+      SCOPED_TRACE(::testing::Message() << dialog.width() << "x" << dialog.height());
+      ASSERT_TRUE(page->isVisible());
+      EXPECT_EQ(combo->height(), toggle->height());
+      if (size.width() >= 560) {
+        EXPECT_NEAR(language->geometry().center().y(), combo->geometry().center().y(), 1);
+        EXPECT_EQ(combo->x(), toggle->x());
+      }
+      // A scrollable page can still clip a wrapped label inside its own row.
+      for (const auto* label : page->findChildren<QLabel*>(Qt::FindDirectChildrenOnly)) {
+        if (!label->isVisible()) {
+          continue;
+        }
+        SCOPED_TRACE(label->objectName().toStdString());
+        if (label->wordWrap()) {
+          EXPECT_GE(label->height(), label->heightForWidth(label->width()));
+        } else {
+          EXPECT_GE(label->width(), label->sizeHint().width());
+          EXPECT_GE(label->height(), label->sizeHint().height());
+        }
+      }
+    }
+    const QString link = u"href=\"https://github.com/PlotJuggler/PlotJuggler/blob/main/docs/TELEMETRY.md#"_s;
+    for (const QString& name : {u"labelTelemetry"_s, u"labelUsageStats"_s}) {
+      SCOPED_TRACE(name.toStdString());
+      const auto* label = page->findChild<QLabel*>(name);
+      ASSERT_NE(label, nullptr);
+      ASSERT_TRUE(label->isVisible());
+      EXPECT_EQ(label->textFormat(), Qt::RichText);
+      const QString anchor = name == u"labelTelemetry"_s ? u"what-is-sent"_s : u"daily-usage-report"_s;
+      EXPECT_TRUE(label->text().contains(link + anchor + u'"'));
+    }
+    dialog.reject();
   }
 }
 

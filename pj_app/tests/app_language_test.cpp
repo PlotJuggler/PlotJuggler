@@ -517,7 +517,7 @@ class AppLanguageTest : public QObject {
         QCoreApplication::translate("pj::scene3d::UrdfParser", "the file name ends in .xacro"),
         u"檔名以 .xacro 結尾"_s);
     QCOMPARE(QCoreApplication::translate("pj::scene3d::UrdfParser", "found <%1>"), u"發現 <%1>"_s);
-    QCOMPARE(QCoreApplication::translate("PJ::PreferencesDialog", "%1 (Experimental)"), u"%1（實驗性）"_s);
+    QCOMPARE(QCoreApplication::translate("PJ::PreferencesDialog", "%1 (Exp.)"), u"%1（實驗性）"_s);
     QCOMPARE(
         QCoreApplication::translate(
             "AppLanguage", "Interface language for this session (en_US; zh_CN and zh_TW are experimental)."),
@@ -527,7 +527,7 @@ class AppLanguageTest : public QObject {
   void simplifiedCatalogLabelsChineseAsExperimental() {
     const PJ::AppLanguage simplified(*QCoreApplication::instance(), u"zh_CN"_s);
     QVERIFY(simplified.catalogLoaded());
-    QCOMPARE(QCoreApplication::translate("PJ::PreferencesDialog", "%1 (Experimental)"), u"%1（实验性）"_s);
+    QCOMPARE(QCoreApplication::translate("PJ::PreferencesDialog", "%1 (Exp.)"), u"%1（实验性）"_s);
     QCOMPARE(
         QCoreApplication::translate(
             "AppLanguage", "Interface language for this session (en_US; zh_CN and zh_TW are experimental)."),

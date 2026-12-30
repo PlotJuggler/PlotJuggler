@@ -5104,7 +5104,7 @@ Details: %1</source>
     <message>
         <location line="+4"/>
         <location line="+2"/>
-        <source>%1 (Experimental)</source>
+        <source>%1 (Exp.)</source>
         <translation>%1（实验性）</translation>
     </message>
     <message>
