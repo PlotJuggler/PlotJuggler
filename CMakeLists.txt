@@ -293,7 +293,7 @@ elseif(COMPILING_WITH_AMENT)
 
   ament_export_targets(${PROJECT_NAME}Targets export_plotjuggler_qwt
                        HAS_LIBRARY_TARGET)
-  ament_package()
+  ament_package(CONFIG_EXTRAS "cmake/plotjuggler-qt-dependencies.cmake")
 else()
 
   set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
