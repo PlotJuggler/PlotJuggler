@@ -458,7 +458,7 @@ void Scene3DConfigPanel::buildSceneControls(QVBoxLayout* root) {
   style_row->addWidget(grid_eye_);
   style_row->addStretch(1);
   // The style strip spans the field and trailing columns.
-  grid_grid->addWidget(new QLabel(tr("Style") + u":"_s), grid_row, 0);
+  grid_grid->addWidget(new QLabel(tr("Style:")), grid_row, 0);
   grid_grid->addLayout(style_row, grid_row, 1, 1, 2);
   ++grid_row;
 

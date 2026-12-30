@@ -1204,6 +1204,10 @@ QComboBox {
     max-height: ${size_input_min_height}px;
 }
 
+QComboBox#languageCombo {
+    padding: ${space_tight}px ${space_section}px ${space_tight}px ${space_comfortable}px;
+}
+
 QComboBox:hover,
 QComboBox:focus {
     border: 1px solid ${separation};

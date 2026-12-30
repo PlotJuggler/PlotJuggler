@@ -11,8 +11,8 @@
    <item>
     <widget class="PJ::SectionHeaderBand" name="yRangeHeader">
      <property name="text"><string>Y Range</string></property>
-     <property name="trailingButtonName"><string>buttonYRangeDefault</string></property>
-     <property name="trailingButtonIcon"><string>:/resources/svg/zoom_vertical.svg</string></property>
+     <property name="trailingButtonName"><string notr="true">buttonYRangeDefault</string></property>
+     <property name="trailingButtonIcon"><string notr="true">:/resources/svg/zoom_vertical.svg</string></property>
     </widget>
    </item>
    <item>

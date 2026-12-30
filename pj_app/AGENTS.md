@@ -148,6 +148,8 @@ to `pj_widgets`; business logic and data services go to `pj_runtime`. How the su
   `McpSkills` (the agent guide, `docs/agents/`, served as an MCP skill).
 - `RuntimeAudit`: the runtime audit switch (`PJ_AUDIT=1`), its report, and the undo audit's comparison
   (`historyComparable`, unit-tested in `tests/runtime_audit_test.cpp`).
+- `AppLanguage` owns the interface translator for the lifetime of the application. New profiles and invalid values
+  use English. `--language` applies to one session and leaves the numeric locale unchanged.
 - `Theme`, `WidgetTuner`, `DebugMode`/`DebugUi`, `Splashscreen`, `DiagnosticDump`, `BuiltinPlugins`,
   `scene_object_classification`, `SceneImageDecoder`, `SceneVideoFrameSource`, `KeySequence`, `RasterKeyMap`: app
   services and helpers.
@@ -174,5 +176,6 @@ exceptions are listed in ARCHITECTURE "Tests". `tests/operation_driver_test.cpp`
   and packaging choices.
 - Cross-module: [derived objects](../docs/derived_objects/ARCHITECTURE.md),
   [recording](../docs/RECORDING_AND_CACHING.md), [MCP server](../docs/MCP_SERVER.md),
-  [browser presets](../docs/WASM_PRESETS.md), [browser deployment](../docs/WASM_DEPLOYMENT.md),
+  [browser presets](../docs/WASM_PRESETS.md), [localization](../docs/LOCALIZATION.md),
+  [browser deployment](../docs/WASM_DEPLOYMENT.md),
   [UI design tokens](../resources/ui_framework.md), [visual guidelines](../resources/visual_guidelines.md).

@@ -511,7 +511,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # The browser build, its tests and packaging.
-          WASM_PATHS: '(^|/)wasm/|^tests/wasm/|^cmake/PjWasm|^cmake/wasm_|^pj_scripting/|^scripts/[^/]*wasm|^resources/wasm-presets/|^\.github/workflows/wasm-ci\.yml$'
+          WASM_PATHS: '(^|/)wasm/|^tests/wasm/|^cmake/PjWasm|^cmake/wasm_|^pj_scripting/|^scripts/[^/]*wasm|^resources/wasm-presets/|^\.github/workflows/wasm-ci\.yml$|^pj_app/translations/|^pj_app/cmake/PjAppLanguage\.cmake$|^pj_app/src/AppLanguage\.|^resources/fonts/|^scripts/make_cjk_font_subset\.py$'
           # Ingest, streaming and pause, dataset removal and merge, layouts and undo.
           LIFECYCLE_PATHS: '^pj_app/src/(MainWindow|StreamingSourceManager|FileLoader|DatasetMergeActions|Layout|HeadlessDescriptorProviderSession)|^pj_runtime/(src|include/pj_runtime)/(SessionManager|AppSession|DataProcessorService|DerivedObjects|CatalogModel|ToolboxRuntimeHost|MarkersRuntimeHost)|^pj_datastore/(src|include)/'
         run: |

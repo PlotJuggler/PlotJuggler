@@ -32,6 +32,7 @@
 #include "pj_datastore/engine.hpp"
 #include "pj_datastore/query.hpp"
 #include "pj_datastore/topic_storage.hpp"
+#include "pj_plotting/BuiltinFilterPresentation.h"
 #include "pj_plotting/FilteredCurveAdapter.h"
 #include "pj_plotting/ParameterForm.h"
 #include "pj_plotting/PlotWidget.h"
@@ -41,6 +42,7 @@
 #include "pj_runtime/DataProcessorService.h"
 #include "pj_runtime/SessionManager.h"
 #include "pj_runtime/Time.h"
+#include "pj_scripting/filter_catalogue.h"
 #include "pj_scripting/lua_siso_transform.h"
 #include "pj_scripting/script_engine.h"
 #include "pj_widgets/FrameworkTokens.h"
@@ -86,6 +88,9 @@ QString curveKey(DatasetId dataset_id, TopicId topic_id, std::size_t column) {
 // preview PlotWidget.
 const QString kFilteredPreviewTitle = u"__filter_preview__"_s;
 
+// UI labels may be localized; generated topic names keep the catalog's name.
+constexpr int kCanonicalFilterNameRole = Qt::UserRole + 1;
+
 // Process-global "copied filter" (id + params JSON): survives across panel instances so a filter copied from one plot
 // can be pasted onto another.
 struct ClipboardFilter {
@@ -111,9 +116,6 @@ FilterEditorPanel::FilterEditorPanel(
   ui_->setupUi(this);
 
   populateSources();
-  populateTransforms();
-
-  connect(ui_->transform_list, &QListWidget::currentRowChanged, this, [this](int) { onTransformChanged(); });
 
   // Primary action: Apply (materialize and replace in place). The additive "Generate time series" button is hidden.
   ui_->save_btn->setText(tr("Apply"));
@@ -134,6 +136,8 @@ FilterEditorPanel::FilterEditorPanel(
   if (filter_classes_.empty()) {  // the resource is embedded, so this is defensive
     ui_->status_label->setText(tr("Warning: built-in filter definitions failed to load"));
   }
+  populateTransforms();
+  connect(ui_->transform_list, &QListWidget::currentRowChanged, this, [this](int) { onTransformChanged(); });
   param_form_ = new ParameterForm(this);
   ui_->paramsLayout->insertWidget(0, param_form_);
   connect(param_form_, &ParameterForm::changed, this, [this]() { scheduleRefresh(); });
@@ -252,8 +256,19 @@ void FilterEditorPanel::populateTransforms() {
     if (id == "none") {
       continue;
     }
-    auto* item = new QListWidgetItem(QString::fromStdString(label), ui_->transform_list);
+    QString display_name = QString::fromStdString(label);
+    QString description;
+    const auto* catalogue = session_->dataProcessorService().filterCatalogue();
+    if (const scripting::CatalogueEntry* entry = catalogue != nullptr ? catalogue->find(id) : nullptr;
+        entry != nullptr && entry->cls.name == label) {
+      const auto display = builtinFilterPresentation(entry->cls);
+      display_name = display.name;
+      description = display.description;
+    }
+    auto* item = new QListWidgetItem(display_name, ui_->transform_list);
+    item->setToolTip(description);
     item->setData(Qt::UserRole, QString::fromStdString(id));
+    item->setData(kCanonicalFilterNameRole, QString::fromStdString(label));
   }
 
   // No freeform "Lua Function" entry: it would be an inert, empty-form selection.
@@ -308,8 +323,9 @@ void FilterEditorPanel::updateAlias() {
     primary = readableName(originalInputOf(sources_[0]));
   }
 
+  // Automatic aliases are persisted topic names, not translated UI labels.
   const QListWidgetItem* transform_item = ui_->transform_list->currentItem();
-  const QString label = transform_item ? transform_item->text() : QString();
+  const QString label = transform_item ? transform_item->data(kCanonicalFilterNameRole).toString() : QString();
   ui_->alias_edit->setText(primary + "[" + label + "]");
 }
 
@@ -497,14 +513,13 @@ void FilterEditorPanel::setWidgetsFromParams(const std::string& id, const std::s
   scheduleRefresh();
 }
 
-const std::vector<scripting::ParamSpec>& FilterEditorPanel::schemaForId(const std::string& id) const {
-  static const std::vector<scripting::ParamSpec> kEmpty;
+std::vector<scripting::ParamSpec> FilterEditorPanel::schemaForId(const std::string& id) const {
   for (const scripting::FilterClass& c : filter_classes_) {
     if (c.id == id) {
-      return c.parameters;
+      return builtinFilterPresentation(c).parameters;
     }
   }
-  return kEmpty;
+  return {};
 }
 
 void FilterEditorPanel::onCopy() {
@@ -642,7 +657,8 @@ void FilterEditorPanel::refreshPreview() {
   applyGhostPens();
 
   const QListWidgetItem* transform_item = ui_->transform_list->currentItem();
-  const QString transform_label = transform_item ? transform_item->text() : QString();
+  const QString transform_label =
+      transform_item ? transform_item->data(kCanonicalFilterNameRole).toString() : QString();
   const QString alias = ui_->alias_edit->text();
 
   for (PreviewSeries& entry : preview_series_) {
@@ -655,8 +671,11 @@ void FilterEditorPanel::refreshPreview() {
       if (preview_series_.size() == 1 && !alias.isEmpty()) {
         title = alias;
       } else {
+        const auto config = source_filters_.constFind(entry.source_key);
+        const QString label =
+            config == source_filters_.constEnd() ? transform_label : labelForId(config->first.toStdString());
         title = withDatasetQualifier(
-            readableName(entry.input) + "[" + transform_label + "]", sharedNameQualifier(catalog_, entry.input.name));
+            readableName(entry.input) + "[" + label + "]", sharedNameQualifier(catalog_, entry.input.name));
       }
       entry.filtered->setTitle(title.isEmpty() ? tr("filtered") : title);
       // The adapter computes its samples lazily: mark it stale so a parameter edit (same ghost set) re-runs the filter

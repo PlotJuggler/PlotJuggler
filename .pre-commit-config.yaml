@@ -1,4 +1,4 @@
-exclude: ^.vscode/|^deps/|^build/|^3rdparty/|^resources/fonts/
+exclude: ^.vscode/|^deps/|^build/|^3rdparty/
 repos:
 
   # Standard hooks
@@ -7,9 +7,10 @@ repos:
     hooks:
       - id: check-added-large-files
         # The Conan source backup deliberately stores third-party source
-        # tarballs (sha256-addressed; see its README) — exempt it from the
-        # accidental-large-binary guard. (resources/fonts/ is exempt globally.)
-        exclude: ^\.github/conan/source-backup/
+        # tarballs (sha256-addressed; see its README) and resources/fonts/
+        # stores the committed font subsets — exempt both from the
+        # accidental-large-binary guard.
+        exclude: ^(\.github/conan/source-backup/|resources/fonts/)
       - id: check-ast
       - id: check-case-conflict
       - id: check-merge-conflict
@@ -23,11 +24,26 @@ repos:
       - id: mixed-line-ending
       - id: trailing-whitespace
         exclude_types: [svg]
+        exclude: ^resources/fonts/.*/OFL\.txt$
       - id: fix-byte-order-marker
 
   # Custom hooks
   - repo: local
     hooks:
+      - id: check-cjk-font-coverage
+        name: Check bundled font coverage of Chinese catalogs
+        entry: python scripts/make_cjk_font_subset.py --check
+        language: python
+        additional_dependencies: ['fonttools==4.61.1']
+        files: ^(pj_app/translations/.*\.ts|scripts/make_cjk_font_subset\.py|tests/test_cjk_font_coverage\.py|resources/fonts/(NotoSansSC/NotoSansSC-Subset\.otf|NotoSansSymbols2/NotoSansSymbols2-Subset\.ttf|PlotJugglerSans/PlotJugglerSans-Regular\.ttf))$
+        pass_filenames: false
+      - id: test-cjk-font-coverage
+        name: Run CJK font coverage unit tests
+        entry: python -m unittest tests/test_cjk_font_coverage.py
+        language: python
+        additional_dependencies: ['fonttools==4.61.1']
+        files: ^(pj_app/translations/.*\.ts|scripts/make_cjk_font_subset\.py|tests/test_cjk_font_coverage\.py|resources/fonts/(NotoSansSC/NotoSansSC-Subset\.otf|NotoSansSymbols2/NotoSansSymbols2-Subset\.ttf|PlotJugglerSans/PlotJugglerSans-Regular\.ttf))$
+        pass_filenames: false
       - id: check-forbidden-patterns
         name: Check for forbidden patterns (std::getenv, etc.)
         entry: scripts/pre-commit/check-forbidden-patterns.py

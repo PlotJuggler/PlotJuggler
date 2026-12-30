@@ -22,4 +22,14 @@ QString registerBundledFont(const QString& directory) {
   return family;
 }
 
+QString registerBundledFontFile(const QString& resource_path) {
+  const int id = QFontDatabase::addApplicationFont(resource_path);
+  if (id < 0) {
+    qWarning("Failed to load bundled font: %s", qPrintable(resource_path));
+    return {};
+  }
+  const QStringList families = QFontDatabase::applicationFontFamilies(id);
+  return families.isEmpty() ? QString() : families.first();
+}
+
 }  // namespace PJ

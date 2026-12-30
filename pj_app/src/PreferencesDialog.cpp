@@ -6,10 +6,11 @@
 #include <QAbstractItemModel>
 #include <QBrush>
 #include <QColor>
+#include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
-#include <QFormLayout>
 #include <QIcon>
 #include <QImage>
 #include <QLineEdit>
@@ -22,6 +23,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScrollArea>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QStyle>
@@ -31,6 +33,10 @@
 #include <QVBoxLayout>
 #include <algorithm>
 
+#include "AppLanguage.h"
+#ifdef PJ_TARGET_WASM
+#include "BrowserPersistence.h"
+#endif
 #include "DebugMode.h"
 #include "MainWindow.h"
 #include "PreferencesNavRow.h"
@@ -61,6 +67,33 @@ using namespace Qt::StringLiterals;
 namespace PJ {
 
 namespace {
+
+// Keep the Appearance selectors wide enough for their current labels.
+class SelectorWidthGuard final : public QObject {
+ public:
+  explicit SelectorWidthGuard(QWidget* selector, int extra_width = 0)
+      : QObject(selector), selector_(selector), extra_width_(extra_width) {
+    selector_->ensurePolished();
+    updateMinimumWidth();
+    selector_->installEventFilter(this);
+  }
+
+ protected:
+  bool eventFilter(QObject*, QEvent* event) override {
+    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) {
+      // Wait until the widget processes the event and invalidates its cached sizeHint().
+      QTimer::singleShot(0, this, [this]() { updateMinimumWidth(); });
+    }
+    return false;
+  }
+
+ private:
+  void updateMinimumWidth() {
+    selector_->setMinimumWidth(selector_->sizeHint().expandedTo(selector_->minimumSizeHint()).width() + extra_width_);
+  }
+  QWidget* selector_;
+  const int extra_width_;
+};
 
 // Must equal MainWindow.cpp's k*Default constants (kept by hand): Reset matches a first launch.
 constexpr int kDefaultIconSize = 24;
@@ -163,17 +196,8 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
     ui_->pagesStack->setCurrentIndex(kAppearancePage);
   }
 
-  // The chrome-metric scrubbers show only under --debug-mode. Hide the whole form row: hiding the widget
-  // alone leaves its gap.
-  if (auto* appearance_form = qobject_cast<QFormLayout*>(ui_->pageAppearance->layout())) {
-    int row = -1;
-    QFormLayout::ItemRole role{};
-    appearance_form->getWidgetPosition(ui_->debugChromeWidget, &row, &role);
-    if (row >= 0) {
-      appearance_form->setRowVisible(row, isDebugMode());
-    }
-  }
-  // It resets only those scrubbers.
+  // Reset applies only to the debug chrome metrics.
+  ui_->debugChromeWidget->setVisible(isDebugMode());
   ui_->buttonResetDefaults->setVisible(isDebugMode());
 
 #if !defined(PJ_WITH_SCENE3D) || defined(PJ_TARGET_WASM)
@@ -211,6 +235,19 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
   ui_->scrubberFloatPrecision->setSingleStep(1);
   ui_->curveColorMode->setOptions(tr("global"), tr("per plot"));
   ui_->splashMode->setOptions(tr("memes"), tr("serious"));
+  new SelectorWidthGuard(ui_->splashMode);
+  // Endonyms stay recognizable in every interface language. The selection is the next launch's preference, even
+  // when --language overrides this session.
+  ui_->languageCombo->addItem(tr("%1 (Exp.)").arg(u"简体中文"_s), u"zh_CN"_s);
+  ui_->languageCombo->addItem(u"English"_s, u"en_US"_s);
+  ui_->languageCombo->addItem(tr("%1 (Exp.)").arg(u"繁體中文"_s), u"zh_TW"_s);
+  // Qt 6.12 can cache the empty model's size. Leave room for the popup's wider item padding after polish, too.
+  new SelectorWidthGuard(ui_->languageCombo, theme::space(theme::Space::Comfortable));
+#ifdef PJ_TARGET_WASM
+  ui_->labelLanguageRestart->setText(
+      tr("Chinese translations are experimental (plugins stay in English). "
+         "Language changes take effect after reloading the page."));
+#endif
   ui_->derivedBatchMode->setOptions(tr("Automatic"), tr("Manual"));
   ui_->clockTimeZone->setOptions(tr("local"), tr("UTC"));
   ui_->scrubberDerivedReloadHz->setRange(BatchEngine::kMinReloadHz, BatchEngine::kMaxReloadHz);
@@ -220,6 +257,7 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
   ui_->scrubberStreamingMemoryMiB->setValue(StreamingSourceManager::loadObjectMemoryMiB());
   {
     QSettings settings;
+    ui_->languageCombo->setCurrentIndex(ui_->languageCombo->findData(AppLanguage::preferredLanguage(settings)));
     ui_->scrubberFloatPrecision->setValue(valuePrecision());
     ui_->curveColorMode->setSelectedIndex(settings.value(u"Preferences::curve_color_global"_s, true).toBool() ? 0 : 1);
     ui_->clockTimeZone->setSelectedIndex(settings.value(MainWindow::kClockUtcKey, false).toBool() ? 1 : 0);
@@ -277,6 +315,7 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
 #endif
   }
 
+  connect(ui_->languageCombo, &QComboBox::activated, this, [this](int) { language_choice_activated_ = true; });
   if (main_window != nullptr) {
     connect(ui_->iconSizeScrubber, &IntScrubber::valueChanged, main_window, &MainWindow::setIconSize);
     connect(ui_->iconPaddingScrubber, &IntScrubber::valueChanged, main_window, &MainWindow::setIconPadding);
@@ -534,6 +573,16 @@ PreferencesDialog::PreferencesDialog(Theme& theme, QWidget* parent)
       }
     }
     QSettings settings;
+    // An unrelated OK preserves an unsupported language, but the user can explicitly reselect English.
+    const QString language = ui_->languageCombo->currentData().toString();
+    if (language_choice_activated_ || language != AppLanguage::preferredLanguage(settings)) {
+      settings.setValue(AppLanguage::kPreferenceKey, language);
+#ifdef PJ_TARGET_WASM
+      if (auto* persistence = BrowserPersistence::instance()) {
+        persistence->syncPreferences();
+      }
+#endif
+    }
     const bool precision_changed = ui_->scrubberFloatPrecision->value() != valuePrecision();
     setValuePrecision(ui_->scrubberFloatPrecision->value());
     settings.setValue(u"Preferences::use_opengl"_s, ui_->openglToggle->isChecked());

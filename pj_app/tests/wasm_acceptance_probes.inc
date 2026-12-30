@@ -12,6 +12,9 @@
 #include <QAbstractButton>
 #include <QCheckBox>
 #include <QDirIterator>
+#include <QGlyphRun>
+#include <QPainter>
+#include <QTextLayout>
 #include <qwt_plot.h>
 #include <functional>
 #include <string>
@@ -56,6 +59,52 @@ bool wasmReadbackCanvasShown(const QWidget& canvas) {
   }
   qInfo("PJ_WASM_PLOT_READBACK_SKIPPED canvas no longer shown");
   return false;
+}
+
+/// Exercises Qt shaping and rasterization for representative Chinese and menu-separator glyphs.
+void reportWasmCjkProbe(const QWidget* window) {
+  const QString sample = QStringLiteral("简体中文 点击 补丁 创建 繁體中文 點擊 補丁 創建 ▸");
+  QFont sample_font = window->font();
+  sample_font.setPixelSize(24);
+  QTextLayout layout(sample, sample_font);
+  layout.beginLayout();
+  QTextLine line = layout.createLine();
+  line.setLineWidth(1200);
+  layout.endLayout();
+  int missing = 0;
+  int glyphs = 0;
+  QStringList families;
+  for (const auto& run : layout.glyphRuns()) {
+    families.append(run.rawFont().familyName());
+    for (const auto glyph : run.glyphIndexes()) {
+      ++glyphs;
+      missing += glyph == 0;
+    }
+  }
+  families.removeDuplicates();
+  QImage image(1200, 60, QImage::Format_RGB32);
+  image.fill(Qt::white);
+  {
+    QPainter painter(&image);
+    painter.setPen(Qt::black);
+    layout.draw(&painter, QPointF(0, 0));
+  }
+  int ink = 0;
+  constexpr QRgb kWhite = qRgb(255, 255, 255);
+  for (int y = 0; y < image.height(); ++y) {
+    const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+    for (int x = 0; x < image.width(); ++x) {
+      ink += row[x] != kWhite;
+    }
+  }
+  qInfo(
+      "PJ_WASM_CJK_RENDER glyphs=%d missing=%d ink=%d families=%s", glyphs, missing, ink,
+      qPrintable(families.join(u'|')));
+  qInfo(
+      "PJ_WASM_CJK_LOCALE text=%s",
+      qPrintable(
+          QCoreApplication::translate(
+              "AppLanguage", "Interface language for this session (en_US; zh_CN and zh_TW are experimental).")));
 }
 
 }  // namespace
@@ -1291,6 +1340,7 @@ void reportWasmMenuAction(const QString& expected_label, const char* probe_name)
   }
   qWarning("PJ_WASM_MENU_ACTION_FAILED %s not visible", probe_name);
 }
+
 }  // namespace
 
 extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_scene2d_state() {
@@ -1705,6 +1755,49 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_visible_dialogs() {
       qPrintable(titles.join(u'|')));
 }
 
+// Exercise File → Preferences without yielding to the persistence timer. Return the session key's presence,
+// or -1 if the requested dialog interaction did not complete.
+extern "C" EMSCRIPTEN_KEEPALIVE int pj_wasm_test_language_dialog(int select_chinese, int accept) {
+  auto* main_window = wasmTestMainWindow();
+  auto* action = main_window != nullptr ? main_window->findChild<QAction*>(u"actionPreferences"_s) : nullptr;
+  if (action == nullptr || !action->isVisible() || !action->isEnabled()) {
+    return -1;
+  }
+  action->trigger();
+  for (QWidget* widget : QApplication::topLevelWidgets()) {
+    auto* dialog = qobject_cast<PJ::PreferencesDialog*>(widget);
+    if (dialog == nullptr || !dialog->isVisible()) {
+      continue;
+    }
+    auto* combo = dialog->findChild<QComboBox*>(u"languageCombo"_s);
+    auto* ok = dialog->findChild<QPushButton*>(u"buttonOk"_s);
+    if (combo == nullptr || !combo->isEnabled() || ok == nullptr || combo->currentData().toString() != u"en_US"_s) {
+      return -1;
+    }
+    if (select_chinese) {
+      const int index = combo->findData(u"zh_CN"_s);
+      if (index < 0) {
+        return -1;
+      }
+      combo->setCurrentIndex(index);
+      combo->activated(index);
+    }
+    int result = -1;
+    QObject observer;
+    QObject::connect(dialog, &QDialog::finished, &observer, [&result](int code) { result = code; });
+    if (accept) {
+      ok->click();
+    } else {
+      dialog->reject();
+    }
+    if (result != (accept ? QDialog::Accepted : QDialog::Rejected)) {
+      return -1;
+    }
+    return QSettings().contains(u"Preferences::language"_s) ? 1 : 0;
+  }
+  return -1;
+}
+
 // Reports whether Preferences is open, where its OK button is, and the plot
 // precision it would commit.
 extern "C" EMSCRIPTEN_KEEPALIVE void pj_wasm_test_report_preferences_dialog() {
@@ -1757,6 +1850,8 @@ EM_JS(void, pj_wasm_install_browser_test_probes, (), {
   globalThis.pjWasmOpenNoticeOverClosingModalProbe = () => Module._pj_wasm_test_open_notice_over_closing_modal();
   globalThis.pjWasmReportVisibleDialogsProbe = () => Module._pj_wasm_test_report_visible_dialogs();
   globalThis.pjWasmReportPreferencesDialogProbe = () => Module._pj_wasm_test_report_preferences_dialog();
+  globalThis.pjWasmLanguageDialogProbe = (selectChinese, accept) =>
+    Module._pj_wasm_test_language_dialog(selectChinese, accept);
   globalThis.pjWasmReportCsvDialogControlsProbe = () => Module._pj_wasm_test_report_csv_dialog_controls();
   globalThis.pjWasmReportIngestControlsProbe = () => Module._pj_wasm_test_report_ingest_controls();
   globalThis.pjWasmReportLayoutSnapshotProbe = () => Module._pj_wasm_test_report_layout_snapshot();
