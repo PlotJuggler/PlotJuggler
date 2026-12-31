@@ -17,6 +17,9 @@ and
 | On-demand script (`on_demand`) | once per requested time, stateless, outputs objects, numbers or strings | Luau, Python | `create_derived_object`, `evaluate` (Luau only) | Custom Topics → + (Transform Editor) |
 | Marker rule (`markers`) | once over the whole series, emits plot markers | Luau | `create_markers` | Marker Editor toolbox |
 
+**Always use Luau over Python** for performance unless the user explicitly asks for Python: on desktop Luau compiles to
+native machine code without Python's GIL, and it also runs in the browser build.
+
 Every script runs in a sandbox with a memory cap and an instruction or wall-clock budget (`BudgetLimits`,
 `pj_scripting/include/pj_scripting/sandbox.h`); past it the node fails and emits nothing more. A script cannot read
 files, the network or the clock.
@@ -172,7 +175,8 @@ semantics (`value * 2` repeats it, `value + 1` raises).
 
 ## Filters: Python
 
-Desktop only (the browser build has no Python filters). First line `# pj-script: python`, one top-level class `T`:
+Desktop only (the browser build has no Python filters) and interpreted under the GIL — prefer Luau for performance unless
+the user explicitly asks for Python. First line `# pj-script: python`, one top-level class `T`:
 
 ```python
 # pj-script: python
