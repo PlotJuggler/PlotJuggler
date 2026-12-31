@@ -140,6 +140,14 @@ if(PJ_ASSERT_THROWS)
 endif()
 # NOTE: PJ_WARNING_FLAGS (-Werror) is intentionally NOT applied here — the Luau
 # 3rd-party headers trip -Wextra at instantiation points.
+# Enable Luau native codegen on desktop targets where Luau::CodeGen is available (excluded on Emscripten).
+function(pj_enable_luau_codegen target)
+  if(NOT EMSCRIPTEN AND TARGET Luau::CodeGen)
+    target_link_libraries(${target} PRIVATE Luau::CodeGen)
+    target_compile_definitions(${target} PRIVATE PJ_LUAU_CODEGEN=1)
+  endif()
+endfunction()
+
 target_link_libraries(pj_scripting_core
   PUBLIC
     ${_PJS_BASE}
@@ -149,6 +157,7 @@ target_link_libraries(pj_scripting_core
     Luau::Compiler
     pocketfft::pocketfft          # header-only FFT for marker_engine's bandPower primitive
 )
+pj_enable_luau_codegen(pj_scripting_core)
 
 if(_PJS_STANDALONE)
   # Conan package: install the lib + the core public headers (the marker-analysis
@@ -223,6 +232,7 @@ target_link_libraries(pj_scripting
     Luau::Compiler
     tsl::robin_map                # python_sandbox.cpp: the allocation cap's block table
 )
+pj_enable_luau_codegen(pj_scripting)
 
 if(NOT EMSCRIPTEN OR PJ_WASM_WITH_PYTHON)
   target_link_libraries(pj_scripting PRIVATE
@@ -258,10 +268,14 @@ if(PJ_BUILD_TESTS)
       tests/luau_watchdog_test.cpp
     LIBS pj_scripting
     PREFIX "pj_scripting.")
+  target_include_directories(pj_scripting_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  pj_enable_luau_codegen(pj_scripting_tests)
 
   # --- whole-series marker engine: links only pj_scripting_core, which keeps it shareable with the headless runner ---
   add_executable(marker_engine_test tests/marker_engine_test.cpp)
+  target_include_directories(marker_engine_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(marker_engine_test PRIVATE pj_scripting_core GTest::gtest_main)
+  pj_enable_luau_codegen(marker_engine_test)
   add_test(NAME marker_engine_test COMMAND marker_engine_test)
 
   # --- golden behaviour of the bundled filters ---
@@ -284,6 +298,7 @@ if(PJ_BUILD_TESTS)
     SOURCES tests/object_script_test.cpp tests/object_summary_test.cpp
     LIBS pj_scripting Luau::VM Luau::Compiler)
   target_include_directories(pj_scripting_object_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  pj_enable_luau_codegen(pj_scripting_object_tests)
 
   # --- the on-demand Python lane and its sandbox (private header python_sandbox.h); desktop only ---
   if(NOT EMSCRIPTEN)

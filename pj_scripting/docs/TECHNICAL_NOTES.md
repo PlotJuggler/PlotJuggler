@@ -137,3 +137,30 @@ allocation-cap overhead) are in `docs/derived_objects/ARCHITECTURE.md` "Referenc
 - **Re-test:** if the filter node's per-call overhead changes (the 140 ns floor dominates now), or if a signal shape
   shows a mismatch against the oracle: `WindowedFiltersEquivalence.*` compares within 1e-9 plus the oracle's own
   rounding floor.
+
+## Luau native codegen
+
+- **Measured (2026-12-31, i7-13700H, Linux, Release, `PJ_BENCH=1`, `StandaloneCodeGenContext`):**
+  - `WindowedFiltersBench.NsPerSample` (total runtime 9.26 s → 5.77 s): `moving_average` w=100 bundled 258 → 111 ns
+    (plain 1215 → 756 ns), w=1000 bundled 196 → 117 ns (plain 7880 → 6056 ns); `moving_rms` w=100 bundled
+    202 → 115 ns (plain 1408 → 689 ns), w=1000 bundled 200 → 114 ns (plain 12835 → 5515 ns); `moving_variance`
+    w=100 bundled 205 → 115 ns (plain 1761 → 1291 ns), w=1000 bundled 198 → 114 ns (plain 16784 → 11418 ns);
+    constant signals 195–210 → 111–126 ns.
+  - `ObjectScriptBench.SetupAndListIteration`: per-call setup stayed flat at 5.1 µs (`lua_ref` + `lua_clonefunction`
+    reuses the compiled closure without re-running `luau_load` or `CodeGen::compile`), and 100k-element list iteration
+    dropped 17.01 → 10.51 ms (local `list`) and 21.12 → 14.99 ms (field lookup). `SandboxedStateShareOfATrivialRun`
+    stayed 5.2 → 5.3 µs.
+- **Design choices and why:**
+  - `StandaloneCodeGenContext` + `lua_clonefunction` over `ThreadState::L` replaces a per-thread `SharedCodeGenContext`
+    + anchor VM: the latter added a second `lua_State*`, double `luau_load` on misses, and `luau_load` on hits
+    (measured 5.1 → 9.5 µs trivial per-call setup). Because cached closures keep `env = state.L->gt` (frozen stdlib) and
+    `lua_clonefunction` binds each clone to the run thread's writable `L->gt`, runs stay isolated.
+  - `CodeAllocator::deallocate` never frees or reuses pages, so `object_script.cpp` caches compiled closures LRU (32
+    entries, bytecode ≤ 64 KiB) and drops `ThreadState` on `AllocationFailed` when prior modules exist; an oversized
+    single script failing on an empty pool goes into `skip_jit` instead of thrashing.
+  - Standalone block size is 128 KiB (multiple of macOS arm64's 16 KiB page size; avoids committing Luau's 4 MiB
+    default per filter instance on Windows `VirtualAlloc`). On-demand scripts use 512 KiB blocks / 16 MiB cap.
+  - MSan stays interpreted because uninstrumented JIT machine code produces false uninitialized-memory reports.
+  - macOS hardened runtime requires `com.apple.security.cs.allow-jit` for `MAP_JIT` executable pages.
+- **Re-test:** when the Luau pin changes (especially if `CodeAllocator` gains page reuse or `budgetInterrupt` overhead
+  changes), or on macOS arm64 / Windows x64 CI after enabling `allow-jit`.

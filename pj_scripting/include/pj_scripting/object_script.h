@@ -122,6 +122,7 @@ struct ScriptError {
 /// Luau bytecode of one script; it carries no state, so compile it once per recipe revision.
 struct CompiledScript {
   std::vector<char> bytecode;
+  std::uint64_t id = 0;  ///< unique per compileOnDemandScript() call; keys native-codegen caching
 };
 
 /// Compiles `source`, a chunk run as `chunk(inputs, params)`. A syntax error is reported here, with

@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "luau_codegen.h"
+
 namespace {
 
 using PJ::scripting::runMarkerScript;
@@ -565,6 +567,40 @@ TEST(MarkerEngine, ParseMarkerColor) {
   EXPECT_FALSE(parseMarkerColor("#12345"));
   EXPECT_FALSE(parseMarkerColor("#gg0000"));
   EXPECT_FALSE(parseMarkerColor("reddish"));
+}
+
+// A custom looping condition compiles natively when supported and still stops on fuel exhaustion and pcall-swallowed
+// cancellation.
+TEST(MarkerEngine, LoopingConditionHonoursFuelAndPcallCancel) {
+  const SeriesView sv = stepSeries(1000);
+  constexpr const char* kRule = R"LUAU(
+    local function detect(v, t, prev)
+      local acc = 0
+      for i = 1, 5 do acc = acc + i end
+      return prev ~= nil and math.abs(v - prev) > 2.5 and acc == 15
+    end
+    when("v", detect):event({label="spike", every=true})
+  )LUAU";
+  std::string err;
+  const std::uint64_t before = PJ::scripting::detail::codegenCompiledCount().load();
+  EXPECT_EQ(runMarkerScript(kRule, oneSeries("v", sv), &err).size(), 19u);
+  EXPECT_TRUE(err.empty()) << err;
+  if (PJ::scripting::detail::codegenSupported()) {
+    // At least prelude + the user rule's looping condition compile natively.
+    EXPECT_GE(PJ::scripting::detail::codegenCompiledCount().load(), before + 2u);
+  }
+
+  PJ::scripting::BudgetLimits tight;
+  tight.setup_fuel = 2000;
+  tight.series_sample_fuel = 0;
+  EXPECT_TRUE(runMarkerScript(kRule, oneSeries("v", sv), &err, tight).empty());
+  EXPECT_NE(err.find("instruction budget"), std::string::npos) << err;
+
+  int polls = 0;
+  auto cancelled = [&polls] { return ++polls > 50; };
+  EXPECT_TRUE(
+      runMarkerScript("pcall(function() while true do end end)", SeriesProvider{}, &err, {}, cancelled).empty());
+  EXPECT_NE(err.find("cancelled"), std::string::npos) << err;
 }
 
 }  // namespace

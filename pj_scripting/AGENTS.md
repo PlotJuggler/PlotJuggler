@@ -12,6 +12,10 @@ runtimes, and it never touches Qt. How it works: [docs/ARCHITECTURE.md](./docs/A
   headless runner links it) stops building. A new `pj_scripting_core` source also goes in `exports_sources` in
   `pj_scripting/conanfile.py`, and a new public header in the standalone `install(FILES ...)` list in
   `pj_scripting/CMakeLists.txt`, or the standalone package misses it.
+- On desktop targets where `Luau::CodeGen` is available, `luau_codegen.h` enables native codegen (disabled on
+  Emscripten and MSan, and gated on `Luau::CodeGen::isSupported()` so pre-AVX x86-64 CPUs stay on the interpreter).
+  `luau_codegen.h` ships in `pj_scripting/conanfile.py` `exports_sources` and macOS hardened runtime needs
+  `com.apple.security.cs.allow-jit` (`packaging/macos/entitlements.plist`) for `MAP_JIT` executable pages.
 - Any Luau global table whose fields change at runtime (`pj.time_origin`, `pj.tf.now`) must be listed in
   `lua_CompileOptions::mutableGlobals` (`{"pj", nullptr}`): with `safeenv` on, Luau otherwise constant-folds lookups
   at load time.
@@ -53,9 +57,9 @@ runtimes, and it never touches Qt. How it works: [docs/ARCHITECTURE.md](./docs/A
   the script-facing surface.
 - `memory_budget.h`, `image_decoder.h`, `video_frame_source.h`, `object_summary.h`: the native budget ledger, the codec
   seams the session injects, the evaluation report summary.
-- Private, in `src/`: `luau_sandbox_state.h`, `luau_int64.h` (`pj.int64`, in core), `object_binder.h` /
-  `python_object_binder.h`, `python_sandbox.h`, `script_contract.h`, `script_media.h`, and `native/` (the Luau-free
-  operations both binders share).
+- Private, in `src/`: `luau_codegen.h`, `luau_sandbox_state.h`, `luau_int64.h` (`pj.int64`, in core),
+  `object_binder.h` / `python_object_binder.h`, `python_sandbox.h`, `script_contract.h`, `script_media.h`, and
+  `native/` (the Luau-free operations both binders share).
 
 ## Tests
 

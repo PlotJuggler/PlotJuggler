@@ -26,6 +26,7 @@ class PjScriptingCoreConan(ConanFile):
         "src/luau_int64.h",
         "src/marker_engine.cpp",
         "src/marker_color_names.inc",
+        "src/luau_codegen.h",
         "src/luau_sandbox_state.h",
         "include/*",
         "cmake/*",

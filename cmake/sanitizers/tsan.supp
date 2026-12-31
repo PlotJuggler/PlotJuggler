@@ -80,6 +80,11 @@ called_from_lib:libavfilter.so
 called_from_lib:libswscale.so
 called_from_lib:libswresample.so
 
+# libgcc_s: system unwinder whose lock-free FDE btree (unwind-dw2-btree.h, GCC 12+)
+# synchronises concurrent __register_frame / _Unwind_Find_FDE calls from JIT codegen
+# and C++ unwinding with an uninstrumented atomic version_lock around malloc/memmove.
+called_from_lib:libgcc_s.so
+
 # Hand-offs through Qt's thread pool and event queue.
 #
 # QtConcurrent::run builds its task object (vptr, captured values) on the calling

@@ -20,10 +20,12 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "lua.h"
 #include "luacode.h"
+#include "luau_codegen.h"
 #include "luau_sandbox_state.h"
 #include "object_binder.h"
 #include "object_script_test_utils.h"
@@ -2451,6 +2453,185 @@ return {
   EXPECT_NEAR(e.cubes[0].pose.orientation.x, std::sqrt(0.5), 1e-9);
   ASSERT_EQ(e.spheres.size(), 1u);
   EXPECT_DOUBLE_EQ(e.spheres[0].pose.orientation.w, 1.0);
+}
+
+TEST(ObjectScript, CodeGenActiveOnDesktopAndReusesCachedModule) {
+  if (!detail::codegenSupported()) {
+    GTEST_SKIP() << "Luau native codegen unsupported on this target/CPU";
+  }
+  auto compiled = compileOnDemandScript(R"LUAU(
+    local s = 0
+    for i = 1, 1000 do s += i end
+    return s
+  )LUAU");
+  ASSERT_TRUE(compiled.has_value()) << compiled.error();
+  EXPECT_NE(compiled->id, 0u);
+  const std::uint64_t before = detail::codegenCompiledCount().load();
+  for (int i = 0; i < 5; ++i) {
+    auto res = runOnDemandScript(*compiled, {}, "{}", {});
+    ASSERT_TRUE(res.has_value()) << res.error().message;
+    EXPECT_DOUBLE_EQ(number(*res, "value"), 500500.0);
+  }
+  // Compiled natively exactly once; subsequent runs reused the cached closure.
+  EXPECT_EQ(detail::codegenCompiledCount().load() - before, 1u);
+
+  // Fuel and cancel (even pcall-swallowed) still hold under native codegen.
+  {
+    RunOptions opts;
+    opts.limits.setup_fuel = 10'000;
+    auto res = run("local s = 0\nwhile true do s += 1 end\nreturn s", {}, {}, "{}", opts);
+    ASSERT_FALSE(res.has_value());
+    EXPECT_TRUE(contains(res.error(), "instruction budget")) << res.error().message;
+  }
+  {
+    int polls = 0;
+    RunOptions opts;
+    opts.cancelled = [&polls] { return ++polls > 500; };
+    auto res = run("pcall(function() local s = 0; while true do s += 1 end end)\nreturn 1", {}, {}, "{}", opts);
+    ASSERT_FALSE(res.has_value());
+    EXPECT_TRUE(contains(res.error(), "cancelled")) << res.error().message;
+  }
+
+  // Exceed kMaxCachedScripts (32) with distinct looping scripts to exercise LRU eviction, then verify an evicted
+  // script recompiles cleanly while a still-resident hot script stays cached.
+  std::vector<CompiledScript> scripts;
+  scripts.reserve(34);
+  for (int i = 1; i <= 34; ++i) {
+    const std::string src = "local s = 0\nfor k = 1, " + std::to_string(i * 10) + " do s += k end\nreturn s";
+    auto c = compileOnDemandScript(src);
+    ASSERT_TRUE(c.has_value()) << c.error();
+    scripts.push_back(std::move(*c));
+    auto r = runOnDemandScript(scripts.back(), {}, "{}", {});
+    ASSERT_TRUE(r.has_value()) << r.error().message;
+    const double n = static_cast<double>(i * 10);
+    EXPECT_DOUBLE_EQ(number(*r, "value"), n * (n + 1.0) * 0.5);
+  }
+  const std::uint64_t before_hot = detail::codegenCompiledCount().load();
+  ASSERT_TRUE(runOnDemandScript(scripts.back(), {}, "{}", {}).has_value());
+  EXPECT_EQ(detail::codegenCompiledCount().load(), before_hot);  // most recently used stayed cached
+  ASSERT_TRUE(runOnDemandScript(scripts.front(), {}, "{}", {}).has_value());
+  EXPECT_EQ(detail::codegenCompiledCount().load(), before_hot + 1u);  // evicted oldest recompiled
+
+  // Un-ID'd CompiledScript skips codegen and caching cleanly and still runs in `L->gt` (writable globals and `pj`).
+  auto anon_compiled = compileOnDemandScript("g_anon = 1\nreturn pj.tf.now:to_number()");
+  ASSERT_TRUE(anon_compiled.has_value()) << anon_compiled.error();
+  CompiledScript anonymous{anon_compiled->bytecode, 0};
+  const std::uint64_t before_anon = detail::codegenCompiledCount().load();
+  auto anon_res = runOnDemandScript(anonymous, {}, "{}", {}, hostAt(42));
+  ASSERT_TRUE(anon_res.has_value()) << anon_res.error().message;
+  EXPECT_DOUBLE_EQ(number(*anon_res, "value"), 42.0);
+  EXPECT_TRUE(anon_res->observed_query_clock);
+  EXPECT_EQ(detail::codegenCompiledCount().load(), before_anon);
+
+  // Oversized (> 64 KiB bytecode) scripts are not cached and therefore stay interpreted instead of leaking code pages.
+  // Branch on runtime `inputs.never` so Luau's optimizer cannot fold away the string constant.
+  const std::string big_src = "local inputs = ...\nlocal pad = \"" + std::string(70'000, 'a') +
+                              "\"\nif inputs.never then return pad end\nlocal s = 0\nfor i = 1, 10 do s += i "
+                              "end\nreturn s + #pad";
+  auto big_compiled = compileOnDemandScript(big_src);
+  ASSERT_TRUE(big_compiled.has_value()) << big_compiled.error();
+  ASSERT_GT(big_compiled->bytecode.size(), std::size_t{64} << 10);
+  const std::uint64_t before_big = detail::codegenCompiledCount().load();
+  for (int i = 0; i < 2; ++i) {
+    auto big_res = runOnDemandScript(*big_compiled, {}, "{}", {});
+    ASSERT_TRUE(big_res.has_value()) << big_res.error().message;
+    EXPECT_DOUBLE_EQ(number(*big_res, "value"), 70055.0);
+  }
+  EXPECT_EQ(detail::codegenCompiledCount().load(), before_big);
+}
+
+TEST(ObjectScript, CodeGenConcurrentWorkerThreads) {
+  if (!detail::codegenSupported()) {
+    GTEST_SKIP() << "Luau native codegen unsupported on this target/CPU";
+  }
+  auto compiled = compileOnDemandScript(R"LUAU(
+    local function tri(n)
+      local s = 0
+      for i = 1, n do s += i end
+      return s
+    end
+    return tri(500)
+  )LUAU");
+  ASSERT_TRUE(compiled.has_value()) << compiled.error();
+  const std::uint64_t before = detail::codegenCompiledCount().load();
+  std::vector<std::thread> threads;
+  threads.reserve(4);
+  for (int t = 0; t < 4; ++t) {
+    threads.emplace_back([&compiled] {
+      for (int i = 0; i < 50; ++i) {
+        auto res = runOnDemandScript(*compiled, {}, "{}", {});
+        ASSERT_TRUE(res.has_value()) << res.error().message;
+        EXPECT_DOUBLE_EQ(number(*res, "value"), 125250.0);
+      }
+    });
+  }
+  for (auto& th : threads) {
+    th.join();
+  }
+  // Each worker thread compiles once into its own ThreadState cache.
+  EXPECT_GE(detail::codegenCompiledCount().load() - before, 4u);
+}
+
+TEST(ObjectScript, CodeGenSurvivesVmOomAndRecovers) {
+  if (!detail::codegenSupported()) {
+    GTEST_SKIP() << "Luau native codegen unsupported on this target/CPU";
+  }
+  auto loop = compileOnDemandScript(R"LUAU(
+    local s = 0
+    for i = 1, 200 do s += i end
+    return s
+  )LUAU");
+  ASSERT_TRUE(loop.has_value()) << loop.error();
+  auto first = runOnDemandScript(*loop, {}, "{}", {});
+  ASSERT_TRUE(first.has_value()) << first.error().message;
+  EXPECT_DOUBLE_EQ(number(*first, "value"), 20100.0);
+
+  RunOptions capped;
+  capped.limits.mem_bytes = std::size_t{8} << 20;
+  auto oom = run("local t = {}\nfor i = 1, 50000000 do t[i] = i end\nreturn 1", {}, {}, "{}", capped);
+  ASSERT_FALSE(oom.has_value());
+  EXPECT_TRUE(contains(oom.error(), "memory limit")) << oom.error().message;
+
+  const std::uint64_t before_recover = detail::codegenCompiledCount().load();
+  auto after = runOnDemandScript(*loop, {}, "{}", {}, capped);
+  ASSERT_TRUE(after.has_value()) << after.error().message;
+  EXPECT_DOUBLE_EQ(number(*after, "value"), 20100.0);
+  EXPECT_GE(detail::codegenCompiledCount().load() - before_recover, 1u);  // rebuilt native state after OOM drop
+}
+
+TEST(ObjectScript, CodeGenCacheEvictionPreservesMemBudget) {
+  if (!detail::codegenSupported()) {
+    GTEST_SKIP() << "Luau native codegen unsupported on this target/CPU";
+  }
+  const std::string shared_pad(50'000, 'x');
+  // Branch on runtime `inputs.never` so Luau keeps `shared_pad` in the bytecode constant pool and VM string table.
+  auto script_a = compileOnDemandScript(
+      "local inputs = ...\nlocal s = \"" + shared_pad + "\"\nif inputs.never then return s end\nreturn #s");
+  auto script_b = compileOnDemandScript(
+      "local inputs = ...\nlocal s = \"" + shared_pad + "\"\nif inputs.never then return s end\nreturn #s + 1");
+  ASSERT_TRUE(script_a.has_value()) << script_a.error();
+  ASSERT_TRUE(script_b.has_value()) << script_b.error();
+  ASSERT_GT(script_a->bytecode.size(), 45'000u);
+  ASSERT_GT(script_b->bytecode.size(), 45'000u);
+  ASSERT_LE(script_a->bytecode.size(), std::size_t{64} << 10);
+  ASSERT_LE(script_b->bytecode.size(), std::size_t{64} << 10);
+
+  ASSERT_TRUE(runOnDemandScript(*script_a, {}, "{}", {}).has_value());
+  ASSERT_TRUE(runOnDemandScript(*script_b, {}, "{}", {}).has_value());
+
+  // Push `script_a` out of the 32-entry cache while `script_b` remains cached and keeps `shared_pad` alive.
+  for (int i = 0; i < 31; ++i) {
+    auto filler = compileOnDemandScript("return " + std::to_string(i));
+    ASSERT_TRUE(filler.has_value()) << filler.error();
+    ASSERT_TRUE(runOnDemandScript(*filler, {}, "{}", {}).has_value());
+  }
+
+  // With accurate `cache_bytes` above `base_used`, a tight `mem_bytes` cap still covers the run's own allocations.
+  RunOptions tight;
+  tight.limits.mem_bytes = std::size_t{32} << 10;
+  auto res = runOnDemandScript(*script_b, {}, "{}", {}, tight);
+  ASSERT_TRUE(res.has_value()) << res.error().message;
+  EXPECT_DOUBLE_EQ(number(*res, "value"), 50001.0);
 }
 
 }  // namespace PJ::scripting
