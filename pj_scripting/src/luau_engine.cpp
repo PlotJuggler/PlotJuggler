@@ -20,6 +20,7 @@
 #include "lua.h"
 #include "luacode.h"
 #include "lualib.h"
+#include "luau_codegen.h"
 #include "luau_int64.h"
 #include "luau_sandbox_state.h"
 #include "pj_scripting/script_engine.h"
@@ -284,6 +285,7 @@ std::string loadModule(lua_State* L, BudgetState* budget, const std::string& sou
     lua_pop(L, 1);
     return err;
   }
+  compileStandaloneNative(L, -1);  // no-op in inspectModule, which leaves codegen disabled
   if (lua_pcall(L, 0, 1, 0) != 0) {
     std::string err = lua_isstring(L, -1) ? lua_tostring(L, -1) : "module evaluation failed";
     lua_pop(L, 1);
@@ -695,6 +697,7 @@ class LuauEngine final : public ScriptEngine {
     if (L == nullptr) {
       return PJ::unexpected("failed to create Luau state");
     }
+    enableStandaloneCodeGen(L);
     bool keep = false;
     struct Closer {
       lua_State* s;

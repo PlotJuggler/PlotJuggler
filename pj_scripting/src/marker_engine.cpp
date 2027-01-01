@@ -28,6 +28,7 @@
 #include "lua.h"
 #include "luacode.h"
 #include "lualib.h"
+#include "luau_codegen.h"
 #include "luau_sandbox_state.h"
 
 namespace PJ::scripting {
@@ -837,6 +838,7 @@ bool runPrelude(lua_State* L, RunContext* ctx, std::string* error) {
   if (!loadChunk(L, bytecode, "=when", error)) {
     return false;
   }
+  compileStandaloneNative(L, -1);
   lua_pushlightuserdata(L, ctx);
   lua_pushcclosure(L, l_region, "region", 1);
   lua_pushcfunction(L, l_sample, "sample");
@@ -886,6 +888,7 @@ std::vector<PJ::sdk::PlotMarker> runMarkerScript(
     lua_pushnil(L);
     lua_setglobal(L, lib);
   }
+  enableStandaloneCodeGen(L);
   // Before luaL_sandbox freezes the globals.
   bindGlobal(L, &ctx, "series", l_series);
   bindGlobal(L, &ctx, "GetSeriesNames", l_getSeriesNames);
@@ -913,6 +916,7 @@ std::vector<PJ::sdk::PlotMarker> runMarkerScript(
     lua_close(L);
     return {};
   }
+  compileStandaloneNative(L, -1);
   if (lua_pcall(L, 0, 0, 0) != 0) {
     if (error != nullptr) {
       *error = lua_isstring(L, -1) ? lua_tostring(L, -1) : "script error";

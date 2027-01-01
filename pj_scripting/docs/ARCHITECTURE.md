@@ -65,7 +65,9 @@ user directory is scanned. `makeProcessorFromSource` restores a layout's embedde
   cannot mutate the stdlib or reach a sibling VM. A custom allocator caps the VM's bytes and an interrupt spends one
   fuel unit per safepoint. Each VM loads exactly one module, so `safeenv` stays on. The sticky `trip` (first reason a
   run must fail) is checked by the host after every protected call, because a script's `pcall` can swallow the error;
-  keep that check on every new call path.
+  keep that check on every new call path. On desktop targets where `Luau::CodeGen` is available (`luau_codegen.h`),
+  `createInstance` attaches a standalone native-codegen context (128 KiB blocks, 8 MiB cap) and compiles filter
+  methods natively; `inspectModule` stays interpreted.
 - **Method binding** reads `calculate` / `reset` by raw field, then raw lookup through a table-valued `__index`; a
   `__index` function is never invoked, since it would run script code outside any guard.
 - **Python filters** (`python_engine.cpp`) take the GIL on the caller's thread and are unavailable in the browser
@@ -75,8 +77,10 @@ user directory is scanned. `makeProcessorFromSource` restores a layout's embedde
 
 `runMarkerScript` runs a Luau rule once over a caller-supplied `SeriesProvider` (random access, look back and forward;
 `bandPower` for spectra) and returns `PlotMarker`s. Timestamps stay in nanoseconds as doubles with no rebasing. Native
-output is capped by `max_output_bytes` apart from the VM cap, and `cancelled` is polled from the interpreter's
-interrupt, so a loop that calls nothing native is still stoppable.
+output is capped by `max_output_bytes` apart from the VM cap, and `cancelled` is polled from the Luau
+interrupt (interpreted or native-compiled), so a loop that calls nothing native is still stoppable.
+On desktop targets where `Luau::CodeGen` is available (`luau_codegen.h`), `runMarkerScript` attaches a standalone
+native-codegen context and compiles both the prelude and the rule chunk; `validateScript` stays interpreted.
 
 The rule helpers (`when`, its conditions `above` ... `changes` and its actions `backgroundColor`, `event`,
 `verticalLine`) are Luau (`kPrelude` in `marker_engine.cpp`), run after the natives are bound and before
@@ -102,11 +106,19 @@ enter a script and at what stamp, binding returned values to outputs, errors) an
   `MemoryBudget` (separate from the VM's cap) and polls the run's cancel check; an output keeps its reservation, so a
   retained result keeps counting. When a native operation fails on the budget, a full collection runs and the operation
   retries once, because the collector cannot see native bytes held by dead outputs.
-- **Luau shares one frozen state per worker thread** (`ThreadState` in `object_script.cpp`). Each run gets a fresh
-  thread on it with its own globals, `pj` table, seed and re-armed limits, and a full collection when it ends.
-  Anything reachable from the shared state must stay frozen or unreachable: a new writable table or metatable a script
-  can reach leaks between recipes. `ObjectScript.GlobalsDoNotLeakBetweenRuns` and its neighbours in
-  `object_script_test.cpp` guard this; extend them when adding to the shared state.
+- **Luau shares one frozen state per worker thread** (`ThreadState` in `object_script.cpp`). On desktop targets where
+  `Luau::CodeGen` is available (`luau_codegen.h`), it attaches a standalone native-codegen context (512 KiB blocks,
+  16 MiB cap). Loaded (and natively compiled) closures are cached LRU (up to 32 entries, bytecode ≤ 64 KiB) in the
+  state's registry keyed by `CompiledScript::id`, with `env` bound to the frozen stdlib; each run clones the cached
+  closure (`lua_clonefunction`) onto a fresh thread with its own globals, `pj` table, seed and re-armed limits, and
+  runs a full collection when it ends. Uncached scripts (anonymous, nested, or bytecode > 64 KiB) stay interpreted so
+  they do not leak bump-allocated executable pages. Cached closure bytes are measured above the bare state's
+  post-GC footprint and excluded from the script's `mem_bytes` cap (evictions collect before refreshing that baseline). A pool
+  exhaustion (`AllocationFailed`) runs the current call interpreted and drops the thread's state on exit to reclaim
+  bump-allocated executable pages; an oversized single script that fails on an empty pool is added to `skip_jit` so it
+  does not thrash the pool. Anything reachable from the shared state must stay frozen or unreachable: a new writable
+  table or metatable a script can reach leaks between recipes. `ObjectScript.GlobalsDoNotLeakBetweenRuns` and its
+  neighbours in `object_script_test.cpp` guard this; extend them when adding to the shared state.
 - **Python runs under cooperative limits: a guardrail, not a sandbox.** Scripts are trusted input; CPython cannot be
   confined from inside the process. Both Python engines share one interpreter, never finalized. Every call into script
   code, a filter's teardown included, runs inside a `ScriptCallScope` (audit hook armed, allocations charged to a

@@ -31,8 +31,10 @@ bundled binaries.
 
 `--sign <identity>` signs every binary inside out with the hardened runtime;
 without it the bundle is ad-hoc signed. The app and `pj-plugin-check` carry
-`com.apple.security.cs.disable-library-validation` (`entitlements.plist`):
-plugins are not signed by our team. `--notarize` submits the signed image with
+`com.apple.security.cs.disable-library-validation` (plugins are not signed by
+our team) and `com.apple.security.cs.allow-jit` (Luau native codegen allocates
+`MAP_JIT` executable pages) in `entitlements.plist`. `--notarize` submits the
+signed image with
 `notarytool` (`APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`) and staples it.
 
 The workflow signs and notarizes on tags and manual runs, from the

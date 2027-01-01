@@ -4,10 +4,14 @@
   SPDX-License-Identifier: MPL-2.0
   Hardened-runtime entitlements for plotjuggler4 and pj-plugin-check. Marketplace
   and user plugins are not signed by our team (official ones are ad-hoc signed by
-  the linker), so library validation would refuse to load them.
+  the linker), so library validation would refuse to load them. Luau native
+  codegen allocates MAP_JIT executable pages on arm64, which hardened runtime
+  denies without allow-jit.
 -->
 <plist version="1.0">
 <dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
   <key>com.apple.security.cs.disable-library-validation</key>
   <true/>
 </dict>

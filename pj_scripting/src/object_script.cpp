@@ -8,6 +8,7 @@
 #include "pj_scripting/object_script.h"
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cmath>
 #include <cstdlib>
@@ -15,11 +16,14 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include "lua.h"
 #include "luacode.h"
 #include "lualib.h"
+#include "luau_codegen.h"
 #include "luau_int64.h"
 #include "luau_sandbox_state.h"
 #include "object_binder.h"
@@ -156,12 +160,27 @@ void installPj(lua_State* L, Run& run) {
 
 // ---- one state per thread ---------------------------------------------------------
 
-/// A thread's sandboxed state: the frozen stdlib and the binder, made on its first run. Every run gets a thread of
-/// its own on it, with its own globals, and leaves nothing behind (`EndRun`).
+/// A thread's sandboxed state: the frozen stdlib, the binder, and an LRU cache of loaded (and natively compiled)
+/// closures pinned in `L`'s registry. Cached closures carry `env = L->gt` (the frozen stdlib); each run clones one
+/// onto its own thread (`lua_clonefunction`), giving the clone the run thread's fresh globals table.
 struct ThreadState {
+  static constexpr std::size_t kMaxCachedScripts = 32;
+  static constexpr std::size_t kMaxCachedBytecodeBytes = std::size_t{64} << 10;
+
+  struct CachedScript {
+    std::uint64_t id = 0;
+    int ref = LUA_NOREF;
+  };
+
   detail::BudgetState budget;  ///< the state's allocator and watchdog; re-armed by every run
   lua_State* L = nullptr;
-  bool busy = false;  ///< a run is on it: a nested run would take a state of its own
+  std::vector<CachedScript> cache;             ///< LRU: oldest at front, most recently used at back
+  std::size_t base_used = 0;                   ///< `budget.used` of the bare state (stdlib + binder) after GC
+  std::size_t cache_bytes = 0;                 ///< bytes held above `base_used` (tracked outside `mem_bytes`)
+  bool has_native_modules = false;             ///< true once any native module landed in `L`'s CodeAllocator
+  std::unordered_set<std::uint64_t> skip_jit;  ///< scripts that failed native alloc on an empty pool
+  bool cache_enabled = true;                   ///< false for nested states (single-use)
+  bool busy = false;                           ///< a run is on it: a nested run takes a state of its own
 
   ThreadState() = default;
   ThreadState(const ThreadState&) = delete;
@@ -171,16 +190,71 @@ struct ThreadState {
   }
 
   void close() {
+    cache.clear();
+    base_used = 0;
+    cache_bytes = 0;
+    has_native_modules = false;
+    skip_jit.clear();
     if (L != nullptr) {
+      // StandaloneCodeGenContext frees itself inside lua_close(L).
       lua_close(L);
       L = nullptr;
     }
+  }
+
+  void refreshCacheBytes() {
+    cache_bytes = (budget.used > base_used) ? (budget.used - base_used) : 0;
+  }
+
+  /// Finds `script_id` in the LRU cache, promotes it to the back, and returns its registry ref (or LUA_NOREF).
+  int findCached(std::uint64_t script_id) {
+    if (!cache_enabled || script_id == 0) {
+      return LUA_NOREF;
+    }
+    for (std::size_t i = 0; i < cache.size(); ++i) {
+      if (cache[i].id == script_id) {
+        CachedScript hit = cache[i];
+        cache.erase(cache.begin() + static_cast<std::ptrdiff_t>(i));
+        cache.push_back(hit);
+        return hit.ref;
+      }
+    }
+    return LUA_NOREF;
+  }
+
+  /// Stores the closure on top of `L`'s stack under `script_id` (leaving the stack unchanged). Evicts LRU entries
+  /// past `kMaxCachedScripts` and collects before refreshing `cache_bytes` so evicted closures do not eat into the
+  /// incoming run's `mem_bytes`. Caller must ensure `budget.max_bytes` is open.
+  void storeCached(std::uint64_t script_id) {
+    if (!cache_enabled || script_id == 0) {
+      return;
+    }
+    bool evicted = false;
+    if (cache.size() >= kMaxCachedScripts) {
+      const CachedScript oldest = cache.front();
+      cache.erase(cache.begin());
+      lua_unref(L, oldest.ref);
+      evicted = true;
+    }
+    const int ref = lua_ref(L, -1);
+    cache.push_back(CachedScript{script_id, ref});
+    if (evicted) {
+      lua_gc(L, LUA_GCCOLLECT, 0);
+    }
+    refreshCacheBytes();
+  }
+
+  /// Effective byte limit for untrusted execution so cached closures do not shrink the script's own `mem_bytes`.
+  std::size_t effectiveMemLimit(std::size_t mem_bytes) const {
+    constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
+    return (cache_bytes <= kMax - mem_bytes) ? mem_bytes + cache_bytes : kMax;
   }
 };
 
 /// Ends a run on its `ThreadState`: drops the run's thread and collects in full, so the objects the run left in the VM
 /// release their inputs, frames and native charges now, and the next run's memory cap starts from the bare state. A
-/// run the allocator failed inside (`drop`) closes the state instead; the next run makes a new one.
+/// run the allocator failed inside (`drop`) closes the state instead (also reclaiming StandaloneCodeGenContext pages);
+/// the next run makes a new one.
 struct EndRun {
   ThreadState& state;
   bool drop = false;
@@ -193,6 +267,7 @@ struct EndRun {
     } else {
       lua_settop(state.L, 0);
       lua_gc(state.L, LUA_GCCOLLECT, 0);
+      state.refreshCacheBytes();
     }
     state.busy = false;
   }
@@ -390,6 +465,8 @@ Expected<CompiledScript> compileOnDemandScript(std::string_view source) {
   if (!compiled.bytecode.empty() && compiled.bytecode.front() == 0) {
     return unexpected("script" + std::string(compiled.bytecode.begin() + 1, compiled.bytecode.end()));
   }
+  static std::atomic<std::uint64_t> next_id{1};
+  compiled.id = next_id.fetch_add(1, std::memory_order_relaxed);
   return compiled;
 }
 
@@ -416,13 +493,17 @@ Expected<ScriptBundle, ScriptError> runOnDemandScript(
   ScriptMedia media(options.image_decoder, native_limits, options.result_stamp, options.video_source);
   thread_local ThreadState worker_state;
   ThreadState nested_state;
+  nested_state.cache_enabled = false;
   ThreadState& state = worker_state.busy ? nested_state : worker_state;
   if (state.L == nullptr) {
     state.L = detail::newFrozenState(&state.budget, options.limits.setup_fuel);
     if (state.L == nullptr) {
       return fail("failed to create a Luau state");
     }
+    detail::enableStandaloneCodeGen(state.L, detail::kObjectBlockSize, detail::kObjectMaxTotalSize);
     detail::registerBinder(state.L);
+    lua_gc(state.L, LUA_GCCOLLECT, 0);
+    state.base_used = state.budget.used;
   }
   detail::BudgetState& budget = state.budget;
   budget.max_bytes = std::numeric_limits<std::size_t>::max();  // the host's own setup is not capped
@@ -434,8 +515,43 @@ Expected<ScriptBundle, ScriptError> runOnDemandScript(
   luaL_sandboxthread(L);
   detail::setRunMedia(L, media);
   installPj(L, run);
-  if (luau_load(L, "=script", script.bytecode.data(), script.bytecode.size(), 0) != 0) {
-    return fail(lua_isstring(L, -1) ? lua_tostring(L, -1) : "luau_load failed");
+
+  const int cached_ref = state.findCached(script.id);
+  if (cached_ref != LUA_NOREF) {
+    lua_getref(L, cached_ref);
+    // Clone onto `L` so the closure runs with `L->gt` (fresh writable globals), never the cached template's frozen env.
+    lua_clonefunction(L, -1);
+    lua_remove(L, -2);
+  } else {
+    // Load onto `state.L` so the template closure keeps `env = state.L->gt` (frozen stdlib) for safe cloning.
+    if (luau_load(state.L, "=script", script.bytecode.data(), script.bytecode.size(), 0) != 0) {
+      const char* msg = lua_isstring(state.L, -1) ? lua_tostring(state.L, -1) : "luau_load failed";
+      lua_pop(state.L, 1);
+      return fail(msg);
+    }
+    // Only cacheable scripts compile natively: an uncached script would recompile every call and leak bump-allocated
+    // CodeAllocator pages until the pool drops the entire thread cache.
+    const bool cacheable =
+        state.cache_enabled && script.id != 0 && script.bytecode.size() <= ThreadState::kMaxCachedBytecodeBytes;
+    if (cacheable && !state.skip_jit.contains(script.id)) {
+      const detail::CodeGenStatus cg = detail::compileStandaloneNative(state.L, -1);
+      if (cg == detail::CodeGenStatus::kCompiled) {
+        state.has_native_modules = true;
+      } else if (cg == detail::CodeGenStatus::kAllocationFailed) {
+        if (state.has_native_modules) {
+          end_run.drop = true;  // run continues interpreted; EndRun reclaims the full page pool
+        } else if (state.skip_jit.size() < 256) {
+          state.skip_jit.insert(script.id);  // single module exceeds block size: do not thrash the pool
+        }
+      }
+    }
+    if (!end_run.drop && cacheable) {
+      state.storeCached(script.id);
+    }
+    lua_xmove(state.L, L, 1);
+    // Clone onto `L` so the closure runs with `L->gt` (fresh writable globals and `pj`), never `state.L`'s frozen env.
+    lua_clonefunction(L, -1);
+    lua_remove(L, -2);
   }
   lua_createtable(L, 0, static_cast<int>(inputs.size()));
   for (const NamedValue& input : inputs) {
@@ -444,7 +560,7 @@ Expected<ScriptBundle, ScriptError> runOnDemandScript(
   }
   pushJson(L, *params);
 
-  budget.max_bytes = options.limits.mem_bytes;
+  budget.max_bytes = state.effectiveMemLimit(options.limits.mem_bytes);
   detail::armFuel(&budget, options.limits.setup_fuel);
   const int status = lua_pcall(L, 2, 1, 0);
   budget.max_bytes = std::numeric_limits<std::size_t>::max();  // reading the result back is host work again

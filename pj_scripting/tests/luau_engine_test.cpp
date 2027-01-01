@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "luau_codegen.h"
 #include "pj_scripting/script_engine.h"
 
 using namespace PJ::scripting;
@@ -378,4 +379,46 @@ TEST(LuauEngine, DrivesMetatableClassWithSelf) {
 
   (*inst)->reset();                                           // self.sum -> 0
   EXPECT_DOUBLE_EQ((*inst)->calculate(3.0, 5.0).value, 5.0);  // 0 + 5
+}
+
+// Looping filter bodies run under native codegen when supported while preserving exact results and sticky fuel errors.
+TEST(LuauEngine, LoopingFilterComputesAndHonoursFuelLimit) {
+  constexpr const char* kLoopSum = R"LUAU(
+    local LoopSum = {
+      id = "loop_sum", name = "Loop Sum",
+      parameters = { { name = "iters", type = "integer", default = 100 } },
+    }
+    LoopSum.__index = LoopSum
+    function LoopSum.create(p)
+      return setmetatable({ iters = p.iters }, LoopSum)
+    end
+    function LoopSum:calculate(t, v)
+      local s = v
+      for i = 1, self.iters do
+        s = s + i
+      end
+      return s
+    end
+    return LoopSum
+  )LUAU";
+
+  auto engine = makeLuauEngine();
+  auto classes = engine->inspectModule(kLoopSum, "test");
+  ASSERT_TRUE(classes.has_value()) << (classes.has_value() ? "" : classes.error());
+  const std::uint64_t before_create = detail::codegenCompiledCount().load();
+  auto inst = engine->createInstance(classes->front(), R"({"iters": 100})");
+  ASSERT_TRUE(inst.has_value()) << (inst.has_value() ? "" : inst.error());
+  if (detail::codegenSupported()) {
+    EXPECT_GT(detail::codegenCompiledCount().load(), before_create);
+  }
+  EXPECT_DOUBLE_EQ((*inst)->calculate(0.0, 5.0).value, 5055.0);
+
+  BudgetLimits tight;
+  tight.call_fuel = 500;
+  auto tight_engine = makeLuauEngine(tight);
+  auto tight_inst = tight_engine->createInstance(classes->front(), R"({"iters": 100000})");
+  ASSERT_TRUE(tight_inst.has_value()) << (tight_inst.has_value() ? "" : tight_inst.error());
+  auto r = (*tight_inst)->calculate(0.0, 0.0);
+  EXPECT_TRUE(r.suppress);
+  EXPECT_TRUE((*tight_inst)->failed());
 }
