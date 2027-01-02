@@ -69,7 +69,8 @@
 #endif
 #ifdef COMPILED_WITH_AMENT
 #include <ament_index_cpp/get_package_prefix.hpp>
-#include <ament_index_cpp/get_package_share_directory.hpp>
+#include <ament_index_cpp/version.h>
+#include <filesystem>
 #endif
 
 // Serialize a QDomDocument to XML with attributes in sorted order.
@@ -674,7 +675,13 @@ void MainWindow::loadAllPlugins(QStringList command_line_plugin_folders)
     }
 #endif
 #ifdef COMPILED_WITH_AMENT
+#if AMENT_INDEX_CPP_VERSION_GTE(1, 13, 0)
+    std::filesystem::path ros2_prefix;
+    ament_index_cpp::get_package_prefix("plotjuggler_ros", ros2_prefix);
+    auto ros2_path = QString::fromStdString(ros2_prefix.string());
+#else
     auto ros2_path = QString::fromStdString(ament_index_cpp::get_package_prefix("plotjuggler_ros"));
+#endif
     ros2_path += "/lib/plotjuggler_ros";
     _plugin_manager.loadPluginsFromFolder(ros2_path);
 #endif
